@@ -4,11 +4,8 @@
 //! In-guest seccomp allow-list application for the Firecracker micro-VM
 //! tier (byzantion/8.2, ADR 0023 decision 5).
 //!
-//! On the **container** tier, libcontainer/youki installs the seccomp
-//! filter from the OCI spec before it hands control to this entrypoint, so
-//! the entrypoint's own daemon loop already runs jailed. Inside a
-//! **Firecracker** micro-VM there is no OCI runtime — so the entrypoint
-//! installs the SAME allow-list itself, as PID 1, before dispatching any
+//! Inside a **Firecracker** micro-VM there is no OCI runtime — so the
+//! entrypoint installs the allow-list itself, as PID 1, before dispatching any
 //! exec. seccomp filters and `no_new_privs` are inherited across `execve`
 //! and `clone`, so every harness child the entrypoint spawns inherits the
 //! jail.
@@ -18,13 +15,13 @@
 //! only the Firecracker backend emits the `proxenos.seccomp=allowlist`
 //! kernel-cmdline token that arms this path (`docs/future/0011`).
 //!
-//! **`clone3` parity.** The container tier gives `clone3` a THIRD outcome —
+//! **`clone3`.** `clone3` gets a THIRD outcome —
 //! `ENOSYS`, not the `EPERM` default — so glibc ≥ 2.34 `pthread_create` falls
 //! back to the allow-listed `clone` instead of aborting. `seccompiler` is a
 //! two-action-per-filter model, so [`apply_allowlist`] installs TWO stacked
-//! filters to reproduce it (allow-list, then a `clone3`→`ENOSYS` override);
-//! the ordering rationale is on that function. Note the name-set lockstep
-//! CANNOT catch a `clone3` regression (`clone3` is in neither allow-list), so
+//! filters for it (allow-list, then a `clone3`→`ENOSYS` override);
+//! the ordering rationale is on that function. Note the name-set test
+//! CANNOT catch a `clone3` regression (`clone3` is not in the allow-list), so
 //! the `clone3_returns_enosys_after_arming` test proves it behaviorally.
 //!
 //! **Name↔number integrity.** [`PRESENT_SYSCALLS`] is built by the
@@ -38,19 +35,17 @@
 //! given a number or explicitly classified absent. x86_64 only (the
 //! Firecracker guest is x86_64; aarch64-linux is `future/0051`).
 //!
-//! **`clone` namespace flags.** `clone` is in neither flat allow-list.
+//! **`clone` namespace flags.** `clone` is not in the flat allow-list.
 //! Filter A allows it only when its flags word has no `CLONE_NEW*` bit
 //! ([`crate::CLONE_NAMESPACE_FLAGS`]), so a fork or a thread passes and a
-//! namespace request gets Filter A's `EPERM`, as `unshare` and `setns` do; the
-//! container tier's OCI profile carries the same rule (future/0159), and an
-//! exec holds no capability on either tier (`future/0182` for the
-//! Firecracker guest, whose exec is guest root).
+//! namespace request gets Filter A's `EPERM`, as `unshare` and `setns` do
+//! (future/0159), and an exec, though guest root, holds no capability
+//! (`future/0182`).
 //! `clone_with_a_namespace_flag_returns_eperm_after_arming` proves it
 //! behaviorally.
 //!
-//! **Terminal ioctls.** The allow-list names `ioctl` with any arguments on
-//! both tiers, and an exec holds no capability on either (`future/0182` for
-//! the Firecracker guest). In that guest a third stacked filter also
+//! **Terminal ioctls.** The allow-list names `ioctl` with any arguments.
+//! A third stacked filter also
 //! refuses [`DENIED_TTY_IOCTLS`] with `EPERM`: `TIOCSTI` (inject
 //! input into a terminal), `TIOCCONS` (take over the console) and
 //! `TIOCLINUX`. It narrows an allowed syscall by one argument; it adds none.
@@ -63,9 +58,8 @@ use seccompiler::{
 };
 
 /// The `ioctl` requests the in-guest filter refuses with `EPERM`, whatever
-/// the descriptor. On the container tier the same calls fail for want of
-/// `CAP_SYS_ADMIN` (another process's terminal, the console). A Firecracker
-/// exec holds no capability either since `future/0182`; before that, #459's
+/// the descriptor. A Firecracker
+/// exec holds no capability since `future/0182`; before that, #459's
 /// review showed live one process typing into another's terminal
 /// (`TIOCSTI`) and redirecting PID 1's console (`TIOCCONS`).
 /// `TIOCLINUX` (the virtual-console multiplexer) goes with them: nothing in
@@ -406,10 +400,8 @@ const ABSENT_ON_X86_64: &[&str] = &[
 /// `seccompiler::apply_filter` also sets NNP itself — but landlock runs
 /// first (see `linux::run`), so the entrypoint sets NNP explicitly here so
 /// the landlock pass finds it already set. Inherited across `execve`, so no
-/// exec'd child can regain privileges via a set-uid binary. This is the
-/// FIRST `PR_SET_NO_NEW_PRIVS` call site in the tree — the container tier
-/// gets NNP from the OCI spec (`oci_spec.rs`, `no_new_privileges(true)`);
-/// the micro-VM guest has no OCI runtime, so the entrypoint sets it.
+/// exec'd child can regain privileges via a set-uid binary. The
+/// micro-VM guest has no OCI runtime that would set it, so the entrypoint does.
 pub fn set_no_new_privs() -> Result<(), String> {
     // SAFETY: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) takes only scalar
     // arguments (no pointers) and is a one-way latch. Returns 0 on success.
@@ -432,14 +424,12 @@ pub fn set_no_new_privs() -> Result<(), String> {
 /// namespace flag) returns `EPERM`.
 ///
 /// **Why two stacked filters.** `seccompiler` is a strict two-action model
-/// (one match + one mismatch action per filter), but the container tier —
-/// which this must match exactly — gives `clone3` a THIRD outcome: `ENOSYS`,
-/// not the `EPERM` default. That distinction is load-bearing: glibc ≥ 2.34
+/// (one match + one mismatch action per filter), but `clone3` needs a THIRD
+/// outcome: `ENOSYS`, not the `EPERM` default. That distinction is load-bearing: glibc ≥ 2.34
 /// `pthread_create` / `posix_spawn` probe `clone3` FIRST and fall back to the
 /// allow-listed `clone` ONLY on `ENOSYS` (on `EPERM` they abort), so a Node /
 /// Claude Code / git harness (all glibc, Debian-trixie) would fail to spawn
-/// threads under a plain `EPERM` default (`seccomp.rs::default_profile` gives
-/// `clone3` an explicit `ScmpActErrno(ENOSYS)` rule for this reason). Since
+/// threads under a plain `EPERM` default. Since
 /// one seccompiler filter can't express three actions, we stack two.
 ///
 /// **Order is load-bearing** (seccomp(2): all installed filters run in
@@ -759,8 +749,7 @@ mod tests {
     /// `clone3` must stay OUT of the allow-list: the `clone3` override filter
     /// relies on the allow-list denying it (its `EPERM` default is the
     /// fail-safe if the override never installs). Allow-listing `clone3` would
-    /// open its namespace-flag surface — exactly what the container tier
-    /// refuses (`seccomp.rs`: `clone3` is not allow-listed either).
+    /// open its namespace-flag surface.
     #[test]
     fn clone3_is_not_allow_listed() {
         assert!(

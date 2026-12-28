@@ -28,7 +28,7 @@ use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 /// A struct rather than one more positional `create` argument (gortyn/5.1,
 /// the kickoff's Q2): the v1.0/3.7 precedent added a plain parameter, but a
 /// second one puts `create` past clippy's argument ceiling on the trait and
-/// all four backends, and the named fields read better at every call site.
+/// every backend, and the named fields read better at every call site.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EgressCapabilities {
     /// The `NetworkPolicy` capability (v1.0/3.7): `Some` iff
@@ -168,19 +168,8 @@ pub trait SandboxRegistry: Send + Sync {
         include_terminated: bool,
     ) -> Result<Vec<Sandbox>, SandboxError>;
 
-    /// Look up the sandbox that owns the supplied PID, used by the
-    /// IPC listener after `SO_PEERCRED` to tag a peer connection's
-    /// session with `Session::sandbox_id`. Returns `None` for PIDs
-    /// that are not currently any sandbox's payload (the daemon
-    /// itself, an external CLI client, etc.).
-    async fn attribute_connection(&self, pid: i32) -> Option<SandboxId>;
-
-    /// Vsock counterpart of [`Self::attribute_connection`] for the
-    /// macOS Apple-Virtualization-Framework backend (milestone
-    /// 4.5). Native-Linux backends never populate this map; on
-    /// Linux this method always returns `None`. The kernel
-    /// composition in milestone 4.7 owns the vsock map alongside
-    /// the PID map; see [`crate::Attribution`].
+    /// Look up the sandbox whose VM has the supplied vsock CID; see
+    /// [`crate::Attribution`]. `None` for a CID that is no tracked sandbox's.
     async fn attribute_connection_vsock(&self, cid: u32) -> Option<SandboxId>;
 
     /// List recent egress connection events for `owner`, newest first

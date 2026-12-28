@@ -194,8 +194,8 @@ jobs:
         # guard exists to prevent — run here deliberately, while this job
         # holds the instance's only slot, so the checkout is idle by
         # construction. -x removes all ignored files: target/, ee/target,
-        # the seccomp-probe fixture target, node_modules. TTL-based sweeping
-        # cannot bound this dir (see the header); a nightly reset can.
+        # node_modules. TTL-based sweeping cannot bound this dir (see the
+        # header); a nightly reset can.
         run: git clean -ffdx && git reset --hard HEAD
       - name: Share one base-image unpack across the daemon tests
         # The gate's test daemons link one base-image unpack under this

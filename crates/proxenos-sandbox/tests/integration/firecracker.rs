@@ -12,8 +12,7 @@
 //! env-gated Odin live lane.
 //!
 //! Everything here shares the crate's real `Store`/`AuditLog`/
-//! `IdentityStore`/`CapabilityEngineImpl`/`BrokerImpl(MemoryBackend)`,
-//! the `native_linux.rs` harness shape.
+//! `IdentityStore`/`CapabilityEngineImpl`/`BrokerImpl(MemoryBackend)`.
 
 #![cfg(target_os = "linux")]
 
@@ -236,7 +235,6 @@ async fn build_wired_fixture() -> Fixture {
         EgressProxy::new(
             deps.capabilities.clone(),
             deps.audit.clone(),
-            deps.attribution.clone(),
             deps.sandbox_store.clone(),
         )
         .with_loopback_upstream_for_tests(),
@@ -471,12 +469,44 @@ async fn build_live_fixture() -> Option<Fixture> {
 /// still skip.
 #[track_caller]
 fn defer_live_firecracker(why: &str) {
-    assert!(
-        std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
-        "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not be \
-         built: {why}"
+    let required = std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_some();
+    match live_give_up(required, why) {
+        Ok(line) => eprintln!("{line}"),
+        Err(refusal) => panic!("{refusal}"),
+    }
+}
+
+/// [`defer_live_firecracker`]'s decision: the skip line, or the failure where a
+/// live run is `required`.
+fn live_give_up(required: bool, why: &str) -> Result<String, String> {
+    if required {
+        Err(format!(
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not \
+             be built: {why}"
+        ))
+    } else {
+        Ok(format!(
+            "skipping firecracker live test: DEFERRED[live-sandbox]: {why}"
+        ))
+    }
+}
+
+/// `future/0299`: a give-up fails the test where live runs are required, and
+/// is a greppable deferral elsewhere.
+#[test]
+fn a_required_live_give_up_is_a_failure() {
+    assert_eq!(
+        live_give_up(false, "no guest"),
+        Ok("skipping firecracker live test: DEFERRED[live-sandbox]: no guest".to_string())
     );
-    eprintln!("skipping firecracker live test: DEFERRED[live-sandbox]: {why}");
+    assert_eq!(
+        live_give_up(true, "no guest"),
+        Err(
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not \
+             be built: no guest"
+                .to_string()
+        )
+    );
 }
 
 /// The existing file `name` points at, or `None` after
@@ -588,7 +618,6 @@ async fn build_live_fixture_with(agent: Option<Arc<StubAgentSink>>) -> Option<Fi
     let egress = Arc::new(EgressProxy::new(
         deps.capabilities.clone(),
         deps.audit.clone(),
-        deps.attribution.clone(),
         deps.sandbox_store.clone(),
     ));
     let sink = Arc::new(RecordingSink::default());
@@ -788,7 +817,6 @@ async fn a_failed_created_append_tears_the_sandbox_down() {
     let egress = Arc::new(EgressProxy::new(
         deps.capabilities.clone(),
         deps.audit.clone(),
-        deps.attribution.clone(),
         deps.sandbox_store.clone(),
     ));
     let fx = build_fixture_with(
@@ -1104,6 +1132,178 @@ async fn create_neither_resolves_a_credential_nor_shows_it_to_the_vmm() {
     );
     assert!(!capture.contains("API_TOKEN"), "captured:\n{capture}");
     assert!(!capture.contains(&handle_id.to_string()), "{capture}");
+}
+
+/// A VM gets no network device, whatever its networking mode: its only way out
+/// is the proxy over vsock. And it gets the CPU count and the memory that the
+/// spec asks for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_sends_no_network_device_and_the_machine_that_was_asked_for() {
+    let fx = build_wired_fixture().await;
+    let policy = localhost_policy(443);
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    for networking in [
+        NetworkingMode::None,
+        NetworkingMode::DaemonOnly,
+        NetworkingMode::DnsAllowList(policy),
+    ] {
+        let network_policy =
+            matches!(networking, NetworkingMode::DnsAllowList(_)).then_some(np_cap);
+        let mut spec = native_vm_spec();
+        spec.networking = networking.clone();
+        spec.limits.cpu_millicores = 2000;
+        spec.limits.memory_bytes = 256 * 1024 * 1024;
+        let sandbox = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities {
+                    network_policy,
+                    ssh_dial: None,
+                },
+            )
+            .await
+            .expect("create over the fake VMM");
+        let capture = capture_of(&fx, sandbox.id);
+        fx.backend
+            .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+            .await
+            .unwrap();
+        assert!(
+            !capture.contains("/network-interfaces"),
+            "{networking:?}:\n{capture}"
+        );
+        assert!(
+            capture.contains("PUT /machine-config ")
+                && capture.contains("\"vcpu_count\":2")
+                && capture.contains("\"mem_size_mib\":256"),
+            "{networking:?}:\n{capture}"
+        );
+    }
+}
+
+/// What the guest is told of the data planes when one of the two halves is
+/// missing: an allow-list on a daemon without a proxy, an inference mount
+/// without the service, and a mode that allows no destination on a daemon that
+/// has the proxy. Each gets no address at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_injects_no_data_plane_env_without_both_halves() {
+    let mut inference = native_vm_spec();
+    inference.mounts.push(Mount::InferenceSocket);
+    let mut daemon_only = native_vm_spec();
+    daemon_only.networking = NetworkingMode::DaemonOnly;
+    for (case, wired, spec) in [
+        (
+            "an allow-list without a proxy",
+            false,
+            dns_spec(github_policy()),
+        ),
+        ("inference without the service", false, inference),
+        ("daemon-only with a proxy", true, daemon_only),
+    ] {
+        let fx = if wired {
+            build_wired_fixture().await
+        } else {
+            build_fixture().await
+        };
+        let sandbox = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .expect("create over the fake VMM");
+        let capture = capture_of(&fx, sandbox.id);
+        fx.backend
+            .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+            .await
+            .unwrap();
+        assert!(capture.contains("PUT /boot-source "), "{case}:\n{capture}");
+        for name in [
+            "PROXENOS_EGRESS_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "PROXENOS_INFERENCE_LISTEN",
+        ] {
+            assert!(!capture.contains(name), "{case}: {name}\n{capture}");
+        }
+    }
+}
+
+/// A VMM that ends by itself, with nobody having asked for it, is recorded as
+/// that, and its folder goes: the supervisor's own teardown, with no destroy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vm_that_ends_by_itself_is_graceful_and_leaves_no_folder() {
+    let fx = build_fixture().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let dir = fx.state_dir.join("fc").join(sandbox.id.to_string());
+    std::fs::write(dir.join("fc-fake-vmm-exit"), b"").unwrap();
+
+    let ended = wait_for_kind(&fx.audit, "sandbox.unexpected_termination").await;
+    assert_eq!(ended.len(), 1);
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    assert!(record.sandbox.terminated_at.is_some());
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(TerminationReason::Graceful)
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while dir.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{} stayed",
+            dir.display()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    crate::lifecycle_parity::assert_torn_down(&*fx.backend, sandbox.id).await;
+}
+
+/// A destroy ends the sandbox's agent loop with the other accept loops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_destroy_ends_the_agent_loop() {
+    let fx = build_agent_fixture(true).await;
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            agent_spec(Some(proxenos_types::CapabilityId(Uuid::new_v4()))),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    UnixStream::connect(mux_path(&fx, sandbox.id, 52007))
+        .await
+        .expect("instrument: the agent mux is bound");
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    baseline.assert_returned("native_linux_vm, agent").await;
 }
 
 /// A micro-VM past its wall time is stopped and recorded as that, once.
@@ -2727,10 +2927,14 @@ async fn create_refuses_a_writable_bind_that_is_no_folder() {
     let file = fx.state_dir.join("file");
     std::fs::write(&file, b"x").unwrap();
 
+    let socket = fx.state_dir.join("socket");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+
     let leads_to = format!("is a link to {folder:?}");
     let refused = [
         (fx.state_dir.join("missing"), "cannot be opened"),
         (file, "is not a folder"),
+        (socket, "is not a folder"),
         (link, leads_to.as_str()),
     ];
     for ((host, why), readonly) in refused
@@ -3457,8 +3661,7 @@ async fn an_exec_without_an_exit_code_shows_the_machine() {
 }
 
 /// Run `argv` in the live guest with an explicit wall budget,
-/// capturing stdout+stderr. Mints a fresh lifecycle pass per exec (the
-/// container `exec_in_echo_hello` idiom).
+/// capturing stdout+stderr. Mints a fresh lifecycle pass per exec.
 async fn exec_with_wall(
     fx: &Fixture,
     id: proxenos_types::SandboxId,
@@ -5747,6 +5950,83 @@ async fn live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracke
     }
 }
 
+/// The guest's inference relay, in a real micro-VM: a program's HTTP request to
+/// the loopback address goes through the relay and the VM's inference mux to
+/// the daemon's side, and the answer comes back. The daemon's side is a
+/// stand-in that reads one request and answers it; no model is needed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_the_inference_relay_carries_a_request_and_its_answer() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let mut spec = live_vm_spec();
+    spec.mounts.push(Mount::InferenceSocket);
+    // As in the test above: nothing panics before destroy.
+    let curl_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    let receiver = fx.sink.as_ref().unwrap().take_receiver(sandbox.id);
+    let daemon = tokio::spawn(async move {
+        let mut stream = receiver?.recv().await?;
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(stream.read_u8().await.ok()?);
+        }
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: close\r\n\r\nfrom-daemon",
+            )
+            .await
+            .ok()?;
+        stream.shutdown().await.ok()?;
+        String::from_utf8(request).ok()
+    });
+    let probe: Result<(), String> = async {
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        let script = "curl -s --max-time 10 http://127.0.0.1:52002/v1/from-guest";
+        let argv = ["sh", "-c", script];
+        let wall = Duration::from_secs(15);
+        let curl = try_exec_with_wall(&fx, curl_pass, sandbox.id, &argv, vec![], wall).await?;
+        if curl.exit_code != Some(0) || out(&curl) != "from-daemon" {
+            return Err(format!(
+                "the answer must reach the guest, got exit {:?}, {:?}, stderr {:?}",
+                curl.exit_code,
+                out(&curl),
+                err(&curl)
+            ));
+        }
+        let request = tokio::time::timeout(Duration::from_secs(5), daemon)
+            .await
+            .map_err(|_| "no request came".to_string())?
+            .map_err(|e| e.to_string())?
+            .ok_or("the request was cut")?;
+        if !request.starts_with("GET /v1/from-guest HTTP/1.1\r\n") {
+            return Err(format!("the daemon's side read {request:?}"));
+        }
+        Ok(())
+    }
+    .await;
+
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+    if let Err(e) = probe {
+        panic!("{e}");
+    }
+}
+
 /// future/0195: a recipe without `pids_max` still gets the exec cgroup's
 /// memory ceiling (a runaway cannot freeze the guest), with no task limit.
 /// Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image.
@@ -6065,7 +6345,8 @@ async fn live_fc_a_signalled_guest_keeps_its_unsynced_writes() {
 
 /// owed/release-readiness/t13/03: a caller's stop on a REAL Firecracker
 /// micro-VM (the shared arm, `exec_stop`). Skips unless
-/// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1. With PROXENOS_T7_08_SWEEP set it also
+/// prints the measurement of owed/release-readiness/t7/08.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_exec_caller_stop() {
     let Some(fx) = build_live_fixture().await else {
@@ -6086,32 +6367,38 @@ async fn live_fc_exec_caller_stop() {
     wait_for_handshake(&fx, sandbox.id).await;
     let id = sandbox.id;
     let fx_ref = &fx;
-    crate::exec_stop::assert_exec_stop(
-        "FC",
-        &fx.audit,
-        id,
-        &|argv: &'static [&'static str], stop: proxenos_sandbox::ExecStop| {
-            Box::pin(async move {
-                let pass = fx_ref.mint_pass().await;
-                let fut = fx_ref.backend.exec_in_until(
-                    pass,
-                    id,
-                    proxenos_sandbox::ExecCommand {
-                        argv: argv.iter().map(|a| a.to_string()).collect(),
-                        env: vec![],
-                        cwd: None,
-                        stdin: None,
-                        capture_stdout: true,
-                        capture_stderr: true,
-                        wall_time: Duration::ZERO,
-                    },
-                    stop,
-                );
-                crate::exec_stop::capped(argv, fut).await
-            })
-        },
-    )
-    .await;
+    let exec_until = |argv: &'static [&'static str], stop: proxenos_sandbox::ExecStop| {
+        Box::pin(async move {
+            let pass = fx_ref.mint_pass().await;
+            let fut = fx_ref.backend.exec_in_until(
+                pass,
+                id,
+                proxenos_sandbox::ExecCommand {
+                    argv: argv.iter().map(|a| a.to_string()).collect(),
+                    env: vec![],
+                    cwd: None,
+                    stdin: None,
+                    capture_stdout: true,
+                    capture_stderr: true,
+                    wall_time: Duration::ZERO,
+                },
+                stop,
+            );
+            crate::exec_stop::capped(argv, fut).await
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send + '_>>
+    };
+    crate::exec_stop::assert_exec_stop("FC", &fx.audit, id, &exec_until).await;
+    if std::env::var_os("PROXENOS_T7_08_SWEEP").is_some() {
+        crate::exec_stop::measure_early_stop(
+            "FC",
+            &fx.audit,
+            id,
+            &exec_until,
+            &[0, 2, 5, 10, 15, 20],
+            3,
+        )
+        .await;
+    }
     fx.backend
         .destroy(fx.mint_pass().await, id, "test done".into())
         .await

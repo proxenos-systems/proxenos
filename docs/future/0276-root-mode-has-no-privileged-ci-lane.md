@@ -1,6 +1,10 @@
 # future/0276 — Root mode has no privileged CI lane
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness/T7 (2026-12-27) — by removal, not by a fix: the Linux container
+> is gone ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)), and with it the
+> root-only code and the test suite that this lane was to run. Root stays unsupported. The text
+> below is as it was filed.
 > **Kind:** limitation
 > **Blocking:** Root is descoped for this release (operator ruling,
 > 2026-10-15, paraphrased); this lane is part of the way back. ADR 0008 decision 2 keeps

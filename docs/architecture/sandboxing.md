@@ -25,33 +25,17 @@ composed behind the [`SandboxRegistry`](capabilities.md) trait
 - **WASM** — a Wasmtime instance (deferred to milestone 4.6).
 
 The native backends are `cfg`-mutually-exclusive; the registry holds the
-host-OS backend behind a per-target type alias, and on Linux the micro-VM
-backend beside it.
-
-**proxd starts no container.** The code of the former Linux container tier
-(youki, `backend/native_linux.rs`) is still in the tree, uncalled, until a later
-change removes it. What this document says below about the container tier
-describes that code, not a sandbox that anyone can start.
+host-OS backend behind a per-target type alias. On Linux it can be absent (a
+host without the micro-VM tier), and a create then refuses `unavailable`.
 
 ### Filesystem mounts
 
 The spec's `Mount` kinds (`Bind{readonly}`, `Tmpfs`, `DaemonSocket`,
 `InferenceSocket` — v1.0/phase-7 — and `AgentSocket{capability_id}` —
-gortyn/3.2) are realized per-backend, a four-backend
-matrix as of byzantion/phase-9 (ADR 0026 — writable host `Bind`s on every
+gortyn/3.2) are realized per backend (ADR 0026 — writable host `Bind`s on every
 tier; a backend that cannot realize a mount refuses TYPED at create, never a
 silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
 
-- **Linux (youki)** — `libcontainer` applies them as OCI mounts (a bind, RO via
-  the `ro` option; a tmpfs; or the daemon-socket directory bind). A `Bind` whose
-  source is not a folder or a regular file, or that proxd cannot check, is
-  refused `bad_request` at create. `AgentSocket`
-  rides that same control-directory bind: the per-sandbox `agent.sock` appears
-  at `/run/proxenos/agent.sock` and the backend sets `SSH_AUTH_SOCK` to it (a
-  recipe env entry naming `SSH_AUTH_SOCK` conflicts and refuses `bad_request`).
-  The backend also emits `PROXENOS_LANDLOCK_{RO,RW}_PATHS` so the entrypoint's
-  landlock pass confines the container to the declared writable paths,
-  beneath its read-only rootfs mount (`docs/future/0277`).
 - **macOS (AVF)** — each `Bind` becomes a virtio-fs share
   (`VZVirtioFileSystemDeviceConfiguration` through `proxenos-avf`, tag `proxenos_mount_<i>`; the host
   directory attached `read_only` for RO binds) and each `Tmpfs` a guest tmpfs.
@@ -87,7 +71,7 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   target-containment policy.
   `AgentSocket` (gortyn/3.3) is the `v.sock_52007` mux, bound before
   `InstanceStart` iff the directive (an unrequested channel has no listener)
-  and served by the container tier's own accept loop; `/run/proxenos` is a
+  and served by the accept loop in `agent.rs`; `/run/proxenos` is a
   backend-synthesized tmpfs over the rootdisk's baked directory and in the
   guest's landlock RW set unconditionally.
 - **Windows (HCS)** — each `Bind` becomes a vp9fs Plan9 share that the
@@ -133,11 +117,11 @@ workspace → share iff a host path is supplied, guest tmpfs otherwise.
 
 **AVF enforces read-only at the mount/device layer, not in-guest.** A write to
 the RO rootdisk or a RO virtio-fs share is denied with `EROFS`, where the Linux
-backend's landlock denies with `EACCES`. The AVF guest deliberately applies
+guest's landlock denies with `EACCES`. The AVF guest deliberately applies
 **neither landlock nor seccomp**: landlock would be redundant (every write-denial
 surface is already RO at a lower layer, and the RO path list keeps `/` readable,
-so it adds no read confinement) and there is no libcontainer to apply a seccomp
-profile. On AVF the hardware VM boundary + the RO rootdisk + RO virtio-fs shares
+so it adds no read confinement) and no seccomp filter is armed: the entrypoint
+arms its own only in the Firecracker guest. On AVF the hardware VM boundary + the RO rootdisk + RO virtio-fs shares
 are the isolation; in-guest seccomp/landlock as defense-in-depth on top of the VM
 remain a separate, deferred decision
 ([future/0011](../future/0011-macos-security-probe-parity.md)).
@@ -170,9 +154,9 @@ A recipe launch gets one more channel iff the recipe declares
 gortyn/phase-6, the approval axis `deny | prompt` at exactly the recipe's
 `agent_approval` rung, `deny` when absent; the signature scope is the
 factor-signed `ssh-signing` grant's), `resolve_launch` appends a
-`Mount::AgentSocket { capability_id }` directive, and the Linux backend binds
-a private per-sandbox `agent.sock` (0600) in the control directory, exposed
-as `SSH_AUTH_SOCK=/run/proxenos/agent.sock`. The daemon IS the agent the
+`Mount::AgentSocket { capability_id }` directive, and the backend opens
+a per-VM agent listener (port 52007), which the entrypoint's relay exposes in
+the guest as `SSH_AUTH_SOCK=/run/proxenos/agent.sock`. The daemon IS the agent the
 sandbox talks to, and is itself a client of the operator's upstream agent
 (`ssh_agent_socket` in `config.toml`; unset ⇒ an opted-in launch answers
 `unavailable`). `recipe_launch` is the only automatic issuer of tag 28;
@@ -231,33 +215,27 @@ identities and signatures only. Per PRD decisions 2–6
   `agent_brokered_sandboxes_warn_on_ssh_binds_read_only_included`. With or
   without the broker, a read-only one also WARNs that the sandbox can read the
   private keys there.
-- **Attribution by listener, never by peer credential.** The per-sandbox
-  `agent.sock` attributes every request to the sandbox whose control
-  directory holds it; nothing reads `SO_PEERCRED`. A process at the daemon's
-  own uid that opens the socket from the host is therefore recorded as that
-  sandbox — an attribution boundary against OTHER sandboxes (only a
-  sandbox's own control directory is mounted; the `sandbox-sockets/` parent
-  never is by the platform, and an operator `Bind` that hands it over —
-  any bind overlapping the daemon's state directory, read-only included —
-  WARNs at create as the N12 net's third hook, `state_dir`; read-only mounts
-  still permit socket connections), not against the
+- **Attribution by listener, never by peer credential.** The per-VM
+  agent listener attributes every request to the sandbox whose VM it belongs
+  to; nothing reads `SO_PEERCRED`. A process at the daemon's own uid that opens
+  a Firecracker sandbox's mux socket (`fc/<id>/v.sock_52007` under the state
+  directory) from the host is therefore recorded as that sandbox — an
+  attribution boundary against OTHER sandboxes (an operator `Bind` that
+  overlaps the daemon's state directory, read-only included, WARNs at create
+  as the N12 net's third hook, `state_dir`), not against the
   operator's own uid, which already holds the
   operator's unfiltered upstream agent, of which the brokered door is a
   strict subset (allow-listed message types, parsed TBS, destination check,
   forwarding taint, identities filter): no authority is gained, only a
-  name laundered into the fleet-readable audit. Peer-pid gating would break
-  the door (`ssh` is a grandchild of the sandbox init; `Attribution` maps
-  one init pid per sandbox) and is theatre at this trust level; the
+  name laundered into the fleet-readable audit. Peer-pid gating is
+  theatre at this trust level; the
   inference listener ratified the same rule; the G1 rig drives revocation
   from a host-side client on the socket for exactly this reason.
-- **The client plumbing (ADR 0037; the Linux backend writes at gortyn/3.2,
-  the VM backends deliver by the `SshClientFiles` control frame at 3.3).**
-  For every `DnsAllowList`
-  sandbox with a control directory the daemon writes two world-readable
-  files into that directory beside the sockets — the directory bind is
-  already `ro` from the guest, so they need no mount and no landlock entry
-  of their own, and being config rather than workspace they are never
-  recorded in `mount_records` — and the image's
+- **The client plumbing (ADR 0037, gortyn/3.3).** For every `DnsAllowList`
+  sandbox on AVF and Firecracker the daemon sends two files in one
+  `SshClientFiles` control frame, and the entrypoint writes them world-readable
+  into the guest's `/run/proxenos`. Being config rather than workspace they are
+  never recorded in `mount_records`. The image's
   `/etc/ssh/ssh_config.d/proxenos.conf` `Include`s the first:
   `/run/proxenos/ssh_config` (`Host *` → `ProxyCommand
   /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p`, a
@@ -279,8 +257,8 @@ identities and signatures only. Per PRD decisions 2–6
   stay with retained lines; unmatched positive aliases are trimmed.
   **A declared fleet seat is not derived from the operator's store**
   (gortyn/5.2 P5-3b). The daemon's pin store is its ONLY positive source:
-  `SeatPinLookup` queries it once per declared seat at create, on the youki,
-  AVF and Firecracker tiers, and the seat's guest line is the pin line as
+  `SeatPinLookup` queries it once per declared seat at create, on AVF
+  and Firecracker, and the seat's guest line is the pin line as
   written. The operator's store contributes only `@revoked` lines for a
   seat. In a policy declaring a seat, a kept operator positive
   (`@cert-authority` included) that would match `<uuid>.mesh` or
@@ -302,9 +280,9 @@ identities and signatures only. Per PRD decisions 2–6
   operator's HOST TRUST ∩ the network policy. The stanza is convenience
   for the unmodified client and bounds nothing — the egress proxy and the
   signing broker's destination check are the controls. (As built, it is
-  not even overridable from inside a container sandbox — nor, as gortyn/5.4
-  observed live, an AVF one: OpenSSH resolves `~/.ssh/config` from the
-  passwd entry of uid 0, `/root`, which is read-only on both tiers, not from
+  not even overridable from inside a sandbox, as gortyn/5.4 observed live on
+  AVF: OpenSSH resolves `~/.ssh/config` from the
+  passwd entry of uid 0, `/root`, which is read-only, not from
   the writable `HOME=/harness`. A guest-side `Host` alias therefore rides
   `ssh -F <file>`, where the file holds the alias FIRST and then `Include
   /etc/ssh/ssh_config`, which keeps the stanza; see `harness-recipes.md`
@@ -320,8 +298,7 @@ identities and signatures only. Per PRD decisions 2–6
   failure so the initial install cannot publish a stanza without its trust
   store. The daemon sends the frame once; repeated frames would not make the
   two renames a transaction. An initial write failure leaves `ssh` with no
-  ProxyCommand and no ambient network, fail-closed. Unlike the container's
-  read-only control-directory bind, the VM tmpfs is writable by guest root,
+  ProxyCommand and no ambient network, fail-closed. The VM's tmpfs is writable by guest root,
   which can modify or replace both files. The AVF and Firecracker images carry
   the same `ssh_config.d` Include and a `/usr/local/bin/proxenos-agent-entrypoint` symlink
   to its `/sbin`
@@ -343,20 +320,18 @@ identities and signatures only. Per PRD decisions 2–6
   latest `at` per line. The group is the named egress group the destination
   belongs to on port 443, or `unlisted`; a host never appears, so a flood to
   unlisted hosts is one line. `at=` is the HOST clock floored to the whole
-  second. On the container tier that is the sandbox's own clock; on a VM
-  tier the guest's clock may differ from it by an unmeasured skew, so
+  second. The guest's clock may differ from it by an unmeasured skew, so
   comparing `at=` with a guest-side attempt time is only as reliable as the
   guest's clock sync. It is never the SSH notice's file: a
   background egress refusal cannot replace `agent-refusal`, which keeps one
-  line per (key, reason), the newest first (`invariants.md`). The container
-  tier writes it into the read-only control directory before the refusal is
-  answered; AVF and Firecracker get it as control frame tag 21, which may
+  line per (key, reason), the newest first (`invariants.md`). AVF and
+  Firecracker get it as control frame tag 21, which may
   land just after the answer (as tag 18's SSH notice may). HCS gets no file yet: its guest has a read-only
   root and no `/run/proxenos` tmpfs, so there a refusal names its reason with
   no `why:` pointer (`owed/release-readiness/t13/52`). A refusal decided
   after `allowed` (a `.mesh` dial failure: `403 … mesh_target_refused` or `mesh_host_key_unverified`, `502 …
   mesh_dial_failed`; a revoke during the connect) names its reason in the
-  status line only. On a VM tier any guest process can write `/run/proxenos`,
+  status line only. Any guest process can write `/run/proxenos`,
   so the files are unforgeable only from outside the guest
   (`owed/release-readiness/t13/49`).
 - **Audit.** `agent.request` (one row per judged request: parsed context,
@@ -373,7 +348,8 @@ number so the guest ABI stays constants-only — each the one production
 guest half is the entrypoint's relay arm (`PROXENOS_AGENT_LISTEN`, VM
 transports only), which adds no authority and whose absence fails closed;
 the create-time gate (a sink with an upstream, a resolved presence
-capability, else `unavailable`) is the container tier's, hoisted. The broker
+capability, else `unavailable`) is one shared function,
+`plan_agent_channel` in `agent.rs`. The broker
 runs at most 32 connections and queues 32 more per sandbox; it drops refused
 pushes. That limit does not bound guest relay threads or vsock dials before
 admission, and the guest has no connection cap. The AVF transport's accept
@@ -414,22 +390,24 @@ pipe (PRD decision 8).
 
 The capability framework, seccomp, and landlock all assume the daemon does not
 hand a sandboxed process the *daemon's own* authority. A latent path that broke
-that assumption motivated ADR 0007:
+that assumption motivated ADR 0007. This is why the decision was taken, when a
+Linux sandbox was still a container; since ADR 0039 no sandbox shares the host's
+kernel, and the rule stands for every backend:
 
 1. **Session authority is UID-only.** The daemon resolves a connecting peer to a
    Proxenos user from its `SO_PEERCRED` UID and instantiates that user's
    role-bound capabilities. There is no sandbox-aware reduction.
-2. **A Linux sandbox process presents the daemon's UID.** The user-namespace
-   mapping (`oci_spec` `single_id_mapping(0, host_uid, 1)`) maps container-uid-0
-   to the daemon's host UID, and `exec`'d children inherit it.
-3. **The daemon trusts that UID.** The shared host listener admits any peer
+2. **A Linux sandbox process presented the daemon's UID.** The container
+   backend's user-namespace mapping (`single_id_mapping(0, host_uid, 1)`) mapped
+   container-uid-0 to the daemon's host UID, and `exec`'d children inherited it.
+3. **The daemon trusted that UID.** The shared host listener admits any peer
    whose UID equals the daemon's.
 
 Composed, any code inside a Linux sandbox that opened an `OpenSessionRequest`
-over a bind-mounted *shared* daemon socket would resolve to the **owner** and
-receive the full owner capability set — including `CapabilityIssue` and
+over a bind-mounted *shared* daemon socket would have resolved to the **owner**
+and received the full owner capability set — including `CapabilityIssue` and
 `CredentialManage`. Combined with the (separately hardened — see below)
-unconstrained issuance primitive, that is a complete escape of daemon-mediated
+unconstrained issuance primitive, that was a complete escape of daemon-mediated
 containment, in the stated threat model ("a compromised agent should not be able
 to escalate privileges"). The path was latent (no shipped component opened an
 in-sandbox session) but reachable, and Linux-specific (macOS vsock peers carry a
@@ -437,28 +415,25 @@ in-sandbox session) but reachable, and Linux-specific (macOS vsock peers carry a
 
 ### The structural closure: per-sandbox, control-channel-only listeners
 
-The daemon never bind-mounts the **shared** host socket into a sandbox. Instead,
+The daemon never gives a sandbox the **shared** host socket. Instead,
 each sandbox gets its **own** daemon socket whose listener speaks **only** the
 control-channel handshake protocol:
 
-- **Linux container tier** — the backend binds a per-sandbox Unix socket at
-  `${state_dir}/sandbox-sockets/<sandbox_id>.sock`, owns its accept loop, and
-  bind-mounts *that* socket into the one sandbox at `/run/proxenos/daemon.sock`.
-  The accept loop hands a first-frame `SandboxControlHello` to the supervisor
-  handshake and **rejects every other first frame** (notably `OpenSession`).
-- **macOS** — the per-VM virtio-vsock listener (`run_vsock_listener_loop`) is
-  the same shape: control-channel-only, owned by the backend. macOS is the
-  reference model the Linux listener mirrors.
-- **Linux micro-VM and Windows** — the same shape again: one control listener
-  per VM, over hybrid vsock and HvSocket.
+- **Linux (Firecracker)** — the per-VM mux socket under
+  `${state_dir}/fc/<sandbox_id>/`, control port 52000, owned by the backend. It
+  hands a first-frame `SandboxControlHello` to the handshake and **rejects every
+  other first frame** (notably `OpenSession`).
+- **macOS** — the per-VM virtio-vsock listener (`run_vsock_listener_loop`), the
+  same shape: control-channel-only, owned by the backend.
+- **Windows** — the same shape again: one control listener per VM, over HvSocket.
 
 So a sandbox's only daemon byte-path is a listener that *cannot* yield a session:
 the property is structural (by construction the sandbox can never reach an
 `OpenSession`-speaking listener), not a runtime check that must be remembered at
 every entry point. The shared host listener stays host-client-only and rejects a
 `SandboxControlHello`. The control handshake itself remains doubly
-authenticated: an in-memory per-sandbox nonce plus a `SO_PEERCRED` peer-PID
-attribution check.
+authenticated: an in-memory per-sandbox nonce plus a check that the connection
+comes from that sandbox's own VM (the vsock CID, or HvSocket's `VmId`).
 
 ## Issuance: `CapabilityIssue` is an owner-admin primitive (v1)
 
@@ -511,9 +486,8 @@ control-channel-only listener above, which cannot carry an `OpenSession`.
   at most 48 KiB; each says how many bytes were left out (invariants.md
   §Sandboxing).
 
-The full `create → exec → destroy` lifecycle against a live container is **not**
-part of 4.8: `create` needs cgroup access and `exec` needs a completed
-control-channel handshake, neither available unprivileged. It landed in milestone
+The full `create → exec → destroy` lifecycle against a live sandbox was **not**
+part of 4.8: it needed a real sandbox and a completed control-channel handshake. It landed in milestone
 4.9 — the daemon-tier live e2e (`sandbox_live_e2e.rs` on Linux,
 `sandbox_live_e2e_macos.rs` on macOS AVF) drives the whole lifecycle against a
 real VM through a real `proxd`. 4.8's own e2e
@@ -535,7 +509,7 @@ registry-dependent assertions on a host with no native backend.
   ([`docs/future/0006-issuance-authority-bounding.md`](../future/0006-issuance-authority-bounding.md)).
 - **WASM (Wasmtime) backend + its docs (4.6).** The third sandbox backend is
   forward-declared (`SandboxKindRequest::Wasm` → `FeatureUnsupported`, IPC tags
-  46–49 reserved) but deferred to v1.x — harnesses run in native containers/VMs,
+  46–49 reserved) but deferred to v1.x — harnesses run in VMs,
   so it has no v1.0 consumer. Its architecture + tool-author guides
   (`docs/architecture/wasm.md`, `docs/user/wasm-tool-authors.md`, both named by
   the 4.10 PRD) land with the backend rather than documenting a runtime that does

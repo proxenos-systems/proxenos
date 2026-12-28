@@ -14,8 +14,6 @@
 # still not a workspace member, still its own lock. Every other target here
 # stays unbuilt by any gate.
 #
-# Quarantine pattern mirrors crates/proxenos-sandbox/tests/fixtures/seccomp-probe.
-#
 # byzantion/1.1 note: iroh's `unstable-custom-transports` feature is enabled
 # HERE ONLY (never in the workspace) for the Stage-A relay-only PathSelector —
 # the de-risk mechanism; the discharging Stage-B run forces the relay with a

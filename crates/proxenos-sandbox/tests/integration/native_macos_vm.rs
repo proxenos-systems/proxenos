@@ -154,7 +154,6 @@ async fn build_harness_with(
         Arc::new(EgressProxy::new(
             capabilities.clone(),
             audit.clone(),
-            attribution.clone(),
             sandbox_store.clone(),
         ))
     });

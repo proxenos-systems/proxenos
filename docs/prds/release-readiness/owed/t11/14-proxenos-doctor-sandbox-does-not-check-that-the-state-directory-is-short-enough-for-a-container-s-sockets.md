@@ -1,6 +1,6 @@
 # owed/release-readiness/t11/14 — proxenos-doctor sandbox does not check that the state directory's path is short enough for a container's sockets
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** second-opinion
 > **Blocking:** After 1.0 (operator, 2026-12-21): On a state directory of 43 bytes or
@@ -8,6 +8,11 @@
 > its creates. The tier is off unless opted in, proxd's startup log and its refusals name the cause and
 > the fix, and the default directory is that long only for a user name of 15 characters or more.
 > **Filed:** 2026-12-21 — release-readiness owed wave, lane linux-sandbox, local review round 1 of the t7/07 fix, narrowed after the review of #1000; by reading the code, not by a run
+> **Fixed:** e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped
+> crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a
+> fix: the Linux container and libcontainer are gone (ADR 0039), and proxenos-doctor sandbox went
+> before them; pin none the code that had the fault is gone, so nothing is left that a test could
+> reach; run none; applies when always
 
 ## The gap
 

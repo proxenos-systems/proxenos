@@ -42,7 +42,7 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   exits.
 
 ### Linux micro-VM sandbox — Firecracker
-- The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
+- The Firecracker backend (ADR 0023) is the third VM twin, and Linux's only one,
   behind the frozen registry — one external micro-VM per sandbox; its
   reconcile runs at every start, also without the tier, on rows and on records
   `fc/<id>/vmm`: identity-checked `killpg` then orphan (check-then-signal,

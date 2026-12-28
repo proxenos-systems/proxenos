@@ -17,6 +17,11 @@
 > the Linux packaging work for the first tagged release.
 > **Owner:** founder
 
+**2026-12-27 ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)):** the profile is gone
+with the Linux container, the only thing that needed it. The AppImage carries none, and the app
+writes none. A copy that an earlier app wrote to `<state_dir>/apparmor/proxd` stays there as a file
+that nothing reads.
+
 ## Scope after T7f (2026-10-19)
 
 Release-readiness T7f ([ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md))

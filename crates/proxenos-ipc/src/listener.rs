@@ -1175,8 +1175,8 @@ pub fn default_socket_path(uid: u32) -> PathBuf {
 ///
 /// An owner-authority listener lives beside the IPC socket so that its
 /// reachability is never wider than the IPC listener's: the door's only gate is
-/// uid equality, and on the Linux container tier a sandbox sharing a directory
-/// with the daemon presents the daemon's uid. The rule this function IS — same
+/// uid equality, and in a sandbox that shares the host's kernel a process could
+/// present the daemon's uid. The rule this function IS — same
 /// parent, a different name — is what makes "under any directory `d` iff the
 /// IPC socket is" true by construction.
 ///

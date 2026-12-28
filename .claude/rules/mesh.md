@@ -239,8 +239,9 @@ launch-defaults config bullets).**
 - `enable --identity-agent` holds the socket to the same standard on Unix
   (`lstat`, never a connect); on Windows only a pipe-namespace listing (never
   an open, no owner check: PRD Q-2), refusing a name Win32 rewrites, written as
-  `//./pipe/<name>`. A bind exposing runtime still reaches the door after N12
-  warns (`docs/future/0125`); a self-targeted seat refuses before the bind;
+  `//./pipe/<name>`. A Firecracker or AVF guest does not reach a host socket
+  through a shared folder (measured), so a bind of the runtime dir does not
+  give it the door; a self-targeted seat refuses before the bind;
   close reason `door_closed`; the relay gate is the dialing seat's.
 
 **Evaluated on the fleet (gortyn/4.6; `results/M4.6-real-fleet.md`).**

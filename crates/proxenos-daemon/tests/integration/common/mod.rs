@@ -139,12 +139,10 @@ fn dbus_unix_path_address_escapes_what_the_spec_requires() {
 }
 
 /// Give a test daemon's state dir the embedded images from ONE shared unpack
-/// each, as links ([`link_shared_firecracker_guest`],
-/// [`link_shared_base_image`]) or as its own copy ([`clone_shared_macos_guest`]),
-/// so the daemon unpacks none. Call it before every `proxd` spawn.
+/// each, as links ([`link_shared_firecracker_guest`]) or as its own copy
+/// ([`clone_shared_macos_guest`]), so the daemon unpacks none. Call it before every `proxd` spawn.
 pub fn link_shared_images(state_dir: &Path) -> Result<()> {
     link_shared_firecracker_guest(state_dir)?;
-    link_shared_base_image(state_dir)?;
     clone_shared_macos_guest(state_dir)
 }
 
@@ -160,7 +158,7 @@ struct SharedUnpack {
 /// private directory `<base>/<prefix>-u<uid>/`, lock it, and make sure
 /// `<private>/<hash>` holds a complete unpack, evicting every other hash's.
 ///
-/// `<base>` is the caller's. The two Linux images take theirs from an
+/// `<base>` is the caller's. The Linux image takes its own from an
 /// environment variable when it is set (CI points it at the runner's disk: the
 /// guests' `/tmp` is a small tmpfs with a per-user quota) and use the temp dir
 /// otherwise. Symlinks, unlike hard links, reach another filesystem. The
@@ -296,8 +294,7 @@ fn shared_unpack(
                     }
                     // A directory leaves its hash's name (one rename) before
                     // the removal: a run killed mid-removal must not leave a
-                    // part-tree there that `complete` could pass as whole
-                    // (for the base image, `complete` reads only the `.hash` and one file).
+                    // part-tree there that `complete` could pass as whole.
                     // The next call's sweep above removes the leftover.
                     let removed = match entry.file_type() {
                         Ok(t) if t.is_dir() => {
@@ -421,97 +418,6 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
         std::os::unix::fs::symlink(&from, &to)
             .with_context(|| format!("symlink {} -> {}", to.display(), from.display()))?;
     }
-    Ok(())
-}
-
-/// Give a test daemon's state dir the embedded base image as ONE symlink,
-/// `${state_dir}/base-image` -> `<base>/proxenos-test-base-image-u<uid>/<hash>/base-image`,
-/// into a shared unpack (see [`shared_unpack`]; `<base>`:
-/// `PROXENOS_TEST_BASE_IMAGE_DIR`), so the daemon does not unpack its own
-/// copy (owed/release-readiness/t13/144).
-///
-/// A Linux `proxd` unpacks the ~0.9 GB base image into
-/// `${state_dir}/base-image/` at startup unless the `.hash` there matches the
-/// embedded archive. At gate concurrency on the CI guests those per-daemon
-/// unpacks overran the runner's share of the `/tmp` tmpfs. proxd reads the
-/// `.hash` through the link and skips its unpack; on a mismatch, while the
-/// link's target exists, it removes the link, never the shared tree, and
-/// unpacks its own copy (`proxenos_sandbox::unpack_if_needed`). A dangling
-/// link (its unpack evicted by a run with another image) makes proxd refuse
-/// to start; only this fixture makes such a link. Sharing is safe because
-/// no sandbox writes the tree: it is the rootfs of the container
-/// tier, which this proxd no longer starts sandboxes in.
-///
-/// A no-op when the embedded archive is empty: every non-Linux build.
-pub fn link_shared_base_image(state_dir: &Path) -> Result<()> {
-    if proxenos_sandbox::BASE_IMAGE_TARBALL.is_empty() {
-        return Ok(());
-    }
-    // One hash pass per test process, as the guest's above. Its cost for
-    // this archive is unmeasured: the ~50 ms above is the guest's.
-    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let hash = HASH.get_or_init(|| proxenos_types::hex(&proxenos_sandbox::embedded_hash()));
-    let dest = proxenos_sandbox::rootfs_path(state_dir);
-    if std::fs::read_to_string(dest.join(".hash")).is_ok_and(|h| h.trim() == hash) {
-        return Ok(()); // a restart on the same state dir
-    }
-    // A real directory is proxd's own copy, from an earlier fall-back. It is
-    // left to proxd, whose `unpack_if_needed` restores owner access before
-    // it wipes a stale tree.
-    if std::fs::symlink_metadata(&dest).is_ok_and(|m| m.is_dir()) {
-        eprintln!(
-            "link_shared_base_image: {} is proxd's own copy; left to proxd",
-            dest.display()
-        );
-        return Ok(());
-    }
-
-    let complete = |root: &Path| {
-        let image = proxenos_sandbox::rootfs_path(root);
-        std::fs::read_to_string(image.join(".hash")).is_ok_and(|h| h.trim() == hash)
-            && image
-                .join("usr/local/bin/proxenos-agent-entrypoint")
-                .is_file()
-    };
-    let unpack = |root: &Path| -> Result<()> {
-        // `unpack_if_needed` trusts a matching `.hash` alone; without it, it
-        // restores owner access, wipes and unpacks a whole tree.
-        let sentinel = proxenos_sandbox::rootfs_path(root).join(".hash");
-        match std::fs::remove_file(&sentinel) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(e).with_context(|| format!("remove {}", sentinel.display()));
-            }
-            _ => {}
-        }
-        proxenos_sandbox::unpack_if_needed(root)
-            .with_context(|| format!("unpack the base image into {}", root.display()))?;
-        Ok(())
-    };
-    let Some(shared) = shared_unpack(
-        "link_shared_base_image",
-        state_dir,
-        std::env::var_os("PROXENOS_TEST_BASE_IMAGE_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir),
-        "proxenos-test-base-image",
-        hash,
-        complete,
-        unpack,
-    )?
-    else {
-        return Ok(());
-    };
-
-    // Cleared first: a stale link (or a file).
-    match std::fs::symlink_metadata(&dest) {
-        Ok(_) => std::fs::remove_file(&dest),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-    }
-    .with_context(|| format!("clear {}", dest.display()))?;
-    let image = proxenos_sandbox::rootfs_path(&shared.root);
-    std::os::unix::fs::symlink(&image, &dest)
-        .with_context(|| format!("symlink {} -> {}", dest.display(), image.display()))?;
     Ok(())
 }
 

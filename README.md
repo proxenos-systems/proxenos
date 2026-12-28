@@ -340,8 +340,6 @@ be free for testers); a signed, notarized app or published bundles; and the
   macOS — for the sandbox guest images the `proxenos-sandbox` build script builds
   ([Sandbox images](#sandbox-images)). The musl targets those builds need come with the
   pinned toolchain.
-- **`libseccomp`** headers — linked by the Linux container backend via `libcontainer`
-  (Linux only; `libseccomp.so.2` is also required at daemon runtime).
 - **`libdbus-1` + `pkg-config`** — for the `proxenos-credentials` keyring backend
   (Linux only; macOS uses the `Security` framework and Windows the Credential Manager
   directly).
@@ -366,11 +364,11 @@ be free for testers); a signed, notarized app or published bundles; and the
 
 | Platform | Install command |
 | --- | --- |
-| Debian / Ubuntu | `sudo apt install protobuf-compiler libseccomp-dev libdbus-1-dev libpcsclite-dev pkg-config` |
-| Fedora | `sudo dnf install protobuf-compiler libseccomp-devel dbus-devel pcsc-lite-devel pkgconf-pkg-config` |
-| Arch / Manjaro | `sudo pacman -S protobuf libseccomp dbus pcsclite pkgconf` |
-| openSUSE | `sudo zypper install protobuf-devel libseccomp-devel dbus-1-devel pcsc-lite-devel pkg-config` |
-| Alpine | `sudo apk add protoc libseccomp-dev dbus-dev pcsc-lite-dev pkgconf` |
+| Debian / Ubuntu | `sudo apt install protobuf-compiler libdbus-1-dev libpcsclite-dev pkg-config` |
+| Fedora | `sudo dnf install protobuf-compiler dbus-devel pcsc-lite-devel pkgconf-pkg-config` |
+| Arch / Manjaro | `sudo pacman -S protobuf dbus pcsclite pkgconf` |
+| openSUSE | `sudo zypper install protobuf-devel dbus-1-devel pcsc-lite-devel pkg-config` |
+| Alpine | `sudo apk add protoc dbus-dev pcsc-lite-dev pkgconf` |
 | macOS | `brew install protobuf` (and `xcode-select --install` for `swiftc`) |
 | Windows | `protoc` on `PATH`, and Microsoft's C++ Build Tools (Rust's default Windows toolchain links with them) |
 
@@ -408,8 +406,8 @@ on Fedora); without it the ask proceeds with no banner.
 Each sandbox tier runs a Linux guest image that ships inside `proxd`:
 
 - **macOS** (the AVF guest): built by `cargo build` itself, through the container engine.
-  On Linux `cargo build` builds a base image the same way; `proxd` still needs it to start,
-  but no sandbox runs it any more.
+  On Linux `cargo build` still builds the former container's base image the same way;
+  nothing uses it any more.
 - **Firecracker** (Linux): never built by cargo, because it compiles a kernel. Build it
   with [`assets/firecracker-guest/build.sh`](assets/firecracker-guest/build.sh) on a
   Linux machine with Podman and point `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` at the
@@ -424,7 +422,7 @@ Atomic Fedora variants don't expose `dnf` on the host filesystem. Use Homebrew a
 `pkg-config` at the brew prefix:
 
 ```sh
-brew install protobuf libseccomp dbus
+brew install protobuf dbus
 export PKG_CONFIG_PATH=/home/linuxbrew/.linuxbrew/lib/pkgconfig:/home/linuxbrew/.linuxbrew/share/pkgconfig:/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig
 # proxenos-factor links the image's own libpcsclite.so.1 — the one its pcscd
 # speaks — never a brew copy:
@@ -811,8 +809,7 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
   compile-time query macros); `time` (never `chrono`). No workspace crate is published
   to crates.io — the product ships as the app bundles.
 - **Sandboxing:** Firecracker (an external, version-pinned binary driven over its API
-  socket) on Linux, where `libcontainer` from youki (pinned `=0.7.0`) is still linked in
-  but starts no sandbox; Apple
+  socket) on Linux; Apple
   Virtualization Framework via `proxenos-avf` (over the registry crate
   `objc2-virtualization`, pinned `=0.3.2`) on macOS; the Host
   Compute Service via `proxenos-hcs` + the narrow `proxenos-hcs-helper` LocalSystem

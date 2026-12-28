@@ -126,8 +126,8 @@ pub enum Lifetime {
 /// launch) — so the recipe names the credential + operation, and
 /// `recipe_launch` issues the handle and injects an
 /// `EnvValue::Credential` entry at `env_name` into the sandbox spec (the
-/// foundation `split_env` → `CredentialEnv` path resolves it
-/// post-handshake, unchanged).
+/// backend holds it back from the command line, and it is resolved
+/// post-handshake into the `CredentialEnv` frame).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialHandleRef {
     /// The credential the handle is issued for.

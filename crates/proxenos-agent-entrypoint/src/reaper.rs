@@ -3,8 +3,7 @@
 
 //! PID 1's reaper for adopted orphans (`future/0192`).
 //!
-//! The entrypoint is PID 1 on every Linux tier (the container's PID
-//! namespace, the Firecracker guest, the AVF guest), so every process whose
+//! The entrypoint is PID 1 in every guest, so every process whose
 //! parent dies is reparented to it: a double-forked daemon, the background
 //! child of a killed process group. Collecting those is the one job an init
 //! must do; without it each one stays a zombie for the sandbox's life,
@@ -159,7 +158,7 @@ pub(crate) fn spawn_owned(cmd: &mut Command) -> io::Result<(Child, OwnedPid)> {
 }
 
 /// Start the reaper thread, once per process. Called from `daemon_main`
-/// after the container tier's single-threaded capability drop.
+/// after the Firecracker guest's single-threaded capability drop.
 pub(crate) fn start() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {

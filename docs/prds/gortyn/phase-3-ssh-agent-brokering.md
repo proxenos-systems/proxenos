@@ -530,6 +530,13 @@ green:
 | Wildcard bare-name trust on a non-default port is withheld beside any hashed line (an unresolvable pin could block the fallback in the source) | `derive_known_hosts_withholds_wildcard_bare_trust_beside_unresolvable_hashed_pins` + the oracle's changed-pin case (source CHANGED, derived UNKNOWN) | `20260908-230340Z-4638-000000` (2/2 red without the withholding) |
 | Under that hazard a wildcard pattern crosses as trust only by its own reach (bracket-anchored), whichever target admitted it; the policy is judged as a whole | `derive_known_hosts_holds_bare_capable_wildcard_patterns_by_their_reach` + the oracle's D and E (source CHANGED, derived UNKNOWN) | `20260908-233843Z-16577-000000` (2/2 red with every pattern treated as bracket-anchored) |
 
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and with it
+`control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello` and
+`inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers`. In a micro-VM
+`control_mux_recovers_descriptor_exhaustion_before_the_entrypoint_hello` and
+`inference_mux_recovers_descriptor_exhaustion_without_losing_queued_peers` check the same of its
+own accept loops. The recorded runs stand.*
+
 *S7 (2026-09-07, the network path of decision 9, PR #308 still draft):*
 P3-19a the admission rule (`NetworkPolicy::admitting_protocol`, the proxy's
 one policy read; a refused target's rows carry the scheme-default macro's

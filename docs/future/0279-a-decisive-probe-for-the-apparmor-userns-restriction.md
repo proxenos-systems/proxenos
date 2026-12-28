@@ -1,6 +1,10 @@
 # future/0279 — A decisive probe for the AppArmor userns restriction
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness/T7 (2026-12-27) — by removal, not by a fix: the Linux container
+> is gone ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)), and with it the
+> label that this probe was to replace. A micro-VM needs no user namespace of proxd. The text
+> below is as it was filed.
 > **Kind:** deferred-refinement
 > **Blocking:** Nothing. On a host with
 > `kernel.apparmor_restrict_unprivileged_userns=1`, T7d labels a failed

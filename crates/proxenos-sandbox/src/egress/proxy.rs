@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Per-connection egress handling: identify the sandbox, parse the
+//! Per-connection egress handling: parse the
 //! `CONNECT`, match the policy, re-check the capability, audit, and (on
 //! allow) byte-copy a TLS tunnel through to the real destination. A declared
 //! fleet seat (`<uuid>.mesh`, gortyn/phase-5) is never resolved: it goes to
@@ -13,12 +13,6 @@
 //! never sees the TLS bytes that follow — credentials brokered into
 //! `Authorization` headers stay end-to-end encrypted.
 
-// Windows enters the transport-neutral serving path through its per-UVM
-// HvSocket accept loop. Keep the non-Unix dead-code allowance for helpers whose
-// Unix attribution arm is intentionally absent there; it is inert on
-// macOS/Linux.
-#![cfg_attr(not(unix), allow(dead_code))]
-
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -29,15 +23,11 @@ use proxenos_capabilities::{
     CapabilityError, CapabilityGrant, CheckContext, NetworkPolicy, Protocol, is_mesh_host,
     mesh_seat_of_host,
 };
-#[cfg(unix)]
-use proxenos_ipc::read_peer_info;
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::{CapabilityId, SandboxId};
 use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional};
 use tokio::net::TcpStream;
-#[cfg(unix)]
-use tokio::net::UnixStream;
 use tokio::sync::{OwnedSemaphorePermit, watch};
 use uuid::Uuid;
 
@@ -53,52 +43,9 @@ use super::policy_registry::RegisteredPolicy;
 /// larger is malformed or hostile.
 const MAX_HEAD_BYTES: usize = 8 * 1024;
 
-/// Handle a single accepted **UDS** egress connection (Linux). Resolve
-/// the originating sandbox from the peer's PID, then hand off to the
-/// transport-neutral [`serve`]. Errors are logged and the connection
-/// dropped; this never propagates — one bad connection must not take
-/// down the accept loop.
-///
-/// Unix-only: `UnixStream` + the `SO_PEERCRED` PID lookup (`read_peer_info`)
-/// have no Windows analogue. The Windows backend attributes by HvSocket `VmId`,
-/// not peer PID, and will hand its stream to [`serve`] directly (M12.4).
-#[cfg(unix)]
-pub(super) async fn handle_uds_connection(
-    proxy: &EgressProxy,
-    client: UnixStream,
-    permit: tokio::sync::OwnedSemaphorePermit,
-) {
-    // 1. Identify the originating sandbox from the peer's PID. A
-    //    connection we cannot attribute is dropped silently (no policy
-    //    to check it against, no sandbox to attribute an audit row to).
-    let pid = match read_peer_info(&client) {
-        Ok(info) => match info.pid {
-            Some(pid) => pid,
-            None => {
-                tracing::warn!("egress connection with no peer pid; dropping");
-                return;
-            }
-        },
-        Err(e) => {
-            tracing::warn!(error = %e, "failed to read egress peer credentials; dropping");
-            return;
-        }
-    };
-    let sandbox_id = match proxy.attribution.lookup_pid(pid).await {
-        Some(id) => id,
-        None => {
-            tracing::warn!(pid, "egress connection from unattributed pid; dropping");
-            return;
-        }
-    };
-    serve(proxy, sandbox_id, client, permit).await;
-}
-
 /// Serve one accepted egress connection whose originating `sandbox_id`
-/// is already resolved. Transport-neutral: the UDS path
-/// ([`handle_uds_connection`]) resolves the sandbox from the peer PID,
-/// and the macOS per-VM vsock listener (v1.0/3.5) knows it from the VM's
-/// CID — both call here with any [`AsyncRead`]`+`[`AsyncWrite`] byte
+/// its listener named (a listener belongs to one VM). Transport-neutral over
+/// any [`AsyncRead`]`+`[`AsyncWrite`] byte
 /// stream. Reads the `CONNECT`, matches the policy, re-checks the
 /// capability, audits, and (on allow) splices an end-to-end-encrypted
 /// tunnel.
@@ -1399,10 +1346,8 @@ async fn emit_allowed(
 /// delivered (`EgressNotice::delivers`, never on HCS). Every answer after
 /// `allowed` (`mesh_dial_status_line`, the pre-`200` re-judge in `splice`)
 /// passes `false`: no denied row, so no line to point at. The answer is
-/// written once the notice is published.
-/// On the container tier that is the rename into the control directory, so
-/// there a refusal is never answered before its line is readable. On AVF and
-/// Firecracker it is the latest-value slot: the tag-21 frame, and so the
+/// written once the notice is published. That is the latest-value slot (AVF
+/// and Firecracker): the tag-21 frame, and so the
 /// guest's file, may follow the answer (behind a frame already being sent,
 /// or before the guest's handshake), as tag 18's SSH notice does. A failed
 /// publish is logged and changes nothing: the notice is legibility, never a

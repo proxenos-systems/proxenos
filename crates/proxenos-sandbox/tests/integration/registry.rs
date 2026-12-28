@@ -5,12 +5,8 @@
 //!
 //! These exercise the registry's dispatch surface — kind resolution,
 //! the `KindMismatch`/`NotFound` pre-check, `get`/`list` projection,
-//! and peer attribution — WITHOUT creating a real sandbox, so they
-//! need no privilege and run on any host (unlike the libcontainer
-//! create/exec tests in `native_linux.rs`, which self-skip on
-//! unprivileged CI). The cgroup-scoped teardown of a real survivor
-//! (the reconcile `daemon_restart` branch) is exercised on the
-//! privileged devbox / milestone 4.9.
+//! and peer attribution — WITHOUT creating a real sandbox and without the
+//! micro-VM tier, so they need no privilege and run on any Linux host.
 
 #![cfg(target_os = "linux")]
 
@@ -19,11 +15,7 @@ use proxenos_capabilities::{
     CapabilityBinding, CapabilityCheckPass, CapabilityEngine, CapabilityEngineImpl,
     CapabilityGrant, CheckContext,
 };
-use proxenos_credentials::BrokerImpl;
-use proxenos_credentials::backend::MemoryBackend;
 use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
-use proxenos_sandbox::backend::NativeLinuxBackend;
-use proxenos_sandbox::backend::native_linux::NativeLinuxBackendDeps;
 use proxenos_sandbox::{
     Attribution, ExecCommand, NetworkingMode, ResourceLimits, Sandbox, SandboxError, SandboxKind,
     SandboxKindRequest, SandboxRecord, SandboxRegistry, SandboxRegistryImpl, SandboxSpec,
@@ -39,15 +31,12 @@ use uuid::Uuid;
 
 /// Everything a registry test needs: the registry under test plus the
 /// shared handles a test writes through (store for direct inserts,
-/// attribution for `register_pid`, the capability engine + a live
+/// attribution for `register_vsock`, the capability engine + a live
 /// user/session/cap to mint passes).
 struct Fixture {
     _tmp: TempDir,
-    state_dir: std::path::PathBuf,
+    store: Store,
     registry: SandboxRegistryImpl,
-    /// The container backend, held so a test can knock on its own door: the
-    /// registry creates nothing through it (ADR 0039).
-    native: Arc<NativeLinuxBackend>,
     sandbox_store: Arc<SandboxStore>,
     attribution: Arc<Attribution>,
     capabilities: Arc<dyn CapabilityEngine>,
@@ -58,8 +47,7 @@ struct Fixture {
 
 async fn build_fixture() -> Fixture {
     let tmp = TempDir::new().unwrap();
-    let state_dir = tmp.path().to_path_buf();
-    let store = Store::open(&state_dir).await.unwrap();
+    let store = Store::open(tmp.path()).await.unwrap();
     let pool = store.pool().clone();
     let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
     let sandbox_store = Arc::new(SandboxStore::new(pool.clone()));
@@ -89,13 +77,6 @@ async fn build_fixture() -> Fixture {
 
     let capabilities: Arc<dyn CapabilityEngine> =
         Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
-    let broker: Arc<dyn proxenos_credentials::Broker> = Arc::new(BrokerImpl::new(
-        pool.clone(),
-        Box::new(MemoryBackend::new()),
-        capabilities.clone(),
-        audit.clone(),
-    ));
-
     // A real SandboxLifecycle capability so inserted rows can satisfy
     // the `authorizing_capability` FK and `mint_pass` has something to
     // check against.
@@ -111,35 +92,12 @@ async fn build_fixture() -> Fixture {
         .await
         .unwrap();
 
-    let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
-        state_dir: state_dir.clone(),
-        rootfs_path: state_dir.join("base-image"),
-        host_uid: 1000,
-        host_gid: 1000,
-        sandbox_socket_dir: state_dir.join("sandbox-sockets"),
-        store: sandbox_store.clone(),
-        audit: audit.clone(),
-        attribution: attribution.clone(),
-        broker,
-        egress: None,
-        egress_socket_path: None,
-        inference: None,
-        agent: None,
-        operator_known_hosts: Vec::new(),
-        seat_pins: None,
-    }));
-
-    let registry = SandboxRegistryImpl::new(
-        backend.clone(),
-        SandboxStore::new(pool.clone()),
-        attribution.clone(),
-    );
+    let registry = SandboxRegistryImpl::new(SandboxStore::new(pool.clone()), attribution.clone());
 
     Fixture {
         _tmp: tmp,
-        state_dir,
+        store,
         registry,
-        native: backend,
         sandbox_store,
         attribution,
         capabilities,
@@ -273,7 +231,7 @@ async fn create_wasm_request_is_feature_unsupported() {
 async fn create_native_vm_request_refuses_tier_unavailable() {
     // byzantion/8.1: on Linux the separate-kernel floor is a typed
     // `TierUnavailable` refusal while the Firecracker backend is
-    // absent — NEVER a silent youki downgrade (ADR 0008 / ADR 0023).
+    // absent — never a sandbox of a lesser kind (ADR 0023).
     let fx = build_fixture().await;
     let pass = fx.mint_pass().await;
     let spec = SandboxSpec {
@@ -299,20 +257,14 @@ async fn create_native_vm_request_refuses_tier_unavailable() {
 }
 
 /// A create whose kind does not exist, the removed container's number (ADR
-/// 0039) or any other, refuses at the registry's door, before the container
-/// backend runs. The spec carries an agent directive without the
-/// control directory, which that backend would refuse in words of its own.
+/// 0039) or any other, refuses at the registry's door, before any tier is
+/// looked up: the same spec as a VM request gets the tier's answer instead.
 /// `registry_off_linux.rs` has the twin of this name.
 #[tokio::test]
 async fn a_container_create_is_refused_before_the_backend_runs() {
     let fx = build_fixture().await;
     let spec = SandboxSpec {
         kind_requested: SandboxKindRequest::Unknown(1),
-        mounts: vec![proxenos_sandbox::Mount::AgentSocket {
-            capability_id: None,
-            forward_target_device_uuid: None,
-            forward_capability_id: None,
-        }],
         ..wasm_spec()
     };
     let egress = proxenos_sandbox::EgressCapabilities::default;
@@ -337,14 +289,16 @@ async fn a_container_create_is_refused_before_the_backend_runs() {
             "{number}: {err:?}"
         );
     }
-    assert!(!fx.state_dir.join("sandboxes").exists());
     assert!(fx.registry.list(fx.user, true).await.unwrap().is_empty());
 
     let err = fx
-        .native
+        .registry
         .create(
             fx.mint_pass().await,
-            spec,
+            SandboxSpec {
+                kind_requested: SandboxKindRequest::NativeVm,
+                ..spec
+            },
             fx.user,
             None,
             fx.session,
@@ -353,9 +307,8 @@ async fn a_container_create_is_refused_before_the_backend_runs() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, SandboxError::FeatureUnsupported(m)
-            if m == "agent socket requires the sandbox control directory"),
-        "instrument: the backend itself answers something else, got {err:?}"
+        matches!(&err, SandboxError::TierUnavailable(_)),
+        "instrument: a VM request gets the tier's own answer, got {err:?}"
     );
 }
 
@@ -394,27 +347,22 @@ async fn host_networking_is_refused_at_the_door() {
             "{kind_requested:?}: {err:?}"
         );
     }
-    assert!(!fx.state_dir.join("sandboxes").exists());
     assert!(fx.registry.list(fx.user, true).await.unwrap().is_empty());
 }
 
 /// HIGH-1/HIGH-2 of the #459 `/tmp`-lens review (2026-10-01) at the
-/// registry door, which every backend's create crosses, and at the container
-/// backend's own door.
+/// registry door, which every backend's create crosses.
 ///
-/// The instrument reads the container-tier hazard off the env string alone:
-/// `build_spec` joins the Landlock RW list on `:` and the entrypoint splits it
-/// on `:`, so a tmpfs at `/x:/` grants landlock RW on `/` — on a rootless
-/// daemon the shared `${state_dir}/base-image` rootfs, whose only RO barrier
-/// is landlock. Then every row must be refused typed at the door: for an unknown kind
-/// before that refusal, and for `NativeVm` before the tier
+/// A `:` in a guest path splits the Landlock RW list that the backend joins on
+/// `:`, so a tmpfs at `/x:/` would grant landlock RW on `/`; whitespace forges
+/// a kernel-command-line token. Every row must be refused typed at the door:
+/// for an unknown kind before that refusal, and for `NativeVm` before the tier
 /// lookup answers `TierUnavailable` (no Firecracker backend is wired here), so
-/// the refusal is the spec's, never the host's. Nothing is allocated: no
-/// bundle directory, no row.
+/// the refusal is the spec's, never the host's. No row is written. The
+/// backend's own door has `create_refuses_a_guest_path_that_would_inject`.
 #[tokio::test]
 async fn create_refuses_a_guest_path_that_would_inject_before_any_backend_runs() {
     use proxenos_sandbox::Mount;
-    use proxenos_sandbox::backend::oci_spec::{BuildContext, build_spec};
 
     let fx = build_fixture().await;
     let spec = |kind_requested, mounts| SandboxSpec {
@@ -422,42 +370,6 @@ async fn create_refuses_a_guest_path_that_would_inject_before_any_backend_runs()
         mounts,
         ..wasm_spec()
     };
-
-    let colon = spec(
-        SandboxKindRequest::Unknown(1),
-        vec![Mount::Tmpfs {
-            guest: "/x:/".into(),
-            size_bytes: 1 << 20,
-        }],
-    );
-    let oci = build_spec(
-        &colon,
-        BuildContext {
-            sandbox_id: SandboxId(Uuid::nil()),
-            host_uid: 1000,
-            host_gid: 1000,
-            rootfs_path: std::path::Path::new("/rootfs"),
-            bundle_path: std::path::Path::new("/bundle"),
-            daemon_socket_path: std::path::Path::new("/run/proxenos/daemon.sock"),
-            nonce_hex: &"0".repeat(64),
-            egress_socket_path: None,
-            inference_wired: false,
-        },
-        &[],
-    )
-    .unwrap();
-    let env = oci.process().as_ref().unwrap().env().as_ref().unwrap();
-    let rw: Vec<&str> = env
-        .iter()
-        .find_map(|entry| entry.strip_prefix("PROXENOS_LANDLOCK_RW_PATHS="))
-        .expect("the RW list")
-        .split(':')
-        .filter(|entry| !entry.is_empty())
-        .collect();
-    assert!(
-        rw.contains(&"/"),
-        "instrument: the entrypoint's split must yield `/` as its own RW entry, got {rw:?}"
-    );
 
     let rows = [
         ("/x:/", "':'"),
@@ -503,32 +415,9 @@ async fn create_refuses_a_guest_path_that_would_inject_before_any_backend_runs()
                     matches!(&err, SandboxError::InvalidSpec(m) if m.contains(rule)),
                     "registry door, {label}: expected the typed refusal naming {rule}, got {err:?}"
                 );
-                if kind == SandboxKindRequest::Unknown(1) {
-                    let err = fx
-                        .native
-                        .create(
-                            fx.mint_pass().await,
-                            spec(kind, vec![mount]),
-                            fx.user,
-                            None,
-                            fx.session,
-                            proxenos_sandbox::EgressCapabilities::default(),
-                        )
-                        .await
-                        .unwrap_err();
-                    assert!(
-                        matches!(&err, SandboxError::InvalidSpec(m) if m.contains(rule)),
-                        "container backend door, {label}: expected the typed refusal naming \
-                         {rule}, got {err:?}"
-                    );
-                }
             }
         }
     }
-    assert!(
-        !fx.state_dir.join("sandboxes").exists(),
-        "a refusal precedes the bundle directory"
-    );
     assert!(fx.registry.list(fx.user, true).await.unwrap().is_empty());
 }
 
@@ -663,18 +552,99 @@ async fn a_destroy_without_the_vm_tier_errs_on_an_active_row_only() {
     }
 }
 
+/// A row whose kind has no backend in this build, here a container that an
+/// earlier proxd made (ADR 0039): it is listed, every operation on an active
+/// one says that it does not apply, the row stays ACTIVE because nobody saw
+/// the sandbox end, and destroying a closed one keeps the idempotent success.
 #[tokio::test]
-async fn attribute_connection_consults_shared_attribution() {
+async fn a_row_of_a_kind_without_a_backend_is_listed_and_an_active_one_is_never_destroyed() {
+    let fx = build_fixture().await;
+    let active = fx.record(SandboxKind::NativeLinux, false);
+    let closed = fx.record(SandboxKind::NativeLinux, true);
+    for rec in [&active, &closed] {
+        fx.sandbox_store.insert_sandbox(rec).await.unwrap();
+    }
+    let id = active.sandbox.id;
+    let registry = &fx.registry;
+    let attach = proxenos_sandbox::AttachCommand {
+        argv: vec!["/bin/true".into()],
+        env: vec![],
+        cwd: None,
+        rows: 0,
+        cols: 0,
+        term: String::new(),
+    };
+    let refusals = [
+        registry
+            .exec_in(fx.mint_pass().await, id, exec_cmd())
+            .await
+            .unwrap_err(),
+        registry
+            .attach_in(fx.mint_pass().await, id, attach)
+            .await
+            .unwrap_err(),
+        registry
+            .signal(fx.mint_pass().await, id, Signal::Term)
+            .await
+            .unwrap_err(),
+        registry
+            .destroy(fx.mint_pass().await, id, "test".into())
+            .await
+            .unwrap_err(),
+    ];
+    for err in refusals {
+        assert!(
+            matches!(
+                err,
+                SandboxError::KindMismatch {
+                    expected: SandboxKind::NativeLinuxVm,
+                    actual: SandboxKind::NativeLinux,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+    registry
+        .destroy(fx.mint_pass().await, closed.sandbox.id, "test".into())
+        .await
+        .expect("a closed row keeps the idempotent success");
+    let live = registry.list(fx.user, false).await.unwrap();
+    assert_eq!(live.len(), 1, "{live:?}");
+    assert_eq!(live[0].id, id);
+}
+
+/// A destroy that cannot read the sandbox's row is an error, never the success
+/// that a sandbox which does not exist gets. `registry_off_linux.rs`
+/// has the twin.
+#[tokio::test]
+async fn a_destroy_that_cannot_read_the_row_is_an_error() {
+    let fx = build_fixture().await;
+    let unknown = SandboxId(Uuid::new_v4());
+    fx.registry
+        .destroy(fx.mint_pass().await, unknown, "test".into())
+        .await
+        .expect("instrument: an unknown sandbox is a success");
+    let pass = fx.mint_pass().await;
+    fx.store.pool().close().await;
+    let outcome = fx.registry.destroy(pass, unknown, "test".into()).await;
+    assert!(
+        matches!(outcome, Err(SandboxError::Storage(_))),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn attribute_connection_vsock_consults_shared_attribution() {
     let fx = build_fixture().await;
     let sid = SandboxId(Uuid::new_v4());
     // Register on the shared Attribution; the registry holds a clone of
     // the same Arc, so the mapping is visible through it.
-    fx.attribution.register_pid(4242, sid).await;
+    fx.attribution.register_vsock(4242, sid).await;
 
-    assert_eq!(fx.registry.attribute_connection(4242).await, Some(sid));
-    assert_eq!(fx.registry.attribute_connection(999).await, None);
-    // The youki backend never populates the vsock map (the
-    // Firecracker backend does, since byzantion/8.1 — but this
-    // fixture has no VM tier), so an unregistered CID is None.
-    assert_eq!(fx.registry.attribute_connection_vsock(7).await, None);
+    assert_eq!(
+        fx.registry.attribute_connection_vsock(4242).await,
+        Some(sid)
+    );
+    assert_eq!(fx.registry.attribute_connection_vsock(999).await, None);
 }

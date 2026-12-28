@@ -309,6 +309,11 @@ pub enum SandboxError {
 }
 ```
 
+> **Implementation note, 2026-12-27 ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)).**
+> `SandboxRegistry` no longer has `attribute_connection`. It looked up a container by its process id,
+> and the Linux container is gone. A micro-VM is looked up by its vsock number,
+> `attribute_connection_vsock` (ruling rr-container-tier-removed-3).
+
 ### Native sandbox backend (Linux / WSL)
 
 The Linux backend uses the `libcontainer` crate from the `youki` project as a library, not as a CLI. `libcontainer` is OCI-spec-compliant, covers namespaces + cgroups + seccomp + capabilities + landlock, and is actively maintained. It gives Proxenos the benefit of OCI correctness without carrying a runc/crun binary dependency.

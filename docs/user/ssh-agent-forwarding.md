@@ -35,9 +35,11 @@ So, while the door is open:
   authority it already shares. "I hand-edited the config file" is a control
   against the app and against IPC callers — not against a process running as
   you.
-- **A sandbox is NOT in that set**, unless you bind the daemon's runtime
-  directory into it yourself. proxd WARNs at sandbox create when a bind covers
-  the daemon's state or runtime directory, read-only binds included.
+- **A sandbox is NOT in that set.** On Linux and macOS a sandbox was measured
+  not to reach a host socket through a shared folder, so a bind of the daemon's
+  runtime directory does not give it the door. proxd still WARNs at sandbox
+  create when a bind covers the daemon's state or runtime directory, read-only
+  binds included: the sandbox gets the files there.
 - The controls that stand OUTSIDE this uid are **K's requester row** — the
   grant record that names R and the keys — and an **organization ceiling**.
   Those are the ones that still hold if this machine is not what you think
@@ -62,11 +64,10 @@ It is the daemon IPC socket's **sibling** in the daemon's runtime directory —
 `<dir>/proxenos-<uid>.sock` gives `<dir>/proxenos-<uid>-agent.sock`. Configuring
 the door refuses startup if the runtime directory is lexically at or under
 the state directory, which sandboxes routinely receive. An explicit bind
-exposing the runtime directory is still permitted after N12 warns, read-only
-included. It gives that sandbox access to the owner listeners, and its host-door
-requests carry the same absent attestation slot as your own. The key-holding
-seat cannot use that slot to distinguish it from your shell; see
-[`future/0125`](../future/0125-kernel-assisted-peer-namespace-check-on-the-owner-authority-listeners.md).
+exposing the runtime directory is still permitted after a warning, read-only
+included. It gives that sandbox the files there, but on Linux and macOS not the
+door: there a sandbox was measured not to reach a host socket through a shared
+folder.
 
 - Linux: `/run/user/<uid>/proxenos-<uid>-agent.sock`
 - macOS: under the per-user temporary directory,
@@ -83,10 +84,10 @@ Three ways to learn the exact path on a seat:
 
 3. `proxenos-ssh enable --identity-agent` prints the path it wrote.
 
-Why there, measured on a Linux seat: with the door under the state directory,
-a probe inside a container-tier sandbox holding a READ-ONLY bind of that
-directory reached the door and was admitted; with the door in the runtime
-directory, the same probe finds no door through that bind. The observation is
+Why there, measured on a Linux seat when its sandboxes were still containers:
+with the door under the state directory, a probe inside a sandbox holding a
+READ-ONLY bind of that directory reached the door and was admitted; with the door
+in the runtime directory, the same probe found no door through that bind. The observation is
 in
 [`docs/prds/gortyn/results/M4.4-door-location.md`](../prds/gortyn/results/M4.4-door-location.md).
 

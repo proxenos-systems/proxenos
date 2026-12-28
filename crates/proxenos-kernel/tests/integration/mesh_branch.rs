@@ -31,7 +31,7 @@ use proxenos_kernel::ssh_egress::EgressMeshAdapter;
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_sandbox::egress::{EgressProxy, MeshDialSlot};
-use proxenos_sandbox::{Attribution, EgressCapabilities, SandboxStore};
+use proxenos_sandbox::{EgressCapabilities, SandboxStore};
 use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -247,12 +247,10 @@ pub(crate) async fn branch_rig(
     .await
     .unwrap();
 
-    let attribution = Arc::new(Attribution::new());
     let proxy = Arc::new(
         EgressProxy::new(
             h.kernel.capabilities.clone(),
             h.kernel.audit.clone(),
-            attribution.clone(),
             Arc::new(SandboxStore::new(store.pool().clone())),
         )
         .with_mesh_dial(
@@ -261,9 +259,6 @@ pub(crate) async fn branch_rig(
             tokio_util::task::TaskTracker::new(),
         ),
     );
-    attribution
-        .register_pid(std::process::id() as i32, sandbox)
-        .await;
     proxy
         .register_sandbox_policy(
             sandbox,
@@ -280,7 +275,13 @@ pub(crate) async fn branch_rig(
         .await;
     let sock_dir = tempfile::tempdir().unwrap();
     let socket = sock_dir.path().join("egress.sock");
-    let accept = proxy.bind_uds(&socket).await.unwrap();
+    // The sandbox's own egress listener, as a VM backend runs one.
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let accept = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            proxy.accept_for_tests(sandbox, stream);
+        }
+    });
     BranchRig {
         h,
         dialer,

@@ -2388,7 +2388,6 @@ mod tests {
             Arc::new(EgressProxy::new(
                 capabilities.clone(),
                 audit.clone(),
-                attribution.clone(),
                 sandbox_store.clone(),
             ))
         });
@@ -3772,7 +3771,7 @@ mod tests {
     }
 
     /// R19 (repo-correctness hardening): `destroy` unregisters the sandbox's
-    /// egress policy, as all three sibling backends do. This backend registered
+    /// egress policy, as both sibling backends do. This backend registered
     /// at create and never unregistered, so `PolicyRegistry`'s map grew for the
     /// daemon's lifetime and `is_registered(dead_id)` stayed true.
     ///

@@ -7,8 +7,8 @@
 //!
 //! All shapes are normative per
 //! `docs/foundation/phase-4-sandboxing-substrate.md`. Field semantics map
-//! directly to backend primitives (cgroup v2 limits, OCI mount
-//! entries, WASI preopens) and the engine attenuation rules that
+//! directly to backend primitives (cgroup v2 limits, share
+//! plans, WASI preopens) and the engine attenuation rules that
 //! Phase 2 introduced.
 
 use proxenos_capabilities::{CredentialOperation, NetworkPolicy};
@@ -20,7 +20,7 @@ use std::time::Duration;
 /// resolves it to a concrete [`SandboxKind`](crate::SandboxKind).
 ///
 /// `#[non_exhaustive]`: future request kinds (e.g., a hypothetical
-/// `NativeLinux`-only request that bypasses the registry's
+/// `NativeLinuxVm`-only request that bypasses the registry's
 /// auto-selection) may land additively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -37,7 +37,7 @@ pub enum SandboxKindRequest {
     /// The separate-kernel isolation **floor** (byzantion/8.1, ADR
     /// 0023): "at least a separate kernel", not a specific VMM. Linux
     /// requires the Firecracker micro-VM tier (a typed refusal when
-    /// the tier is absent — never a silent container downgrade);
+    /// the tier is absent);
     /// macOS and Windows resolve it to the platform VM, their only
     /// primitive.
     NativeVm,
@@ -55,8 +55,7 @@ pub struct ResourceLimits {
     /// `vz_resource.cpu` (rounded up to integer cores).
     pub cpu_millicores: u32,
     /// Maximum number of tasks (kernel `pids.max`, which counts threads).
-    /// The container tier applies it to the sandbox's cgroup; the
-    /// Firecracker and macOS VM guests apply it to a cgroup around every
+    /// The Firecracker and macOS VM guests apply it to a cgroup around every
     /// exec (future/0195; advisory on macOS, where an exec is guest root
     /// with every capability, future/0011), and the Windows guest does not
     /// yet. `None` means
@@ -88,8 +87,7 @@ pub struct ResourceLimits {
 pub enum Mount {
     /// Bind-mount a host path into the sandbox. `readonly = true` is the
     /// recommended default. Each backend realizes `Bind` with its
-    /// platform's share primitive (youki: OCI bind; AVF: virtio-fs; the
-    /// FC/HCS 9p vehicles land across byzantion/phase-9) or refuses
+    /// platform's share primitive (AVF: virtio-fs; Firecracker and HCS: 9p) or refuses
     /// typed at create — never a silent drop (ADR 0026).
     Bind {
         /// Path in the host filesystem (must exist and be
@@ -98,8 +96,8 @@ pub enum Mount {
         /// Path inside the sandbox.
         guest: PathBuf,
         /// `true` mounts read-only, which each backend enforces on the
-        /// host's side: OCI `ro` + landlock, share flags, or the 9p
-        /// server's refusal (the ADR 0026 matrix).
+        /// host's side: share flags, or the 9p server's refusal (the
+        /// ADR 0026 matrix).
         /// `false` is capability-gated (byzantion/9.11): the create
         /// core's required `SandboxLifecycle` grant claims
         /// `allow_writable_binds` iff the spec carries a writable
@@ -107,26 +105,22 @@ pub enum Mount {
         /// `permission_denied`.
         readonly: bool,
     },
-    /// A tmpfs scoped to the container.
+    /// A tmpfs scoped to the sandbox.
     Tmpfs {
-        /// Mount point inside the container.
+        /// Mount point inside the sandbox.
         guest: PathBuf,
         /// Maximum size in bytes the kernel allows the tmpfs to
         /// grow to.
         size_bytes: u64,
     },
-    /// The daemon's IPC socket. Always read-write; the path inside
-    /// the container is standardized at `/run/proxenos/daemon.sock`
-    /// per the milestone-4.1 smoke-test outcome.
+    /// The control channel, never a filesystem mount: a VM backend serves it
+    /// over vsock or HvSocket. Named for the Unix socket that the former
+    /// container tier mounted (ADR 0039).
     DaemonSocket,
     /// The per-sandbox inference channel (v1.0/phase-7). The variant is
     /// the spec-level *directive* — "this sandbox gets a brokered
-    /// inference channel" — not a literal mount: on native-Linux the
-    /// daemon binds `inference.sock` inside the per-sandbox control dir
-    /// (which the [`Mount::DaemonSocket`] directory bind already carries
-    /// into the guest, the `egress.sock` precedent), so it surfaces at
-    /// the standardized `/run/proxenos/inference.sock`; on AVF it gates
-    /// the third per-VM vsock listener instead. Injected by
+    /// inference channel" — not a literal mount: it gates
+    /// the third per-VM vsock listener. Injected by
     /// `resolve_launch` iff the recipe targets `proxenos://broker` —
     /// platform plumbing, never recipe content.
     InferenceSocket,
@@ -235,7 +229,7 @@ pub enum NetworkingMode {
     /// and tier.
     Host,
     /// Mediated egress to declared destinations via the daemon-side
-    /// egress proxy (Linux UDS, macOS vsock). The carried
+    /// egress proxy, over the VM's egress port. The carried
     /// [`NetworkPolicy`] is the authoritative allow list; the proxy
     /// re-checks the policy AND the authorizing
     /// [`proxenos_capabilities::CapabilityGrant::NetworkPolicy`] on

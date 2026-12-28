@@ -2,7 +2,7 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! What a sandbox's cgroup says about an out-of-memory kill when the sandbox
-//! ends. Both Linux tiers' supervisors read it.
+//! ends. The Firecracker supervisor reads it.
 
 use std::io;
 

@@ -9,8 +9,7 @@
 //! one line per (key, reason) (decision 6, widened by `future/0214`). This
 //! module owns the line's grammar; which lines the file keeps, and where it
 //! goes, is the sandbox's [`proxenos_sandbox::agent::RefusalNotice`], built by
-//! its backend (the container tier's control directory, or a VM tier's
-//! tag-18 slot).
+//! its backend (a slot sent to the guest as tag 18).
 //!
 //! The content rule, for an LLM reader: every field is a registered string
 //! or a fixed gloss — no free text, no secret, and no guest byte except the

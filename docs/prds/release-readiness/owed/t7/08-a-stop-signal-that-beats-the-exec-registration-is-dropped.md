@@ -48,6 +48,9 @@ unbounded until the sandbox's own lifetime limit.
   low: the lost SIGTERM is bounded by the SIGKILL, and the caller's
   session never waits on the command; it closes one grace late.
 
+Note (2026-12-27, ADR 0039): the Linux container, where this was measured, is gone. The gap is in
+the guest's start program, which every VM runs, so it is still open there.
+
 ## Candidate fixes (unverified)
 
 - Remember a per-exec signal for an id the entrypoint has not seen yet (a

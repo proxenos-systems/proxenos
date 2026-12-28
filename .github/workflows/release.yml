@@ -1300,8 +1300,6 @@ jobs:
             **Source code of the third-party software in these files.** The macOS app: `source-macos-guest` and `source-runtimes`. The Linux proxd bundle: `source-linux-guests` and `source-runtimes`. The AppImage: those two and `source-appimage`. Proxenos's own source is this repository at the release's tag.
 
             **The guest images in these files** are listed by sha256 in `guest-images.sha256`. To rebuild one and compare, use an Apple Silicon Mac with Docker, check out this tag, and run `scripts/rebuild-guest-image.sh macos` for the guest in the macOS app, or `scripts/rebuild-guest-image.sh linux` for the Firecracker guest in the AppImage and the Linux proxd bundle. This works as long as Debian's snapshot archive and the other downloads are served. A match shows that our build machines added nothing to these images. It says nothing about the app, `proxd`, or the packages inside.
-
-            The old container image, which the AppImage and the Linux proxd bundle still carry but no sandbox uses, `${{ needs.guest-image-firecracker.outputs.base-sha256 }}`, cannot be rebuilt this way.
           files: |
             dist/dmg/Proxenos.dmg
             dist/macos/Proxenos.app.tar.gz

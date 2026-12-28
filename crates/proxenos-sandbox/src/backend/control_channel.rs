@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Per-sandbox control-channel state installed by either
-//! backend (`NativeLinuxBackend` on Linux,
-//! `NativeMacOsVmBackend` on macOS) after a successful
-//! `SandboxControlHello` handshake. Both backends are
-//! `cfg(target_os = ...)`-gated, so this doc uses plain
-//! backticks rather than intra-doc-links — the targets
-//! aren't both in scope on either platform.
+//! Per-sandbox control-channel state installed by each
+//! platform's backend after a successful
+//! `SandboxControlHello` handshake.
 //!
 //! Single owner-task drives the connection's I/O. Since t13/151 it
 //! splits the connection and runs one loop per direction, so a send to
@@ -160,14 +156,12 @@ impl LiveControlChannel {
     /// `notices` is the sandbox's refusal-notice slot on a VM tier with an
     /// agent door (gortyn/6.2, P6-10): the owner task sends its newest value
     /// as a tag-18 frame, beside — never inside — the outgoing FIFO. `None`
-    /// on the container tier (its notice is a file) and on HCS (no agent
-    /// door): nothing is ever sent.
+    /// on HCS (no agent door): nothing is ever sent.
     ///
     /// `egress_notices` is the egress twin (`future/0214`): the sandbox's
     /// egress refusal notice slot on a VM tier whose egress is wired for a
     /// `DnsAllowList` sandbox (AVF and Firecracker), sent as tag 21 by the
-    /// same owner task, on the same terms. `None` on the container tier (a
-    /// file), on HCS (no writable run dir in its guest yet:
+    /// same owner task, on the same terms. `None` on HCS (no writable run dir in its guest yet:
     /// owed/release-readiness/t13/52) and for a sandbox without egress.
     pub fn spawn(
         sandbox_id: proxenos_types::SandboxId,
@@ -249,9 +243,8 @@ impl LiveControlChannel {
     }
 
     /// Start a `tty: true` exec on this channel and return the live
-    /// duplex [`AttachSession`] (v1.0/8.1). Shared by both backends'
-    /// `attach_in` — the Linux/macOS pair are the two immediate
-    /// callers that justify the shared fn.
+    /// duplex [`AttachSession`] (v1.0/8.1). Shared by every backend's
+    /// `attach_in`.
     ///
     /// Mirrors the backends' `exec_in` sequence: register the routing
     /// slot BEFORE sending the request; audit `sandbox.exec_started`

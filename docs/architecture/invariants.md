@@ -191,7 +191,7 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   takes a new meaning.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
-  all four backend create sites) and `RecipeLaunchedPayload.mounts` (tag 7 —
+  all three backend create sites) and `RecipeLaunchedPayload.mounts` (tag 7 —
   launch intent, `role` filled and the realization following the chosen
   `MountRealization`) carry `repeated MountRecordProto`, the proto file's ONE
   marker-less shared sub-record — NOT a payload, so no new kind (the registered
@@ -530,27 +530,24 @@ See also `docs/architecture/capabilities.md`,
   review's S1; the gortyn/phase-7 code security review's S15). A read-only
   bind over `~/.ssh` rewrites no hook, but the sandbox can read the private
   keys that it covers, so it has a WARN of its own. The third hook
-  is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
-  every sandbox's control, inference and agent sockets, beside the audit
-  database and the pin store. A bind in EITHER mode exposes the sockets,
-  including every other sandbox's `agent.sock` (attributed by listener —
-  the `agent.*` bullet under §Sandboxing): a read-only mount prevents file
-  writes, not `connect(2)`. A writable bind also exposes the daemon's files
-  to modification. The fourth hook is the daemon's RUNTIME directory — the
+  is the daemon's state directory: it holds the audit database and the pin
+  store and, on Linux, every micro-VM's sockets under `fc/<id>/`. A bind in
+  EITHER mode lets a sandbox read the daemon's files, and a writable one lets
+  it change them; for the sockets, what was measured is said with the fourth
+  hook. The fourth hook is the daemon's RUNTIME directory — the
   directory its IPC socket is actually bound in — where its owner-authority
   listeners live: the IPC socket (which ADR 0007 D1 says a sandbox never
   gets) and, beside it, the HOST AGENT DOOR (`proxenos-<uid>-agent.sock`,
   the ONE derivation `proxenos_ipc::agent_door_socket_path`). The door's only
-  gate is uid equality, and in the former Linux container tier container-root
-  WAS the daemon's uid, so a bind over this directory in EITHER mode handed a
-  sandbox the owner's forwarding authority under an honest host-side signature. That
-  is exactly why configuring the door refuses a runtime directory lexically
+  gate is uid equality. On Firecracker and AVF a guest was measured (2026-12-26)
+  not to reach a host's socket through a shared folder, so there such a bind
+  gives a sandbox the folder's files, not the door's
+  authority. Configuring the door still refuses a runtime directory lexically
   at or under the state dir, before the store opens (an
   owner-authority listener's reach is never wider than the IPC listener's —
   the operator's 2026-09-20 ruling; the admission was MEASURED through a
-  read-only state-dir bind before the move): this one hook names every
-  directory whose bind reaches it, and the state-dir text above stays true
-  as written. The
+  read-only state-dir bind before the move, from a container): this one hook
+  names every directory whose bind covers it. The
   hooks are named in the log as `ssh_config_dir`, `client_binary_dir`,
   `state_dir`, `runtime_dir`; the state dir and the runtime dir reach the
   kernel through `Kernel::state_dir` / `Kernel::runtime_dir` (the `ssh_pins`
@@ -584,9 +581,7 @@ See also `docs/architecture/capabilities.md`,
   review's F-35; the operator approved this invariant change 2026-09-23). A
   bind warns iff its host path is the runtime directory itself, an ANCESTOR
   of it, or EXACTLY one of the runtime-dir LISTENER sockets: the IPC socket
-  and the host agent door. The hook never refuses; on the Linux container
-  tier the create of such a single socket is then refused by that tier's own
-  rule on bind sources (§Sandboxing), after the WARN. Those are
+  and the host agent door. The hook never refuses. Those are
   drawn from ONE shared list of
   runtime-dir listeners that the daemon's bind sites also use, and a guard
   fails if the daemon binds a runtime-dir socket missing from it, so a new
@@ -1033,15 +1028,15 @@ See also `docs/architecture/credentials.md`,
   pattern the upstream enforcement targets, so automation uses brokered API
   keys (`claude-code-api`) or local inference. Runbook:
   `docs/architecture/harness-recipes.md`.
-- **Credential bytes do not flow through the OCI spec / kernel cmdline.**
+- **Credential bytes do not flow through the guest's kernel cmdline.**
   v1-prelim-housekeeping H.3 closed the previously documented `oci_spec` env
   zeroization gap by deferring credential resolution out of `create()` and onto a
   post-handshake `CredentialEnv` control-channel frame (see
   `docs/future/0001-oci-spec-env-zeroization.md` for the option trade-off). The
   create-time discipline: backends iterate `spec.env` once, dispatch each entry by
-  variant — `Literal` entries flow into the OCI spec env (Linux) or the kernel
+  variant — `Literal` entries flow into the guest's kernel
   cmdline as namespaced `proxenos.env.<i>=NAME=value` tokens that the entrypoint's
-  `apply_env_from_cmdline` applies at boot (macOS AVF; raw `NAME=value` cmdline
+  `apply_env_from_cmdline` applies at boot (raw `NAME=value` cmdline
   entries are consumed by the initramfs and never reach PID 1's environment —
   found at v1.0/4.7), `Credential` entries are stashed in a per-sandbox
   `pending_credentials` map keyed by `SandboxId`. The broker is NOT called from
@@ -1061,31 +1056,20 @@ See also `docs/architecture/credentials.md`,
   unsent (a failed send, the writer dropped mid-send when its reader ends first,
   or a frame still queued when the owner ends) is not zeroized (owed
   release-readiness/t13/154). The create-time
-  invariant — that an `EnvValue::Credential` never reaches the OCI spec env (and
-  from there config.json / the kernel cmdline) — is enforced deterministically by
-  the `split_env` unit tests in
-  `crates/proxenos-sandbox/src/backend/native_linux.rs`: `split_env` is the pure
-  function `create()` calls to route `Literal` entries into the OCI env and
-  `Credential` entries into `pending_credentials` (resolved + zeroized
-  post-handshake), and the tests assert a `Credential` produces no OCI env entry.
-  (This replaced an earlier heap-byte-scan test,
-  `credential_bytes_not_added_to_daemon_heap_by_create`, which counted the
-  credential pattern across the whole process heap; the v1.0/phase-3-n4-egress
-  verification proved that metric non-deterministic — it also tallied
-  freed/unzeroed transient copies and the scan's own buffers, so consecutive no-op
-  scans varied ~30×, and it could not open `/proc/self/mem` once a prior
-  sandbox-create left the process non-dumpable.)
+  invariant — that an `EnvValue::Credential` never reaches the kernel cmdline — is
+  pinned for every VM shape by
+  `a_credential_waits_for_the_handshake_and_is_on_no_command_line`, and at the
+  Firecracker create by `create_neither_resolves_a_credential_nor_shows_it_to_the_vmm`.
 - **The `CredentialEnv` frame is enqueued before the control channel is exposed to
-  `exec_in` — both backends.** `accept_control_handshake` resolves the pending
+  `exec_in` — every backend.** `accept_control_handshake` resolves the pending
   credentials and pushes the `CredentialEnv` frame onto the control channel's
   outgoing queue BEFORE inserting the channel into `live_control_channels` (the map
   `exec_in` reads), so an `ExecRequest` can never be dispatched ahead of the
   credential frame and an exec never runs with an injected env var unset.
-  Deliver-then-expose in both `native_linux.rs` and `native_macos_vm.rs`
-  (`accept_control_handshake`); runtime-proven by the live daemon-tier e2e on macOS
+  Deliver-then-expose is one shared function (`control_host.rs`,
+  `accept_control_handshake`); runtime-proven by the live daemon-tier e2e on macOS
   (`sandbox_live_e2e_macos.rs`) and Firecracker (`sandbox_live_e2e_firecracker.rs`) via
-  an exact-value (sha256) credential check. (The macOS ordering fix shipped in
-  `eeb040c`; the Linux one in `4fda00e`.)
+  an exact-value (sha256) credential check.
 - **The keyring OS store is per-user custody on all three platforms; the backend
   doctor is real everywhere; `PROXENOS_SKIP_BACKEND_DOCTOR` is a test/dev hatch,
   never a shipped posture** (byzantion/7.2, `future/0036` half a). On Windows the
@@ -1124,30 +1108,22 @@ See also `docs/architecture/sandboxing.md`,
 
 - **v1.0 ships harnesses in sandboxes by default.** Per Amendment 06 (extends
   Principle 17), agentic harnesses (Claude Code, OpenCode, Open WebUI) run inside
-  libcontainer-managed Linux containers or Firecracker micro-VMs (native Linux —
-  the capability-scoped virtualized tier, ADR 0023), Apple Virtualization
+  Firecracker micro-VMs (native Linux, ADR 0023), Apple Virtualization
   Framework VMs (macOS), or HCS Linux UVMs (Windows, ADR 0013),
   and reach proxd only through channels of their own (the next bullet). The
   harness-neutral platform commitment from Amendment 04 (Principle 17) stays
   intact: recipes describe what a specific harness needs, but no daemon code path
   assumes a specific harness is the caller.
 - **A sandbox's only daemon byte-path is a control-channel-only listener; the
-  shared host socket is NEVER bind-mounted into a sandbox (ADR 0007 D1).** On Linux
-  the backend binds a per-sandbox Unix socket at
-  `${state_dir}/sandbox-sockets/<sandbox_id>.sock`, owns its accept loop
-  (`run_uds_control_listener_loop` in `backend/native_linux.rs`), and bind-mounts
-  THAT socket into the one sandbox at `/run/proxenos/daemon.sock` — the structural
-  analogue of the macOS per-VM vsock listener. The accept loop hands a first-frame
-  `SandboxControlHello` to `accept_control_handshake` and rejects every other first
-  frame (notably `OpenSession`), so in-sandbox code can never reach an
-  `OpenSession`-speaking listener and thus cannot obtain a daemon session — which on
-  Linux would otherwise resolve to the owner via the container-uid-0 → daemon-UID
-  namespace map. The kernel no longer holds a `sandbox_supervisor`: each backend
-  calls its own `accept_control_handshake` from its own listener, and the shared
-  `handle_connection` rejects a `SandboxControlHello` with `unauthenticated`.
-  `destroy()` aborts the listener task + unlinks the socket; `reconcile_at_startup`
-  wipes the sockets dir (no listener survives a daemon restart). `create()` uses a
-  `self: &Arc<Self>` receiver so it can spawn the loop.
+  shared host socket is NEVER bind-mounted into a sandbox (ADR 0007 D1).**
+  Each VM has a listener of its own (Firecracker: the per-VM mux; AVF: vsock 52000; HCS:
+  HvSocket). It hands a first-frame `SandboxControlHello` to `accept_control_handshake`
+  and rejects every other first frame (notably `OpenSession`), so in-sandbox code can
+  never reach an `OpenSession`-speaking listener and thus cannot obtain a daemon
+  session. The kernel no longer holds a `sandbox_supervisor`: each backend calls its own
+  `accept_control_handshake` from its own listener, and the shared `handle_connection`
+  rejects a `SandboxControlHello` with `unauthenticated`. No listener survives a daemon
+  restart.
   On the VM tiers a control listener serves one connection at a time, and once the
   nonce is spent it drops every later one unread; on every tier the first frame is
   at most 4 KiB (`CONTROL_HELLO_MAX_BYTES`).
@@ -1208,7 +1184,7 @@ See also `docs/architecture/sandboxing.md`,
   refusal, and for a key with lines of its own a later refusal of another key, or
   for another reason, never hides that the operator declined. A second decline of
   the same key does replace the first, and no line names its destination (`future/0214`;
-  `a_decline_stays_readable_after_later_refusals_on_both_targets`; the egress
+  `a_decline_stays_readable_after_later_refusals`; the egress
   file keeps a fixed order because no line there matters more for being new).
   Only a key that a grant COVERS for the sandbox, standing or allowance (none at
   `off`, where no coverage is read), gets lines of its own, and at most 16 such
@@ -1225,10 +1201,7 @@ See also `docs/architecture/sandboxing.md`,
   is a registered string or a fixed per-reason gloss
   (`agent_refusal_glosses_cover_every_registered_reason`); no guest byte but
   the fingerprint of the key the request named, no free text, no secret; the
-  file is absent until the first refusal. Delivery: the container tier writes
-  it into the read-only control-dir bind at `/run/proxenos`, never following a
-  link or creating the directory
-  (`a_control_dir_notice_never_follows_a_link_or_creates_its_directory`); the
+  file is absent until the first refusal. Delivery: the
   VM tiers send tag 18 from a per-sandbox LATEST-VALUE slot, never the
   exec/PTY queue, so the newest notice wins and repeats collapse — a notice may
   be skipped, never delivered out of order
@@ -1246,11 +1219,10 @@ See also `docs/architecture/sandboxing.md`,
   `future/0214`;
   `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`).
   A key a human-in-loop record covers names the file in its comment at `on`
-  (the §Factor-signed grant plane tenant bullet). On a VM tier the file is
+  (the §Factor-signed grant plane tenant bullet). The file is
   unforgeable only from outside the guest; the processes of one VM share one
   trust domain, every one of them root, so a package the agent installed can
-  forge a line the agent reads (`owed/release-readiness/t13/49`). The container
-  tier's file is guest-unwritable.
+  forge a line the agent reads (`owed/release-readiness/t13/49`).
 - **The egress refusal notice says why, and nothing else (`future/0214`).** A
   refused CONNECT names its reason in its status line (the CONNECT-passthrough
   bullet below), which curl, git over HTTPS and cargo do not print, so a
@@ -1262,12 +1234,9 @@ See also `docs/architecture/sandboxing.md`,
   `proxenos-egress-refusal/1 at=<RFC 3339 Z, whole seconds> group=<group id or
   unlisted> reason=<registered> meaning="<fixed gloss>"`. The group is
   `EgressGroup::for_target(host, port)` (a group host on port 443) or the
-  literal `unlisted`. Proxenos writes no host, port or guest byte; on a VM tier
+  literal `unlisted`. Proxenos writes no host, port or guest byte;
   the file is unforgeable only from outside the guest; the processes of one VM
-  share one trust domain (`owed/release-readiness/t13/49`). Delivery: the
-  container tier writes it into the read-only control-dir bind, never
-  following a link or creating the directory
-  (`a_control_dir_egress_notice_never_follows_a_link_or_creates_its_directory`);
+  share one trust domain (`owed/release-readiness/t13/49`). Delivery:
   AVF and Firecracker get tag 21 from a per-sandbox latest-value slot
   (`the_slot_reaches_the_guest_as_tag_21_until_unregistered`; on Firecracker,
   `a_refused_connect_on_firecracker_points_at_the_notice_and_fills_its_slot`,
@@ -1320,56 +1289,30 @@ See also `docs/architecture/sandboxing.md`,
   its result in one frame. `stdout_left_out_bytes` and `stderr_left_out_bytes` in
   the report say how much is missing; absent means not captured, or a proxd that is
   too old to say.
-- **The Proxenos seccomp profile is allow-list, not deny-list.**
-  `default_action = SCMP_ACT_ERRNO(EPERM)`; only the syscalls in
-  `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()` are
+- **The guest's seccomp filter is allow-list, not deny-list.** It is armed in the
+  Firecracker guest. The default is `EPERM`; only the syscalls in
+  `crates/proxenos-agent-entrypoint/src/seccomp_filter.rs` are
   permitted, plus `clone` under one argument rule. Adding a syscall to the
   allow-list is a security-sensitive change;
   reviewers must verify the addition does not enable any of the documented denied
   categories (kernel keyring, eBPF, namespace manipulation, debugger attachment,
   kernel-module loading, swap/reboot/kexec, mount-namespace manipulation,
   io_uring). Removing a syscall is always safe. One syscall carries a non-default
-  errno: **`clone3` returns `ENOSYS`, not the default `EPERM`** (a dedicated rule in
-  `default_profile`). `clone3` is NOT allow-listed and never succeeds, but glibc's
+  errno: **`clone3` returns `ENOSYS`, not the default `EPERM`** (a filter of its own,
+  `build_clone3_enosys_program`). `clone3` is NOT allow-listed and never succeeds, but glibc's
   `pthread_create` (≥ 2.34) tries `clone3` first and falls back to `clone` (allowed
   without a `CLONE_NEW*` flag) ONLY on `ENOSYS`; without this exception a
   multithreaded glibc tool (e.g. `git`'s sideband demultiplexer) dies with `EPERM`.
   This mirrors the Docker/containerd/podman default profiles; do not "simplify" it
-  back to the default `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`). **`clone` is
-  allowed only without a `CLONE_NEW*` flag** (one `ALLOW` rule: arg 0, `MaskedEq`,
-  mask `0x7E020000` in `valueTwo`, datum 0 in `value` — libcontainer 0.7.0's
-  operand order — so a fork or thread passes and a namespace request falls to the
-  `EPERM` default, as `unshare` does; future/0159). The in-guest filter carries the
-  same rule (`CLONE_NAMESPACE_FLAGS`). Do not move `clone` back to the flat list,
-  and do not express this as a deny rule: libcontainer drops a rule whose action
-  equals the default (CI guards:
-  `default_profile_allows_clone_only_without_namespace_flags`,
-  `profile_as_loaded_refuses_clone_namespace_flags`,
-  `seccomp_blocks_clone_namespace_flags`).
-- **Proxenos's cgroup path depends on whether the daemon runs as root.**
-  Set in `oci_spec::build_linux` as `linux.cgroups_path` (4.4b; rootless variant
-  4.9). A **root** daemon (`host_uid == 0`) uses the absolute cgroupfs path
-  `/proxenos/<sandbox_id>` (distinct from libcontainer's `:youki:<id>` default).
-  A **rootless** daemon (`host_uid != 0`) cannot write the root cgroup's
-  `subtree_control`, so it uses the systemd `slice:prefix:name` path
-  `user.slice:proxenos:<sandbox_id>`; `create_cgroup_manager` routes any
-  non-absolute path to youki's systemd manager, which over the per-user session
-  bus creates a transient `proxenos-<id>.scope` under the delegated user slice
-  (nested under `user@<uid>.service`). Because the rootless fs path is NOT
-  `/proxenos/<id>`, the supervisor **derives** the cgroup fs path (for the
-  `memory.events` OOM read) from `/proc/<init_pid>/cgroup` rather than assuming a
-  fixed location — `cgroup_fs_path_for_pid`, which resolves to the familiar path
-  for a root daemon. `with_systemd(host_uid != 0)` is persisted into container
-  state so create AND delete/kill select the same manager. **Rootless is the
-  shipped posture (ADR 0008); root mode is unsupported for this release**
-  (operator, 2026-10-15). Mode selection stays automatic from `host_uid`, and a
-  root daemon WARNs at every start that root is unsupported. A host
-  where a probed prerequisite for its mode is missing refuses `create` with
-  `unavailable` naming the fix, before anything is allocated
-  (`host_posture::classify`); the AppArmor userns restriction is labelled after a
-  failed create instead (`host_posture::apparmor_likely_cause`) unless proxd runs
-  under the profile Proxenos ships (its label exactly `proxd (unconfined)`,
-  future/0278), and unprobed causes still fail late.
+  back to the default `EPERM` (CI guard: `clone3_returns_enosys_after_arming`). **`clone` is
+  allowed only without a `CLONE_NEW*` flag** (`CLONE_NAMESPACE_FLAGS`, a masked compare
+  of argument 0), so a fork or thread passes and a namespace request falls to the
+  `EPERM` default, as `unshare` does; future/0159. Do not move `clone` back to the flat
+  list (CI guards: `clone_with_a_namespace_flag_returns_eperm_after_arming`,
+  `the_allow_list_is_exactly_this_one`).
+- **proxd runs as the logged-in user; root mode is unsupported** (ADR 0008; operator,
+  2026-10-15), and a root daemon WARNs at every start. As root proxd places no VMM in a
+  cgroup, so its micro-VMs have no memory limit on the host.
 - **On Linux every sandbox is a Firecracker micro-VM (ADR 0039).** A request that names no
   kind decodes to `NativeVm`. A kind that does not exist is refused `bad_request` on every
   platform and is never made a VM: at the shared registry door after the capability
@@ -1377,34 +1320,24 @@ See also `docs/architecture/sandboxing.md`,
   stored recipe with such a kind still decodes and keeps its number, so it is listed, can
   be removed and hides no other recipe. A host without the tier (no `/dev/kvm`, not
   x86-64, no pinned binary, an empty guest) refuses `unavailable` with the finding and,
-  where there is one, the fix, before anything is allocated: never a silent change of
+  where there is one, the fix, before the backend allocates anything: never a silent change of
   kind, never an unconfined run. The start WARNs when the tier is absent, naming each missing
   prerequisite, and WARNs when proxd runs as root, which is unsupported (ADR 0008). Pinned
   by `a_container_create_is_refused_before_the_backend_runs`,
   `a_recipe_whose_kind_does_not_exist_refuses_before_any_mint` and
   `a_stored_recipe_whose_kind_does_not_exist_hides_no_other`.
-- **The sandbox rootfs is a read-only mount in both modes, with Landlock
-  beneath it.** A root daemon sets OCI `root.readonly`
-  (`oci_spec::build_root`). A rootless daemon does not: youki 0.6.0's root
-  remount did not restate the source mount's kernel-locked `nosuid`/`nodev`,
-  so in a user namespace it failed with `EPERM` wherever the base image sat
-  on such a mount. 0.7.0 restates them, but `root.readonly` has not been
-  measured rootless. A rootless spec therefore
-  ends with `oci_spec::rootfs_ro_mount`, a recursive bind of the rootfs onto
-  `/` with `ro`, LAST in the mount list; youki binds by `open_tree` +
-  `mount_setattr`, which only adds the read-only flag. Every container
-  sandbox shares one base-image directory, and the mount is what denies
-  metadata writes (chmod, chown, utime, xattrs, inode flags) that Landlock
-  cannot restrict at any ABI (`docs/future/0277`); data writes, creates,
-  unlinks, renames and `truncate()` fail `EROFS` before Landlock is asked.
-  The entrypoint's Landlock ruleset (`apply_landlock_from_env`, applied
-  unconditionally before any exec, fail-closed on error AND on
-  `NotEnforced`-with-writable-rootfs) still holds the writable mounts it does
-  not grant (`/dev`). A rootless host with no Landlock refuses create
-  `unavailable` (`host_posture::Refusal::NoLandlock`). A rootless sandbox
-  also exits 64 on `NotEnforced`.
+- **The guest's root disk is read-only, with Landlock beneath it in the Firecracker
+  guest.** The drive is attached read-only and shared by every sandbox, so data and
+  metadata writes fail whatever the guest does
+  (`live_fc_a_sandbox_cannot_change_the_root_disk_that_others_share`). The entrypoint's
+  Landlock ruleset (`apply_landlock_from_env`, applied before any exec) holds the
+  writable mounts that it does not grant (`/dev`). It is fail-closed on error, and on
+  `NotEnforced` with a writable root; with the read-only root a kernel without Landlock
+  is accepted. The build of the shipped Firecracker kernel stops if the option for
+  Landlock is off (`assets/firecracker-guest/build-kernel.sh`). The AVF and HCS guests
+  get no ruleset.
   The entrypoint additionally grants landlock **file-RW (+ truncate + device-ioctl)**
-  on the standard OCI default device nodes plus the devpts instance (`/dev/null`,
+  on the standard device nodes plus the devpts instance (`/dev/null`,
   `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`, and the
   `/dev/pts` directory — `DEFAULT_WRITABLE_DEVICES` in `linux.rs`): they sit under
   the RO `/` rule so reads pass but writes would `EACCES`, yet opening `/dev/null`
@@ -1417,27 +1350,23 @@ See also `docs/architecture/sandboxing.md`,
   of the device: PID 1 has no controlling terminal, so a real open of `/dev/tty`
   fails `ENXIO`. (Until #459's review the musl build's `landlock::PathFd` opened
   `O_RDONLY` — std's `O_ACCMODE` mask strips `O_PATH` on musl — and the `/dev/tty`
-  grant was silently skipped on both landlocked tiers; covered by
+  grant was silently skipped; covered by
   `landlock_path_fd_is_o_path` and
   `live_fc_pty_tty_hardening`.) An absent node is skipped; any other failure is
   skipped with a `WARN:` line on the entrypoint's stderr. The set is a fixed
   runtime constant, not spec-derived; the `/dev/pts` rule cascades over the
   subtree (covering slaves the kernel creates after `restrict_self`), and every
-  other `/dev/*` path stays write-denied by the RO `/` rule. Without it a rootless
+  other `/dev/*` path stays write-denied by the RO `/` rule. Without it a
   sandbox cannot run `git` (or most ordinary tools), and PTY attach fails
   `EACCES`/`EPERM`. The `/dev/pts` **devpts mount** and this grant are the two
-  halves of the PTY substrate on both landlocked tiers, each live-found absent
-  twice: at the v1.0/8.1 youki PTY twin and at the first Firecracker attach
-  (#459). On the container tier the devpts half is the OCI spec's `build_mounts`
-  (`oci_spec.rs`; `newinstance`, `nosuid`, `noexec`, capped at
-  `DEVPTS_MAX_PTYS` of the host's shared pty pool) over the OCI default `/dev`.
-  On Firecracker it is the `/sbin/proxenos-init` trampoline
+  halves of the PTY substrate (found absent at the first Firecracker attach, #459).
+  The devpts mount is the work of the `/sbin/proxenos-init` trampoline
   (`assets/firecracker-guest/Containerfile`): it makes `/dev/pts`, mounts a
   `nosuid,noexec,newinstance` devpts there and points `/dev/ptmx` at
   `pts/ptmx`; each step's failure goes to the guest console and fails closed at
   `openpty`. That `/dev` is the guest kernel's FULL devtmpfs, every node the
   kernel registers (`/dev/vda`, `/dev/mem` and `/dev/kmsg` among them), all
-  readable under the RO `/` rule, not the OCI default set. The Firecracker guest
+  readable under the RO `/` rule. The Firecracker guest
   kernel (6.18.70) has landlock ABI 7, so `IoctlDev` is enforced there: on a
   device node outside the list above, landlock refuses every ioctl but the few
   generic ones it never gates. It cannot tell one ioctl from another on a node it
@@ -1451,8 +1380,7 @@ See also `docs/architecture/sandboxing.md`,
   (`backend/mod.rs`) is the ONE rule set, over every `Bind` and `Tmpfs`
   destination. It runs at:
   - the registry's create door, before dispatch and before any tier lookup;
-  - each backend's own door, before its sandbox id exists: native_linux
-    `create`, Firecracker `create_with_placement`, AVF `create` (`plan_create`
+  - each backend's own door, before its sandbox id exists: Firecracker `create_with_placement`, AVF `create` (`plan_create`
     keeps its own check for direct planning callers) and HCS `create`;
   - `guest_kernel_cmdline`, so the measured line refuses as create would.
   The refusal is `bad_request`, through `InvalidSpec` ("invalid sandbox spec"). It
@@ -1461,10 +1389,8 @@ See also `docs/architecture/sandboxing.md`,
   length, so untrusted input is never echoed unbounded. It writes no audit row, because no sandbox exists yet (the run-dir guard
   precedent). The path reaches two separator-delimited strings verbatim, and
   neither has an escape:
-  - The guest's `:`-joined Landlock lists, on the container tier and in the
-    Firecracker guest. A tmpfs at `/x:/` granted Landlock RW on `/`. That is the
-    rootless tier's only RO barrier over the shared base image, and a holder with
-    `allow_writable_binds: false` could reach it.
+  - The Firecracker guest's `:`-joined Landlock lists. A tmpfs at `/x:/` granted
+    Landlock RW on `/`, and a holder with `allow_writable_binds: false` could reach it.
   - The VM tiers' kernel command line. The entrypoint splits it on Unicode
     whitespace, and the guest KERNEL splits it byte by byte, where its ctype
     counts 0xA0 (inside many characters' UTF-8) as a space and `"` as a quote. A
@@ -1473,8 +1399,8 @@ See also `docs/architecture/sandboxing.md`,
   later lexical check sees, so a `/tmp` comparison needs no `..` folding. The
   lexical fold is shared with the run-dir guard (`fold_guest_components`).
   `/dev`, `/proc` and `/sys` (`RESERVED_GUEST_MOUNT_DIRS`) are reserved at and
-  under, compared by component (`/devices` is not `/dev`). The container runtime
-  or the guest prelude mounts the kernel's own filesystems there, and the
+  under, compared by component (`/devices` is not `/dev`). The guest
+  prelude mounts the kernel's own filesystems there, and the
   sandbox's plumbing reads them (the entrypoint reads `/proc/cmdline`; PTY
   attach opens `/dev/ptmx`), so a spec mount would silently swap a kernel
   interface for recipe storage. This is the `/run/proxenos` reservation's
@@ -1500,17 +1426,8 @@ See also `docs/architecture/sandboxing.md`,
   `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
   half still trusts the separator (`future/0180`).
 - `NetworkingMode::Host` is refused at the registry's create door on every platform
-  and tier (`bad_request`), before a tier is chosen; pinned by
+  (`bad_request`), before a backend is chosen; pinned by
   `host_networking_is_refused_at_the_door`.
-- **A container starts only when its init is in the sandbox's own cgroup.** Between
-  libcontainer's create and start, proxd reads the init's cgroup, in root and in
-  rootless mode (`check_init_cgroup`). If it is another one, or cannot be read,
-  proxd kills the init and refuses the create (`unavailable`): the memory, CPU and
-  task limits hold only for a process in that cgroup. libcgroups 0.7.0 goes on
-  where 0.6.0 failed, when the kernel refuses to move the init there and proxd is
-  uid 0 inside a user namespace. Pinned by
-  `a_container_starts_only_in_its_own_cgroup` and
-  `a_container_that_is_not_started_leaves_nothing`.
 - **A host path that a sandbox is given holds no link.** The create core resolves every
   `Bind`'s host path (`proxenos_ipc::resolve_shared_path`), for a raw create and a recipe
   launch, read-only included; a raw create whose lifecycle capability does not allow it is
@@ -1544,17 +1461,6 @@ See also `docs/architecture/sandboxing.md`,
   `a_capability_revoked_during_the_look_creates_nothing`,
   `a_caller_gone_during_the_look_gets_no_sandbox` and
   `a_look_without_an_answer_keeps_its_place`.
-- **A container sandbox's bind source is a directory or a regular file.** The
-  native-Linux backend refuses any other host path at create: a socket, a pipe or
-  a device node (`refuse_special_bind_sources`), `bad_request` through
-  `InvalidSpec`, before anything is allocated. It fails closed: a path whose
-  metadata proxd cannot read, a missing one included, is refused with the reason.
-  The create core has resolved the path before, so no link is left in it. The
-  check is
-  made at create and not at the mount: it does not bind a caller who swaps the path
-  in between. A directory that holds such files is still mounted whole.
-  libcontainer 0.6.0 could not mount a single one; 0.7.0 can, and the rule keeps it
-  out.
 - **A recipe launch refuses a host path inside or containing the managed harness
   collection, except the HARNESS role's own folder.** `recipe_launch` tests every supplied
   `(role, path)`, read-only included, before any capability is minted. A path inside
@@ -1603,60 +1509,40 @@ See also `docs/architecture/sandboxing.md`,
   a clean `lsm=capability` to the kernel. The byte rule, not ASCII-only: a literal
   is user text, and other non-ASCII (`José`) reads whole to both readers, on
   every VM tier: the shipped Firecracker VMM (v1.19.0) carries it whole too
-  (measured 2026-12-23; `future/0187`). The container tier carries
-  literals in the OCI env vector and is unaffected. Pinned by
+  (measured 2026-12-23; `future/0187`). Pinned by
   `a_value_that_could_forge_a_cmdline_token_is_refused`,
   `a_literal_the_guest_kernel_would_split_or_quote_is_refused`,
   `every_vm_shape_carries_a_non_ascii_literal`,
   `an_admitted_literal_is_one_token_to_both_readers` and the Firecracker live
   arm `live_fc_carries_a_non_ascii_env_literal`.
-- **The supervisor's PID-liveness check is zombie-aware.** The init is the
-  daemon's own child, and the daemon never waits for it (its parent and its zombie
-  measured on native Linux, 2026-12-23); after the init exits it lingers as a
-  zombie whose `/proc/<pid>` entry persists. Bare
-  existence polling would never observe the exit, so the wall-clock killer reads
-  `/proc/<pid>/stat` and treats state `Z` as dead (`pid_alive`). Relatedly, the
-  entrypoint — PID 1 of its namespace, which ignores un-handled signals — installs
-  a SIGTERM/SIGINT handler so the supervisor's graceful kill is not a no-op
-  (`install_termination_handlers`). One-shot sandboxes exec the user command as
-  PID 1 directly and have no such handler; the supervisor's SIGKILL escalation
-  covers them.
-- **`TerminationReason` inference is observation-based, NOT exit-code-based.** The
-  daemon does not wait for the init, so it holds no exit status of it. (It could: a
-  `waitid(P_PID)` on a killed init returned its signal, measured on native Linux,
-  2026-12-23.) The supervisor decides reason from
-  {a wall-clock attempt signalled, gate.destroy_owns_cleanup, gate.destroy_signalled,
-  cgroup oom_kill counter}; the `Killed { signal: <n> }` branch is reachable ONLY as an
-  observation — the supervisor after a kill `destroy()` issued but could not
-  confirm (the `destroy_signalled` hint, OOM still first), or `destroy()` itself
-  having observed the init dead or zombie — never as an inference from an exit code.
-  `SandboxUnexpectedTerminationPayload.exit_code` is the documented sentinel value
-  `-1` (4.4b). **A `destroy()` records a terminal row only on an observation; an
-  unconfirmed teardown never becomes a completed one** (`future/0088`, ruled
-  2026-09-16). Native Linux classifies its own stop (`classify_destroy`):
-  **Dead** — a kill call was attempted (libcontainer `kill(SIGKILL, all)`, or the
-  identity-checked `cgroup.kill`) AND `wait_for_death(init_pid, 5 s)` observed the
-  init dead or zombie ⇒ `Killed { 9 }`, host teardown, `sandbox.destroyed`, `Ok`;
-  **Unaddressable** — libcontainer state absent AND `reconcile_kill_target` refuses
-  the pid's cgroup, so nothing was signalled ⇒ `Orphaned` (reconcile's
-  `backend_unreachable` meaning), one WARN naming the id and "NO kill issued",
-  `Ok`; **Unconfirmed** — a kill call was attempted but the init is still alive at
-  the bound, or its death could not be observed because `/proc` was unreadable
-  or malformed (the kill result only shapes the message; the observation dominates
-  it, so `kill: Err` + a dead init is Dead) ⇒ NOTHING recorded: no ownership stored, no
-  host teardown, no libcontainer delete; the row stays ACTIVE with its active
-  entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
-  `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). A
-  terminal-row write that fails AFTER the close claimed the row (native Linux:
-  an observed stop or an Unaddressable orphaning; the other three: an observed stop
-  of the VM) is not Unconfirmed: the host-side state
-  is released, so the error says what the row was claimed on ("stopped", or
-  "orphaned … no stop issued", "but its terminal row could not be written";
-  one ERROR), the row stays ACTIVE until the next start's reconcile orphans it,
-  and a retry cannot close it (`future/0238`; all four backends, except a Windows VM
-  that outlived the last proxd: it stays known, and the next destroy closes its row;
-  pinned by `a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it`,
-  `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned`,
+- **A VMM that has ended and is not reaped yet counts as ended.** Its `/proc/<pid>`
+  entry persists, so `FcHandle::still_runs` reads the state in `/proc/<pid>/stat`; a
+  zombie counts as running only while another of its threads is left. In the guest the
+  entrypoint is PID 1, for which the kernel drops every signal without a handler: it
+  handles SIGTERM and SIGINT, writes out the harness images and exits
+  (`install_termination_handlers`).
+- **`TerminationReason` inference is observation-based.** The supervisor decides the
+  reason from {a wall-clock attempt signalled, gate.destroy_owns_cleanup,
+  gate.destroy_signalled} and, on Firecracker, the VMM's own exit status and its
+  cgroup's oom_kill counter (`classify_exit`); on AVF the order of the reasons stands
+  below (`vm_supervisor_task::exit_reason`). The `Killed { signal: <n> }` branch is
+  reachable ONLY as an observation: the supervisor after a kill that `destroy()` issued
+  but could not confirm (the `destroy_signalled` hint, OOM still first), or `destroy()`
+  itself having observed the stop. `SandboxUnexpectedTerminationPayload.exit_code` is
+  the VMM's exit code on Firecracker and the documented sentinel `-1` wherever there is
+  none. **A `destroy()` records a terminal row only on an observation; an unconfirmed
+  teardown never becomes a completed one** (`future/0088`, ruled 2026-09-16). One known
+  exception, a defect: a Windows VM that outlived the last proxd and whose row names no
+  VM is closed as `Killed { 9 }` with nothing stopped (`future/0249`). An unconfirmed
+  stop records NOTHING: no ownership stored, no host teardown; the row stays ACTIVE with
+  its active entry, so a retry is the ordinary call ⇒
+  `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). A terminal-row
+  write that fails AFTER the close claimed the row (an observed stop of the VM) is not
+  unconfirmed: the host-side state is released, so the error says "stopped" "but its
+  terminal row could not be written" (one ERROR), the row stays ACTIVE until the next
+  start's reconcile orphans it, and a retry cannot close it (`future/0238`; all three
+  backends, except a Windows VM that outlived the last proxd: it stays known, and the
+  next destroy closes its row; pinned by
   `a_failed_row_write_after_an_observed_vmm_death_says_so`,
   `a_failed_row_write_after_an_observed_vm_stop_says_so`,
   `a_failed_row_write_after_a_confirmed_shutdown_says_so` and
@@ -1664,7 +1550,7 @@ See also `docs/architecture/sandboxing.md`,
   A supervisor whose terminal row write fails tries again five times over about
   five minutes. A new try writes the row only once the terminal event is in the
   audit log. If all fail, the row stays ACTIVE until the next daemon start.
-  The other three backends consult their stop the same way (Windows `shutdown_uvm`,
+  The backends consult their stop the same way (Windows `shutdown_uvm`,
   macOS `stop_vm_async`, Firecracker `pidfd_send_signal` + the pidfd's
   readability): an error from the stop observation claims nothing and leaves
   the entry, the supervisor and the row intact. For Firecracker, a failed
@@ -1676,56 +1562,17 @@ See also `docs/architecture/sandboxing.md`,
   evidence, never death or a reaped VMM identity. The `Killed`-means-executed
   reading (`future/0088` Q3) was rejected: an unconditional record is precisely
   what let a failed kill leave a confined
-  payload untracked. Pinned by `classify_destroy_table` (T12),
-  `wait_for_death_is_zombie_aware` (T13),
-  `destroy_completes_host_teardown_when_libcontainer_state_is_gone` (T14, the
-  `Orphaned` row), `destroy_unconfirmed_keeps_the_sandbox_active_and_a_retry_succeeds`
-  (T15), `supervisor_records_killed_after_an_unconfirmed_destroy` +
-  `supervisor_records_graceful_when_no_destroy_signalled` (T16, both orderings),
+  payload untracked. Pinned by
   `destroy_keeps_the_uvm_active_when_shutdown_fails_and_a_retry_succeeds` (T17,
-  Windows), the two new `classify_exit_matrix` rows (Firecracker), and the three
-  live round-trips asserting `Killed { 9 }`. Independent review pins unavailable
-  evidence with `unavailable_proc_stat_is_not_death`,
+  Windows), the `classify_exit_matrix` rows (Firecracker) and the live round-trips
+  asserting `Killed { 9 }`. Unavailable evidence is pinned by
   `proc_stat_accepts_non_utf8_process_names_and_rejects_malformed_fields`,
-  `destroy_unreadable_proc_keeps_the_sandbox_active`,
-  `unavailable_vmm_identity_is_not_a_reaped_process`, and
-  `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`. Firecracker's
-  real-child tests `a_refused_signal_does_not_label_a_later_exit_as_destroyed`
-  and `a_delivered_signal_sets_the_hint_and_records_one_destroy` distinguish
-  failed from successful signalling. T15 and both T16 orderings register a real
-  egress policy: an unconfirmed destroy retains it, while successful retry or
-  supervisor cleanup releases it before an idempotent destroy can mask a leak.
-  **The native-Linux wall-clock arm follows the same rule** (`future/0118`): when
-  the libcontainer state loads it calls SIGTERM and waits a 5 s grace (no state:
-  no SIGTERM, no grace), then runs `destroy()`'s own stop (`stop_container`:
-  SIGKILL, or the identity-checked `cgroup.kill`, observed within 5 s). Only an
-  observed death records `WallClockExceeded`. An Unconfirmed or Unaddressable
-  attempt records and releases NOTHING (the entry, the egress policy, the
-  cgroup, the state dir and the pidfd observer all stay), logs one WARN from the
-  loop (id, pid, attempt, next delay, evidence; an Unaddressable stop adds its
-  own "NO kill issued" WARN), releases the gate and retries after 10 s, doubling
-  to a 300 s cap, without limit until a death is observed or `destroy()`
-  claims; each attempt's waits hold the gate for at most 10 s (5 s grace + 5 s
-  kill bound). On an Unaddressable target this is the operator's ruling of
-  2026-10-12 ("Use a) for the orphan case"); a kill through the held pidfd is
-  `future/0239`. An exit the pidfd observes after an attempt that issued a
-  signal (a SIGTERM or kill call that ran, even if it errored partway) records
-  `WallClockExceeded` (precedence: OOM evidence, then the wall-clock signal,
-  then the destroy hint — whose own test stays "the kill call returned Ok");
-  attempts that issued nothing (nothing addressable) leave the reason to the
-  destroy hint or `Graceful`. A `destroy()` between attempts owns the row as
-  above and the supervisor's later observation is the silent loser: one
-  terminal writer throughout. Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active`
-  (kill failed, live init at the bound, nothing addressable, `/proc` unreadable),
-  `repeated_wall_clock_attempts_close_the_row_once_on_the_first_observation`,
-  `destroy_after_an_unconfirmed_wall_clock_stop_owns_the_row` and
-  `a_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row` (both orderings),
-  `an_unaddressable_wall_clock_stop_leaves_the_row_to_destroy`,
-  `an_attempt_that_signalled_nothing_leaves_the_exit_to_the_destroy_hint`,
-  `the_wall_clock_grace_waits_only_after_a_sigterm`,
-  `the_production_wall_clock_stop_reads_unavailable_proc_as_unconfirmed`,
-  `wall_clock_retry_backoff_table`, and the live `wall_clock_terminates`.
-  **The macOS (AVF) and Windows (HCS) supervisors follow the same rule**
+  `unavailable_vmm_identity_is_not_a_reaped_process` and
+  `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`. Firecracker's real-child
+  tests `a_refused_signal_does_not_label_a_later_exit_as_destroyed` and
+  `a_delivered_signal_sets_the_hint_and_records_one_destroy` distinguish failed from
+  successful signalling.
+  **The macOS (AVF) and Windows (HCS) wall-clock arms follow the same rule**
   (`future/0118`, ruled 2026-10-21). Each attempt takes the gate and rechecks the
   claim. Only an observed stop closes the row: on AVF, `stop()` returning `Ok` (it
   polled `Stopped`); on HCS, the helper's `shutdown_uvm` `Ok`, the reply
@@ -1785,10 +1632,6 @@ See also `docs/architecture/sandboxing.md`,
     queue answers.
     On all three VM tiers a close then waits for its accept loops to end, at most
     5 s more (`LOOPS_END_BOUND`), before it clears the sandbox's control channel.
-  - Native Linux: the pidfd arm treats an `AsyncFd::readable` error as an exit
-    without an observation. That error fires only when tokio's I/O driver shuts
-    down (daemon exit), whose row write needs the same runtime, and the next
-    start's reconcile orphans every Linux survivor.
   Pinned by `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`
   (refused, closed without a response, nothing listening),
   `a_stop_that_gets_no_answer_ends_and_keeps_the_sandbox_active`,
@@ -1808,16 +1651,13 @@ See also `docs/architecture/sandboxing.md`,
   (`future/0085`): a `destroy()` holding the gate parks the supervisor for as long
   as its teardown takes, and the emptied cgroup
   does not wait. The sample is typed (`OomEvidence`: no cgroup / unavailable /
-  observed count) — an unreadable file is NOT a count of zero; on the container
-  tier unavailable evidence emits one WARN, then records `Graceful` without a
-  destroy hint or `Killed` with one (pinned by
-  `supervisor_samples_oom_evidence_before_waiting_on_the_exit_gate`,
-  `exit_evidence_table`).
+  observed count) — an unreadable file is NOT a count of zero (the order pinned by
+  `the_oom_count_is_read_before_the_exit_gate`, the kinds by `exit_evidence_table`).
 - **Supervisor/destroy cleanup ownership is claimed under one per-sandbox
   `ExitGate` mutex.** The active-map entry remains present until either path
   holds `cleanup_in_progress`; under it, `destroy()` rechecks the gate, stops and
   OBSERVES the sandbox with the entry still present, and only on that observation
-  (init dead, or identity unprovable) sets `destroy_owns_cleanup` and removes the
+  (the VM stopped) sets `destroy_owns_cleanup` and removes the
   entry. An unconfirmed stop claims no cleanup ownership and removes nothing;
   it may set the reason hint after a successful signal. Every supervisor
   outcome takes the same mutex before testing the flag, removing the active
@@ -1847,18 +1687,7 @@ See also `docs/architecture/sandboxing.md`,
   `Paused`), the Firecracker VMM's status was not signal 9 or could not be read,
   or no hint was there when the supervisor closed the row. The loser rechecks and
   becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
-  host-state teardown.** Two documented divergences:
-  - Native-Linux, pidfd-exit arm: the container already exited, so this arm
-    stops nothing. It deletes the libcontainer state (`Container::delete(true)`)
-    and `container_root`, as the wall-clock arm and `destroy()` do, ONLY once
-    the init is observed dead (`pid_alive(init_pid) == Ok(false)` after the
-    gate recheck: ENOENT or a zombie). A live or unreadable observation keeps
-    the state with one WARN, and a failed delete is a WARN (a leak of state,
-    never of a process); the row closes either way. Never licence to stop what
-    the supervisor did not see die (`future/0086`, resolved; pinned by
-    `an_ordinary_exit_removes_container_state_once_the_init_is_dead` and the
-    live `an_ordinary_exit_leaves_no_container_state`). There is no reconcile
-    sweep: state dirs left by earlier versions stay until removed by hand.
+  host-state teardown.** One documented divergence:
   - Firecracker, the reap split: `destroy()` owns the kill when it claims first
     and the row, while the supervisor retains `Child` and therefore still
     performs `wait()`. `destroy()` signals and observes the VMM only through a
@@ -1914,59 +1743,15 @@ See also `docs/architecture/sandboxing.md`,
   `pending_nonces` table is in-memory only; a daemon restart forfeits any pending
   sandbox's nonce, and `reconcile_at_startup` cleans up the orphan on the next
   boot.
-- **`reconcile_at_startup` orphans ALL Linux daemon-restart survivors (4.7
-  "orphan-all" policy).** A daemon restart leaves any surviving container with a
-  dead control channel, no supervisor task, and no wall-clock enforcement, and v1
-  has no control-channel re-attach — so a survivor is unmanageable and is torn down
-  rather than kept. Symmetric with the macOS AVF backend (VMs never outlive the
-  daemon). Walks `sandboxes` rows where `terminated_at IS NULL AND kind =
-  'native_linux'`, parses `backend_handle` as a PID, and per row: init PID dead →
-  clean state, reason `"pid_dead"`; init PID alive + `Container::load` ok →
-  cgroup-scoped SIGKILL (`Container::kill(.., all = true)`) + `delete`, reason
-  `"daemon_restart"`; init PID alive + `Container::load` fails (crash mid-create, or
-  a recycled PID that is not our container) → best-effort cgroup-scoped kill via
-  `cgroup.kill`, reason `"backend_unreachable"`. Kills are ALWAYS cgroup-scoped,
-  never a raw `kill(pid)` — **and the cgroup itself is identity-checked, not merely
-  derived from the PID.** Being cgroup-scoped is not on its own sufficient: the
-  `backend_unreachable` arm is reached precisely when the stored PID may have been
-  recycled, so the cgroup read out of `/proc/<pid>/cgroup` can be an unrelated
-  process's (a service unit, a login session, or the daemon's own delegated
-  subtree), and writing its `cgroup.kill` SIGKILLs that whole subtree.
-  `reconcile_kill_target` therefore admits the derived path only when a path
-  component equals the sandbox id (root `cgroupfs`: `/sys/fs/cgroup/proxenos/<id>`)
-  or `proxenos-<id>.scope` (rootless `systemd`), the two shapes `build_linux`
-  creates; otherwise the row is orphaned with NO kill, same reason. A sandbox id is
-  a v4 UUID, so component equality is an exact identity match. (Repo-correctness
-  hardening R14 — the pre-fix code derived and wrote unconditionally, and this
-  paragraph asserted the guarantee verbatim without the code implementing it.)
-  One kill outside this reconcile is by pid: that of a container refused between
-  libcontainer's create and start, because its init may be outside the sandbox's
-  cgroup, or of one whose start failed. The pid is the one libcontainer has just
-  returned for proxd's own child, and nothing has waited for that child, so the pid
-  cannot be a recycled one.
-  Every row is marked `TerminationReason::Orphaned` regardless of
-  reason (the three strings are `SandboxOrphanReconciledPayload.reason` audit
-  values, not termination reasons). This deliberately deviates from the phase-4
-  PRD's "alive + healthy → keep" acceptance: a kept survivor would be unmanageable
-  in v1; see the PRD's 4.7 acceptance annotation. The "keep-healthy"
-  cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
-  adopted; that reason stays reserved for a future re-attach milestone.
-  The daemon wipes and re-unpacks the base image only after this kill pass, so
-  every survivor the pass can identify, including one from before the read-only
-  rootfs mount (`docs/future/0277`) that can still chmod the tree, has been
-  signalled before the wipe begins
-  (`main_wipes_the_base_image_after_the_native_reconcile`;
-  `owed/release-readiness/t7/02`).
-- **`destroy()`, `reconcile_at_startup` and the native-Linux wall-clock arm
-  share one kill-addressing rule (`reconcile_kill_target`).** All three reach
-  the identity-checked `cgroup.kill` fallback only when `Container::load` fails,
-  and a refused target means no kill. They differ in what they observe and
-  record afterwards — reconcile orphans unconditionally; destroy orphans a
-  refused target and, when the target IS admitted, waits the 5 s bound on
-  `pid_alive` and refuses to close the row while the init is alive
-  (`future/0088`); the wall-clock arm (it runs destroy's `stop_container`)
-  records nothing on a refused target or an unobserved death, keeps the pidfd
-  observer and retries (`future/0118`).
+- **At startup every Firecracker and AVF row that an earlier proxd left is orphaned
+  (`reconcile_at_startup`)**, since v1 has no control-channel re-attach and a survivor
+  could not be managed; Firecracker's kill is identity-checked, never a raw `kill(pid)`.
+  HCS orphans its rows only once every survivor's stop is confirmed; else all of them
+  stay ACTIVE. The next two bullets say more. A row whose kind has
+  no backend in this build still decodes and is listed; nothing is stopped for it at startup
+  and it is not closed, since nobody saw it end. Exec, attach, signal and destroy on an
+  active one answer that the operation does not apply to its kind (`bad_request`);
+  destroying a closed one keeps the idempotent success.
 - **The Firecracker backend's reconcile is identity-checked scoped kill, then
   orphan (byzantion/8.1, ADR 0023).** An in-process AVF VM dies with the daemon;
   a `firecracker` child need not. proxd ends no VMM when it stops: the VM of an
@@ -1981,7 +1766,7 @@ See also `docs/architecture/sandboxing.md`,
   matches) ⇒ `killpg(SIGKILL)` (S5-validated to reap), then marks the row
   `Orphaned` / `daemon_restart` via the shared `orphan_active_rows` body;
   identity-mismatch, dead PID, or an unparseable handle ⇒ straight to orphan,
-  never a kill at a recycled PID (the youki idiom applied to the VMM process).
+  never a kill at a recycled PID.
   Reconcile's kill is group-scoped (`killpg`), never a raw `kill(pid)`; its
   identity check and its signal are two steps, so a PID reused between them is
   still signalled — a narrow window, `owed/release-readiness/t11/02` (the
@@ -2026,9 +1811,14 @@ See also `docs/architecture/sandboxing.md`,
   control plane a real cleanup path.
 - **The 9 `sandbox.*` audit kinds and their reason strings are append-only.** New
   kinds extend the registry; new reason strings extend the documented sets.
-  `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
-  `libcontainer_start`, `credential_injection`, `mount_setup`, `nonce_collision`,
-  `nonce_mismatch`. `sandbox.exec_failed` reasons: `wall_clock`,
+  `sandbox.create_failed` reasons that a backend writes: `fc_listener_bind`, `fc_spawn`,
+  `fc_api`; `avf_config_invalid`, `avf_start`, `avf_listener_install`,
+  `avf_egress_listener_install`, `avf_inference_listener_install`,
+  `avf_agent_listener_install`; `hcs_create`, `hvsocket_bind`, `hvsocket_egress_bind`,
+  `hvsocket_inference_bind`, `hcs_start`. Registered, written by no code and never
+  reused: `oci_spec_invalid`, `libcontainer_create`, `libcontainer_start`,
+  `credential_injection`, `mount_setup`, `nonce_collision`, `nonce_mismatch`.
+  `sandbox.exec_failed` reasons: `wall_clock`,
   `entrypoint_disconnected`, `child_spawn`, `internal`, and the three causes
   of a stopped sync exec (`ExecStopCause::reason_str`, 2026-10-20,
   `owed/release-readiness/t13/03`): `client_disconnected`,
@@ -2038,25 +1828,11 @@ See also `docs/architecture/sandboxing.md`,
   `codec::termination_reason_str`: `graceful`, `killed:<signal>`,
   `memory_limit_exceeded`, `cpu_limit_exceeded`, `wall_clock_exceeded`,
   `fuel_exhausted`, `epoch`, `backend_error:<msg>`, `daemon_shutdown`, `orphaned`.
-  `sandbox.orphan_reconciled` reasons: `pid_dead` (4.4), `daemon_restart` (4.5
-  macOS; Linux survivors as of 4.7), `backend_unreachable` (4.7, Linux survivor
-  whose libcontainer state is unreadable). `metadata_inconsistent` remains RESERVED
+  `sandbox.orphan_reconciled` reasons: `daemon_restart`; written by no code since
+  ADR 0039 and never reused: `pid_dead`, `backend_unreachable`. `metadata_inconsistent` remains RESERVED
   (the keep-healthy classifier that would emit it was not adopted under the 4.7
-  orphan-all policy). `audit.exit_code = -1` is the documented sentinel (the daemon
-  does not collect the init's status — see the `TerminationReason` rule above).
-- **Daemon runtime requires `libseccomp.so.2`.** The daemon binary statically links
-  the `libseccomp` crate (4.4b enabled the `libseccomp` feature on `libcontainer`);
-  without `libseccomp.so.2` reachable, the dynamic linker fails before `main()`
-  runs. CI installs `libseccomp-dev` (provides the shared object on Ubuntu);
-  production hosts need the runtime package (typically `libseccomp` on Fedora,
-  `libseccomp2` on Debian).
-- **`libcontainer` and `libcgroups` are pinned to exactly `=0.7.0`.** Per PRD line
-  854. Both crates ship from `youki` and their pre-1.0 API may break across minor
-  versions. Workspace `Cargo.toml` uses `version = "=0.7.0"` (note the leading
-  `=`). Bumping the pin requires a deliberate review of: the `libseccomp` feature
-  spelling, the `with_systemd` behavior, whose child the init is,
-  the `Container::load`/`delete` API surface, and any cgroup-path-handling changes.
-  Treat each youki minor bump as a security-sensitive review.
+  orphan-all policy). `audit.exit_code = -1` is the documented sentinel (see the
+  `TerminationReason` rule above).
 - **macOS daemon↔sandbox vsock ports split control-plane from data-plane: 52000
   control, 52001 egress, 52002 inference, 52007 SSH agent.** The control channel (52000, one per-VM
   `VZVirtioSocketListener`, 4.5c) carries typed control-plane frames; **new
@@ -2108,9 +1884,7 @@ See also `docs/architecture/sandboxing.md`,
   opens the per-VM listener and sends a raw `CONNECT host:port`, and the daemon
   attributes it from the listener's own captured `sandbox_id`. There is **no claim to
   forge, so no nonce to verify.** Every backend's egress is **per-sandbox by
-  construction** (Linux container tier: the daemon's one shared `egress.sock`,
-  hard-linked into each sandbox's control directory and attributed per connection by a
-  `SO_PEERCRED` peer lookup; Firecracker, AVF and HCS: a per-VM listener), and egress
+  construction** (a per-VM listener), and egress
   carries no secrets (CONNECT-passthrough) and no
   authority (it cannot issue control ops) — its security is the per-connection policy +
   capability re-check at the proxy, not channel authentication. **Add a handshake only
@@ -2118,18 +1892,15 @@ See also `docs/architecture/sandboxing.md`,
   secret-carrying (e.g. MITM, v1.x), OR CIDs ever become reusable within a daemon
   lifetime (today they are monotonic per process and the listener is aborted on
   teardown). **The inference channel (v1.0/7.4) inherits this verbatim** — it is
-  per-sandbox by construction on both backends (Linux: a *dedicated per-sandbox* UDS,
-  stronger than egress's shared-socket-plus-peer-lookup; macOS: the per-VM 52002
-  listener), the guest asserts nothing on it, and the daemon binds
+  per-sandbox by construction on every backend (the per-VM 52002 listener), the guest asserts nothing on it, and the daemon binds
   `Attribution::Sandbox(id)` structurally at the listener. Client-supplied auth on the
   channel is ceremony that dies at ingress, never an identity claim.
 - **Network egress is the sole BYTE-STREAM off-box path; DNS is closed by construction,
   not by a resolver (v1.0).** A `DnsAllowList` sandbox has **no ambient network**: Linux
-  runs it in an empty network namespace (only `lo`; no veth, no NAT, no nftables/iptables
-  in the backend — `backend/oci_spec.rs`), macOS a NIC-less AVF guest (only `lo`). The
+  and macOS run it in a guest without a network card (only `lo`). The
   **sole** off-box path for a byte stream is the in-guest `HTTPS_PROXY` relay
   (`127.0.0.2:3128`, brought up by the entrypoint) → the per-sandbox daemon egress proxy
-  (UDS on Linux, vsock 52001 on macOS).
+  (port 52001 of the VM's own channel).
   **The ONE exception, and it carries no byte stream (gortyn/4.3).** A sandbox whose
   SPEC carries a forwarding agent mount (a recipe's `agent_forward_target`, or a raw
   create's `forward_target_device_uuid` + `forward_capability_id`) reaches a SECOND
@@ -2196,7 +1967,7 @@ See also `docs/architecture/sandboxing.md`,
   `row_6a_requires_exactly_the_requested_seat`,
   `the_local_rungs_refuse_before_allowed_and_never_dial`,
   `step_8_refuses_after_the_dial_and_never_writes_a_pin` and the nine `two_door_*`
-  tests (gortyn/5.3); evaluated live on the AVF and Linux container tiers
+  tests (gortyn/5.3); evaluated live on AVF and on the Linux container tier of that time
   (`results/M5.4-real-fleet.md`).
   **Allow-listing is enforced at the proxy, by hostname** — it parses `CONNECT host:port`,
   matches `host` via `NetworkPolicy::permits` (`proxenos-capabilities/src/policy.rs`; the
@@ -2272,8 +2043,8 @@ See also `docs/architecture/sandboxing.md`,
   line and WARNs its remedy (dial it once from the host, `ssh <uuid>.mesh`, then
   relaunch). Pinned by `a_declared_seat_is_trusted_by_its_pins_alone`,
   `a_guarded_line_keeps_blocking_the_bare_fallback` and
-  `mixed_destinations_keep_every_ordinary_lookup_and_trust_seats_only_by_pins`. The container's
-  control-directory bind is read-only; the VM files are 0644 on the guest's own tmpfs
+  `mixed_destinations_keep_every_ordinary_lookup_and_trust_seats_only_by_pins`. The
+  files are 0644 on the guest's own tmpfs
   and guest root can replace them. These client defaults bound no authority: the proxy
   and the signing broker's destination check are the controls; never
   `StrictHostKeyChecking no`, never a sandbox-side TOFU. A refused target has no
@@ -2298,13 +2069,13 @@ See also `docs/architecture/sandboxing.md`,
   gives up, so concurrent lookups never exceed the cap. Separately the proxy serves at
   most `MAX_INFLIGHT_EGRESS = 256` connections concurrently, on ONE daemon-wide semaphore
   acquired synchronously by every transport's accept loop BEFORE attribution, stream
-  wrapping, or task spawn (Linux UDS, macOS vsock 52001, Firecracker
+  wrapping, or task spawn (macOS vsock 52001, Firecracker
   `v.sock_52001`, Windows HvSocket). All call the same `try_acquire_connection`
   primitive, so the bound cannot drift per backend. The permit is held for the connection's WHOLE life,
   tunnel included, because `copy_bidirectional` is unbounded in time too; a connection
   past the cap is dropped without a status line rather than queued, since queueing would
-  leave the queued connections holding the descriptors the cap exists to bound. The Linux
-  UDS listener is shared by EVERY container sandbox, so this is a cross-sandbox bound.
+  leave the queued connections holding the descriptors the cap exists to bound. The
+  semaphore is shared by every sandbox, so this is a cross-sandbox bound.
   A `.mesh` CONNECT is bounded a third time, per SANDBOX (gortyn/5.3 P5-7): at most
   `MESH_STREAM_LIMIT = 4` concurrent `.mesh` streams, one `Arc<Semaphore>` on the
   sandbox's `RegisteredPolicy` shared by every clone. The slot is taken LAST of the
@@ -2350,12 +2121,11 @@ See also `docs/architecture/sandboxing.md`,
   and every reserve-management error substituted for the accept result is an exhaustion
   errno, so that error cannot classify `Fatal` and take the listener down. An error from
   the actual accept operation is preserved and may intentionally classify `Fatal`. The
-  three per-sandbox raw listeners (control, inference, agent) share the same reserve,
+  raw per-VM listeners share the same reserve,
   classification and backoff through `proxenos_ipc::UnixAcceptSupport` (gortyn/3.2
   re-review — before it an `EMFILE` ended the loop and, for control, the sandbox's only
-  door); pinned by `control_listener_recovers_descriptor_exhaustion_before_the_entrypoint_hello`,
-  `inference_listener_recovers_descriptor_exhaustion_without_losing_queued_peers` and
-  `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients`. The
+  door); pinned by `control_mux_recovers_descriptor_exhaustion_before_the_entrypoint_hello`
+  and `agent_listener_recovers_descriptor_exhaustion_without_cancelling_held_clients`. The
   HOST agent door's loop (gortyn/4.4, `host_door::run_door_accept_loop`) adopts the
   same support and the same rule — a transient fault or exhaustion never ends it, a
   fatal one ends it at WARN (`a_fatal_accept_fault_ends_the_loop`) — and lives in the
@@ -2364,12 +2134,11 @@ See also `docs/architecture/sandboxing.md`,
   `the_local_seat_check_precedes_the_bind_in_main`). Its uid gate is NOT an accept
   fault: every refused peer is WARNed with its uid and counted separately
   (`every_refused_peer_is_counted`). The
-  Firecracker per-VM mux loops (control, egress, inference, drop, 9p share) and the
-  shared Linux egress UDS loop adopt the same support (`future/0089` — before it the mux
-  loops ENDED on any accept error at `debug!`, below the daemon's `info` default, and
-  the shared egress loop re-polled a sustained `EMFILE` with no reserve and no
-  pause): a transient fault or exhaustion never ends a loop, and a fatal fault
-  ends it at WARN (the shared egress loop at ERROR — nothing restarts it) —
+  Firecracker per-VM mux loops (control, egress, inference, drop, 9p share)
+  adopt the same support (`future/0089` — before it they
+  ENDED on any accept error at `debug!`, below the daemon's `info` default):
+  a transient fault or exhaustion never ends a loop, and a fatal fault
+  ends it at WARN —
   never below the daemon's default level. The 9p share's loop also ends, by
   design, with its share's one connection. The macOS per-VM loops accept on
   AVF's own listener, whose only error
@@ -2383,8 +2152,8 @@ See also `docs/architecture/sandboxing.md`,
   `p9_share_takes_one_connection_for_the_life_of_a_vm` (the share's loop ends
   with its one connection),
   `inference_mux_ends_on_a_fatal_accept_fault_with_a_warn` (the level itself),
-  `egress_listener_recovers_descriptor_exhaustion_and_serves_the_queued_peer`,
-  `egress_accept_loop_ends_on_a_fatal_fault_instead_of_spinning` and
+  `egress_mux_recovers_descriptor_exhaustion_and_serves_the_queued_peer`,
+  `egress_mux_ends_on_a_fatal_accept_fault_with_a_warn` and
   `hvsocket_accept_fault_table`; the hermetic fatal injection is a connected socket
   pair posing as the listener (`accept(2)` ⇒ `EINVAL`), because `shutdown(2)` on a
   real listener leaves tokio's non-blocking accept parked on `EAGAIN` forever. The
@@ -2512,10 +2281,9 @@ See also `docs/architecture/sandboxing.md`,
   Here "host-side" names the dialing daemon's runtime-directory reach, not proof
   of an unsandboxed caller: an operator can expose that directory through a
   bind, including read-only, and N12 WARNS at create without refusing it. A
-  sandbox using that bind sends the same absent slot (`docs/future/0125` is
-  the deferred namespace check). Its only gate is uid equality, container-root
-  WAS the daemon's uid in the former Linux container tier, and so the door lives beside
-  the IPC socket in the runtime directory. Configuring the door refuses startup
+  guest on Firecracker or AVF does not reach the door that way (measured
+  2026-12-26). Its only gate is uid equality, and so the door
+  lives beside the IPC socket in the runtime directory. Configuring the door refuses startup
   when that directory is lexically at or under state, removing the routinely
   shared state directory from the exposure (the comparison is lexical, so an
   alias of either directory is not seen;
@@ -2528,19 +2296,16 @@ See also `docs/architecture/sandboxing.md`,
   read deadline by decision (gortyn/3.2 S9: OpenSSH's agent has none, and a client that
   opens early and signs late would break). **The VM tiers (gortyn/3.3) add no
   authority and no kind.** The agent channel is the fourth per-sandbox channel on
-  EVERY tier — Linux the control-directory `agent.sock`, AVF the per-VM vsock 52007
+  EVERY tier — AVF the per-VM vsock 52007
   listener, Firecracker the `v.sock_52007` mux (bound BEFORE `InstanceStart` iff the
   directive; an unrequested channel has NO listener) — and on every tier the
-  listener is the ONE production `AgentScope` constructor (`native_linux.rs`,
-  `native_macos_vm.rs`, `firecracker.rs`), fixed at create after the `sandboxes`
-  row exists, never reachable from a guest byte or a peer credential; the two
-  Linux tiers share the accept loop verbatim (`run_uds_agent_listener_loop` on the
-  mux `UnixListener`), AVF runs the inference loop's vsock shape with the same
+  listener is the ONE production `AgentScope` constructor
+  (`native_macos_vm.rs`, `firecracker.rs`), fixed at create after the `sandboxes`
+  row exists, never reachable from a guest byte or a peer credential;
+  Firecracker runs `run_uds_agent_listener_loop` on the mux `UnixListener`, AVF runs the inference loop's vsock shape with the same
   WARN-once-then-debug refusal. In a VM guest the socket is the entrypoint's relay
   arm, not a binary and not a CLI mode: `PROXENOS_AGENT_LISTEN=/run/proxenos/agent.sock`
-  (honoured on the VM transports ONLY — the container tier's `SSH_AUTH_SOCK` names
-  the bind-mounted daemon listener and a recipe's literal env cannot start the arm
-  there; `agent_listen_path_is_honoured_on_vm_transports_only`) binds a 0600 unix
+  (honoured on the VM transports ONLY; `agent_listen_path_is_honoured_on_vm_transports_only`) binds a 0600 unix
   socket at the canonical path (bind under a sibling temp name, chmod, rename;
   the temporary name can be visible with a wider umask-derived mode before chmod,
   within the guest's one root trust domain). It splices each client to vsock/mux
@@ -2561,12 +2326,12 @@ See also `docs/architecture/sandboxing.md`,
   `SSH_AUTH_SOCK`) are injected iff the spec carries a RESOLVED `AgentSocket`
   directive, retain-then-push
   so each appears exactly once (`avf_agent_env_table`, `create_binds_the_agent_mux_iff_the_directive`);
-  the create-time gate is the container tier's, hoisted — a sink without an
+  the create-time gate: a sink without an
   upstream (`ssh_agent_socket` unset) or an unresolved presence capability refuses
   `unavailable`, typed, before any VMM or hypervisor call, on every tier
   (`avf_agent_gate_table`, `create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_capability`);
-  no `DaemonSocket` precondition on the VM tiers (the socket lives on the backend's
-  own tmpfs, not a control-directory bind). Every AVF or Firecracker sandbox,
+  no `DaemonSocket` precondition (the socket lives on the backend's
+  own tmpfs). Every AVF or Firecracker sandbox,
   brokered or not, gets `/run/proxenos` as a backend-synthesized tmpfs token (`proxenos.tmpfs.<i>=/run/proxenos:<bytes>`,
   platform plumbing, never recipe content, never in `mount_records`; the size on
   `GUEST_RUN_DIR_TMPFS_BYTES` is decided so the control channel's frame cap is the
@@ -2576,14 +2341,10 @@ See also `docs/architecture/sandboxing.md`,
   Firecracker the rootdisk's baked directory, in the guest's landlock RW set
   UNCONDITIONALLY (`landlock_env_tokens_table`). Every Firecracker sandbox also
   gets `/tmp` as a backend tmpfs (half the guest's RAM) unless a spec mount is at
-  or under `/tmp`, in the guest's landlock RW set (`firecracker_tmp_tmpfs_table`);
-  the container tier's OCI `/tmp` tmpfs (half the memory limit) is in its landlock
-  RW set likewise (`the_oci_tmp_tmpfs_is_writable_unless_the_spec_mounts_tmp`).
-  With a spec mount at or under `/tmp`, `/tmp` stays out of the RW set on both
-  tiers, so no `/tmp` rule covers a mount beneath it (the check is lexical, by
+  or under `/tmp`, in the guest's landlock RW set (`firecracker_tmp_tmpfs_table`).
+  With a spec mount at or under `/tmp`, `/tmp` stays out of the RW set, so no `/tmp` rule covers a mount beneath it (the check is lexical, by
   component, and relies on the create doors refusing guest paths not in normal
-  form). The VM prelude mounts every tmpfs token `nosuid,nodev`, as the container
-  tier's tmpfs mounts are. AVF and Firecracker refuse
+  form). The VM prelude mounts every tmpfs token `nosuid,nodev`. AVF and Firecracker refuse
   `Bind` (read-only or writable) and `Tmpfs` destinations that equal, contain,
   or lie below `/run/proxenos`, before starting the VM, as `bad_request` through
   `InvalidSpec`. The check compares POSIX path
@@ -2592,7 +2353,7 @@ See also `docs/architecture/sandboxing.md`,
   is outside this reservation. This is a declared-path policy; it does not
   resolve arbitrary guest symlinks or consult the host filesystem. The SSH client
   files reach a VM guest by the `SshClientFiles` frame (tag 17, the oneof-tag
-  bullet above), the SAME `plan_plumbing` derivation the container tier writes — shared code, never
+  bullet above), from ONE `plan_plumbing` derivation, never
   forked (`avf_run_dir_and_client_files_table`, `create_delivers_the_client_files_after_ready_iff_dns_allow_list`).
   HCS refuses the directive typed at two doors with one text
   (`WINDOWS_AGENT_SOCKET_REFUSAL`: the registry's Windows-only platform door,
@@ -2919,7 +2680,7 @@ See also `docs/architecture/sandboxing.md`,
   capability (that credential + operation, no wider) is minted, checked, and spent on
   `issue_handle` (`handle.issued` audits; 1h TTL — the supervisor resolves once
   post-handshake and zeroizes, foundation 4.9), and the `EnvValue::Credential` spec entry
-  rides the existing `split_env` → `CredentialEnv` path — ZERO new injection code.
+  rides the existing `guest_env_literals` → `CredentialEnv` path — ZERO new injection code.
   Handle-issuance failures (credential missing / revoked / not owned) abort BEFORE create
   (`RecipeLaunchError::Credential` names the enroll step) — no orphan sandbox. After create
   it mints `SandboxExec` scoped to the created
@@ -3147,8 +2908,8 @@ See also `docs/architecture/sandboxing.md`,
   for every AVF VM it spawns (4.5d), alongside `proxenos.sandbox_id=` and
   `proxenos.nonce=`. The entrypoint dispatches on it: token present → AF_VSOCK
   connect to (CID=2, port=52000) with identity from cmdline; token absent →
-  env-driven UDS connect to `/run/proxenos/daemon.sock` (Linux container path). Any
-  value other than `vsock` is reserved for future use and causes the entrypoint to
+  no identity, and the entrypoint exits with an error. Any
+  value but `vsock` and `hvsock` (HCS) is reserved for future use and causes the entrypoint to
   error at startup. New transports extend the token's enum domain rather than
   introducing implicit-fallback inference.
 - **On macOS AVF, spec mounts become virtio-fs shares + a guest tmpfs;
@@ -3170,14 +2931,13 @@ See also `docs/architecture/sandboxing.md`,
   overlays an existing empty dir on a RO rootfs (arbitrary guest paths would need
   a writable-root overlay — deferred). RO enforcement on AVF is `EROFS` at the
   mount/device layer (RO rootdisk + RO virtio-fs share), NOT in-guest landlock or
-  seccomp: landlock is redundant behind the RO mounts (and `compute_paths` keeps
-  `/` readable, so it adds no read confinement) and no libcontainer applies a
-  seccomp profile in the AVF path — the VM boundary is the isolation. In-guest
+  seccomp: landlock is redundant behind the RO mounts, so the AVF command line
+  carries no Landlock paths and the entrypoint sets up no ruleset, and nothing
+  applies a seccomp filter in the AVF path — the VM boundary is the isolation. In-guest
   seccomp/landlock as defense-in-depth on AVF is a separate, deferred decision
-  (`docs/future/0011`). The same `proxenos-agent-entrypoint` runs on both
-  backends, so `mount_shares_from_cmdline` is gated on `proxenos.transport=vsock`
-  and is a strict no-op on the Linux container path (which carries no mount
-  tokens). Each share is handed to the framework by the folder's number
+  (`docs/future/0011`). The same `proxenos-agent-entrypoint` runs on every
+  backend; `mount_shares_from_cmdline` is gated on a VM transport (`vsock` or `hvsock`).
+  Each share is handed to the framework by the folder's number
   (`/.vol/<device>/<number>`), read at create without following a link; a link that
   stands on the path then, or a folder that cannot be looked at or changes during the
   look, is refused in the words of the look. Only where the volume answers that its
@@ -3221,7 +2981,7 @@ See also `docs/architecture/sandboxing.md`,
   local fixes — queue affinity, the bounded owned backlog, the console ownership —
   are the crate's by construction), which ends `future/0172`'s manual advisory check
   for this crate: `cargo deny` sees the registry dependency. Treat each bump as a
-  security-sensitive review, as the libcontainer pin: re-read every generated method
+  security-sensitive review: re-read every generated method
   the crate calls against the SDK header (selector, argument types, ownership),
   re-run the live AVF suite and the leak pin; the `objc2` `frameworks v0.4.0`
   milestone carries a breaking `define_class!` ivars change (one site). Pinned by
@@ -3393,8 +3153,8 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   never crosses the proxy. The proxy's own egress features do change it:
   gortyn/3.2's port-affine admission (`48004a35`, ADR 0037) and gortyn/phase-5's
   `.mesh` branch. The
-  per-sandbox inference channel is dedicated plumbing (Linux: `inference.sock`
-  in the per-sandbox control dir; macOS: per-VM vsock 52002; in-guest: the
+  per-sandbox inference channel is dedicated plumbing (a per-VM listener on port
+  52002; in-guest: the
   agent's loopback pump at `127.0.0.1:52002`); CONNECT-only stands. The
   phase-7 branch carries an **empty diff** under `crates/proxenos-sandbox/src/egress/`
   — keep it that way: a bug that points at the proxy gets fixed elsewhere
@@ -3563,8 +3323,8 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   proxy vars it also injects `NO_PROXY`/`no_proxy=localhost,127.0.0.1,::1`,
   because proxy-aware clients (Claude Code included) otherwise route
   guest-loopback targets through the relay as absolute-form plain HTTP into
-  the CONNECT-only 400. Load-bearing for the brokered pump; pinned in
-  `oci_spec` (live fixtures that *deliberately* proxy a host-side loopback
+  the CONNECT-only 400. Load-bearing for the brokered pump; pinned by
+  `create_injects_data_plane_env_iff_wired_and_gated` (live fixtures that *deliberately* proxy a host-side loopback
   echo use curl `--noproxy ""` — a thing production guests never do). Beside
   them ride `NODE_USE_ENV_PROXY=1` (Node's built-in `fetch` — corepack —
   honours the proxy vars, `NO_PROXY` included, only under it) and
@@ -3900,17 +3660,13 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   directories (a flat older install keeps `bin/firecracker-<sha>` behind an
   alias that moves with `current`). The pin
   stays inside `FIRECRACKER_PINNED_VERSION_LINE` (checked by tests in the
-  daemon and the doctor). `/dev/kvm` stays the seat's. The AppImage also carries
-  the AppArmor profile template for proxd (`usr/share/proxenos/apparmor/proxd`,
-  future/0278); `deploy_unit` writes it, filled in with the stable proxd's own
-  resolved path, to `<state_dir>/apparmor/proxd` for the user to load as root (a path
-  outside [A-Za-z0-9/._+- ] gets none; a stale copy is removed). Nothing installs
-  it under /etc.
+  daemon and the doctor). `/dev/kvm` stays the seat's.
 - **A release's container-tier image is built in the Firecracker guest's job
   (2026-12-22).** `guest-image-firecracker` in `release.yml` builds
-  `proxenos-base-image.tar.zst` beside the guest, and `appimage-linux` embeds both
+  `proxenos-base-image.tar.zst` beside the guest, and `appimage-linux` gives both to its build
   through `PROXENOS_PREBUILT_BASE_IMAGE` and
-  `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`, and refuses a missing or empty one. So the
+  `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`, and refuses a missing or empty one; `proxd`
+  itself holds only the guest (ADR 0039). So the
   image's package manifest reaches `source-linux-guests`, and the job that holds the
   updater key builds no image.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
@@ -3974,9 +3730,11 @@ parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
 (2026-10-20: gained the sibling `exec_in_until`,
 `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
+(2026-12-27: lost `attribute_connection`, the container tier's lookup by process id, by
+recorded ruling `rr-container-tier-removed-3`.)
 
 - **One UVM per sandbox, behind the frozen registry.** `NativeWindowsVmBackend`
-  composes behind `SandboxRegistry` exactly like AVF/youki; `backend_handle =
+  composes behind `SandboxRegistry` exactly like AVF; `backend_handle =
   uvm_<guid>`. The VM boundary is the isolation; the guest's in-guest
   seccomp/Landlock/cgroups are defense-in-depth, and (as on AVF) in-guest hardening
   beyond the VM boundary is a deferred decision. The tier adds **NO audit kind**
@@ -4244,18 +4002,19 @@ The Linux virtualized sandbox tier (the spec's separate-kernel tier,
 unchanged): `proxd` drives one external
 `firecracker` micro-VM per sandbox over the five-PUT API UDS, behind the frozen
 `SandboxRegistry` — the third VM twin (AVF · HCS · Firecracker; ADR 0023,
-Accepted) and the FIRST runtime two-backend registry composition on one target
-(youki + Firecracker, kind-keyed). All of the following are normative.
+Accepted), and since ADR 0039 Linux's only backend. All of the following are normative.
 *Amended 2026-09-28 (gortyn/phase-5, by the operator's ruling of 2026-09-26):*
 `SandboxRegistry::create` gained the `SshDial` id — the v1.0/3.7 network-policy
 parameter became `EgressCapabilities { network_policy, ssh_dial }` on the trait
 and all four backends; frozen means changed only by a recorded ruling, as here.
 (2026-10-20: gained the sibling `exec_in_until`,
 `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
+(2026-12-27: lost `attribute_connection`, the container tier's lookup by process id, by
+recorded ruling `rr-container-tier-removed-3`.)
 
 - **One micro-VM per sandbox, behind the frozen registry.**
   `FirecrackerBackend` composes behind `SandboxRegistry` exactly like
-  AVF/HCS/youki; `SandboxKind::NativeLinuxVm` (`'native_linux_vm'` store TEXT,
+  AVF/HCS; `SandboxKind::NativeLinuxVm` (`'native_linux_vm'` store TEXT,
   zero migration); the phase's wire footprint is exactly two append-only
   proto additions — the enum value `SANDBOX_KIND_REQUEST_NATIVE_VM = 3`
   (sandbox.proto) and the tag-26 `sandbox_lifecycle_tiered` grant +
@@ -4314,7 +4073,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   agent channel's own justification in the macOS vsock bullet: ONE uniform
   number on both VM tiers, bound BEFORE `InstanceStart` iff the spec carries a
   resolved `AgentSocket` directive — an unrequested channel has NO listener —
-  and served by the container tier's own accept loop verbatim; `MAX_MUX_PORT` is
+  and served by `run_uds_agent_listener_loop`; `MAX_MUX_PORT` is
   computed from the agent port and the 9p ceiling so the per-sandbox `sun_path`
   check bounds on the true maximum, `max_mux_port_is_the_true_maximum`). Control rides the shared `control_host.rs`
   (`PeerAttribution` "cid"; `lookup_vsock` `Some` on Linux for the first
@@ -4485,7 +4244,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   entrypoint (the seccomp allow-list via three stacked seccompiler filters —
   `clone3`→`ENOSYS`, install order load-bearing, Filter A allowing `clone` only
   without a `CLONE_NEW*` flag (a 32-bit `MaskedEq(CLONE_NAMESPACE_FLAGS) == 0`
-  rule; anything else `EPERM`, as on the container tier), pinned by
+  rule; anything else `EPERM`), pinned by
   `clone_with_a_namespace_flag_returns_eperm_after_arming`, and an `ioctl` override that
   refuses `DENIED_TTY_IOCTLS` (`TIOCSTI`, `TIOCCONS`, `TIOCLINUX`) with `EPERM`,
   the request compared as a 32-bit word; a Firecracker exec holds no
@@ -4493,7 +4252,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   syscall, pinned by `denied_tty_ioctls_return_eperm_and_other_ioctls_pass`;
   landlock with tier-local RW paths = the tmpfs mounts plus (byzantion/9.3) the
   writable-`Bind` 9p-share mountpoints, each granted every right but
-  `MakeChar`/`MakeBlock` on both tiers; NNP); the applier is `all(linux, x86_64)`.
+  `MakeChar`/`MakeBlock`; NNP); the applier is `all(linux, x86_64)`.
   RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
   mounts realize PER ROLE (byzantion/9.5): the workspace role is a 9p share
   when a host path is supplied and guest tmpfs when not, while the harness
@@ -4627,7 +4386,7 @@ CLAUDE.md "Versioning conventions" carries the short rule).
 - **`unsafe` is confined to a fixed, enumerated set of crates.** `unsafe` is
   disallowed except in **four** crates that genuinely need it —
   `proxenos-ipc` (peer-credential FFI, vsock/named-pipe/HvSocket adoption),
-  `proxenos-sandbox` (OCI-spec construction, vsock, AVF bindings),
+  `proxenos-sandbox` (vsock, handed-over descriptors, AVF bindings),
   `proxenos-agent-entrypoint` (the guest PID-1's raw libc syscalls), and
   `proxenos-hcs` (the `cfg(target_os="windows")` HCS / WinSock `AF_HYPERV` FFI
   binding, the macOS-VMM vendoring pattern's Windows twin; ratified in ADR 0013,
@@ -7174,9 +6933,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   whenever tag 29 was checked. A sandbox door ALWAYS sends the attestation
   slot and the host door never does, so on an honest seat an absent slot
   means the request came through the host door. That is "host-side" only in
-  the qualified sense of the `agent.*` bullet: a bind can expose the runtime
-  directory (`docs/future/0125`). The slot is recorded and never authorizes
-  (P4-30).
+  the qualified sense of the `agent.*` bullet. The slot is recorded and never
+  authorizes (P4-30).
 - **The three verdict kinds are append-only** (`grant.allowed`,
   `grant.denied`, `grant.set_aging`); their user, session and task actors are
   None — attribution is in-payload, the `mesh.inference_denied` discipline —
