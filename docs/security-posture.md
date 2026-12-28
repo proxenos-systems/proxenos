@@ -134,7 +134,8 @@ missing reason. `owed/release-readiness/t13/183` needs no fault either, and
 
 Most rows are limits the design states. Several have a change planned or proposed; among them,
 `future/0131`, `future/0209` and `owed/release-readiness/t13/49` are defects,
-`owed/release-readiness/t9/51` and `owed/release-readiness/t10/02` are hardening items, and
+`owed/release-readiness/t9/51` is fixed, and its row names a limit that stays;
+`owed/release-readiness/t10/02` is a hardening item, and
 `future/0261` recommends a change not yet decided.
 
 | Item | What | Why accepted | Ruling |
