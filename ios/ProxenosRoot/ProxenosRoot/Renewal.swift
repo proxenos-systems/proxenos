@@ -15,8 +15,8 @@ enum Renewal {
             case .noMachines:
                 return "There are no machines to renew yet."
             case .noMemberList:
-                return "This phone has no list of machines to renew. Import a request from a "
-                    + "computer."
+                return "This phone has no record of your machines, or can't read it, so it "
+                    + "can't renew them. Only an all-new request (an identity reset) can sign."
             case .noRelayList:
                 return "This phone's record is from before relays, so it can't tell which ones "
                     + "to keep. Import a request from a computer."

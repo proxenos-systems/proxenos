@@ -2,6 +2,7 @@
 |---|---|---|
 | rr-operator-3272 | 2026-12-28 | Operator: LLM Root's "Renew certificates" button and its words are approved; the request it prepares is not defined in the shared Rust code. [§](#rr-operator-3272--renew-certificates-on-the-phone) |
 | rr-operator-3316-2 | 2026-12-28 | Operator: the message for a request that is out of date also fits one that was prepared on the phone. [§](#rr-operator-3316-2--a-request-that-is-out-of-date) |
+| rr-operator-3366 | 2026-12-28 | Operator: LLM Root says what a phone without a record of its machines can do; invariants.md names it as a third composer. [§](#rr-operator-3366--a-phone-without-a-record-and-the-third-composer) |
 
 ### rr-operator-3272 — "Renew certificates" on the phone
 
@@ -22,3 +23,13 @@
 - **Decision:** Yes, letter for letter: that sentence and that one line, no other guarded line.
 - **Why:** What was shown: the old sentence beside the new one, and the state in which it is read.
 - **Supersedes:** none
+
+### rr-operator-3366 — a phone without a record, and the third composer
+
+- **Date:** 2026-12-28
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** When LLM Root has no readable record of the machines, "Renew certificates" told the person to import a request from a computer. The signing refuses that request too, because it names existing machines. May the sentence say what is possible instead, also where a machine is added? And may invariants.md say that the phone now prepares a renewal itself, and which protections hold on that path?
+- **Decision:** Yes, letter for letter: both sentences, and the paragraph on LLM Root as a third composer.
+- **Why:** What was shown: the old sentence beside the new one, and the engine's refusal. The second half of the new sentence stands on the review screen already.
+- **Supersedes:** the first of the three refusals approved in rr-operator-3272

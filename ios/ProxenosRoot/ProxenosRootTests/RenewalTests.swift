@@ -60,6 +60,25 @@ private func phone(
     return model
 }
 
+/// What `createRoot` saves: a root that has signed nothing.
+private let nothingSigned = Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:])
+
+/// A healthy phone whose record cannot be read any more after some reads.
+private final class FailingStore: BaselineStore {
+    private let healthy = AnchorBackedBaselineStore.healthy(record())
+    var loadsLeft = Int.max
+
+    func load() throws -> Baseline? {
+        guard loadsLeft > 0 else { throw BaselineStoreError.regressed("made up") }
+        loadsLeft -= 1
+        return try healthy.load()
+    }
+
+    func save(_ baseline: Baseline) throws { try healthy.save(baseline) }
+    func recoveryAnchor() -> BaselineAnchor? { healthy.recoveryAnchor() }
+    func restoreWitnessPresent() -> Bool { healthy.restoreWitnessPresent() }
+}
+
 /// A request that a computer sent: the seat alone, so the coordinator goes.
 private let fromAComputer = CeremonyRequest(
     version: 5, ceremonyID: "from-a-computer", installedEpoch: 3,
@@ -149,8 +168,8 @@ struct RenewalTests {
             switch self {
             case .noMembersYet: return "There are no machines to renew yet."
             case .lost, .unreadable, .anchorAlone:
-                return "This phone has no list of machines to renew. "
-                    + "Import a request from a computer."
+                return "This phone has no record of your machines, or can't read it, so it "
+                    + "can't renew them. Only an all-new request (an identity reset) can sign."
             case .withoutRelays:
                 return "This phone's record is from before relays, so it can't tell which ones "
                     + "to keep. Import a request from a computer."
@@ -168,14 +187,15 @@ struct RenewalTests {
         }
     }
 
-    /// Where the record cannot be renewed, the tap says why, and no request
-    /// stays open: the button would open the review of the earlier one.
+    /// Where the record cannot be renewed, the tap says why, and a request
+    /// that is open stays open. It signs nothing: the record is no longer the
+    /// one that its review showed.
     @Test(arguments: Record.allCases)
-    func itRefusesAndLeavesNoRequestOpen(kind: Record) throws {
+    func itRefusesAndLeavesTheOpenRequestAsItWas(kind: Record) throws {
         let store = AnchorBackedBaselineStore.healthy(record())
         let model = phone(store)
         try model.review(fromAComputer)
-        try #require(model.request != nil)
+        let diff = try #require(model.diff)
         let damaged = kind.store
         store.baselineData = damaged.baselineData
         store.anchorData = damaged.anchorData
@@ -183,12 +203,65 @@ struct RenewalTests {
         model.renew()
 
         #expect(model.lastError?.message == kind.refusal)
-        #expect(model.request == nil)
-        #expect(model.diff == nil)
+        #expect(model.request == fromAComputer)
+        #expect(model.origin == .file)
+        #expect(model.diff == diff)
+
+        model.lastError = nil
+        model.approveAndSign()
+        #expect(
+            model.lastError?.message
+                == (kind == .wentBackwards
+                    ? kind.refusal
+                    : presentableDescription(CeremonyError.recordsChangedSinceReview)))
         #expect(store.baselineData == damaged.baselineData)
     }
 
-    /// A phone that never had a root has lost nothing.
+    /// The first request of a new root, with a name typed into it: a renewal
+    /// has nothing to renew yet, and the request then signs as it was.
+    @Test func aRefusedRenewalLeavesTheFirstRequestToSign() throws {
+        let store = AnchorBackedBaselineStore.healthy(nothingSigned)
+        let model = phone(store)
+        let first = CeremonyRequest(
+            version: 5, ceremonyID: "the-first", installedEpoch: 0, existing: [],
+            new: [.init(endpointIDHex: hex("11"), capabilityPubkeyHex: seatKey)],
+            relays: [fsn1])
+        try model.review(first)
+        model.editedPetnames = ["studio"]
+        let allocated = model.allocatedNewUUIDs
+
+        model.renew()
+
+        #expect(model.lastError?.message == "There are no machines to renew yet.")
+        #expect(model.request == first)
+        #expect(model.allocatedNewUUIDs == allocated)
+        #expect(model.editedPetnames == ["studio"])
+        model.lastError = nil
+        model.approveAndSign()
+        #expect(model.lastError == nil)
+        let after = try #require(try store.load())
+        #expect(after.lastSignedEpoch == 1)
+        #expect(after.members.map(\.name) == allocated)
+        #expect(after.petnames == [allocated[0]: "studio"])
+    }
+
+    /// An error after that, while the review opens, leaves no request open: the
+    /// button would open a review that is half the one and half the other.
+    @Test func anErrorWhileItsReviewOpensLeavesNoRequestOpen() throws {
+        let store = FailingStore()
+        let model = phone(store)
+        try model.review(fromAComputer)
+        // The renewal reads the record once, and its review once more.
+        store.loadsLeft = 1
+        model.renew()
+        #expect(model.lastError != nil)
+        #expect(model.request == nil)
+        #expect(model.diff == nil)
+    }
+
+    /// A phone that never had a root has lost nothing, nor has one whose new
+    /// root has not signed yet: it has a record that says so. A root without
+    /// any record has lost it.
     @Test func aNewPhoneHasNoMachinesYet() throws {
         let records = try CeremonyEngine.StoredRecords(in: AnchorBackedBaselineStore())
         #expect(throws: Renewal.Refusal.noMachines) {
@@ -196,6 +269,11 @@ struct RenewalTests {
         }
         #expect(throws: Renewal.Refusal.noMemberList) {
             try Renewal.request(from: records, rootExists: true)
+        }
+        let newRoot = try CeremonyEngine.StoredRecords(
+            in: AnchorBackedBaselineStore.healthy(nothingSigned))
+        #expect(throws: Renewal.Refusal.noMachines) {
+            try Renewal.request(from: newRoot, rootExists: true)
         }
     }
 

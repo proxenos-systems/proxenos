@@ -43,7 +43,7 @@ enum ApprovalGlyph: CaseIterable {
         case .nameAlreadyUsed: return "person.crop.circle.badge.questionmark"
         case .details: return "info.circle"
         case .sign: return "signature"
-        case .renew: return "arrow.clockwise"
+        case .renew: return "calendar.badge.clock"
         case .recordsIntact: return "checkmark.shield.fill"
         case .recordsLost: return "xmark.shield.fill"
         case .restoreCheck: return "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90"

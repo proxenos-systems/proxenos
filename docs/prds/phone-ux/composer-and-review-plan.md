@@ -326,7 +326,7 @@ as #759 on 2026-12-09 and no longer exists on origin. This plan does not edit th
 ## As built: Renew (B2)
 
 "Renew certificates" is a button on LLM Root's main screen, under "Import ceremony request".
-It opens the review that a file opens, which says "Prepared here". Three things differ from the
+It opens the review that a file opens, which says "Prepared here". Four things differ from the
 plan above:
 
 - **No shared definition (Q4, rr-operator-3272).** The prepared request never leaves the phone,
@@ -334,6 +334,10 @@ plan above:
   no vectors.
 - **No emitter was written.** `CeremonyRequest` can encode itself. `Renewal.swift` builds the
   value, encodes it and decodes it in memory, so the checks of an imported file run on it.
+- **One message of a guarded file changed (rr-operator-3316-2),** although B2's acceptance says
+  that no guarded file is edited. `CeremonyEngine.swift` says what to do when the phone's records
+  change while a request is open; it now names a prepared request too. The guard script lists that
+  one change.
 - **A refusal opens no review.** It does not end in the review's record-problem state: the tap
   says why.
 
@@ -351,7 +355,8 @@ An Android app that composes a renewal follows these rules:
    that fails it (an old name in the place of an id, one key in two roles) refuses with the same
    words.
 7. A record that is missing, unreadable or went backwards refuses, and so does one without
-   members. A refusal leaves no request open, an earlier one from a file neither.
+   members. A refusal opens nothing, and a request that is open stays as it is, with the names
+   typed into it. An error later, while the review opens, leaves no request open.
 8. The review says where its request came from. It goes by what this phone last signed: a change
    that was signed and never installed is renewed with the rest, and the review shows no row for
    it. The line under the button says "this phone's last list".
