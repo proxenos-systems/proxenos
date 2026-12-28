@@ -248,13 +248,13 @@ fn bootstrap_view(b: &proto::MeshRelayBootstrapProto) -> MeshRelayBootstrapView 
 /// authoritative for THAT class; the reason string is only consulted to tell
 /// an `unauthorized:` deny from an unrecognized failure. Anything the seat
 /// cannot classify is TRANSIENT — a rate-limit blip or a service outage must
-/// never render as "you are not subscribed", because the seat has no evidence
-/// for that claim and a paying customer would be the one reading it.
+/// never render as "no access", because the seat has no evidence for that
+/// claim and a mesh with access would be the one reading it.
 fn classify_gate(gated: bool, reason: &str) -> (RelayGateClass, Option<&'static str>) {
     if gated {
         return (
             RelayGateClass::Entitlement,
-            Some("This mesh has no active subscription for this relay."),
+            Some("This mesh has no access to this relay."),
         );
     }
     let reason = reason.trim();
@@ -579,8 +579,8 @@ mod tests {
 
     /// byzantion/10.5a, contract resolution 3: the deny-class matrix. Each
     /// class surfaces in a DIFFERENT place in the pane, so misclassifying is
-    /// not a cosmetic slip — it either tells a paying operator to go buy a
-    /// subscription, or hides a real problem entirely.
+    /// not a cosmetic slip — it either tells a mesh with access that it has
+    /// none, or hides a real problem entirely.
     ///
     /// LINK 3 of the three-link wire→pane chain: link 1 is `proxenos-agora`'s
     /// `local_twin::typed_reason_prefix_stable` (a REAL gated relay's typed
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(ok.gate_label, None);
         assert_eq!(ok.gate_detail, None);
 
-        // `entitlement:` ⇒ the ONE class that may suggest subscribing.
+        // `entitlement:` ⇒ the ONE class that says the mesh has no access.
         let gated = relay(true, "entitlement: voucher expired");
         assert_eq!(gated.gate_class, RelayGateClass::Entitlement);
         assert!(gated.gate_label.is_some());
@@ -618,8 +618,8 @@ mod tests {
         );
 
         // `unauthorized:` ⇒ NOT billing. A stale snapshot is fixed by
-        // publishing a ceremony; telling this operator to subscribe is a
-        // wrong answer, not just an unhelpful one.
+        // publishing a ceremony; telling this operator that the mesh has no
+        // access is a wrong answer, not just an unhelpful one.
         let stale = relay(false, "unauthorized: endpoint not in mesh membership");
         assert_eq!(stale.gate_class, RelayGateClass::Unauthorized);
         assert!(
@@ -638,14 +638,14 @@ mod tests {
         );
 
         // Unrecognized ⇒ transient, and the copy is CAUSAL, never a claim
-        // about subscription state the seat has no evidence for.
+        // about access the seat has no evidence for.
         let blip = relay(false, "connection refused (os error 61)");
         assert_eq!(blip.gate_class, RelayGateClass::Transient);
         let label = blip.gate_label.unwrap();
         assert!(label.contains("retrying"));
         assert!(
-            !label.to_lowercase().contains("subscri"),
-            "a transient failure must never read as an unsubscribed claim: {label}"
+            !label.to_lowercase().contains("access"),
+            "a transient failure must never read as missing access: {label}"
         );
 
         // `gated` is authoritative for its own class: a relay that sets it
@@ -693,7 +693,7 @@ mod tests {
 
     /// byzantion/10.5a as-built: a bootstrap row rides the SAME
     /// classification pipeline as an effective row — same closed enum, same
-    /// project-authored copy, same H8 truncation — so the subscribe banner's
+    /// project-authored copy, same H8 truncation — so the no-access banner's
     /// one trigger class means one thing on both lists.
     #[test]
     fn a_bootstrap_row_classifies_like_an_effective_row() {
@@ -706,7 +706,7 @@ mod tests {
         assert_eq!(gated.gate_class, RelayGateClass::Entitlement);
         assert_eq!(
             gated.gate_label.as_deref(),
-            Some("This mesh has no active subscription for this relay.")
+            Some("This mesh has no access to this relay.")
         );
         assert_eq!(
             gated.gate_detail.as_deref(),
