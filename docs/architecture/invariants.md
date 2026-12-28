@@ -6310,8 +6310,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `new` empty, `grants` pinned to `{"op":"none"}`), in memory, and it
   passes the same decode checks and review. Its `installed_epoch` is the
   epoch this phone last signed: it says nothing about the fleet and its
-  floor can never refuse, so on this path only the restore witness and
-  the anchor surface a restored or rolled-back record.
+  floor can never refuse, so on this path only what the phone keeps
+  itself surfaces a restored or rolled-back record: the restore witness,
+  the anchor and the list of signed files.
 - **The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4**
   (v1.0/8r discharged from paper): the recorded m34 run
   (`results/M3.4.jsonl`) proved envelope-gated cross-node dispatch with
