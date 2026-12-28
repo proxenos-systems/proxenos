@@ -39,36 +39,46 @@ use crate::basic_store::BasicRegister;
 use crate::basic_totals::DailyTotals;
 use crate::routes::{AppState, VOUCHER_VALIDITY_SECS, client_ip, refusal, refusal_retry_after};
 use crate::signer::VoucherSigner;
-use crate::store::RedemptionPolicy;
+use crate::store::{RedemptionPolicy, SqliteSubscriptionRepo, StoreError};
 use crate::subscribe::NonceStore;
 
 /// The largest body accepted here. An action is a root key, a nonce and a
 /// signature, about 380 bytes on the wire.
 pub const MAX_BODY_BYTES: usize = 1024;
 
-/// How long an action waits for the one before it.
+/// How long an action waits for the one before it, and any request here for a
+/// connection.
 const TURN_WAIT: Duration = Duration::from_secs(5);
 
-/// What the BASIC routes need beside [`AppState`]: the issuer key, and all they
-/// keep in memory. None of it is shared with the paid routes.
+/// How many database connections these routes have. They are their own, so
+/// whatever happens here leaves the paid routes theirs. More than one, so that
+/// voucher fetches go on beside an action.
+const CONNECTIONS: u32 = 4;
+
+/// What the BASIC routes need beside [`AppState`]: the issuer key, connections
+/// to the store, and all they keep in memory. None of it is shared with the paid
+/// routes.
 pub struct BasicRelays {
     signer: Arc<dyn VoucherSigner>,
+    repo: SqliteSubscriptionRepo,
     limiter: BasicLimiter,
     nonces: NonceStore,
     /// One action at a time, taken before a database connection is: however
-    /// many arrive, they hold one connection and leave the others to the paid
-    /// routes. Not so when callers hang up while the database is locked: the
-    /// turn passes on at once, but a connection comes back only when its
+    /// many arrive, they hold one of [`CONNECTIONS`] and leave the others to the
+    /// voucher fetches. Not so when callers hang up while the database is locked:
+    /// the turn passes on at once, but a connection comes back only when its
     /// statement ends, after the busy timeout at the latest.
     turn: Mutex<()>,
     totals: DailyTotals,
 }
 
 impl BasicRelays {
-    /// `signer` holds the BASIC issuer key, never the paid one (rule 13).
-    pub fn new(signer: Arc<dyn VoucherSigner>) -> Self {
+    /// `signer` holds the BASIC issuer key, never the paid one (rule 13). `repo`
+    /// is the service's store, of which this takes connections of its own.
+    pub fn new(signer: Arc<dyn VoucherSigner>, repo: &SqliteSubscriptionRepo) -> Self {
         Self {
             signer,
+            repo: repo.on_its_own_connections(CONNECTIONS, TURN_WAIT),
             limiter: BasicLimiter::new(),
             nonces: NonceStore::with_ttl(NONCE_TTL_SECS),
             turn: Mutex::new(()),
@@ -94,13 +104,27 @@ impl BasicRelays {
         refuse(StatusCode::INTERNAL_SERVER_ERROR, "internal")
     }
 
+    /// What the caller is told when the store gave `error`: `busy` when no
+    /// connection came free, which is load and no fault.
+    fn store_failed(&self, error: &StoreError, now: u64) -> Refusal {
+        match error {
+            StoreError::Db(sqlx::Error::PoolTimedOut) => busy(),
+            _ => self.internal(now),
+        }
+    }
+
     /// The guard is the turn: dropping it, a dropped request included, passes
     /// it on.
     async fn take_turn(&self) -> Result<MutexGuard<'_, ()>, Refusal> {
         tokio::time::timeout(TURN_WAIT, self.turn.lock())
             .await
-            .map_err(|_| refuse(StatusCode::SERVICE_UNAVAILABLE, "busy").after(TURN_WAIT.as_secs()))
+            .map_err(|_| busy())
     }
+}
+
+/// Too many callers at once.
+fn busy() -> Refusal {
+    refuse(StatusCode::SERVICE_UNAVAILABLE, "busy").after(TURN_WAIT.as_secs())
 }
 
 /// A refusal on its way to the caller.
@@ -305,7 +329,7 @@ async fn register(
         app_store_environment: state.app_store.as_ref().map(|c| c.policy.environment),
     };
     let _turn = basic.take_turn().await?;
-    match state.repo.register_basic(&root, policy, signed(now)).await {
+    match basic.repo.register_basic(&root, policy, signed(now)).await {
         Ok(BasicRegister::Registered { expires_at, new }) => {
             if new {
                 basic.totals.count_registration(now);
@@ -322,7 +346,7 @@ async fn register(
                 "registrations_full",
             ))
         }
-        Err(_) => Err(basic.internal(now)),
+        Err(error) => Err(basic.store_failed(&error, now)),
     }
 }
 
@@ -339,10 +363,10 @@ async fn renew(
     let ip = client_ip(&state, peer, &headers);
     let root = prove(basic, RelayRegistrationAction::Renew, ip, body, now)?;
     let _turn = basic.take_turn().await?;
-    match state.repo.renew_basic(&root, signed(now)).await {
+    match basic.repo.renew_basic(&root, signed(now)).await {
         Ok(Some(expires_at)) => Ok(done("renewed", Some(expires_at))),
         Ok(None) => Err(refuse(StatusCode::NOT_FOUND, "not_registered")),
-        Err(_) => Err(basic.internal(now)),
+        Err(error) => Err(basic.store_failed(&error, now)),
     }
 }
 
@@ -358,9 +382,9 @@ async fn delete(
     let ip = client_ip(&state, peer, &headers);
     let root = prove(basic, RelayRegistrationAction::Delete, ip, body, now)?;
     let _turn = basic.take_turn().await?;
-    match state.repo.delete_basic(&root).await {
+    match basic.repo.delete_basic(&root).await {
         Ok(()) => Ok(done("deleted", None)),
-        Err(_) => Err(basic.internal(now)),
+        Err(error) => Err(basic.store_failed(&error, now)),
     }
 }
 
@@ -384,11 +408,11 @@ async fn voucher(
     }
     let request: VoucherRequest = decode(&body)?;
     let root_pub_sec1 = decode_root(&request.root_pub_sec1)?;
-    let end = state
+    let end = basic
         .repo
         .basic_registration(&hash_of(&root_pub_sec1))
         .await
-        .map_err(|_| basic.internal(now))?
+        .map_err(|error| basic.store_failed(&error, now))?
         .and_then(|end| u64::try_from(end).ok())
         .filter(|end| *end > now)
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND, "unknown_root"))?;
@@ -416,14 +440,17 @@ mod tests {
         Arc::new(SoftwareVoucherSigner::new(key))
     }
 
-    fn relays() -> BasicRelays {
-        BasicRelays::new(signer())
+    async fn relays() -> (tempfile::TempDir, BasicRelays) {
+        let (dir, repo) = repo().await;
+        let relays = BasicRelays::new(signer(), &repo);
+        (dir, relays)
     }
 
     /// Paused time: the wait is passed by the clock, not by waiting.
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_second_action_waits_its_turn_then_is_refused() {
-        let basic = relays();
+        let (_dir, basic) = relays().await;
+        tokio::time::pause();
         let first = basic.take_turn().await.expect("the turn is free");
         let refused = basic.take_turn().await.expect_err("it is taken");
         assert_eq!((refused.error, refused.retry_after_secs), ("busy", Some(5)));
@@ -433,7 +460,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_dropped_request_passes_its_turn_on() {
-        let basic = Arc::new(relays());
+        let (_dir, basic) = relays().await;
+        let basic = Arc::new(basic);
         let (holding, held) = tokio::sync::oneshot::channel();
         let request = tokio::spawn({
             let basic = basic.clone();
@@ -450,9 +478,9 @@ mod tests {
         assert!(basic.turn.try_lock().is_ok());
     }
 
-    #[test]
-    fn nonces_are_dropped_without_a_request() {
-        let basic = relays();
+    #[tokio::test]
+    async fn nonces_are_dropped_without_a_request() {
+        let (_dir, basic) = relays().await;
         basic.nonces.issue_silently(0).expect("room");
         basic.forget_elapsed(NONCE_TTL_SECS);
         assert_eq!(basic.nonces.held(), 1, "it was live a moment ago");
@@ -469,12 +497,117 @@ mod tests {
     }
 
     /// The clean-up read the time, and a request then began the next generation.
-    #[test]
-    fn a_late_clean_up_drops_no_live_nonce() {
-        let basic = relays();
+    #[tokio::test]
+    async fn a_late_clean_up_drops_no_live_nonce() {
+        let (_dir, basic) = relays().await;
         let nonce = basic.nonces.issue_silently(NONCE_TTL_SECS).expect("room");
         basic.forget_elapsed(NONCE_TTL_SECS - 1);
         assert!(basic.nonces.consume(&nonce, NONCE_TTL_SECS));
+    }
+
+    /// An action that its root has signed, over a nonce of `basic`.
+    fn signed_action(
+        basic: &BasicRelays,
+        path: &str,
+        action: RelayRegistrationAction,
+    ) -> axum::http::Request<axum::body::Body> {
+        use p256::ecdsa::signature::Signer as _;
+
+        let key = p256::ecdsa::SigningKey::from_slice(&[0x21; 32]).unwrap();
+        let root = key.verifying_key().to_sec1_bytes().to_vec();
+        let nonce = basic
+            .nonces
+            .issue_silently(crate::routes::now_unix())
+            .unwrap();
+        let message =
+            proxenos_mesh_cert::relay_registration_signing_bytes(action, &nonce, &root).unwrap();
+        let signature: p256::ecdsa::Signature = key.sign(&message);
+        request(
+            path,
+            serde_json::json!({
+                "root_pub_sec1": crate::encode_hex(&root),
+                "nonce": crate::encode_hex(&nonce),
+                "pop_sig": crate::encode_hex(&signature.to_bytes()),
+            }),
+        )
+    }
+
+    fn request(path: &str, body: serde_json::Value) -> axum::http::Request<axum::body::Body> {
+        axum::http::Request::post(path)
+            .header("content-type", "application/json")
+            .extension(ConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40_000))))
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    /// The answer's status and its `error`, empty when it has none.
+    async fn ask(
+        router: &Router,
+        request: axum::http::Request<axum::body::Body>,
+    ) -> (StatusCode, String) {
+        use tower::ServiceExt as _;
+
+        let answer = router.clone().oneshot(request).await.unwrap();
+        let status = answer.status();
+        let body = axum::body::to_bytes(answer.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let error = body["error"].as_str().unwrap_or_default().to_owned();
+        (status, error)
+    }
+
+    const ACTIONS: [(&str, RelayRegistrationAction); 3] = [
+        ("/v1/basic/register", RelayRegistrationAction::Register),
+        ("/v1/basic/renew", RelayRegistrationAction::Renew),
+        ("/v1/basic/delete", RelayRegistrationAction::Delete),
+    ];
+
+    fn unlimited(repo: SqliteSubscriptionRepo, basic: &Arc<BasicRelays>) -> Router {
+        let rate = crate::routes::RateLimitConfig {
+            max_per_window: 0,
+            window_secs: 3_600,
+        };
+        crate::routes::router(
+            AppState::new(repo, basic.signer.clone(), rate).with_basic_relays(basic.clone()),
+        )
+    }
+
+    /// With every connection of these routes in use, each of them says `busy`,
+    /// which is no fault and in no total, and the paid routes go on.
+    #[tokio::test]
+    async fn without_a_free_connection_these_routes_are_busy_and_the_paid_ones_are_not() {
+        let (_dir, repo) = repo().await;
+        let basic = Arc::new(BasicRelays::new(signer(), &repo));
+        let router = unlimited(repo.clone(), &basic);
+        let key = p256::ecdsa::SigningKey::from_slice(&[0x31; 32]).unwrap();
+        let paying = key.verifying_key().to_sec1_bytes().to_vec();
+        let now = signed(crate::routes::now_unix());
+        let comp = repo.insert_comp(&hash_of(&paying), None, now).await;
+        comp.expect("a paid row");
+        let fetch = serde_json::json!({ "root_pub_sec1": crate::encode_hex(&paying) });
+
+        let mut in_use = Vec::new();
+        for _ in 0..CONNECTIONS {
+            in_use.push(basic.repo.pool().acquire().await.expect("a connection"));
+        }
+        tokio::time::pause();
+        let busy = (StatusCode::SERVICE_UNAVAILABLE, "busy".to_owned());
+        for (path, action) in ACTIONS {
+            let answer = ask(&router, signed_action(&basic, path, action)).await;
+            assert_eq!(answer, busy, "{path}");
+        }
+        let voucher = request("/v1/basic/voucher", fetch.clone());
+        assert_eq!(ask(&router, voucher).await, busy);
+        tokio::time::resume();
+
+        let paid = ask(&router, request("/v1/voucher", fetch)).await;
+        assert_eq!(paid.0, StatusCode::OK, "{paid:?}");
+        let tomorrow = basic.daily_totals(crate::routes::now_unix() + 86_400);
+        assert!(
+            tomorrow.contains("\nproxenos_basic_failures_last_day 0\n"),
+            "{tomorrow}"
+        );
     }
 
     async fn repo() -> (tempfile::TempDir, SqliteSubscriptionRepo) {
@@ -487,15 +620,15 @@ mod tests {
 
     /// Whoever holds the turn, no action gets to the store: they reach it one at
     /// a time and so hold one connection. Nor does the refusal reach a log (ADR
-    /// 0028 rule 10): `tests/basic_no_log.rs` cannot make a route wait. The clock
-    /// is paused only once the store is open; the wait for the turn then passes at
-    /// once.
+    /// 0028 rule 10): `tests/basic_no_log.rs` cannot make a route wait. The first
+    /// round is on the real clock: on a paused one the wait for a connection ends
+    /// at once too, and its answer is the same.
     #[tokio::test]
     async fn every_action_waits_for_the_turn() {
-        use p256::ecdsa::signature::Signer as _;
-        use tower::ServiceExt as _;
-
         let (dir, repo) = repo().await;
+        let basic = Arc::new(BasicRelays::new(signer(), &repo));
+        let router = unlimited(repo, &basic);
+        drop(basic.repo.pool().acquire().await.expect("a connection"));
         let log = dir.path().join("log");
         let _logging = tracing::subscriber::set_default(
             tracing_subscriber::fmt()
@@ -506,78 +639,40 @@ mod tests {
         tracing::trace!("instrument");
         let logged = || std::fs::read_to_string(&log).unwrap().lines().count();
         assert_eq!(logged(), 1);
-        let basic = Arc::new(relays());
-        let router = crate::routes::router(
-            AppState::new(
-                repo,
-                basic.signer.clone(),
-                crate::routes::RateLimitConfig {
-                    max_per_window: 0,
-                    window_secs: 3_600,
-                },
-            )
-            .with_basic_relays(basic.clone()),
-        );
-        let key = p256::ecdsa::SigningKey::from_slice(&[0x21; 32]).unwrap();
-        let root = key.verifying_key().to_sec1_bytes().to_vec();
         let _turn = basic.take_turn().await.expect("free");
+        for (path, action) in ACTIONS {
+            let asked = ask(&router, signed_action(&basic, path, action));
+            let answer = tokio::time::timeout(Duration::from_millis(250), asked).await;
+            assert!(answer.is_err(), "{path} did not wait: {answer:?}");
+        }
         tokio::time::pause();
-        for (path, action) in [
-            ("register", RelayRegistrationAction::Register),
-            ("renew", RelayRegistrationAction::Renew),
-            ("delete", RelayRegistrationAction::Delete),
-        ] {
-            let nonce = basic
-                .nonces
-                .issue_silently(crate::routes::now_unix())
-                .unwrap();
-            let message =
-                proxenos_mesh_cert::relay_registration_signing_bytes(action, &nonce, &root)
-                    .unwrap();
-            let signature: p256::ecdsa::Signature = key.sign(&message);
-            let body = serde_json::json!({
-                "root_pub_sec1": crate::encode_hex(&root),
-                "nonce": crate::encode_hex(&nonce),
-                "pop_sig": crate::encode_hex(&signature.to_bytes()),
-            });
-            let request = axum::http::Request::post(format!("/v1/basic/{path}"))
-                .extension(ConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40_000))))
-                .body(axum::body::Body::from(body.to_string()))
-                .unwrap();
-            let answer = router.clone().oneshot(request).await.unwrap();
-            assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
-            let answer = axum::body::to_bytes(answer.into_body(), 1024)
-                .await
-                .unwrap();
-            assert!(answer.windows(6).any(|w| w == b"\"busy\""), "{path}");
+        for (path, action) in ACTIONS {
+            let answer = ask(&router, signed_action(&basic, path, action)).await;
+            let busy = (StatusCode::SERVICE_UNAVAILABLE, "busy".to_owned());
+            assert_eq!(answer, busy, "{path}");
         }
         assert_eq!(logged(), 1, "a refusal logged a line");
     }
 
-    /// The clean-up reaches the memory that the routes use, not only the table: no
+    /// The memory is cleaned within a minute, long before the table's turn: no
     /// nonce and no caller's address stays because nobody asked again.
     #[tokio::test]
-    async fn the_clean_up_loop_empties_the_memory() {
+    async fn the_memory_is_emptied_within_a_minute() {
         let (_dir, repo) = repo().await;
+        let every = crate::basic_store::HOUSEKEEPING_INTERVAL;
         let (basic, cleaning) =
-            crate::basic_store::start_basic_relays(repo, Some(signer()), Duration::from_millis(20))
-                .await;
+            crate::basic_store::start_basic_relays(repo, Some(signer()), every).await;
         let basic = basic.expect("configured");
-        // No await up to the count, so no clean-up comes between.
+        tokio::time::pause();
         basic.nonces.issue_silently(0).expect("room");
         let caller = std::net::IpAddr::from([192, 0, 2, 1]);
         assert!(basic.limiter.admit_action(caller, 0));
         assert!(basic.limiter.admit_voucher(caller, 0));
         let held = || basic.nonces.held() + basic.limiter.tracked_sources();
         assert_eq!(held(), 3);
-        let gone = tokio::time::timeout(Duration::from_secs(10), async {
-            while held() > 0 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await;
+        tokio::time::sleep(Duration::from_secs(61)).await;
         cleaning.abort();
-        assert!(gone.is_ok());
+        assert_eq!(held(), 0);
     }
 
     /// The two nonce stores are apart: a flood on one side cannot fill the
@@ -585,7 +680,7 @@ mod tests {
     #[tokio::test]
     async fn a_purchase_nonce_is_unknown_here() {
         let (_dir, repo) = repo().await;
-        let basic = Arc::new(relays());
+        let basic = Arc::new(BasicRelays::new(signer(), &repo));
         let state = AppState::new(
             repo,
             basic.signer.clone(),

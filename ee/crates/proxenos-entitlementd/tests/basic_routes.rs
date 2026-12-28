@@ -24,9 +24,7 @@ use proxenos_entitlementd::basic::{
 use proxenos_entitlementd::basic_routes::MAX_BODY_BYTES;
 use proxenos_entitlementd::basic_store::registration_end;
 use proxenos_entitlementd::basic_totals::metrics_router;
-use proxenos_entitlementd::routes::{
-    AppState, AppStoreConfig, RateLimitConfig, VOUCHER_VALIDITY_SECS, router,
-};
+use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, router};
 use proxenos_entitlementd::signer::SoftwareVoucherSigner;
 use proxenos_entitlementd::store::{self, FirstBindLiveness, SqliteSubscriptionRepo};
 use proxenos_mesh_cert::{
@@ -81,9 +79,9 @@ async fn a_mesh_registers_fetches_renews_and_deletes() {
     let at = u64::try_from(now()).expect("positive");
     let basic = verify_basic_voucher(&voucher, &[&service.basic_pub], at).expect("a BASIC voucher");
     assert_eq!(basic.root_pub_sec1(), root.pub_sec1());
+    let seven_days = at + 7 * 86_400;
     assert!(
-        basic.expires_at_unix() <= at + VOUCHER_VALIDITY_SECS
-            && basic.expires_at_unix() + 60 >= at + VOUCHER_VALIDITY_SECS,
+        (seven_days - 60..=seven_days).contains(&basic.expires_at_unix()),
         "seven days, as a paid one"
     );
     // Neither the other check nor the other key takes it.
@@ -239,6 +237,61 @@ async fn a_limited_caller_spends_no_nonce() {
 
     let registered = service.post(REGISTER.0, request).await;
     assert_eq!(registered.status, StatusCode::OK, "{registered:?}");
+}
+
+/// The approved number is of whole actions: ten an hour from one address, its
+/// number and itself both sent from there.
+#[tokio::test]
+async fn ten_whole_actions_an_hour_pass_from_one_address() {
+    let service = Service::start().await;
+    let peer = service.fresh_peer();
+    for n in 1..=10 {
+        let answer = service.post_from(peer, "/v1/basic/nonce", "").await;
+        let nonce = answer.json()["nonce"].as_str().expect("a nonce").to_owned();
+        let request = Root::new(0x21).request(REGISTER.1, &nonce);
+        let answer = service.post_from(peer, REGISTER.0, request).await;
+        assert_eq!(answer.status, StatusCode::OK, "action {n}");
+    }
+    let eleventh = service.post_from(peer, "/v1/basic/nonce", "").await;
+    assert_eq!(eleventh.error(), "rate_limited");
+}
+
+/// Callers of the free routes who hang up while the database is locked leave
+/// their connections busy until it is free again. Those are never the paid
+/// routes' connections, however many hang up.
+#[tokio::test]
+async fn callers_who_hang_up_take_no_connection_from_the_paid_routes() {
+    let service = Service::start().await;
+    let (root, paying) = (Root::new(0x21), Root::new(0x23));
+    let comp = service.repo.insert_comp(&paying.hash(), None, now()).await;
+    comp.expect("comp");
+    let lock = service.repo.pool().begin_with("BEGIN IMMEDIATE").await;
+    let lock = lock.expect("lock");
+    for n in 0..12 {
+        let nonce = service.nonce().await;
+        let (path, action) = ACTIONS[n % 3];
+        let action = service.post(path, root.request(action, &nonce));
+        let given_up = tokio::time::timeout(Duration::from_millis(50), action).await;
+        assert!(given_up.is_err(), "action {n} did not wait for the lock");
+    }
+    let paid = service.voucher("/v1/voucher", &paying);
+    let paid = tokio::time::timeout(Duration::from_secs(2), paid).await;
+    assert_eq!(paid.expect("served at once").status, StatusCode::OK);
+    lock.rollback().await.expect("unlock");
+}
+
+/// Whoever deletes the free registration keeps what they paid for.
+#[tokio::test]
+async fn deleting_the_registration_leaves_a_paid_subscription_alone() {
+    let service = Service::start().await;
+    let root = Root::new(0x21);
+    stored(&service, &root, now() + 1_000).await;
+    let comp = service.repo.insert_comp(&root.hash(), None, now()).await;
+    comp.expect("comp");
+    assert_eq!(service.act(&root, DELETE).await.status, StatusCode::OK);
+    assert_eq!(held(&service, &root).await, None);
+    let paid = service.voucher("/v1/voucher", &root).await;
+    assert_eq!(paid.status, StatusCode::OK, "{paid:?}");
 }
 
 /// Behind the front proxy every request has the proxy's address: the limits
@@ -504,9 +557,18 @@ async fn malformed_requests_are_refused_by_name() {
     assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
 }
 
+/// Wait until midnight UTC is not about to fall into the test.
+async fn away_from_midnight() {
+    let left = 86_400 - now().rem_euclid(86_400);
+    if left < 30 {
+        tokio::time::sleep(Duration::from_secs(left.unsigned_abs() + 1)).await;
+    }
+}
+
 /// A service whose count of today is a whole day's: the registrations of the day
 /// it started on are never shown.
 async fn running_for_days() -> Service {
+    away_from_midnight().await;
     let service = Service::start().await;
     let earlier = u64::try_from(now()).expect("positive") - 3 * 86_400;
     service.basic.daily_totals(earlier);
@@ -580,6 +642,7 @@ async fn every_internal_error_is_counted() {
 /// The page is on its own listener only, and today's count is not on it.
 #[tokio::test]
 async fn the_totals_page_is_apart_and_holds_back_the_running_day() {
+    away_from_midnight().await;
     let mut service = Service::start().await;
     service.act(&Root::new(0x21), REGISTER).await;
     let get = || {
@@ -593,7 +656,6 @@ async fn the_totals_page_is_apart_and_holds_back_the_running_day() {
     let page = service.send(get()).await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(!page.body.contains('{'), "a label: {}", page.body);
-    // Red only if midnight UTC falls between the two requests.
     let samples = page.body.lines().filter(|line| !line.starts_with('#'));
     assert_eq!(samples.count(), 0, "{}", page.body);
 }
@@ -604,35 +666,14 @@ fn entitlementd(args: &[&str]) -> std::process::Command {
     command
 }
 
-/// One key for both tiers would let whoever gets hold of the BASIC key sign paid
-/// vouchers too (ADR 0028 rule 13).
-#[test]
-fn serve_refuses_one_key_for_both_tiers() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
-    let path = |name: &str| dir.path().join(name).to_str().expect("utf-8").to_owned();
-    let (key, copy) = (path("paid.key"), path("basic.key"));
-    let made = entitlementd(&["keygen", "--out", &key])
-        .output()
+/// Start `serve` with `args`, which it must refuse, and return what it says.
+fn refused(args: &[&str]) -> String {
+    let mut serve = entitlementd(&["serve"])
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .expect("run");
-    assert!(made.status.success());
-    // `copy` keeps the mode, which the loader checks.
-    std::fs::copy(&key, &copy).expect("copy");
-
-    let mut serve = entitlementd(&[
-        "serve",
-        "--listen",
-        "127.0.0.1:0",
-        "--db",
-        &path("test.db"),
-        "--issuer-key-file",
-        &key,
-        "--basic-issuer-key-file",
-        &copy,
-    ])
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::piped())
-    .spawn()
-    .expect("run");
     // It would serve for ever if it did not refuse.
     let deadline = Instant::now() + Duration::from_secs(30);
     let status = loop {
@@ -647,11 +688,83 @@ fn serve_refuses_one_key_for_both_tiers() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(status.map(|s| s.success()), Some(false), "it started");
-    let stderr = std::io::read_to_string(serve.stderr.take().expect("piped")).expect("read");
-    assert!(
-        stderr.contains("holds the same key as --issuer-key-file"),
-        "{stderr}"
-    );
+    std::io::read_to_string(serve.stderr.take().expect("piped")).expect("read")
+}
+
+/// Whatever `serve` refuses to start on, it finds before it opens the database:
+/// opening migrates it, and then the older build does not start any more.
+///
+/// The first case is ADR 0028 rule 13: with one key for both tiers, whoever gets
+/// hold of the BASIC key could sign paid vouchers too.
+#[test]
+fn a_refused_start_leaves_the_database_alone() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let path = |name: &str| dir.path().join(name).to_str().expect("utf-8").to_owned();
+    let (paid, copy, basic) = (path("paid.key"), path("copy.key"), path("basic.key"));
+    for key in [&paid, &basic] {
+        let made = entitlementd(&["keygen", "--out", key]).output();
+        assert!(made.expect("run").status.success());
+    }
+    // `copy` keeps the mode, which the loader checks.
+    std::fs::copy(&paid, &copy).expect("copy");
+    let missing = path("missing.key");
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let taken = taken.local_addr().expect("address").to_string();
+    let free = "127.0.0.1:0";
+
+    let keys: [&str; 3] = ["--issuer-key-file", &paid, "--basic-issuer-key-file"];
+    let cases: [(&[&str], &str); 7] = [
+        (&[&copy], "holds the same key as --issuer-key-file"),
+        (&[&missing], "own, made with `keygen --tier basic`"),
+        (&[&basic, "--listen", &taken], "bind --listen"),
+        (
+            &[&basic, "--metrics-listen", &taken],
+            "bind --metrics-listen",
+        ),
+        (
+            &[&basic, "--app-store-bundle-id", "x"],
+            "at least one --app-store-product-id",
+        ),
+        (
+            &[
+                &basic,
+                "--app-store-bundle-id",
+                "x",
+                "--app-store-product-id",
+                "x",
+            ],
+            "needs --asc-key-id",
+        ),
+        (
+            &[
+                &basic,
+                "--app-store-bundle-id",
+                "x",
+                "--app-store-product-id",
+                "x",
+                "--app-store-environment",
+                "x",
+            ],
+            "environment",
+        ),
+    ];
+    // An empty file is a database that `serve` would fill.
+    let (absent, empty) = (path("absent.db"), path("empty.db"));
+    std::fs::write(&empty, "").expect("write");
+    for (args, says) in cases {
+        for db in [&absent, &empty] {
+            let mut all: Vec<&str> = vec!["--db", db];
+            if !args.contains(&"--listen") {
+                all.extend(["--listen", free]);
+            }
+            all.extend(keys);
+            all.extend(args);
+            let stderr = refused(&all);
+            assert!(stderr.contains(says), "{args:?}: {stderr}");
+        }
+        assert!(!std::path::Path::new(&absent).exists(), "{args:?}");
+        assert_eq!(std::fs::read(&empty).expect("read"), b"", "{args:?}");
+    }
 }
 
 /// What `serve` puts together: the routes, the clean-up and the totals' own

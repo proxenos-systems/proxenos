@@ -52,7 +52,8 @@ use crate::appstore::jws::verify_apple_jws;
 use crate::appstore::liveness::{LivenessCheck, NotLive, confirm_live};
 use crate::appstore::model::TransactionPayload;
 use crate::routes::{
-    AppState, AppStoreConfig, RETRY_AFTER_MAX_SECS, client_ip, refusal, refusal_retry_after,
+    AppState, AppStoreConfig, RETRY_AFTER_MAX_SECS, client_ip, is_over, refusal,
+    refusal_retry_after,
 };
 use crate::store::{BindError, BindOutcome, FirstBindLiveness};
 
@@ -124,15 +125,15 @@ struct Generations {
 }
 
 impl Generations {
-    /// Make `epoch` the current generation.
+    /// Make `epoch` the current generation, if the one held is over.
     fn rotate(&mut self, epoch: u64) {
-        if self.epoch == epoch {
+        if !is_over(self.epoch, epoch) {
             return;
         }
         let carried = std::mem::take(&mut self.current);
         // One generation back is still spendable; two back cannot be. A
-        // backwards clock step lands here too and drops both, which costs
-        // the holders one extra round trip and never admits a dead nonce.
+        // clock set back by more than a generation lands here too and drops
+        // both, which costs the holders one extra round trip.
         self.previous = if epoch == self.epoch + 1 {
             carried
         } else {
@@ -203,19 +204,12 @@ impl NonceStore {
     }
 
     /// Drop the generations in which every nonce is dead. An [`issue`] does it
-    /// too; this is for the hours in which none comes.
-    ///
-    /// The next generation stays: `now_unix` was read before the lock was taken,
-    /// and an [`issue`] may have begun it in between, so its nonces are live. Any
-    /// later one is from a clock that was ahead and has been set right.
+    /// too; this is for the time in which none comes.
     ///
     /// [`issue`]: NonceStore::issue
     pub(crate) fn forget_elapsed(&self, now_unix: u64) {
-        let epoch = now_unix / self.ttl_secs;
         let mut live = self.live.lock().expect("nonce store mutex poisoned");
-        if epoch > live.epoch || epoch + 1 < live.epoch {
-            live.rotate(epoch);
-        }
+        live.rotate(now_unix / self.ttl_secs);
     }
 
     #[cfg(test)]
@@ -251,7 +245,9 @@ impl NonceStore {
             .remove(&key)
             .or_else(|| live.previous.remove(&key));
         match found {
-            Some(expiry) => expiry > now_unix,
+            // An end further ahead than a lifetime was set by a clock that has
+            // been set back since: how old the nonce is, nobody knows.
+            Some(expiry) => expiry > now_unix && expiry - now_unix <= self.ttl_secs,
             None => false,
         }
     }
@@ -622,6 +618,45 @@ async fn confirm_with_rail(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A nonce whose end is further ahead than a lifetime is from a clock that
+    /// has been set back since. It is refused without a request in between that
+    /// would have dropped it.
+    #[test]
+    fn a_nonce_from_a_clock_that_was_ahead_is_refused() {
+        let store = NonceStore::with_ttl(120);
+        for (issued, spent, live) in [
+            (1_000, 1_000, true),
+            (1_000, 1_119, true),
+            (1_000, 1_120, false),
+            (1_001, 1_000, false),
+            (4_600, 1_000, false),
+        ] {
+            let nonce = store.issue(issued).expect("room");
+            assert_eq!(
+                store.consume(&nonce, spent),
+                live,
+                "issued at {issued}, spent at {spent}"
+            );
+        }
+    }
+
+    /// A request that read its clock just before the generation turned, and came
+    /// second, drops no live nonce. A clock set back by more than one does.
+    #[test]
+    fn a_late_request_does_not_turn_the_generation_back() {
+        let store = NonceStore::with_ttl(120);
+        let before = store.issue(239).expect("room");
+        let after = store.issue(240).expect("room");
+        let late = store.issue(239).expect("room");
+        assert_eq!(store.held(), 3);
+        for nonce in [&before, &after, &late] {
+            assert!(store.consume(nonce, 240));
+        }
+        store.issue(1_200).expect("room");
+        store.issue(1_000).expect("room");
+        assert_eq!(store.held(), 1, "two generations back starts again");
+    }
 
     fn live_len(store: &NonceStore) -> usize {
         let live = store.live.lock().expect("mutex");

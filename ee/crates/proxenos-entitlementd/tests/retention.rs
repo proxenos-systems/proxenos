@@ -224,7 +224,11 @@ fn store_bytes(db: &Path) -> Vec<u8> {
     let mut wal = db.as_os_str().to_owned();
     wal.push("-wal");
     // An emptied log may be a zero-length file or absent; both hold nothing.
-    bytes.extend(read(&wal).stdout);
+    if Path::new(&wal).exists() {
+        let log = read(&wal);
+        assert!(log.status.success(), "read the write-ahead log");
+        bytes.extend(log.stdout);
+    }
     bytes
 }
 

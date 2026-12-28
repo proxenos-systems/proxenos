@@ -426,19 +426,82 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
 
-    let pool = store::open(&db).await?;
-    let repo = SqliteSubscriptionRepo::new(pool);
-    // owed/release-readiness/t13/67: ended rows are deleted 180 days after
-    // their period end. Detached, like the key probe: the listener waits only
-    // for the first clean-up of the free relay registrations, below.
-    tokio::spawn(store::run_retention_sweeps(
-        repo.clone(),
-        store::RETENTION_SWEEP_INTERVAL,
-    ));
+    // Whatever can refuse the start comes before the database is opened: opening
+    // migrates it, and an older build does not start on a migrated one.
     let signer = SoftwareVoucherSigner::load(&issuer_key_file)?;
     let basic_signer = basic_issuer_key_file
         .map(|path| load_basic_signer(&path, &signer))
         .transpose()?;
+
+    // The App Store rail mounts only when fully specified. A half-configured
+    // rail is refused at startup rather than served in a state where some
+    // purchases would bind and others silently would not.
+    let (app_store, probe) = match app_store_bundle_id {
+        Some(bundle_id) => {
+            anyhow::ensure!(
+                !app_store_product_ids.is_empty(),
+                "--app-store-bundle-id requires at least one --app-store-product-id"
+            );
+            let environment = parse_environment(&app_store_environment)?;
+            let anchors = anchors::configured()?;
+            // ONE environment value builds both the policy that admits a
+            // transaction and the client that asks Apple about it, so the host
+            // reached and the environment enforced cannot diverge. Apple's
+            // sandbox and production are different HOSTS; a fixed one would
+            // make every sandbox rehearsal bind fail closed against production.
+            let (liveness, probe) = liveness_for(
+                environment,
+                &bundle_id,
+                asc_key_id,
+                asc_issuer_id,
+                asc_key_file,
+                anchors.clone(),
+            )?;
+            tracing::info!(
+                bundle_id = %bundle_id,
+                products = ?app_store_product_ids,
+                environment = environment.as_str(),
+                "app store rail enabled"
+            );
+            let app_store = AppStoreConfig {
+                policy: AppStorePolicy {
+                    bundle_id,
+                    product_ids: app_store_product_ids,
+                    environment,
+                },
+                anchors,
+                liveness,
+            };
+            (Some(app_store), probe)
+        }
+        None => {
+            tracing::info!("app store rail not configured; /v1/subscribe is not mounted");
+            (None, None)
+        }
+    };
+
+    // Taken here and answered last: until then a caller waits.
+    let listener = tokio::net::TcpListener::bind(listen)
+        .await
+        .with_context(|| format!("bind --listen {listen}"))?;
+    let metrics_listener = match metrics_listen {
+        Some(address) => Some(
+            tokio::net::TcpListener::bind(address)
+                .await
+                .with_context(|| format!("bind --metrics-listen {address}"))?,
+        ),
+        None => None,
+    };
+
+    let pool = store::open(&db).await?;
+    let repo = SqliteSubscriptionRepo::new(pool);
+    // owed/release-readiness/t13/67: ended rows are deleted 180 days after
+    // their period end. Detached, like the key probe: the first request waits
+    // only for the first clean-up of the free relay registrations, below.
+    tokio::spawn(store::run_retention_sweeps(
+        repo.clone(),
+        store::RETENTION_SWEEP_INTERVAL,
+    ));
     let (basic, _) = basic_store::start_basic_relays(
         repo.clone(),
         basic_signer,
@@ -481,11 +544,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     .trusting_forwarded_for(trust_forwarded_for);
 
     if let Some(basic) = basic {
-        if let Some(address) = metrics_listen {
-            let listener = tokio::net::TcpListener::bind(address)
-                .await
-                .with_context(|| format!("bind --metrics-listen {address}"))?;
-            tracing::info!(%address, "daily totals served at /metrics");
+        if let Some(listener) = metrics_listener {
+            tracing::info!(address = %listener.local_addr()?, "daily totals served at /metrics");
             // Beside the service and never part of its shutdown: a scrape
             // under way holds nothing worth waiting for.
             tokio::spawn(
@@ -494,53 +554,12 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         }
         state = state.with_basic_relays(basic);
     }
-
-    // The App Store rail mounts only when fully specified. A half-configured
-    // rail is refused at startup rather than served in a state where some
-    // purchases would bind and others silently would not.
-    match app_store_bundle_id {
-        Some(bundle_id) => {
-            anyhow::ensure!(
-                !app_store_product_ids.is_empty(),
-                "--app-store-bundle-id requires at least one --app-store-product-id"
-            );
-            let environment = parse_environment(&app_store_environment)?;
-            let anchors = anchors::configured()?;
-            // ONE environment value builds both the policy that admits a
-            // transaction and the client that asks Apple about it, so the host
-            // reached and the environment enforced cannot diverge. Apple's
-            // sandbox and production are different HOSTS; a fixed one would
-            // make every sandbox rehearsal bind fail closed against production.
-            let (liveness, probe) = liveness_for(
-                environment,
-                &bundle_id,
-                asc_key_id,
-                asc_issuer_id,
-                asc_key_file,
-                anchors.clone(),
-            )?;
-            tracing::info!(
-                bundle_id = %bundle_id,
-                products = ?app_store_product_ids,
-                environment = environment.as_str(),
-                "app store rail enabled"
-            );
-            if let Some(probe) = probe {
-                spawn_asc_key_probe(probe);
-            }
-            state = state.with_app_store(AppStoreConfig {
-                policy: AppStorePolicy {
-                    bundle_id,
-                    product_ids: app_store_product_ids,
-                    environment,
-                },
-                anchors,
-                liveness,
-            });
-        }
-        None => tracing::info!("app store rail not configured; /v1/subscribe is not mounted"),
+    if let Some(app_store) = app_store {
+        state = state.with_app_store(app_store);
     }
-    let listener = tokio::net::TcpListener::bind(listen).await?;
+    if let Some(probe) = probe {
+        spawn_asc_key_probe(probe);
+    }
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
@@ -559,7 +578,12 @@ fn load_basic_signer(
     path: &Path,
     paid: &SoftwareVoucherSigner,
 ) -> anyhow::Result<Arc<dyn VoucherSigner>> {
-    let signer = SoftwareVoucherSigner::load(path)?;
+    // The loader's own advice is plain `keygen`, which says to pin the key on the
+    // paid relays.
+    let signer = SoftwareVoucherSigner::load(path).context(
+        "--basic-issuer-key-file takes a key of its own, made with `keygen --tier basic` and \
+         never pinned on a paid relay",
+    )?;
     anyhow::ensure!(
         signer.issuer_pub_sec1() != paid.issuer_pub_sec1(),
         "--basic-issuer-key-file holds the same key as --issuer-key-file; the free relays need \

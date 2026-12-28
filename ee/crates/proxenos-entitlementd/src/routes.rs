@@ -173,6 +173,18 @@ pub(crate) struct RateLimiter {
     seen: Mutex<(u64, HashMap<IpAddr, u32>)>,
 }
 
+/// Whether what is held for `held` is over once a request says it is `now`, both
+/// counted in the same steps of time.
+///
+/// Not when `now` is the step just before: the request read its clock, and
+/// another began the next step before it took the lock. A clock set back by less
+/// than one step looks the same, and what is held then lasts until the clock has
+/// caught up. Any earlier `now` is from a clock that was ahead and has been set
+/// right.
+pub(crate) fn is_over(held: u64, now: u64) -> bool {
+    now > held || now + 1 < held
+}
+
 /// What [`RateLimiter::try_admit`] decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Admission {
@@ -220,11 +232,10 @@ impl RateLimiter {
         }
         let window = now_unix / self.window_secs;
         let mut guard = self.seen.lock().expect("rate limiter mutex poisoned");
-        let (tracked_window, counts) = &mut *guard;
-        if *tracked_window != window {
-            counts.clear();
-            *tracked_window = window;
+        if is_over(guard.0, window) {
+            *guard = (window, HashMap::new());
         }
+        let (_, counts) = &mut *guard;
         match counts.get_mut(&ip) {
             Some(count) => {
                 if *count >= self.max {
@@ -244,15 +255,12 @@ impl RateLimiter {
         }
     }
 
-    /// Drop the counts of a window that has ended. A request does it too; this
-    /// is for the hours in which none comes. The next window's counts stay:
-    /// `now_unix` was read before the lock was taken, and a request may have
-    /// begun that window in between. Any later one is from a clock that was
-    /// ahead and has been set right.
+    /// Drop the counts of a window that is over ([`is_over`]). A request does it
+    /// too; this is for the time in which none comes.
     pub(crate) fn forget_elapsed(&self, now_unix: u64) {
         let window = now_unix / self.window_secs;
         let mut guard = self.seen.lock().expect("rate limiter mutex poisoned");
-        if window > guard.0 || window + 1 < guard.0 {
+        if is_over(guard.0, window) {
             *guard = (window, HashMap::new());
         }
     }
@@ -265,7 +273,7 @@ impl RateLimiter {
         }
         let guard = self.seen.lock().expect("rate limiter mutex poisoned");
         let (tracked_window, counts) = &*guard;
-        if *tracked_window != now_unix / self.window_secs {
+        if is_over(*tracked_window, now_unix / self.window_secs) {
             return true;
         }
         match counts.get(&ip) {
@@ -366,7 +374,7 @@ impl AppState {
     }
 
     /// Enable the BASIC relay registration, mounting `/v1/basic/*`. Shared, so
-    /// the hourly clean-up can reach what it keeps in memory.
+    /// the clean-up can reach what it keeps in memory.
     pub fn with_basic_relays(mut self, basic: Arc<BasicRelays>) -> Self {
         self.basic = Some(basic);
         self
@@ -698,6 +706,22 @@ mod tests {
             1,
             "the elapsed generation is gone, not accumulated"
         );
+    }
+
+    /// A request that read its clock just before the window turned, and came
+    /// second, takes no count of the new window back. A clock set back by more
+    /// than one window starts again.
+    #[test]
+    fn a_late_request_does_not_turn_the_window_back() {
+        let limiter = limiter(1, 60);
+        let [a, b] = [1u128, 2].map(|n| IpAddr::V6(Ipv6Addr::from(n)));
+        assert!(limiter.admit(a, 600));
+        assert!(!limiter.has_room(a, 599), "the look agrees with the count");
+        assert!(limiter.admit(b, 599), "late, and counted in the new window");
+        assert!(!limiter.admit(a, 600), "its count is still there");
+        assert!(!limiter.admit(b, 600));
+        assert!(limiter.has_room(a, 539));
+        assert!(limiter.admit(a, 539), "two windows back starts again");
     }
 
     /// The advertised wait is the time to the boundary, capped — never a

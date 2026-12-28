@@ -73,9 +73,10 @@ impl Service {
         let repo = SqliteSubscriptionRepo::new(pool);
         let (paid, basic) = (VoucherIssuerKey::generate(), VoucherIssuerKey::generate());
         let (paid_pub, basic_pub) = (paid.public_sec1(), basic.public_sec1());
-        let relays = Arc::new(BasicRelays::new(Arc::new(SoftwareVoucherSigner::new(
-            basic,
-        ))));
+        let relays = Arc::new(BasicRelays::new(
+            Arc::new(SoftwareVoucherSigner::new(basic)),
+            &repo,
+        ));
         let state = AppState::new(
             repo.clone(),
             Arc::new(SoftwareVoucherSigner::new(paid)),

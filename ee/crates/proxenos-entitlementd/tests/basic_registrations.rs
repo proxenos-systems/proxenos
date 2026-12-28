@@ -252,17 +252,21 @@ async fn a_renewal_that_does_not_commit_is_an_error() {
     assert_eq!(held(&repo, &root('a')).await, Some(registration_end(NOW)));
 }
 
-/// A delete whose caller hangs up while the database is locked does nothing
-/// later: by then the mesh may have registered again.
+/// A delete or a renewal whose caller hangs up while the database is locked does
+/// nothing later: by then the mesh may have registered again, or its
+/// registration may have ended. Nor does it leave a lock behind.
 #[tokio::test]
-async fn a_delete_given_up_while_it_waits_deletes_nothing_later() {
+async fn an_action_given_up_while_it_waits_does_nothing_later() {
     let (_dir, repo) = temp_repo().await;
     let root = root('a');
     register(&repo, &root, NOW).await;
     let pool = repo.pool();
     let lock = pool.begin_with("BEGIN IMMEDIATE").await.expect("lock");
-    let given_up = tokio::time::timeout(Duration::from_millis(200), repo.delete_basic(&root));
-    assert!(given_up.await.is_err(), "it did not wait for the lock");
+    let wait = Duration::from_millis(200);
+    let delete = tokio::time::timeout(wait, repo.delete_basic(&root)).await;
+    assert!(delete.is_err(), "the delete did not wait for the lock");
+    let renewal = tokio::time::timeout(wait, repo.renew_basic(&root, NOW + 60 * DAY)).await;
+    assert!(renewal.is_err(), "the renewal did not wait for the lock");
     lock.rollback().await.expect("unlock");
     // A connection is idle again only when what it was given has ended.
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -273,6 +277,8 @@ async fn a_delete_given_up_while_it_waits_deletes_nothing_later() {
     .await
     .expect("every connection comes back");
     assert_eq!(held(&repo, &root).await, Some(registration_end(NOW)));
+    let write = tokio::time::timeout(Duration::from_secs(2), repo.delete_basic(&root));
+    write.await.expect("no lock is left").expect("delete");
 }
 
 /// A purchase that commits while a registration is under way is seen by it:
@@ -364,6 +370,14 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
         .any(|window| window == needle.as_bytes())
 }
 
+/// A write-ahead log's bytes: none when there is no such file.
+fn log_bytes(path: &std::path::Path) -> Vec<u8> {
+    match std::fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        read => read.expect("the write-ahead log"),
+    }
+}
+
 /// The clean-up deletes at the end and not a second before, and an expired or
 /// deleted registration leaves no bytes in the store's files.
 #[tokio::test]
@@ -371,7 +385,7 @@ async fn the_clean_up_deletes_expired_registrations_and_their_bytes() {
     let (dir, repo) = temp_repo().await;
     let files = || {
         let mut bytes = std::fs::read(dir.path().join("test.db")).expect("database file");
-        bytes.extend(std::fs::read(dir.path().join("test.db-wal")).unwrap_or_default());
+        bytes.extend(log_bytes(&dir.path().join("test.db-wal")));
         bytes
     };
     let expiring = "5ca1ab1e".repeat(8);
@@ -469,7 +483,7 @@ async fn the_clean_up_leaves_no_trace_of_the_order() {
         for (name, order) in [("a.db", &forward), ("b.db", &backward)] {
             let repo = SqliteSubscriptionRepo::new(store::open(&path(name)).await.expect("open"));
             let read = || {
-                let log = std::fs::read(path(&format!("{name}-wal"))).unwrap_or_default();
+                let log = log_bytes(&path(&format!("{name}-wal")));
                 (std::fs::read(path(name)).expect("database file"), log)
             };
             fill(&repo, order).await;

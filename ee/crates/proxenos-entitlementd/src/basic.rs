@@ -9,7 +9,7 @@
 //! built not to hold. So this module uses the silent forms of the shared
 //! helpers ([`NonceStore::issue_silently`] among them), and new code here logs
 //! nothing either. [`crate::store::open`] switches off the database driver's
-//! line per statement. Lines about the shared pool stay, and none says which
+//! line per statement. Lines about the connections stay, and none says which
 //! route it was: a wait of more than two seconds for a connection, a connection
 //! closed because it came back inside a transaction, and the driver's own about
 //! a broken connection. What a fault here leaves is one more in a daily total

@@ -632,7 +632,8 @@ pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
         // sqlx logs each statement at `debug`, and at `warn`, which a
         // deployment shows, one that takes a second. Such a line on a free
         // relay registration is a time beside a sign-up ([`crate::basic`]). The
-        // switch is the pool's, so the paid routes lose these lines too.
+        // switch is made here for both sides, so the paid routes lose these
+        // lines too.
         .disable_statement_logging();
     let pool = SqlitePoolOptions::new()
         // A connection still inside a transaction must not go back into the
@@ -702,6 +703,22 @@ impl SqliteSubscriptionRepo {
         Self {
             pool,
             checkpoint: Arc::default(),
+        }
+    }
+
+    /// The same store over connections of its own, at most `count` of them, and
+    /// a wait of at most `wait` for a free one. Everything else about them is as
+    /// [`open`] set it, and the two stores empty the write-ahead log in turn.
+    ///
+    /// The database still has one writer at a time, whichever store it is.
+    pub(crate) fn on_its_own_connections(&self, count: u32, wait: std::time::Duration) -> Self {
+        let options = self.pool.options().clone();
+        Self {
+            pool: options
+                .max_connections(count)
+                .acquire_timeout(wait)
+                .connect_lazy_with(self.pool.connect_options().as_ref().clone()),
+            checkpoint: self.checkpoint.clone(),
         }
     }
 

@@ -27,8 +27,12 @@ pub const REGISTRATION_GRID_SECS: i64 = 30 * 86_400;
 /// renews; it protects the disk that the paid rows are written to.
 pub const MAX_REGISTRATIONS: i64 = 100_000;
 
-/// How often `serve` cleans up, after once at start.
+/// How often `serve` cleans up the table, after once at start.
 pub const HOUSEKEEPING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3_600);
+
+/// How often what the routes keep in memory is cleaned up: a caller's address
+/// goes at most this long after its window, whether or not anybody asks again.
+pub const MEMORY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How many registrations one statement of the clean-up writes. Two values
 /// each, far below the 32,766 that SQLite takes.
@@ -123,14 +127,16 @@ impl SqliteSubscriptionRepo {
     ///
     /// A root that has paid since is extended too (ADR 0028 rule 6: the free
     /// row survives a purchase).
+    ///
+    /// A transaction for one statement, for the reason on
+    /// [`SqliteSubscriptionRepo::delete_basic`]. The commit is a step of its own,
+    /// so one that fails, on a full disk say, is an error here.
     pub async fn renew_basic(
         &self,
         root_pub_hash: &str,
         now_unix: i64,
     ) -> Result<Option<i64>, StoreError> {
-        // Not `fetch_optional`: SQLite commits this statement when it has run to
-        // its end, and sqlx stops at the first row and drops the error of a
-        // commit that fails then, on a full disk say.
+        let mut tx = self.pool().begin_with("BEGIN IMMEDIATE").await?;
         let mut renewed = sqlx::query(
             "UPDATE basic_registrations SET expires_at = MAX(expires_at, ?1) \
              WHERE root_pub_hash = ?2 AND expires_at > ?3 RETURNING expires_at",
@@ -138,8 +144,9 @@ impl SqliteSubscriptionRepo {
         .bind(registration_end(now_unix))
         .bind(root_pub_hash)
         .bind(now_unix)
-        .fetch_all(self.pool())
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(renewed.pop().map(|row| row.try_get(0)).transpose()?)
     }
 
@@ -225,11 +232,12 @@ impl SqliteSubscriptionRepo {
     }
 }
 
-/// Make what the free routes keep in memory, if `signer` configures them, and
-/// start its clean-up and the table's: once before this returns, then every
-/// `every` in a task that lives as long as the process. `serve` calls this once,
-/// before it takes a request. The table is cleaned without a `signer` too, so
-/// that switching the routes off leaves no row behind its end.
+/// Make what the free routes need, if `signer` configures them, and start the
+/// clean-ups in a task that lives as long as the process: of their memory every
+/// [`MEMORY_INTERVAL`], and of the table once before this returns and then every
+/// `every`. `serve` calls this once, before it takes a request. The table is
+/// cleaned without a `signer` too, so that switching the routes off leaves no row
+/// behind its end.
 ///
 /// One function for both, so that `serve` cannot mount the routes and forget to
 /// clean their memory.
@@ -238,14 +246,21 @@ pub async fn start_basic_relays(
     signer: Option<Arc<dyn VoucherSigner>>,
     every: std::time::Duration,
 ) -> (Option<Arc<BasicRelays>>, tokio::task::JoinHandle<()>) {
-    let basic = signer.map(|signer| Arc::new(BasicRelays::new(signer)));
-    clean_up(&repo, basic.as_deref()).await;
+    let basic = signer.map(|signer| Arc::new(BasicRelays::new(signer, &repo)));
+    clean_up(&repo).await;
     let cleaned = basic.clone();
     let cleaning = tokio::spawn(async move {
-        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+        let after = |wait| tokio::time::interval_at(tokio::time::Instant::now() + wait, wait);
+        let (mut table, mut memory) = (after(every), after(MEMORY_INTERVAL));
         loop {
-            tick.tick().await;
-            clean_up(&repo, cleaned.as_deref()).await;
+            tokio::select! {
+                _ = table.tick() => clean_up(&repo).await,
+                _ = memory.tick() => {
+                    if let Some(basic) = &cleaned {
+                        basic.forget_elapsed(crate::routes::now_unix());
+                    }
+                }
+            }
         }
     });
     (basic, cleaning)
@@ -253,12 +268,8 @@ pub async fn start_basic_relays(
 
 /// How many rows went is not logged: with an hourly line, a small number would
 /// say when single meshes ended.
-async fn clean_up(repo: &SqliteSubscriptionRepo, basic: Option<&BasicRelays>) {
-    let now = crate::routes::now_unix();
-    if let Some(basic) = basic {
-        basic.forget_elapsed(now);
-    }
-    let Ok(now) = i64::try_from(now) else {
+async fn clean_up(repo: &SqliteSubscriptionRepo) {
+    let Ok(now) = i64::try_from(crate::routes::now_unix()) else {
         return;
     };
     match repo.sweep_basic_registrations(now).await {
