@@ -6305,6 +6305,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   parity is fixture-pinned in the app core's tests. The phone's diff +
   replay ledger remain the gate; the app never signs and holds no key
   custody.
+  LLM Root is a third composer, for a renewal alone: it prepares the
+  request from its own record (`existing[]` and `relays` as recorded,
+  `new` empty, `grants` pinned to `{"op":"none"}`), in memory, and it
+  passes the same decode checks and review. Its `installed_epoch` is the
+  epoch this phone last signed: it says nothing about the fleet and its
+  floor can never refuse, so on this path only the restore witness and
+  the anchor surface a restored or rolled-back record.
 - **The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4**
   (v1.0/8r discharged from paper): the recorded m34 run
   (`results/M3.4.jsonl`) proved envelope-gated cross-node dispatch with
