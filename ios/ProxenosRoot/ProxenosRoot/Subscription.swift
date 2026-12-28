@@ -116,8 +116,8 @@ final class SubscriptionStore {
     /// `startObservingTransactions` is idempotent, not so the loop can be
     /// torn down.
     ///
-    /// The honest bound on that policy: `SubscriptionView` holds its store in
-    /// `@State` and is a `NavigationLink` destination, so each push builds a
+    /// The honest bound on that policy: `SubscriptionPage` holds its store in
+    /// `@State` below a `NavigationLink` destination, so each push builds a
     /// NEW store and a new loop while the previous one stays suspended on the
     /// shared sequence. `[weak self]` is what keeps that a task leak rather
     /// than a store leak, and it is also why a dead store cannot double-bind —

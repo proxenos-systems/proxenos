@@ -748,9 +748,11 @@ project** (byzantion/10.4b — recorded rather than papered over). The shared
 schemes `ProxenosRoot` and `ProxenosRoot Beta` (committed by release-readiness
 R1) carry **no StoreKit configuration, by design**: `ProxenosRoot` mirrors the
 operator's own scheme, which had none, and Beta runs against the App Store
-Connect sandbox. For a local run: Product → Scheme → Edit Scheme → Run →
-Options → StoreKit Configuration → `Proxenos.storekit`, and keep that scheme
-edit out of your commits.
+Connect sandbox. For a local run, set the production arm of `RelaySales.offered`
+(`ios/ProxenosRoot/ProxenosRoot/RelaySales.swift`) to `true`, since the
+production app does not offer the subscription. Then: Product → Scheme → Edit
+Scheme → Run → Options → StoreKit Configuration → `Proxenos.storekit`. Keep both
+edits out of your commits.
 
 There is deliberately **no `SKTestSession` automation**: purchase, refund and
 expiry are exercised manually here and for real against Apple's sandbox at the

@@ -11,9 +11,9 @@ Three pieces, one build order:
   builds it; CI's `ios` lane does). Its README covers the crate.
 - `ProxenosRoot/` — the Xcode project (app, tests, UI tests). It holds the
   Secure Enclave root key and signs ceremonies; it makes one bounded network
-  call (the entitlement client), and its only system URL hand-offs are the
-  subscription screen's two pinned policy links (Terms of Service, Privacy
-  Policy), which open in Safari.
+  call (the entitlement client), only in a build that offers the subscription,
+  and its only system URL hand-offs are the relay page's two pinned policy
+  links (Terms of Service, Privacy Policy), which open in Safari.
 - `tools/assert-bounded-egress.sh` — the tripwire for that bound, runbook-
   invoked before any change under `ios/`; CI's `agent-hooks` job also runs
   it on the real tree against the change's base. Its output belongs in the
@@ -38,7 +38,8 @@ runtime-settable entitlement origin is a phishing primitive
 
 Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
 one `#if` block in `EntitlementClient.swift` (the origin) and the one in
-`Subscription.swift` (the product id), selects the `AppIconBeta` set, and
+`Subscription.swift` (the product id), turns the relay subscription's offer on
+(`RelaySales.swift`; off in Debug and Release), selects the `AppIconBeta` set, and
 shows the beta ring banner on every screen and sheet, the system file picker
 excepted (`RingBanner.swift`). The Beta configuration names the app "LLM
 Root Beta" on the home screen (Debug and Release: "LLM Root"); its icon and
@@ -59,9 +60,10 @@ and `systems.proxenos.beta.relay.yearly` (beta). The monthly plan is retired
 and its id is never registered. `Proxenos.storekit` is the production
 product for Xcode's local StoreKit testing; Beta runs against the App Store
 Connect sandbox. The shared schemes carry no StoreKit configuration, by design:
-for a local run pick `Proxenos.storekit` in Edit Scheme ▸ Run ▸ Options, and
-keep that edit out of your commits. To switch rings, build the other scheme;
-never hand-edit the `#if` arms' literals (checks 4 and 5 fail). The ids must also match each ring's entitlementd
+for a local run set the production arm of `RelaySales.offered` to `true` and pick
+`Proxenos.storekit` in Edit Scheme ▸ Run ▸ Options, and keep both edits out of
+your commits. To switch rings, build the other scheme;
+never hand-edit the origin or the product ids in the `#if` arms (checks 4 and 5 fail). The ids must also match each ring's entitlementd
 (`ee/crates/proxenos-entitlementd/compose.yaml`, `compose.beta.yaml`); check
 5 of the egress script asserts that.
 
