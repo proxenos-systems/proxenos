@@ -426,7 +426,8 @@ genuine zero cost vectors — the first probe-derived cost-aware routing input
 The adapter follows no pages, so `has_more: true` is an `Err`: a cut list would
 make the reconcile remove every pool it does not name. Absent or `null` reads as
 `false`; most providers don't send the field. Any other value fails the parse,
-which is an `Err` too.
+which is an `Err` too. No other sign of more pages is read, so a list that is cut
+under another sign still counts as whole.
 
 **Anthropic's address gets two more things.** Where the endpoint is
 `https://api.anthropic.com` (that exact host, default port), the probe also sends
