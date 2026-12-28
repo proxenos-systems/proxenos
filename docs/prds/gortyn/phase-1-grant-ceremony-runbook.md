@@ -231,9 +231,10 @@ name then "Relay authorized", "Relay removed", "Relay address changed" or
 request whose relay list is empty adds the banner
 "LAN-only — no relays authorized by this ceremony" (`ApprovalRows.swift`);
 every relay change, removed member, endpoint change and capability-key
-change also says "If you only expected a renewal, check with the sender
-first.", and "Close without signing" is then highlighted: expected when the
-request was composed to make that change)
+change, and every new machine whose endpoint or key a member gave up in an
+earlier request, also says "If you only expected a renewal, check with the
+sender first.", and "Close without signing" is then highlighted: expected
+when the request was composed to make that change)
 → **Grant plane**: `Grant set: sequence
 (last) → $SEQ`, the cadence row, the fleet-scope row, then the sections —
 REVOKED first and always expanded (first ceremony: none), REISSUED (§3's

@@ -26,6 +26,16 @@ private func membershipRows() -> [(String, AnyView)] {
     let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
     let key = "1a2b3c4d5e6f7a8b" + String(repeating: "c1", count: 24)
     let allocated = MemberRow.identityDetail(fixtureUUID("relay"))
+    func readd(_ change: ReaddKeyChange, earlier: Bool = false) -> [String] {
+        [
+            ApprovalShortCopy.holderLine(
+                "odin",
+                .init(
+                    uuid: fixtureUUID("odin"), lastPetname: nil,
+                    standing: earlier ? .removedEarlier : .removedHere, slot: .endpoint),
+                in: .endpoint, key: change)
+        ]
+    }
     return [
         (
             "new-keyed",
@@ -46,21 +56,28 @@ private func membershipRows() -> [(String, AnyView)] {
             AnyView(
                 NewMemberSummary(
                     reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
-                    capabilityPubkeyHex: nil, readd: ("odin", .dropped)))
+                    capabilityPubkeyHex: nil, readdOf: "odin", holderLines: readd(.dropped)))
         ),
         (
             "new-key-replaced",
             AnyView(
                 NewMemberSummary(
                     reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
-                    capabilityPubkeyHex: key, readd: ("odin", .replaced)))
+                    capabilityPubkeyHex: key, readdOf: "odin", holderLines: readd(.replaced)))
         ),
         (
             "new-key-added",
             AnyView(
                 NewMemberSummary(
                     reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
-                    capabilityPubkeyHex: key, readd: ("odin", .added)))
+                    capabilityPubkeyHex: key, readdOf: "odin", holderLines: readd(.added)))
+        ),
+        (
+            "new-back-after-an-earlier-removal",
+            AnyView(
+                NewMemberSummary(
+                    reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
+                    capabilityPubkeyHex: key, readdOf: "odin", holderLines: readd(.unchanged, earlier: true)))
         ),
         (
             "reenrollment",

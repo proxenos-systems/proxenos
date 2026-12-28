@@ -106,6 +106,14 @@ Swift's own output, read here by `baseline_json_reads_swift_encoder_output`,
 and a scratch build of the app's `Baseline.swift` read this crate's output
 for the same three values to equal values on 2026-12-16.
 
+One difference since #1120: the iOS record can also hold `keyHistory`, the
+endpoints and capability keys that members gave up, and the iOS review names the
+last holder from it. This crate has neither yet: it reads such a record and
+writes it back without the history, and `endpoint_readd` compares a new member
+only with those that the request removes. The crate also accepts one member's
+endpoint as another's capability key, which the iOS app refuses. Session S3 ports
+all three, before any app uses the crate.
+
 iOS's rule for loading the stored record (`decodeGuarded`) is not in this crate
 yet; session S4 ports it. An unreadable baseline goes to the loss path. A
 readable one that regresses against its anchor is an identity event, never

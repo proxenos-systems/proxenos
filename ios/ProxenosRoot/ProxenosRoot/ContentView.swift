@@ -652,6 +652,8 @@ final class CeremonyModel {
             baselinePetnames: effective?.petnames,
             baselineTombstones: effective?.tombstones,
             baselineRelays: effective?.relays,
+            // A recovered record has no member list, so it can name no holder.
+            keys: baseline?.keys,
             existing: loaded.existing,
             new: loaded.new,
             requestedRelays: loaded.relays)
