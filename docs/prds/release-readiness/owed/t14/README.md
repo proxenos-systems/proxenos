@@ -6,7 +6,7 @@
 
 **[01](./01-the-subscription-store-binds-a-renewal-only-while-the-subscription-page-is-open.md)** the subscription store binds a renewal only while the subscription page is open — Owed · hardening · later-phase.
 
-**[02](./02-the-phones-request-building-steps-do-not-use-the-approval-screens-icons.md)** The phone's request-building steps do not use the approval screen's icons — Owed · deferred-feature · later-phase.
+**[02](./02-the-phones-request-building-steps-do-not-use-the-approval-screens-icons.md)** The phone's request-building steps do not use the approval screen's icons — Fixed · deferred-feature · later-phase. Fixed: 9d0732655 (2026-12-28) — shipped ios/ProxenosRoot/ProxenosRoot/ApprovalGlyph.swift::renew; deviation Renew is one button and not a screen of steps, so it shows one icon, and a later request-building screen brings its own check; pin ios/ProxenosRoot/ProxenosRootTests/RenewalTests.swift::theButtonSaysWhatItSignsWithTheListsIcon; run 20261228-191851Z-30306-000000 MET 0/1; applies when LLM Root offers to prepare a renewal
 
 **[03](./03-the-approval-screens-source-check-does-not-see-a-navigation-links-or-a-screen-titles-literal.md)** The approval screen's source check does not see a navigation link's or a screen title's literal — Owed · hardening · cost.
 

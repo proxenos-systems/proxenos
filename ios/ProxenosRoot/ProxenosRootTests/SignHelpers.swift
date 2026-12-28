@@ -16,6 +16,11 @@ extension SignedFiles {
     }
 }
 
+extension CeremonyModel {
+    /// The review of a request from a file, as an import opens it.
+    func review(_ request: CeremonyRequest) throws { try review(request, from: .file) }
+}
+
 extension CeremonyEngine {
     /// A signing whose review is up to date, into folders of its own: for the
     /// tests of everything but those two.

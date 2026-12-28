@@ -3,8 +3,9 @@
 
 import SwiftUI
 
-/// The icon guide: every glyph and marker the review draws, with its
-/// meaning and an example. It only explains; nothing here approves.
+/// The icon guide: every glyph and marker that the review and the main
+/// screen's Renew button draw, with its meaning and an example. It only
+/// explains; nothing here approves.
 struct IconGuideView: View {
     var body: some View {
         Form { IconGuideRows() }

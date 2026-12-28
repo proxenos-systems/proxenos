@@ -150,6 +150,9 @@ only cross-cutting rules.
   project-authored copy.
 - The app's ceremony composer is ceiling-only over unchanged membership; the
   phone's diff + replay ledger remain the gate — the app never signs.
+- LLM Root composes a renewal alone, with grants `none`; its `installed_epoch`
+  is no rollback check (the restore witness, the anchor and the list of signed
+  files are).
 - The fleet inference data plane is envelope-gated and sweep-covered
   (`proxenos/inference/1`, grant 25); hosted never offered cross-node; one
   member has 256 connections and 256 MiB of request bodies, then `saturated`.

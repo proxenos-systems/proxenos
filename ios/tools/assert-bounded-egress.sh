@@ -196,6 +196,9 @@ APPROVED_CHANGES=(
   # (approved by name, rr-operator-readd-later-4).
   "$APP_DIR/CeremonyEngine.swift 78f97506339b224697e7716698cebad39eed76d7 1a925d189cc21bfddb1aef9bef2f282045d0dd8e 5858e2716efaab089527f8169f4a1de074126dc0"
   "$APP_DIR/MembershipDiff.swift b4eb4a197db6fa9c21e9539ef5ddf5614be73ed1 079db37c1625260bb34d4d3c5d0bf8a070dffeb3 5858e2716efaab089527f8169f4a1de074126dc0"
+  # One message also fits a request prepared on the phone (approved by name,
+  # rr-operator-3316-2).
+  "$APP_DIR/CeremonyEngine.swift 1a925d189cc21bfddb1aef9bef2f282045d0dd8e cbb017b6b9abcaa556f864847223d44f20764a76 b76f30deac4e1063eb904603f57beb99879278ab"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long

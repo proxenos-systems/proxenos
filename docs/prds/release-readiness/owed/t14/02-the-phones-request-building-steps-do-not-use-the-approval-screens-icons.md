@@ -1,10 +1,11 @@
 # owed/release-readiness/t14/02 — The phone's request-building steps do not use the approval screen's icons
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
 > **Blocking:** The phone's first request-building screen: it takes its icons from the shared list when it ships.
 > **Filed:** 2026-12-16 — the review re-shape (`docs/prds/phone-ux/composer-and-review-plan.md`, B1), from owed/release-readiness/t9/50's third scope line
+> **Fixed:** 9d0732655 (2026-12-28) — shipped ios/ProxenosRoot/ProxenosRoot/ApprovalGlyph.swift::renew; deviation Renew is one button and not a screen of steps, so it shows one icon, and a later request-building screen brings its own check; pin ios/ProxenosRoot/ProxenosRootTests/RenewalTests.swift::theButtonSaysWhatItSignsWithTheListsIcon; run 20261228-191851Z-30306-000000 MET 0/1; applies when LLM Root offers to prepare a renewal
 
 ## The gap
 
