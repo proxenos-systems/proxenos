@@ -38,7 +38,8 @@ runtime-settable entitlement origin is a phishing primitive
 
 Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
 one `#if` block in `EntitlementClient.swift` (the origin) and the one in
-`Subscription.swift` (the product id), selects the `AppIconBeta` set, and
+`Subscription.swift` (the product id), turns the relay subscription's offer on
+(`RelaySales.swift`; off in Debug and Release), selects the `AppIconBeta` set, and
 shows the beta ring banner on every screen and sheet, the system file picker
 excepted (`RingBanner.swift`). The Beta configuration names the app "LLM
 Root Beta" on the home screen (Debug and Release: "LLM Root"); its icon and
