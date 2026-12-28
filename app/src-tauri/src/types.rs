@@ -1244,24 +1244,25 @@ pub struct MeshRelayBootstrapView {
 /// (byzantion/10.5a, contract resolution 3).
 ///
 /// The three arms surface in three DIFFERENT places, which is the whole point
-/// of classifying rather than printing `gate_reason`: only `Entitlement` is a
-/// billing fact, so only it may suggest subscribing.
+/// of classifying rather than printing `gate_reason`: only `Entitlement` is
+/// a refusal over the voucher, so only it raises the pane's banner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 #[serde(rename_all = "snake_case")]
 pub enum RelayGateClass {
     /// Connected, or never sampled — nothing to report.
     None,
-    /// `entitlement:` — this mesh has no active subscription for this relay.
-    /// The ONE class that reaches the subscribe banner.
+    /// `entitlement:` — the relay refused this mesh over its voucher: there is
+    /// none, it has expired, or the relay does not accept it. The ONE class
+    /// that raises the pane's banner on missing access.
     Entitlement,
     /// `unauthorized:` — membership or warming contention. A real problem, but
-    /// telling this operator to buy a subscription would be a WRONG answer,
-    /// not merely an unhelpful one: they may already have one.
+    /// telling this operator that the mesh has no access would be a WRONG
+    /// answer, not merely an unhelpful one: it may well have it.
     Unauthorized,
     /// Anything else — a transport failure, a rate limit, an unrecognized
     /// string. Rendered causally and neutrally: the seat saw a failure, it did
-    /// not learn that this mesh is unsubscribed.
+    /// not learn that a relay refused this mesh.
     Transient,
 }
 

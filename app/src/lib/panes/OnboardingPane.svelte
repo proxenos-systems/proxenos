@@ -606,7 +606,7 @@
      the disconnected form — the state line, the Connect button and the
      empty reserved error line — is 97 px; the connected form is 62.5 px.
      A connect error longer than one line still grows it (the residual, as
-     for Fleet's subscribe slot). */
+     for Fleet's no-access slot). */
   .step1-state {
     display: flow-root;
     min-height: 97px;

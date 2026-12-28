@@ -5939,7 +5939,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   **Three things branch on it, and that is stated rather than denied**: `gated`
   is the seat's classification of the relay's OWN prefix, so a ceiling relay
   does choose its deny class. An `entitlement:` refusal (1) raises the pane's
-  subscribe banner, (2) fires the seat's forced voucher refetch — rate-limited
+  banner on missing access, (2) fires the seat's forced voucher refetch — rate-limited
   to one per relay per 10 min — and (3) satisfies one of the three clauses of
   the endpoint-rebind trigger, which when the other two also hold DROPS every
   live QUIC connection on this seat. The third is the consequential one and is
@@ -5947,8 +5947,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   bound one AND `REBIND_MIN_INTERVAL_SECS` must have elapsed, so a relay
   asserting the prefix on a seat whose credential is settled changes nothing.
   The residual is inherent and accepted — a relay in the ceiling is already
-  phone-authorized, the banner leads only to project-authored copy and
-  OS-mediated StoreKit, and no admission, routing, or authorization input reads
+  phone-authorized, the banner leads only to project-authored copy,
+  and no admission, routing, or authorization input reads
   the string. What IS
   structurally denied is the app promoting a relay into the BILLING class from
   text: `classify_gate` reads the wire `gated` bit ALONE for that, and consults
