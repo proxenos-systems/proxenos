@@ -49,6 +49,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
+use crate::backend::CreateActor;
 use crate::backend::control_host::{
     ControlHost, ControlListener, PeerAttribution, PendingCredentials, ReconcileReport,
     orphan_active_rows, read_bound_control_hello, serve_control_connections,
@@ -603,6 +604,11 @@ impl NativeWindowsVmBackend {
         // the sandbox id exists.
         super::validate_guest_mount_paths(&spec.mounts)?;
 
+        let actor = CreateActor {
+            user: owner,
+            session: by_session,
+            task: owning_task,
+        };
         let sandbox_id = SandboxId(Uuid::new_v4());
         // The compute-system GUID IS the HvSocket `VmId`. Random 128-bit — no CID
         // allocator (the AVF twin's `next_cid`); a daemon restart can't collide.
@@ -806,7 +812,7 @@ impl NativeWindowsVmBackend {
             }
             // `{e:#}`: the helper's reason (an M5 refusal, HCS's HRESULT)
             // is the anyhow chain's inner context, which `{e}` drops.
-            self.audit_create_failed(&spec, "hcs_create", &format!("{e:#}"), pass)
+            self.audit_create_failed(actor, &spec, "hcs_create", &format!("{e:#}"), pass)
                 .await;
             return Err(SandboxError::Backend(format!("helper create: {e:#}")));
         }
@@ -821,7 +827,7 @@ impl NativeWindowsVmBackend {
             Err(e) => {
                 self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                     .await;
-                self.audit_create_failed(&spec, "hvsocket_bind", &e.to_string(), pass)
+                self.audit_create_failed(actor, &spec, "hvsocket_bind", &e.to_string(), pass)
                     .await;
                 return Err(SandboxError::Backend(format!("hvsocket bind: {e}")));
             }
@@ -843,8 +849,14 @@ impl NativeWindowsVmBackend {
                 Err(e) => {
                     self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                         .await;
-                    self.audit_create_failed(&spec, "hvsocket_egress_bind", &e.to_string(), pass)
-                        .await;
+                    self.audit_create_failed(
+                        actor,
+                        &spec,
+                        "hvsocket_egress_bind",
+                        &e.to_string(),
+                        pass,
+                    )
+                    .await;
                     return Err(SandboxError::Backend(format!("hvsocket egress bind: {e}")));
                 }
             }
@@ -861,6 +873,7 @@ impl NativeWindowsVmBackend {
                     self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                         .await;
                     self.audit_create_failed(
+                        actor,
                         &spec,
                         "hvsocket_inference_bind",
                         &e.to_string(),
@@ -929,7 +942,8 @@ impl NativeWindowsVmBackend {
             // Ask the helper to shut the created-but-unbooted UVM down.
             self.stop_after_failed_create(vm_id, sandbox_id, image_hold.take())
                 .await;
-            self.audit_create_failed(&spec, "hcs_start", &e, pass).await;
+            self.audit_create_failed(actor, &spec, "hcs_start", &e, pass)
+                .await;
             return Err(SandboxError::Backend(format!("helper start: {e}")));
         }
         if let Some(hold) = &mut image_hold {
@@ -1182,6 +1196,7 @@ impl NativeWindowsVmBackend {
 
     async fn audit_create_failed(
         &self,
+        actor: CreateActor,
         spec: &SandboxSpec,
         reason: &str,
         detail: &str,
@@ -1194,7 +1209,13 @@ impl NativeWindowsVmBackend {
             detail: detail.to_string(),
             authorizing_capability: pass.capability_id().to_string(),
         };
-        let event = proxenos_audit::build_event(payload, None, None, None, None);
+        let event = proxenos_audit::build_event(
+            payload,
+            Some(actor.user),
+            Some(actor.session),
+            actor.task,
+            None,
+        );
         self.audit.append_or_log(event).await;
     }
 
@@ -2658,6 +2679,111 @@ mod tests {
         started.started();
         drop(started);
         assert!(image.exists(), "a started UVM's image is never deleted");
+    }
+
+    /// owed/release-readiness/t11/18: the entry of a create that failed names who
+    /// asked. Nobody serves the helper's pipe, so the create ends before any UVM.
+    #[tokio::test]
+    async fn a_failed_creates_entry_names_who_asked() {
+        use prost::Message;
+
+        let tmp = TempDir::new().unwrap();
+        // The create looks up both paths; nothing reads the files.
+        std::fs::write(tmp.path().join("bzImage"), b"").unwrap();
+        std::fs::write(tmp.path().join("rootdisk.vhdx"), b"").unwrap();
+        let helper = HelperClient::new(scripted_helper_pipe("nobody-serves"));
+        let env = test_env_with_helper(&tmp, helper).await;
+        let (user, session) = seed_user_session(&env.pool).await;
+        let task = TaskId(Uuid::new_v4());
+        let grant = CapabilityGrant::sandbox_lifecycle_all();
+        let cap = env
+            .capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
+                "test.hcs_failed_create".into(),
+            )
+            .await
+            .unwrap();
+        let pass = env
+            .capabilities
+            .check(
+                cap.id,
+                &grant,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: Some(session),
+                    calling_sandbox: None,
+                    operation_summary: "test.hcs_failed_create".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let spec = SandboxSpec {
+            kind_requested: SandboxKindRequest::NativeVm,
+            limits: ResourceLimits {
+                memory_bytes: 128 * 1024 * 1024,
+                cpu_millicores: 1000,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts: vec![],
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "hcs-failed-create".into(),
+            recipe_id: String::new(),
+            recipe_content_hash: String::new(),
+            name_hint: "hcs".into(),
+        };
+        let create = env.backend.create(
+            pass,
+            spec,
+            user,
+            Some(task),
+            session,
+            crate::EgressCapabilities::default(),
+        );
+        let err = tokio::time::timeout(Duration::from_secs(20), create)
+            .await
+            .expect("a pipe that nobody serves ends the create")
+            .unwrap_err();
+        assert!(
+            matches!(&err, SandboxError::Backend(m) if m.starts_with("helper create: ")),
+            "{err:?}"
+        );
+        let failed = env
+            .backend
+            .audit
+            .query(AuditQuery {
+                event_kind: Some("sandbox.create_failed".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(failed.len(), 1);
+        let payload = SandboxCreateFailedPayload::decode(failed[0].payload.as_slice()).unwrap();
+        assert_eq!(payload.reason, "hcs_create");
+        assert_eq!(
+            (
+                failed[0].actor_user,
+                failed[0].actor_session,
+                failed[0].actor_task
+            ),
+            (Some(user), Some(session), Some(task))
+        );
     }
 
     /// A synthetic daemon-side + guest-side [`Connection`] pair over a TCP loopback

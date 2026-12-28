@@ -34,6 +34,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
+use crate::backend::CreateActor;
 use crate::backend::avf_shares::ShareFolder;
 use crate::backend::cmdline::VirtioShare;
 use crate::backend::control_host::{
@@ -959,6 +960,11 @@ impl NativeMacOsVmBackend {
         let guest_initrd = self.guest_initrd.as_path();
         let guest_rootdisk = self.guest_rootdisk.as_path();
 
+        let actor = CreateActor {
+            user: owner,
+            session: by_session,
+            task: owning_task,
+        };
         let sandbox_id = SandboxId(Uuid::new_v4());
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
         let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
@@ -1005,7 +1011,7 @@ impl NativeMacOsVmBackend {
         ) {
             Ok(built) => built,
             Err(e) => {
-                self.audit_create_failed(&spec, "avf_config_invalid", &e.to_string(), pass)
+                self.audit_create_failed(actor, &spec, "avf_config_invalid", &e.to_string(), pass)
                     .await;
                 return Err(e);
             }
@@ -1109,7 +1115,7 @@ impl NativeMacOsVmBackend {
         };
         if let Err(e) = started {
             let _ = disposition.send(StartDisposition::Rollback);
-            self.audit_create_failed(&spec, "avf_start", &e.to_string(), pass)
+            self.audit_create_failed(actor, &spec, "avf_start", &e.to_string(), pass)
                 .await;
             return Err(e);
         }
@@ -1124,7 +1130,7 @@ impl NativeMacOsVmBackend {
             && let Err(err) = released.confirm_held_by_attach(path)
         {
             self.rollback_started_vm(sandbox_id, cid, &vm).await;
-            self.audit_create_failed(&spec, "avf_start", &err.to_string(), pass)
+            self.audit_create_failed(actor, &spec, "avf_start", &err.to_string(), pass)
                 .await;
             return Err(err);
         }
@@ -1203,7 +1209,7 @@ impl NativeMacOsVmBackend {
             };
             let err = SandboxError::Backend(format!("{what}: {detail}"));
             self.rollback_started_vm(sandbox_id, cid, &vm).await;
-            self.audit_create_failed(&spec, reason, &err.to_string(), pass)
+            self.audit_create_failed(actor, &spec, reason, &err.to_string(), pass)
                 .await;
             return Err(err);
         }
@@ -1399,6 +1405,7 @@ impl NativeMacOsVmBackend {
 
     async fn audit_create_failed(
         &self,
+        actor: CreateActor,
         spec: &SandboxSpec,
         reason: &str,
         detail: &str,
@@ -1411,7 +1418,13 @@ impl NativeMacOsVmBackend {
             detail: detail.to_string(),
             authorizing_capability: pass.capability_id().to_string(),
         };
-        let event = proxenos_audit::build_event(payload, None, None, None, None);
+        let event = proxenos_audit::build_event(
+            payload,
+            Some(actor.user),
+            Some(actor.session),
+            actor.task,
+            None,
+        );
         self.audit.append_or_log(event).await;
     }
 
@@ -4124,6 +4137,53 @@ mod tests {
         );
         assert!(!image.exists(), "no harness image was made");
         assert_eq!(rig.backend.next_cid.load(Ordering::Relaxed), initial_cid);
+    }
+
+    /// owed/release-readiness/t11/18: the entry of a create that failed names who
+    /// asked. The guest's root disk is not there, so the configuration cannot be
+    /// built: no VM, and no AVF entitlement needed.
+    #[tokio::test]
+    async fn a_failed_creates_entry_names_who_asked() {
+        use prost::Message;
+
+        let tmp = TempDir::new().unwrap();
+        let rig = DoorRig::new(&tmp).await;
+        let task = TaskId(Uuid::new_v4());
+        let result = rig
+            .backend
+            .create(
+                rig.pass().await,
+                plan_spec(vec![], NetworkingMode::None, vec![]),
+                rig.user,
+                Some(task),
+                rig.session,
+                crate::EgressCapabilities::default(),
+            )
+            .await;
+        assert!(
+            matches!(result, Err(SandboxError::Backend(_))),
+            "{result:?}"
+        );
+        let failed = rig
+            .backend
+            .audit
+            .query(proxenos_audit::AuditQuery {
+                event_kind: Some("sandbox.create_failed".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(failed.len(), 1);
+        let payload = SandboxCreateFailedPayload::decode(failed[0].payload.as_slice()).unwrap();
+        assert_eq!(payload.reason, "avf_config_invalid");
+        assert_eq!(
+            (
+                failed[0].actor_user,
+                failed[0].actor_session,
+                failed[0].actor_task
+            ),
+            (Some(rig.user), Some(rig.session), Some(task))
+        );
     }
 
     /// Drive the actual create door, without an AVF entitlement or an image.
