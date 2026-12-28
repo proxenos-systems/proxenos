@@ -183,6 +183,12 @@ descopes stays dead.
 > three written above. The no-admin-HTTP-surface property holds: `router()` in
 > `ee/crates/proxenos-entitlementd/src/routes.rs` mounts nothing else, and
 > `comp` remains the on-box CLI writing the store directly.
+>
+> *(2026-12-27, release-readiness T8.5):* once a BASIC issuer key is
+> configured, the service also has five routes under `/v1/basic/`: `nonce`,
+> `register`, `renew`, `delete` and `voucher`. Without that key they do not
+> exist. Two daily totals can be read on a separate metrics address, which is
+> off unless one is given. There is still no admin route.
 
 `future/0039`'s **activation-gate machinery is deliberately NOT built
 here**: the entitlement service IS the entitlement source — self-gating it

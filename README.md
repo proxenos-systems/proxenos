@@ -388,7 +388,9 @@ version-checked at daemon startup, checksum-verified at install; resolved via
 `PROXENOS_FIRECRACKER_BINARY`, then the daemon config's `firecracker_binary`, then
 `PATH`). Without the binary — or without `/dev/kvm` — a launch refuses with a typed
 error, and the rest of proxd runs. A shared folder also needs Landlock on the host
-(kernel ≥ 5.13).
+(kernel ≥ 5.13). On every platform a folder can be shared read-only. That holds for the
+share, not for the folder: another, writable share of the same sandbox that reaches the
+same files can still change them ([details](docs/architecture/sandboxing.md)).
 
 A Linux seat that approves with a YubiKey (gortyn/phase-7) needs, at runtime,
 `pcscd` + `libpcsclite.so.1`, `systemd-logind`, and a PIN prompt program at a logged-in

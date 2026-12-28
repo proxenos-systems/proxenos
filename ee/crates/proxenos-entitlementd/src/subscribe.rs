@@ -52,7 +52,8 @@ use crate::appstore::jws::verify_apple_jws;
 use crate::appstore::liveness::{LivenessCheck, NotLive, confirm_live};
 use crate::appstore::model::TransactionPayload;
 use crate::routes::{
-    AppState, AppStoreConfig, RETRY_AFTER_MAX_SECS, client_ip, refusal, refusal_retry_after,
+    AppState, AppStoreConfig, RETRY_AFTER_MAX_SECS, client_ip, is_over, refusal,
+    refusal_retry_after,
 };
 use crate::store::{BindError, BindOutcome, FirstBindLiveness};
 
@@ -123,18 +124,38 @@ struct Generations {
     previous: HashMap<[u8; 32], u64>,
 }
 
+impl Generations {
+    /// Make `epoch` the current generation, if the one held is over.
+    fn rotate(&mut self, epoch: u64) {
+        if !is_over(self.epoch, epoch) {
+            return;
+        }
+        let carried = std::mem::take(&mut self.current);
+        // One generation back is still spendable; two back cannot be. A
+        // clock set back past the generation before lands here too and drops
+        // both, which costs the holders one extra round trip.
+        self.previous = if epoch == self.epoch + 1 {
+            carried
+        } else {
+            HashMap::new()
+        };
+        self.epoch = epoch;
+    }
+}
+
 impl NonceStore {
     /// A store with the standard TTL.
     pub fn new() -> Self {
         Self::with_ttl(SUBSCRIBE_NONCE_TTL_SECS)
     }
 
-    /// A store with an explicit TTL (tests drive expiry deterministically).
+    /// A store with an explicit TTL (the BASIC routes have their own, and tests
+    /// drive expiry deterministically).
     pub fn with_ttl(ttl_secs: u64) -> Self {
         Self {
             // Also the generation length, so it is a divisor: a zero TTL would
-            // panic in `issue`. Floored rather than refused because the only
-            // caller is a test seam.
+            // panic in `issue`. Floored rather than refused because only a test
+            // seam passes anything but a constant.
             ttl_secs: ttl_secs.max(1),
             live: Mutex::new(Generations {
                 epoch: 0,
@@ -151,38 +172,50 @@ impl NonceStore {
     /// entropy is cheap and unshared, the mutex is neither, and `/v1/subscribe`
     /// waits behind it.
     pub fn issue(&self, now_unix: u64) -> Option<[u8; 32]> {
+        let nonce = self.issue_silently(now_unix);
+        if nonce.is_none() {
+            // Visible by design — a purchase rail's honest rate is orders of
+            // magnitude below this, so reaching it means a flood. Warned per
+            // refusal, exactly as `RateLimiter::admit` does, so the two read as
+            // one decision.
+            tracing::warn!(
+                live = NONCE_MAP_MAX_PER_GENERATION,
+                "nonce store generation at capacity; refusing to issue"
+            );
+        }
+        nonce
+    }
+
+    /// [`NonceStore::issue`] without its log line, for the BASIC routes: they
+    /// write none at any level (ADR 0028 rule 10, [`crate::basic`]).
+    pub fn issue_silently(&self, now_unix: u64) -> Option<[u8; 32]> {
         use rand_core::RngCore as _;
         let mut nonce = [0u8; 32];
         rand_core::OsRng.fill_bytes(&mut nonce);
 
-        let mut guard = self.live.lock().expect("nonce store mutex poisoned");
-        let live = &mut *guard;
-        let epoch = now_unix / self.ttl_secs;
-        if live.epoch != epoch {
-            let carried = std::mem::take(&mut live.current);
-            // One generation back is still spendable; two back cannot be. A
-            // backwards clock step lands here too and drops both, which costs
-            // the holders one extra round trip and never admits a dead nonce.
-            live.previous = if epoch == live.epoch + 1 {
-                carried
-            } else {
-                HashMap::new()
-            };
-            live.epoch = epoch;
-        }
+        let mut live = self.live.lock().expect("nonce store mutex poisoned");
+        live.rotate(now_unix / self.ttl_secs);
         if live.current.len() >= NONCE_MAP_MAX_PER_GENERATION {
-            // Saturated: refuse rather than grow or evict. Visible by design —
-            // a purchase rail's honest rate is orders of magnitude below this,
-            // so reaching it means a flood. Warned per refusal, exactly as
-            // `RateLimiter::admit` does, so the two read as one decision.
-            tracing::warn!(
-                live = live.current.len(),
-                "nonce store generation at capacity; refusing to issue"
-            );
+            // Saturated: refuse rather than grow or evict.
             return None;
         }
         live.current.insert(nonce, now_unix + self.ttl_secs);
         Some(nonce)
+    }
+
+    /// Drop the generations in which every nonce is dead. An [`issue`] does it
+    /// too; this is for the time in which none comes.
+    ///
+    /// [`issue`]: NonceStore::issue
+    pub(crate) fn forget_elapsed(&self, now_unix: u64) {
+        let mut live = self.live.lock().expect("nonce store mutex poisoned");
+        live.rotate(now_unix / self.ttl_secs);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        let live = self.live.lock().expect("nonce store mutex poisoned");
+        live.current.len() + live.previous.len()
     }
 
     /// Spend a nonce. Returns whether it was live.
@@ -212,7 +245,9 @@ impl NonceStore {
             .remove(&key)
             .or_else(|| live.previous.remove(&key));
         match found {
-            Some(expiry) => expiry > now_unix,
+            // An end further ahead than a lifetime was set by a clock that has
+            // been set back since: how old the nonce is, nobody knows.
+            Some(expiry) => expiry > now_unix && expiry - now_unix <= self.ttl_secs,
             None => false,
         }
     }
@@ -583,6 +618,45 @@ async fn confirm_with_rail(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A nonce whose end is further ahead than a lifetime is from a clock that
+    /// has been set back since. It is refused without a request in between that
+    /// would have dropped it.
+    #[test]
+    fn a_nonce_from_a_clock_that_was_ahead_is_refused() {
+        let store = NonceStore::with_ttl(120);
+        for (issued, spent, live) in [
+            (1_000, 1_000, true),
+            (1_000, 1_119, true),
+            (1_000, 1_120, false),
+            (1_001, 1_000, false),
+            (4_600, 1_000, false),
+        ] {
+            let nonce = store.issue(issued).expect("room");
+            assert_eq!(
+                store.consume(&nonce, spent),
+                live,
+                "issued at {issued}, spent at {spent}"
+            );
+        }
+    }
+
+    /// A request that read its clock just before the generation turned, and came
+    /// second, drops no live nonce. A clock set back past the one before does.
+    #[test]
+    fn a_late_request_does_not_turn_the_generation_back() {
+        let store = NonceStore::with_ttl(120);
+        let before = store.issue(239).expect("room");
+        let after = store.issue(240).expect("room");
+        let late = store.issue(239).expect("room");
+        assert_eq!(store.held(), 3);
+        for nonce in [&before, &after, &late] {
+            assert!(store.consume(nonce, 240));
+        }
+        store.issue(1_200).expect("room");
+        store.issue(1_000).expect("room");
+        assert_eq!(store.held(), 1, "two generations back starts again");
+    }
 
     fn live_len(store: &NonceStore) -> usize {
         let live = store.live.lock().expect("mutex");

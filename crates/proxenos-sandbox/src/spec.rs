@@ -95,9 +95,9 @@ pub enum Mount {
         host: PathBuf,
         /// Path inside the sandbox.
         guest: PathBuf,
-        /// `true` mounts read-only (enforcement is per-backend:
-        /// host-side share flags, or a typed refusal
-        /// where the platform cannot enforce it — the ADR 0026 matrix).
+        /// `true` mounts read-only, which each backend enforces on the
+        /// host's side: share flags, or the 9p server's refusal (the
+        /// ADR 0026 matrix).
         /// `false` is capability-gated (byzantion/9.11): the create
         /// core's required `SandboxLifecycle` grant claims
         /// `allow_writable_binds` iff the spec carries a writable

@@ -280,9 +280,7 @@ distinct-unit / shared-socket caveat above is unchanged.
 its VMM and guest. A host without the prerequisites (no `/dev/kvm`, VT-x off, a user
 outside the `kvm` group, not x86-64) refuses a create `unavailable`, naming what is missing
 and, where there is one, the fix, and the startup log says so in a WARN; the rest of
-`proxd` runs. `proxenos-doctor virtualization` checks the same facts. A **read-only bind**
-is refused: the micro-VM serves read-write folders only
-([`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)).
+`proxd` runs. `proxenos-doctor virtualization` checks the same facts.
 
 Both shipped units, the app's `proxd.service` and selfhost's
 `proxenos-dogfood.service`, are systemd **user** units, so `proxd` runs as the

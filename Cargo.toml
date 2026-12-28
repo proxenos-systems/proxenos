@@ -242,8 +242,8 @@ getrandom = "0.4"
 # (both deny.toml-allowed); rust-vmm, the Firecracker project's own filter
 # library — a security-review-flagged dep.
 seccompiler = { version = "0.5", default-features = false }
-# byzantion/9.3 (ADR 0026, Firecracker writable host shares): google/rust-p9,
-# crosvm's 9P2000.L server — the daemon serves each writable `Bind` as a 9p
+# byzantion/9.3 (ADR 0026, Firecracker host shares): google/rust-p9,
+# crosvm's 9P2000.L server — the daemon serves each `Bind` as a 9p
 # share over the guest hybrid-vsock mux (Firecracker has no virtio-fs). Wired
 # ONLY into proxenos-sandbox's `cfg(target_os = "linux")` deps; the daemon host
 # builds it on linux-gnu/musl (the crate is pure `libc`/`serde` + its own
@@ -263,12 +263,14 @@ seccompiler = { version = "0.5", default-features = false }
 # default-OFF `allow_symlinks` knob; when enabled, TSYMLINK is implemented
 # under a target-containment policy (absolute + lexically-escaping targets
 # refuse; the fc_shares.rs call site is the only opt-in). Drop the vendor
-# when an upstream release carries an equivalent knob — upstream HEAD
-# (2026-07-21) still refuses, and Crostini itself chose refusal, so this
-# may be long-lived. A SECOND default-off knob, `max_fids`, bounds the
+# when an upstream release carries an equivalent of all three knobs, of the
+# rules and of `Server::with_root` (below) — upstream HEAD (2026-07-21)
+# still refuses, and Crostini itself chose refusal, so this may be
+# long-lived. A SECOND default-off knob, `max_fids`, bounds the
 # per-connection fid table (repo-correctness R3): upstream leaves it
 # unbounded on both insert paths, which is self-contained in crosvm's
-# minijailed server process but daemon-wide fd exhaustion here. The rules
+# minijailed server process but daemon-wide fd exhaustion here. A THIRD,
+# `read_only`, refuses every request that would change a share. The rules
 # that hold without a knob, and `Server::with_root`, are described with the
 # knobs in `third_party/p9-server-hardening.patch`; symlink threat model in
 # ADR 0027.

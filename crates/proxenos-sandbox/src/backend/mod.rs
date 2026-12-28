@@ -62,7 +62,7 @@ mod fc_cgroup;
 #[cfg(target_os = "linux")]
 mod systemd_scope;
 // byzantion/9.3 (ADR 0026): the in-daemon 9P2000.L file-share server for
-// writable host `Bind`s on the Firecracker tier — the `p9` crate + a
+// host `Bind`s on the Firecracker tier — the `p9` crate + a
 // per-thread landlock restriction. Used only by the sibling `firecracker`
 // module.
 #[cfg(target_os = "linux")]

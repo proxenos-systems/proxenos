@@ -6,7 +6,7 @@
 //! ## Why Landlock is probed, not version-parsed
 //!
 //! [`probe_landlock_support`] answers a security question: may the
-//! Firecracker tier serve a writable host `Bind`, whose opens, creates,
+//! Firecracker tier serve a host `Bind`, whose opens, creates,
 //! removes, renames and links only the 9p serving thread's per-thread Landlock
 //! ruleset confines (`backend::fc_shares`)? So it must observe the LSM itself
 //! rather than infer it. A `landlock_v2: bool` field, probed by parsing
@@ -41,7 +41,8 @@ pub enum LandlockSupport {
 /// enough: `Refer`'s absence is *more* restrictive (a v1 domain denies every cross-directory
 /// `rename`/`link` outright), `Truncate` is reachable only through an
 /// open the v1 bits already gate (the server refuses the access mode that
-/// asks for neither read nor write), and the server issues no `ioctl`. A
+/// asks for neither read nor write, and on a read-only share an open that
+/// empties the file), and the server issues no `ioctl`. A
 /// v1-only kernel therefore confines a share correctly, and the serving
 /// thread's `BestEffort` ruleset reports `PartiallyEnforced` there —
 /// enforced, not unenforced.

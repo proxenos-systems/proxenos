@@ -574,7 +574,7 @@ allowed syscall set"). Proxenos's default tier is, if anything, ahead:
   via `landlock_create_ruleset` / `restrict_self`, fail-closed at the
   entrypoint (a non-enforced ruleset exits 64 unless `/` is mounted RO).
   The Firecracker 9p share plane has its own, separate gate —
-  `probe_landlock_support` refuses a writable `Bind` at create on a host
+  `probe_landlock_support` refuses a `Bind` at create on a host
   that cannot arm a ruleset. Not a gap. Hardening opportunity: ratchet the
   ABI (v4 net, v6 scoping) — tracked in
   `docs/future/0007-landlock-abi-ratchet.md`.

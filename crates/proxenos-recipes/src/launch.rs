@@ -310,9 +310,8 @@ pub fn resolve_launch(
                 // role as tmpfs would silently widen it to writable (and
                 // put it in the FC landlock RW set). No seed declares one;
                 // refuse rather than widen. (The HostBind arm has its own
-                // per-backend RO semantics — ADR 0026 decision 5 — where
-                // Firecracker's 9p server refuses read-only shares typed
-                // at create rather than pretending to enforce them.)
+                // RO semantics — ADR 0026 decision 5: the host refuses the
+                // writes, on every tier.)
                 if !m.read_write {
                     return Err(RecipeError::InvalidLaunchParams(
                         "a read-only role mount cannot be realized as guest \

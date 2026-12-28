@@ -593,7 +593,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     failures.extend(refusal.flatten());
 
     // (5) Landlock — ADVISORY, deliberately not a gate. The tier runs fine
-    // without it; what it gates is writable host `Bind` shares, which the
+    // without it; what it gates is host `Bind` shares, which the
     // daemon refuses at create on a host that cannot arm a ruleset (the 9p
     // share server's per-thread landlock confines every open it makes,
     // ADR 0026). So a landlock-less host loses one feature,
@@ -602,7 +602,7 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     println!(
         "  landlock: {}",
         if armed {
-            "a ruleset arms (OK — writable host Bind shares available)"
+            "a ruleset arms (OK — host Bind shares available)"
         } else {
             "CANNOT be armed (advisory — see below)"
         }
@@ -670,13 +670,13 @@ fn landlock_share_advisory(armed: bool) -> Option<String> {
         return None;
     }
     Some(
-        "ADVISORY: Landlock cannot be armed on this host, so WRITABLE host Bind \
+        "ADVISORY: Landlock cannot be armed on this host, so host Bind \
          shares are refused at sandbox-create on the micro-VM tier.\n  \
          Why: the 9p share server's per-thread Landlock restriction is what \
          keeps the files it opens inside the shared folder (ADR 0026), so \
          serving a share here would give a guest daemon-euid filesystem \
          reach. It is refused rather than served unconfined.\n  \
-         Scope: per writable Bind, NOT per sandbox. Everything else on the \
+         Scope: per Bind, NOT per sandbox. Everything else on the \
          micro-VM tier still works.\n  \
          Causes: the Landlock LSM is compiled out of the running kernel \
          (CONFIG_SECURITY_LANDLOCK), absent from the boot `lsm=` list, or \
@@ -1176,7 +1176,7 @@ Mandatory Label\\High Mandatory Level   Label            S-1-16-12288";
         );
     }
 
-    /// The advisory is the ONLY place an operator learns why a writable
+    /// The advisory is the ONLY place an operator learns why a
     /// Bind was refused, so its wording is the deliverable — pin it.
     /// Silence on a capable host matters just as much: a diagnostic that
     /// warns about landlock on every host teaches operators to ignore it.
@@ -1192,11 +1192,11 @@ Mandatory Label\\High Mandatory Level   Label            S-1-16-12288";
         for needle in [
             // the condition, in the words the refusal uses
             "Landlock cannot be armed",
-            "WRITABLE host Bind",
+            "so host Bind shares are",
             "refused at sandbox-create",
             // the scope — the fix is bounded, and an operator who thinks the
             // whole tier died will revert rather than remediate
-            "per writable Bind, NOT per sandbox",
+            "per Bind, NOT per sandbox",
             // the three real causes, none of which is a kernel version
             "compiled out",
             "lsm=",
