@@ -1135,6 +1135,11 @@ jobs:
         # non-macOS. See docs/future/0024 and the script header.
         run: scripts/warm-macos-test-binaries.sh ci
       - name: test (nextest, serial-sandboxes enforced)
+        # proxenos-recipes' tests run the seeded setup scripts with the real node
+        # and npm's semver package. A missing one fails here; the linux job skips
+        # them then, since not every runner is known to have both.
+        env:
+          PROXENOS_REQUIRE_SCRIPT_TOOLS: "1"
         run: cargo nextest run --workspace --profile ci --features proxenos-prover/smt
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are

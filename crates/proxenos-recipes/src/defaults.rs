@@ -468,9 +468,16 @@ const PI_BROKER_RECIPE_ID: u128 = 0x5049_C0DE_0000_4000_8000_0000_0000_0001;
 
 /// The pinned npm package for Pi. The `@mariozechner/*` scope is DEPRECATED in
 /// favor of `@earendil-works/*` (the repo moved to `github.com/earendil-works/pi`);
-/// pinned for reproducibility, an operator may bump it, and `docs/future/0015`
-/// pre-bakes the harness into an image layer (removing the install entirely).
-const PI_NPM_PACKAGE: &str = "@earendil-works/pi-coding-agent@0.80.2";
+/// this is the version a new install gets and the oldest one a launch keeps
+/// ([`install_unless_at_least`]). `docs/future/0015` pre-bakes the harness into
+/// an image layer (removing the install entirely).
+const PI_NPM_PACKAGE: &str = "@earendil-works/pi-coding-agent@1.10.0";
+
+/// The day after [`PI_NPM_PACKAGE`] was published, for npm's `--before`: Pi
+/// stopped fixing the versions of its own dependencies at 1.0.1, so without a
+/// date the same Pi would come with other sub-packages every week. Moves with
+/// the package version.
+const PI_NPM_BEFORE: &str = "2026-12-12";
 
 /// The `node -e` program Pi's `setup_command` runs to write
 /// `$HOME/.pi/agent/models.json`.
@@ -622,12 +629,11 @@ const CLAUDE_CODE_IS_LATEST: &str = "{ latest=$(npm view --fetch-retries=0 --fet
      [ -n \"$installed\" ] && { [ -z \"$latest\" ] || [ \"$installed\" = \"$latest\" ]; }; }";
 
 /// Q9 (the operator's ruling of 2026-10-19, built with the harness image): the
-/// seeded setups reinstall only when the harness is missing or is not the
-/// pinned one, because the harness home now persists across launches on every
-/// VM tier. `check` succeeds iff the installed harness is the wanted one; it
-/// RUNS the harness (`--version`), so an install torn by an unflushed stop
-/// (finding F1) fails the check and is reinstalled rather than skipped. The
-/// launch's `setup_report` shows which branch ran.
+/// seeded setups reinstall only when the harness is missing or is not a wanted
+/// one, because the harness home now persists across launches on every VM tier.
+/// The check RUNS the harness (`--version`), so an install torn by an unflushed
+/// stop (finding F1) fails the check and is reinstalled rather than skipped.
+/// The launch's `setup_report` shows which branch ran.
 fn install_unless_installed(check: &str, install: &str) -> String {
     format!(
         "if {check}; then echo 'proxenos: the harness is already installed; skipping the install'; \
@@ -635,19 +641,38 @@ fn install_unless_installed(check: &str, install: &str) -> String {
     )
 }
 
-/// [`install_unless_installed`] for a pinned npm `package` (`name@version`):
-/// the installed harness's `bin --version` output, through `filter`, must be
-/// exactly the pin's version. Measured 2026-10-20 (odin, no TTY, a fresh
-/// `HOME`): `pi --version` prints `0.80.2` and `opencode --version`
-/// `1.17.11`, each one line.
-fn install_unless_pinned(bin: &str, filter: &str, package: &str, install: &str) -> String {
-    let version = package
+/// npm's own version comparison, where every guest image has it (each image's
+/// Containerfile copies Node's whole module tree to this place).
+const NPM_SEMVER: &str = "/usr/local/lib/node_modules/npm/node_modules/semver";
+
+/// [`install_unless_installed`] for an npm `package` (`name@version`) whose
+/// version is a MINIMUM: a harness that the user updated stays, an older one is
+/// replaced by exactly `version`. The installed version is what the harness's
+/// `--version` prints, through `filter`, and semver's own `coerce` finds the
+/// number in it: OpenCode 2 prints `opencode v2.5.1`. A `--version` that fails
+/// counts as not installed, whatever it printed (`Error 137` holds a number
+/// too), and so does an answer without a number. The answer and our version go
+/// to the launch's `setup_report`.
+fn install_unless_at_least(bin: &str, filter: &str, package: &str, install: &str) -> String {
+    let minimum = package
         .rsplit_once('@')
         .map(|(_, v)| v)
         .expect("a pinned npm package is name@version");
-    install_unless_installed(
-        &format!("[ \"$({bin} --version 2>/dev/null{filter})\" = \"{version}\" ]"),
+    let check = install_unless_installed(
+        &format!(
+            "node -e 'const s=require(\"{NPM_SEMVER}\"),[a,m]=process.argv.slice(1),\
+             v=s.coerce(a,{{includePrerelease:true}});process.exit(v&&s.gte(v,m)?0:1)' \
+             \"$installed\" {minimum}"
+        ),
         install,
+    );
+    // `answer` takes the exit status before a filter's own can hide it. The last
+    // `||`: the setup runs under `set -e`, and a missing harness is the normal
+    // first launch.
+    format!(
+        "installed=$(answer=$({bin} --version 2>/dev/null) && echo \"$answer\"{filter}) || installed=\n\
+         echo \"proxenos: {bin} installed: ${{installed:-none}}, tested: {minimum}\"\n\
+         {check}"
     )
 }
 
@@ -685,7 +710,7 @@ fn config_write_then_install(
 }
 
 /// The brokered **`pi`** recipe (v1.0/phase-11) — Pi
-/// (`@earendil-works/pi-coding-agent`, pinned — see `PI_NPM_PACKAGE`) against
+/// (`@earendil-works/pi-coding-agent`, a minimum version: `PI_NPM_PACKAGE`) against
 /// `proxenos://broker`. Pi reads its endpoint from
 /// `~/.pi/agent/models.json` (there is NO `--base-url` flag and it ignores
 /// `OPENAI_BASE_URL`), so the setup writes that config BEFORE installing Pi.
@@ -718,11 +743,11 @@ pub fn pi_broker_recipe() -> HarnessRecipe {
          mkdir -p \"$HOME/.pi/agent\"\n\
          node -e '{PI_MODELS_JS}'\n\
          {}\n",
-        install_unless_pinned(
+        install_unless_at_least(
             "pi",
             " | tail -1",
             PI_NPM_PACKAGE,
-            &format!("npm install -g --ignore-scripts {PI_NPM_PACKAGE}"),
+            &format!("npm install -g --ignore-scripts --before {PI_NPM_BEFORE} {PI_NPM_PACKAGE}"),
         )
     );
     openai_broker_recipe(
@@ -746,10 +771,20 @@ const OPENCODE_BROKER_RECIPE_ID: u128 = 0x4F43_C0DE_0000_4000_8000_0000_0000_000
 /// and a `postinstall` that stages it into `bin/`, so it must NOT run with
 /// `--ignore-scripts`. The install fetches from `registry.npmjs.org` only (no
 /// GitHub release-asset download on the npm path).
-const OPENCODE_NPM_PACKAGE: &str = "opencode-ai@1.17.11";
+///
+/// OpenCode 2 is a new package beside the old `opencode-ai`; the command is
+/// still `opencode`.
+const OPENCODE_NPM_PACKAGE: &str = "@opencode/cli@2.5.1";
+
+/// OpenCode 1's package. It owns the command `opencode` too, and npm refuses to
+/// overwrite another package's command, so the setup removes it first.
+const OPENCODE_V1_NPM_PACKAGE: &str = "opencode-ai";
+
+/// npm's `--before` for [`OPENCODE_NPM_PACKAGE`]; see [`PI_NPM_BEFORE`].
+const OPENCODE_NPM_BEFORE: &str = "2026-12-10";
 
 /// The brokered **`opencode`** recipe (v1.0/phase-11) — OpenCode
-/// (`opencode-ai`, the SST/Anomaly harness) against `proxenos://broker`.
+/// (`@opencode/cli`, the SST/Anomaly harness) against `proxenos://broker`.
 /// OpenCode reads its endpoint from `~/.config/opencode/opencode.json` (a
 /// custom `provider` block with `options.baseURL` via `@ai-sdk/openai-compatible`)
 /// and ignores `OPENAI_BASE_URL`, so the setup writes that config from the
@@ -780,11 +815,14 @@ pub fn opencode_broker_recipe() -> HarnessRecipe {
         "{\"provider\":{\"proxenos\":{\"npm\":\"@ai-sdk/openai-compatible\",\
          \"options\":{\"baseURL\":\"$OPENAI_BASE_URL\",\"apiKey\":\"{env:OPENAI_API_KEY}\"},\
          \"models\":{\"$OPENAI_MODEL\":{}}}}}",
-        &install_unless_pinned(
+        &install_unless_at_least(
             "opencode",
             "",
             OPENCODE_NPM_PACKAGE,
-            &format!("npm install -g {OPENCODE_NPM_PACKAGE}"),
+            &format!(
+                "npm uninstall -g {OPENCODE_V1_NPM_PACKAGE} && \
+                 npm install -g --before {OPENCODE_NPM_BEFORE} {OPENCODE_NPM_PACKAGE}"
+            ),
         ),
     );
     openai_broker_recipe(
@@ -1055,45 +1093,139 @@ mod tests {
     use super::*;
     use crate::codec::{decode_recipe, encode_recipe};
 
-    /// Q9: run the generated check-then-install against fake binaries. The
-    /// install runs iff the harness is missing, answers another version, or
-    /// cannot run (a torn install) — and is skipped iff it is the pin.
+    /// The real `node` and npm's real `semver` on this machine, for the tests
+    /// that run a setup. The guest images hold both; a developer's machine may
+    /// not. CI's macOS job sets `PROXENOS_REQUIRE_SCRIPT_TOOLS=1`: there a missing tool is
+    /// a failure and never a silent pass.
+    #[cfg(unix)]
+    fn node_and_npm_semver() -> Option<(PathBuf, PathBuf)> {
+        let on_path = |name: &str| {
+            std::env::split_paths(&std::env::var_os("PATH")?)
+                .map(|dir| dir.join(name))
+                .find(|p| p.is_file())
+                .and_then(|p| p.canonicalize().ok())
+        };
+        // npm's real path is <npm>/bin/npm-cli.js.
+        let semver = on_path("npm")
+            .and_then(|npm| Some(npm.parent()?.parent()?.join("node_modules/semver")))
+            .filter(|dir| dir.is_dir());
+        let required = std::env::var_os("PROXENOS_REQUIRE_SCRIPT_TOOLS").is_some_and(|v| v == "1");
+        let tool = |name: &str, path: Option<PathBuf>| {
+            assert!(
+                path.is_some() || !required,
+                "PROXENOS_REQUIRE_SCRIPT_TOOLS=1, but {name} is missing"
+            );
+            if path.is_none() {
+                eprintln!("DEFERRED: {name} is missing on this machine; nothing was checked");
+            }
+            path
+        };
+        let node = tool("node", on_path("node"));
+        let semver = tool("npm's semver", semver);
+        node.zip(semver)
+    }
+
+    /// Run a seeded recipe's whole setup in a throwaway home, with the real
+    /// `node`, a stand-in `npm` that writes down its arguments, and `harness`
+    /// as the body of a stand-in `bin` (`None`: not installed). Returns npm's
+    /// calls. No broker answers, so Pi takes its fallback model list.
+    #[cfg(unix)]
+    fn run_setup(
+        recipe: HarnessRecipe,
+        bin: &str,
+        harness: Option<&str>,
+        home: &std::path::Path,
+    ) -> Option<Vec<String>> {
+        use std::os::unix::fs::PermissionsExt;
+        let (node, semver) = node_and_npm_semver()?;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let calls = tmp.path().join("npm-calls");
+        std::fs::write(&calls, "").unwrap();
+        let write = |name: &str, body: &str| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        std::os::unix::fs::symlink(node, tmp.path().join("node")).unwrap();
+        write("npm", &format!("echo \"$*\" >> '{}'", calls.display()));
+        if let Some(body) = harness {
+            write(bin, body);
+        }
+        let setup = recipe.setup_command.unwrap();
+        assert_eq!(setup[2].matches(NPM_SEMVER).count(), 1, "{}", setup[2]);
+        let script = setup[2].replace(NPM_SEMVER, semver.to_str().unwrap());
+        let status = std::process::Command::new(&setup[0])
+            .args([&setup[1], &script])
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", tmp.path().display()))
+            .env("HOME", home)
+            .env("OPENAI_BASE_URL", "http://127.0.0.1:1/v1")
+            .env("OPENAI_API_KEY", "placeholder")
+            .env("OPENAI_MODEL", "proxenos/default")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{script}");
+        let calls = std::fs::read_to_string(calls).unwrap();
+        Some(calls.lines().map(str::to_owned).collect())
+    }
+
+    /// Q9 with the version as a minimum: the install runs iff the harness is
+    /// missing, fails (a torn install), prints no version, or is older.
+    /// `1.9.0` is the row that a comparison as text gets wrong.
     #[cfg(unix)]
     #[test]
-    fn skip_if_installed_runs_the_install_only_when_the_pin_is_not_there() {
-        use std::os::unix::fs::PermissionsExt;
-        let run = |harness: Option<&str>| -> bool {
-            let tmp = tempfile::TempDir::new().unwrap();
-            let bin = tmp.path().join("bin");
-            std::fs::create_dir(&bin).unwrap();
-            if let Some(body) = harness {
-                let path = bin.join("fakeharness");
-                std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            }
-            let marker = tmp.path().join("installed");
-            let script = install_unless_pinned(
-                "fakeharness",
-                " | tail -1",
-                "fake-pkg@1.2.3",
-                &format!("touch {}", marker.display()),
-            );
-            let status = std::process::Command::new("sh")
-                .arg("-c")
-                .arg(format!("set -e\n{script}\n"))
-                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-                .status()
-                .unwrap();
-            assert!(status.success(), "{script}");
-            marker.exists()
-        };
-        assert!(!run(Some("echo banner; echo 1.2.3")), "the pin: skipped");
-        assert!(run(Some("echo 1.2.2")), "another version: installed");
-        assert!(run(None), "missing: installed");
-        assert!(
-            run(Some("exit 139")),
-            "a torn binary that cannot run: installed"
-        );
+    fn a_newer_harness_stays_and_an_older_one_is_replaced() {
+        for (harness, installs) in [
+            (Some("echo banner; echo 1.10.0"), false),
+            (Some("echo 1.10.1"), false),
+            (Some("echo 2.0.0"), false),
+            (Some("echo 1.9.0"), true),
+            (Some("echo 0.80.2"), true),
+            (Some("echo 1.10.0-beta.1"), true),
+            (Some("echo not a version"), true),
+            (Some("exit 139"), true),
+            (Some("echo Error 137; exit 1"), true),
+            (None, true),
+        ] {
+            let home = tempfile::TempDir::new().unwrap();
+            let Some(calls) = run_setup(pi_broker_recipe(), "pi", harness, home.path()) else {
+                return;
+            };
+            let wanted: &[&str] = if installs {
+                &[
+                    "install -g --ignore-scripts --before 2026-12-12 @earendil-works/pi-coding-agent@1.10.0",
+                ]
+            } else {
+                &[]
+            };
+            assert_eq!(calls, wanted, "{harness:?}");
+        }
+    }
+
+    /// OpenCode 1 and 2 are two packages with one command: the old one goes
+    /// before the new one comes, and a current one is left alone.
+    #[cfg(unix)]
+    #[test]
+    fn opencode_1_is_removed_before_opencode_2_is_installed() {
+        for (harness, wanted) in [
+            (
+                Some("echo 1.17.11"),
+                &[
+                    "uninstall -g opencode-ai",
+                    "install -g --before 2026-12-10 @opencode/cli@2.5.1",
+                ][..],
+            ),
+            // What OpenCode 2 prints (seen 2026-12-28).
+            (Some("echo opencode v2.5.1"), &[]),
+            (Some("echo opencode v2.6.7"), &[]),
+        ] {
+            let home = tempfile::TempDir::new().unwrap();
+            let Some(calls) = run_setup(opencode_broker_recipe(), "opencode", harness, home.path())
+            else {
+                return;
+            };
+            assert_eq!(calls, wanted, "{harness:?}");
+        }
     }
 
     /// Q9 for the UNPINNED Claude Code: "latest" is the pin, asked of the
@@ -1157,7 +1289,7 @@ mod tests {
     }
 
     #[test]
-    fn the_seeded_setups_check_before_they_install() {
+    fn the_claude_code_setup_checks_before_it_installs() {
         let cc = claude_code_broker_recipe().setup_command.unwrap();
         assert_eq!(&cc[..2], ["sh", "-c"]);
         assert!(
@@ -1169,18 +1301,6 @@ mod tests {
             cc[2].contains("else npm install -g @anthropic-ai/claude-code; fi"),
             "{}",
             cc[2]
-        );
-        let pi = pi_broker_recipe().setup_command.unwrap();
-        assert!(
-            pi[2].contains("if [ \"$(pi --version 2>/dev/null | tail -1)\" = \"0.80.2\" ]; then"),
-            "{}",
-            pi[2]
-        );
-        let oc = opencode_broker_recipe().setup_command.unwrap();
-        assert!(
-            oc[2].contains("if [ \"$(opencode --version 2>/dev/null)\" = \"1.17.11\" ]; then"),
-            "{}",
-            oc[2]
         );
     }
 
