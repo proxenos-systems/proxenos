@@ -183,6 +183,12 @@ descopes stays dead.
 > three written above. The no-admin-HTTP-surface property holds: `router()` in
 > `ee/crates/proxenos-entitlementd/src/routes.rs` mounts nothing else, and
 > `comp` remains the on-box CLI writing the store directly.
+>
+> *(2026-12-27, release-readiness T8.5):* once a BASIC issuer key is
+> configured, the service also has five routes under `/v1/basic/`: `nonce`,
+> `register`, `renew`, `delete` and `voucher`. Without that key they do not
+> exist. Two daily totals can be read on a separate metrics address, which is
+> off unless one is given. There is still no admin route.
 
 `future/0039`'s **activation-gate machinery is deliberately NOT built
 here**: the entitlement service IS the entitlement source — self-gating it
@@ -554,7 +560,8 @@ carries a note.
       refund, is settled when the sale is planned. If Apple allows that only
       after a release, the offer opens after the release.
     - Until customers get the offer, no product is on sale to them, and no
-      released app offers one or tells them to subscribe.
+      released app offers one or tells them to subscribe. When they get
+      it, the desktop app's Fleet pane says again where to subscribe.
     - The tiers build on each other. Free has the lowest speed and the
       tightest limits, set against abuse and to bound the cost. BASIC, if it
       is sold, is a one-time purchase with somewhat higher limits. PREMIUM is
@@ -765,7 +772,8 @@ invariants at the build.
    - **Renewal needs no platform proof** (decision 18).
    - **Paid activation.** A free row SURVIVES paid activation and lapses at
      its own expiry. A free registration for a root with an active paid row
-     is a no-op.
+     is a no-op; a paid row counts as active where the server gives it a paid
+     voucher.
 7. **Structural limits are the main control.** Free boxes bound each mesh
    with:
    - **A per-connection rate.**

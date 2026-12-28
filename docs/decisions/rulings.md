@@ -10239,7 +10239,7 @@ Field meanings:
 
 - **Date:** 2026-11-03
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-container-tier-removed-2
 - **Question:** The plan assumed that writing the container rule's two operands in the wrong order would deny every clone and break fork, so the mistake would fail loudly. The splice runs measured the opposite: with the operands swapped (the order Docker's and runc's JSON profiles use) the loaded rule lets every clone through, namespace flags included, so future/0159 would reopen silently. Keep the rule shape ruled in rr-seccomp-2, or move to an encoding immune to operand order (seven per-bit rules), which needs new code, a new splice batch and a later merge?
 - **Decision:** rr-seccomp-2's shape stands. The silent failure mode is named in the code comment and in the close text. The guard is the three Linux-only checks that run on CI's required Linux lane: the shape test, the test that loads the real profile through libcontainer, and the live container probe.
 - **Why:** Not recorded.
@@ -10264,7 +10264,7 @@ Field meanings:
 
 - **Date:** 2026-11-03
 - **Decided by:** operator
-- **Status:** partly superseded by rr-guest-capability-words-1
+- **Status:** partly superseded by rr-guest-capability-words-1; rr-container-tier-removed-2
 - **Question:** After odin verified the behaviour (the targeted runs, the full gate and the first splice batch), what does invariants.md say about the new `clone` rule in the container profile and in the in-guest filter?
 - **Decision:**
   1. The container profile bullet: only the allow-listed syscalls are permitted, plus `clone` under one argument rule. `clone` is allowed only without a `CLONE_NEW*` flag, through one allow rule on argument 0, a masked-equal test against the namespace flags written in libcontainer 0.6.0's operand order. A fork or a thread passes, and a namespace request falls to the default `EPERM`, as `unshare` does. The in-guest filter carries the same rule. `clone` must not move back to the flat list, and the rule must not be written as a deny rule, because libcontainer drops a rule whose action equals the default. The bullet names its three CI guards.
@@ -10305,7 +10305,7 @@ Field meanings:
 
 - **Date:** 2026-11-03
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-container-tier-removed-2
 - **Question:** The container profile and the in-guest filter each listed `clone` by name. How do the two filters stay in step on the new namespace restriction?
 - **Decision:** As proposed. `clone` is removed from both flat syscall name lists. A public `CLONE_NAMESPACE_FLAGS` constant lives in proxenos-agent-entrypoint, with a Linux test that it equals the OR of libc's seven `CLONE_NEW*` flags. The container profile's literal is bound to that constant through the existing dev-dependency. The `SECCOMP_ALLOWLIST` comment that called the list append-only now says a name leaves the list only by a recorded tightening.
 - **Why:** Not recorded.
@@ -10327,7 +10327,7 @@ Field meanings:
 
 - **Date:** 2026-11-03
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-container-tier-removed-2
 - **Question:** future/0159: both Linux seccomp filters allowed `clone(2)` with any flags, so a sandboxed process could create namespaces through `clone` even though `unshare` and `setns` were denied. Which rule shape fixes the container profile: moby's (one allow rule on the flags, with everything else falling to the default), a flat allow plus a conditional deny with a non-default errno (which rests on unverified libseccomp behaviour), or seven per-bit rules?
 - **Decision:** Moby's shape. `clone` leaves the flat allow rule and gets one allow rule on argument 0 that passes only when no `CLONE_NEW*` flag is set. Anything else falls to the profile's default `EPERM`. No syscall is added, and `clone3` is unchanged.
 - **Why:** Not recorded.

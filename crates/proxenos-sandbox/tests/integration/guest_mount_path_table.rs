@@ -305,8 +305,8 @@ fn spec(mounts: Vec<Mount>) -> SandboxSpec {
 
 /// Every VM shape's create door answers each rule with the validator's own
 /// text, for a tmpfs and for a Bind in either mode — the read-only Bind
-/// included, so the path is judged before Firecracker's own refusal of
-/// read-only shares could answer instead. A clean path still builds a line.
+/// included, since every shape serves one and puts its path on the command
+/// line. A clean path still builds a line.
 #[test]
 fn every_vm_shape_refuses_each_rule_with_the_validators_text() {
     let bad = [

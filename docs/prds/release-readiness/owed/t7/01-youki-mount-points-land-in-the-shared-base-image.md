@@ -1,5 +1,5 @@
 # owed/release-readiness/t7/01 — youki writes mount points into the shared base image
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
@@ -8,6 +8,11 @@
 > later sandbox on that seat; no content is written and a one-owner seat loses nothing
 > (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-18 — release-readiness T7e builder (adversarial design read)
+> **Fixed:** e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped
+> crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a
+> fix: the Linux container and libcontainer are gone (ADR 0039), and with them the base image that
+> every container shared; pin none the code that had the fault is gone, so nothing is left that a
+> test could reach; run none; applies when always
 
 ## The gap
 

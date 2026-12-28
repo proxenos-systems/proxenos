@@ -33,8 +33,9 @@ this; retry the push") in either file, between two real refusals or before the f
 gortyn/phase-6 recorded the SSH half as accepted ("in a VM every guest process is root, so a forged
 notice misleads only its forger", `docs/architecture/invariants.md:1112-1114`). With a coding agent
 the forger (a package the agent installed) and the reader (the agent) are different parties in one
-VM, so that wording understates the gap. The container tier is not affected: its `/run/proxenos` is
-the host control directory bound read-only, and `mount`/`umount2` are seccomp-denied.
+VM, so that wording understates the gap. The container tier, whose `/run/proxenos`
+was a read-only bind, was not affected; it is gone since ADR 0039, so the gap is on every Linux
+sandbox.
 
 ## Bounds
 

@@ -4,7 +4,7 @@
 
 <!-- tracker:index:begin -->
 
-**[01](./01-ci-guest-determinism-check.md)** A CI check that builds the Firecracker guest twice and compares — Owed · hardening · cost.
+**[01](./01-ci-guest-determinism-check.md)** A CI check that builds the Firecracker guest twice and compares — Fixed · hardening · cost. Fixed: PR #1136 (2026-12-27) — shipped scripts/rebuild-guest-image.sh::expect; deviation the second build runs at each tag and each Monday and not on main's own builds, so a Firecracker guest that stops being reproducible on main shows at the next tag and not at the commit that caused it, a failure prints the two hashes and not the files that differ, and no tag has run it yet; pin scripts/test-guest-release.sh::another-hash; run 20261228-062310Z-89615-000000 MET 176/1; applies when a release is tagged, or the weekly run finds a published release
 
 **[02](./02-avf-guest-cold-build-variance.md)** The macOS AVF guest differs between two cold builds — Fixed · defect · low · later-phase. Fixed: PR #990 (2026-12-21) — shipped assets/macos-guest/Containerfile::SOURCE_DATE_EPOCH; deviation `/etc/machine-id` is removed, where the item says emptied, and a build on a Mac still differs from CI's in the entrypoint; pin none two cold builds of a guest are no test's work, a CI job compares them on a dispatch; run none; applies when CI builds the macOS guest twice from one commit while the package mirror holds the same versions
 
@@ -104,7 +104,7 @@
 
 **[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Fixed · deferred-feature · later-phase. Fixed: PR #958 (2026-12-16) — shipped: each change is a short line that still names the fact approved, with its full explanation and whole values on a detail screen one tap away, and an icon guide drawn from the same list the rows use; deviation: the phone has no request-building steps yet, so owed/release-readiness/t14/02 carries the shared icons to the first one; pins, record T9f, at 72d953ea, each a `discriminate-ios` run: splice a (`ba0f0b4e1c7207f7`), the disclosed text's typesetting language dropped: `20261217-045633Z-52538-000000` MET, 1 run / 1 failed; splice b (`dc1855a596c0a732`), a row's title limited to one line: `20261217-045710Z-53548-000000` MET, 1 run / 1 failed; splice c (`84df572b6eeafa24`), a localizable literal in the short text: `20261217-045824Z-55540-000000` MET, 1 run / 1 failed; splice e (`63fd3c58f270c7d1`), one in the disclosed text: `20261217-050628Z-14405-000000` MET, 1 run / 1 failed; controls `20261217-045556Z-51460-000000` and `20261217-045750Z-54776-000000`, each VIOLATED, 1 run / 1 passed
 
-**[51](./51-a-re-add-in-a-later-request-is-not-flagged.md)** a removed member's endpoint re-added in a later request is not flagged — Owed · hardening · cost.
+**[51](./51-a-re-add-in-a-later-request-is-not-flagged.md)** a removed member's endpoint re-added in a later request is not flagged — Fixed · hardening · cost. Fixed: PR #1120 (2026-12-27) — shipped ios/ProxenosRoot/ProxenosRoot/MembershipDiff.swift::lastHolders; deviation wider than the item (one history of every endpoint and key that a member gives up, by a change too, read in both roles), and it cannot name what was given up before the history starts, nor say that an older holder in the other role may be missing when only one is on record; pin ios/ProxenosRoot/ProxenosRootTests/RemovedMemberReadd.swift::aMachineRemovedEarlierIsNamed; run 20261228-022740Z-3698-000000 MET 0/1; applies when a request is reviewed on a phone whose record has a key history
 
 **[52](./52-the-review-checker-credits-nothing-when-git-s-hash-width-changes.md)** The PR review's coverage check credits nothing when git's hash width changes between writing and checking — Fixed · defect · moderate · cost. Fixed: PR #861, 10a77610 and 03c3e9b5 (2026-11-17) — `pinned_parts` diffs with `--full-index`, so the parts written and the parts recomputed are byte-identical whatever the object count; a log-only, numbers-only diagnostic printed to stderr right after the credit step: `part NNNN-K: first mismatching line N` for each Read part not covered and `file NNNN: K of P parts never Read` for a file no channel credited whose per-file diff had a Read, and on every run `N Reads of .review-diffs seen (D of P parts), M files credited by them`; deviation: that summary line is not this item's text ("by them", the arbiter's wording, since M counts only the per-file channel; "(D of P parts)" and the counted never-Read line, from #861's first review); pinned by `test_parts_written_at_one_hash_width_credit_when_recomputed_at_another`, the two diagnostic tests and the per-file credit tests, proved to discriminate by the T9c batch at 03c3e9b5 (control MET, S1–S10 each VIOLATED at its predicted failing tests, both frozen copies matched; release-readiness README, T9c's close text); the replay of #859's two runs credits 0 and 0 raw (no retro-certification) and 3 and 4 on the SYNTHESIZED copy; the first live proof, #859's certified `/review` delta, has not run when this closes.
 
@@ -370,9 +370,9 @@
 
 <!-- owed/release-readiness/t9/183: unfiled -->
 
-<!-- owed/release-readiness/t9/184: unfiled -->
+**[184](./184-the-windows-guest-has-not-run-since-its-start-program-lost-the-container-s-way-in.md)** The Windows guest has not run since its start program lost the container's way in — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/185: unfiled -->
+**[185](./185-proxd-s-warning-about-a-shared-daemon-folder-says-more-than-can-happen-on-linux-and-macos.md)** proxd's warning about a shared daemon folder says more than can happen on Linux and macOS — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/186: unfiled -->
 

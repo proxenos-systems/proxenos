@@ -310,9 +310,8 @@ pub fn resolve_launch(
                 // role as tmpfs would silently widen it to writable (and
                 // put it in the FC landlock RW set). No seed declares one;
                 // refuse rather than widen. (The HostBind arm has its own
-                // per-backend RO semantics — ADR 0026 decision 5 — where
-                // Firecracker's 9p server refuses read-only shares typed
-                // at create rather than pretending to enforce them.)
+                // RO semantics — ADR 0026 decision 5: the host refuses the
+                // writes, on every tier.)
                 if !m.read_write {
                     return Err(RecipeError::InvalidLaunchParams(
                         "a read-only role mount cannot be realized as guest \
@@ -365,12 +364,8 @@ pub fn resolve_launch(
         }
     }
     // The control channel is the platform's, not the recipe author's: a
-    // recipe never declares it, but on native-Linux the per-sandbox control
-    // socket (and the egress socket hard-linked into the same control dir)
-    // enters the guest ONLY through this mount, and the entrypoint's
-    // `--daemon` mode is fatal without it. The AVF backend ignores the
-    // mount (control rides vsock there) — found by the v1.0/4.7 youki
-    // live run, invisible to the AVF one.
+    // recipe never declares it. No backend mounts anything for it: control
+    // rides vsock on every tier.
     mounts.push(Mount::DaemonSocket);
     if recipe.agent_brokering {
         // gortyn/4.3: the resolver carries the recipe's declared forward
@@ -387,9 +382,8 @@ pub fn resolve_launch(
     // The inference channel (v1.0/phase-7) is likewise platform plumbing,
     // injected iff the recipe targets the broker — the channel exists iff
     // the recipe asked for brokered inference (the fix-#6 placement
-    // extended). The backends realize it (Linux: the inference.sock UDS in
-    // the control dir; AVF: the third per-VM vsock listener) and inject
-    // the env that starts the in-guest pump.
+    // extended). The backends realize it (the third per-VM vsock listener)
+    // and inject the env that starts the in-guest pump.
     if recipe.endpoint_config.base_url.trim() == BROKER_BASE_URL {
         mounts.push(Mount::InferenceSocket);
     }
@@ -1087,14 +1081,8 @@ mod tests {
 
     #[test]
     fn resolved_spec_always_carries_the_daemon_socket_mount() {
-        // The control channel is platform plumbing, not recipe content: on
-        // native-Linux the per-sandbox control socket (and the egress
-        // socket hard-linked beside it) reaches the guest ONLY via the
-        // `DaemonSocket` spec mount, and the entrypoint's `--daemon` mode
-        // dies when the connect fails — so a resolved launch without it
-        // boots a guest that exits immediately. AVF ignores the mount
-        // (vsock control), which is why the macOS live run couldn't catch
-        // the omission. Pinned by the v1.0/4.7 youki live run.
+        // The control channel is platform plumbing, not recipe content: the
+        // resolved spec names it whatever the recipe says.
         let resolved =
             resolve_launch(&recipe(), &params(), |_| MountRealization::HostBind).unwrap();
         assert!(

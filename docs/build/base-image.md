@@ -1,15 +1,16 @@
 # Base image build
 
-How `proxenos-base-image.tar.zst` — the rootfs every native sandbox
-bind-mounts read-only — is produced. Maintainers reach this doc when
-they need to:
+How `proxenos-base-image.tar.zst` is produced: the root filesystem of the
+Linux container, which proxd no longer has
+([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). The
+build still makes the image, but no proxd embeds, unpacks or mounts it.
+Maintainers reach this doc when they need to:
 
 - Bump the pinned Debian digest (security update, breaking package
   change).
 - Bump the package set (e.g., add a tool that should always be in
   the rootfs).
-- Verify a rebuild produces the same hash that's currently embedded
-  in `proxenos-sandbox`.
+- Verify a rebuild produces the same hash as an earlier build.
 - Diagnose a base-image build failure on a new host.
 
 ## Where the pieces live
@@ -20,7 +21,6 @@ they need to:
 | `assets/base-image/build.sh` | The build pipeline `proxenos-sandbox`'s `build.rs` invokes. Stages the entrypoint, runs `podman build`, exports the rootfs, re-tars deterministically, zstd-compresses. |
 | `crates/proxenos-agent-entrypoint/` | The Rust binary that lives at `/usr/local/bin/proxenos-agent-entrypoint` inside the rootfs. Statically linked against musl. |
 | `crates/proxenos-sandbox/build.rs` | Cargo build hook. On Linux: invokes `build.sh`, drops the artifact in `OUT_DIR`. On non-Linux: writes an empty placeholder. |
-| `crates/proxenos-sandbox/src/base_image.rs` | Runtime side: `BASE_IMAGE_TARBALL` (the `include_bytes!` slot), `embedded_hash()`, `unpack_if_needed()`. |
 
 ## What's in the rootfs
 
@@ -106,8 +106,7 @@ To bump:
 skopeo inspect docker://debian:trixie-slim | jq -r .Digest
 # Update the FROM line in Containerfile.
 # Re-run a build (next `cargo build` of proxenos-sandbox does this).
-# The artifact's hash changes -> the daemon's startup hash check
-# triggers a re-unpack. Document the new hash below.
+# The artifact's hash changes. Document the new hash below.
 ```
 
 ## Building locally
@@ -165,8 +164,9 @@ image also packs the sources of its packages and its kernel, with
 `tools/licences/source-archive.sh`, and uploads them before the image:
 
 - `source-linux-guests`: the base image and the Firecracker guest. Both are built in
-  `guest-image-firecracker` there, and the bundle's job embeds the base image through
-  `PROXENOS_PREBUILT_BASE_IMAGE`; `build.rs` builds it everywhere else;
+  `guest-image-firecracker` there, and the bundle's job gives the base image to its build
+  through `PROXENOS_PREBUILT_BASE_IMAGE`; `build.rs` builds it everywhere else. `proxd` does
+  not hold it any more (ADR 0039);
 - `source-macos-guest`;
 - `source-windows-guest`, on a dispatch only, because no release has a Windows file.
 
@@ -248,8 +248,8 @@ In `ci.yml` and `branch-bundles.yml` the job caches `vmlinux` and its
 configuration, `vmlinux.config`, under a key made of the doc-baseline sha below
 plus the hashes of `build-kernel.sh` and `build.sh`; it verifies every restore, and only `main`'s `ci.yml` run saves,
 only a kernel whose sha matches the baseline. `release.yml` restores nothing:
-it builds the kernel on every tag, and a sha that differs from the baseline is
-a warning. With a real
+it builds the kernel on every tag, and a sha that differs from the baseline
+stops the run. With a real
 guest embedded, every proxd-spawning test would unpack ~540 MB into its own
 state dir, which produced 24 ENOSPC failures on a 16 GiB `/tmp` at
 byzantion/8.5. The daemon tests' fixture therefore unpacks once per guest hash
@@ -418,25 +418,32 @@ Reproducibility levers:
 - **`zstd --ultra -22 --long=27`** — deterministic given identical
   input.
 
-The daemon's startup hash check is the regression net: if a future
-rebuild produces a different artifact, the embedded hash changes,
-the on-disk `.hash` mismatches, and the daemon re-unpacks. Drift
-surfaces immediately on next daemon start.
+For the guest images the daemon's startup hash check is the regression net:
+if a future rebuild produces a different artifact, the embedded hash changes,
+the on-disk `.hash` mismatches, and the daemon re-unpacks. Drift surfaces
+immediately on next daemon start. No daemon holds the base image any more
+(ADR 0039), so only the hash recorded below shows its drift.
 
 ### Rebuilding a guest image
 
 The macOS, the Firecracker and the Windows guest have a release mode, meant to
-give the same bytes from the same commit on another machine and another day. **No
-release and no CI job uses it yet** (`owed/release-readiness/t9/163`): the image in
-a release is still an ordinary build, so do not expect the two to match. The Linux
-container image has no such mode.
+give the same bytes from the same commit on another machine and another day.
+`release.yml` builds the macOS and the Firecracker guest in it, rebuilds both on fresh
+machines before there is a draft, and lists their hashes in the release's
+`guest-images.sha256`; no tag has run so yet (`owed/release-readiness/t9/163`). Each
+Monday `guest-rebuild.yml` rebuilds those of the newest release, and main's Windows
+guest, which no release carries. Every other build, a dev bundle's included, is an
+ordinary one, so do not expect it to match. The Linux container image has no such mode.
 
 ```bash
 git clone https://github.com/proxenos-systems/proxenos && cd proxenos
-git checkout <commit>
+git checkout <tag or commit>
 scripts/rebuild-guest-image.sh macos        # or: linux, windows
 scripts/rebuild-guest-image.sh macos --expect <sha256>
 ```
+
+At a release's tag, and without `--expect`, the command compares with that release's
+`guest-images.sha256`; not for `windows`, which no release has yet.
 
 It needs git and Docker, on an Apple Silicon Mac or on Linux. podman is refused:
 podman 5.7.0 wrote images without what their last build step makes
@@ -468,8 +475,9 @@ for list in debian/$day/dists/trixie debian/$day/dists/trixie-updates \
 done
 ```
 
-The test table shows that other lists stop the build. No run shows a server that sends
-an older state.
+The test table shows that other lists stop the build. It does not see a plain
+`apt-get update` in place of the script's `update`: that still asks for the package day,
+but compares no sums. No run shows a server that sends an older state.
 
 **A new kernel sum.** A new kernel version, or another compiler in Debian, gives a
 self-built kernel another sha256. An ordinary build takes the live mirror's compiler, and
@@ -477,7 +485,7 @@ a release build that of the package day. So one commit moves all of these: the p
 with its three sums, to a day that has that compiler; `KERNEL_SHA256` in the guest's
 `build-kernel.sh`; every `FCGUEST_VMLINUX_SHA256` and `WINGUEST_BZIMAGE_SHA256` line under
 `.github/workflows`; and the kernel's sum under "Verifying a rebuild" below. No test compares
-the copies, and one left behind can go unreported.
+the copies. One left behind in `release.yml` stops the next tag; another can go unreported.
 
 It never falls back: without Docker, without a valid day, or with a kernel already in
 the output folder it stops. Debian's own package source is back in the finished
@@ -1121,9 +1129,5 @@ recipe changes:
    artifact.
 2. `sha256sum` the artifact; record the hash and date in this doc
    under "Verifying a rebuild".
-3. Test that the daemon boots, logs `base image unpacked` with the
-   new hash, and the unpacked tree contains the updated content.
-4. If the underlying Debian-slim digest moved (security update),
-   announce it in the milestone-close commit message body so
-   downstream operators know they'll see a re-unpack on next
-   daemon start.
+3. Check that the archive contains the updated content. (No daemon
+   unpacks it since ADR 0039, so there is no log line to look for.)

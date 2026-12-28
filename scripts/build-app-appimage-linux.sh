@@ -143,8 +143,9 @@ if [[ "${PROXENOS_APPIMAGE_UNOPTIMIZED:-0}" == "1" ]]; then
          "A check build, NOT a release build."
 fi
 
-# 1. Build proxd (release). build.rs embeds the Linux base image, or copies
-#    PROXENOS_PREBUILT_BASE_IMAGE when set (skipping the podman rootfs rebuild).
+# 1. Build proxd (release). build.rs still builds the former container's base
+#    image, which proxd does not hold, or copies PROXENOS_PREBUILT_BASE_IMAGE
+#    when set (skipping the podman rootfs rebuild).
 #    Then proxenos-factor, the YubiKey approval helper (gortyn/phase-7), which
 #    links pcsc-lite (libpcsclite-dev); the repack below adds it beside proxd.
 #    Its own invocation: cargo unifies dependency features across the
@@ -364,14 +365,6 @@ else
     echo "build-app-appimage-linux.sh: an AppImage ships its guest images' licence texts: build both guests first (assets/base-image/build.sh, assets/firecracker-guest/build.sh) and set PROXENOS_PREBUILT_BASE_IMAGE and PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE to their archives (PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
     exit 1
 fi
-
-# The AppArmor profile template for proxd (docs/future/0278). The app fills in
-# the stable proxd's path and writes it to <state_dir>/apparmor/proxd for the
-# user to load as root (systemd.rs `deploy_bundled_copies`); like the VMM, it
-# is added here so the `deb` target installs nothing under /etc.
-echo "==> adding the AppArmor profile template for proxd"
-install -d "${APPDIR}/usr/share/proxenos/apparmor"
-install -m 0644 "${REPO_ROOT}/assets/apparmor/proxd" "${APPDIR}/usr/share/proxenos/apparmor/proxd"
 
 # appimagetool ships inside the checked linuxdeploy-plugin-appimage.AppImage;
 # extract it (--appimage-extract needs no FUSE, unlike a normal run).

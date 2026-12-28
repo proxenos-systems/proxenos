@@ -1,0 +1,14 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_routes.rs b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+index f715ba044..7e58a37e1 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+@@ -381,8 +381,8 @@ async fn delete(
+     let basic = configured(&state)?;
+     let now = crate::routes::now_unix();
+     let ip = client_ip(&state, peer, &headers);
+-    let root = prove(basic, RelayRegistrationAction::Delete, ip, body, now)?;
+     let _turn = basic.take_turn().await?;
++    let root = prove(basic, RelayRegistrationAction::Delete, ip, body, now)?;
+     match basic.repo.delete_basic(&root).await {
+         Ok(()) => Ok(done("deleted", None)),
+         Err(error) => Err(basic.store_failed(&error, now)),

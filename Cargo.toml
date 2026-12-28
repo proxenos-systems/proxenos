@@ -227,58 +227,29 @@ subtle = "2.6"
 rpassword = "7"
 tar = "0.4"
 zstd = { version = "0.13", default-features = false }
-# Phase 4.4: native Linux sandbox backend. Pinned to exact-version
-# (=0.7.0) per PRD line 854 ("pin to a specific commit hash"); the
-# crates.io tagged release is the modern equivalent. youki's API is
-# pre-1.0; revisit on each minor bump.
-#
-# Features: drop `v1` (cgroups v1 is unsupported per PRD). Keep `v2`
-# (the unified cgroup hierarchy) and `systemd` — even when we use
-# the cgroupfs driver (`with_systemd(false)`), libcontainer's
-# error-handling paths reference systemd code that must be compiled
-# in. Disabling `systemd` causes a runtime panic with the message
-# "systemd cgroup feature is required, but was not enabled during
-# compile time" inside the OCI container-create path. `libseccomp`
-# (added in 4.4b) pulls libseccomp.so at link time and runtime —
-# `libseccomp-devel` headers required at build, `libseccomp.so.2`
-# required on hosts running the daemon.
-# Circle-back note (2026-08-07 dep audit): rust-criu (checkpoint/restore —
-# proxenos never calls it) is NON-optional at 0.6.0, and still at 0.7.0 and
-# 0.9.0 (read 2026-12-23), dragging ~6–8 crates incl. a second protobuf stack
-# (protobuf-codegen/-parse, beside our prost). If that surface ever matters,
-# the path is an upstream feature-gate PR, harvested at the next reviewed
-# version bump. The youki pair's total unique footprint measured 35 crates
-# (~9% of the Linux proxd graph) at the 2026-08-07 audit.
-libcontainer = { version = "=0.7.0", default-features = false, features = ["v2", "systemd", "libseccomp"] }
-# Our code calls libcgroups no more; this line holds libcontainer's own
-# `libcgroups = "0.7.0"` at exactly the reviewed version.
-libcgroups = { version = "=0.7.0", default-features = false, features = ["v2", "systemd"] }
 # proxd's two requests to the user's systemd for a micro-VM's scope
 # (`backend/systemd_scope.rs`). Links the system libdbus, as `keyring` already
 # does on Linux; no new package in the lock.
 dbus = { version = "0.9.11", default-features = false }
-oci-spec = { version = "=0.10.0", default-features = false, features = ["runtime"] }
 landlock = "0.4"
 getrandom = "0.4"
 # byzantion/8.2 (Firecracker micro-VM tier): in-guest seccomp-bpf filter
-# applier for `proxenos-agent-entrypoint`. On the container tier
-# libcontainer installs the seccomp filter from the OCI spec; inside a
-# Firecracker VM there is no OCI runtime, so the entrypoint installs the
-# same allow-list itself. `default-features = false` keeps the optional
+# applier for `proxenos-agent-entrypoint`: inside a Firecracker VM the
+# entrypoint arms its own allow-list. `default-features = false` keeps the optional
 # `json` frontend (serde/serde_json) out — we only need BPF assembly +
 # `apply_filter`. Linux-only; wired ONLY into the entrypoint's
 # `cfg(target_os = "linux")` deps. License "Apache-2.0 OR BSD-3-Clause"
 # (both deny.toml-allowed); rust-vmm, the Firecracker project's own filter
-# library — a security-review-flagged dep like libcontainer.
+# library — a security-review-flagged dep.
 seccompiler = { version = "0.5", default-features = false }
-# byzantion/9.3 (ADR 0026, Firecracker writable host shares): google/rust-p9,
-# crosvm's 9P2000.L server — the daemon serves each writable `Bind` as a 9p
+# byzantion/9.3 (ADR 0026, Firecracker host shares): google/rust-p9,
+# crosvm's 9P2000.L server — the daemon serves each `Bind` as a 9p
 # share over the guest hybrid-vsock mux (Firecracker has no virtio-fs). Wired
 # ONLY into proxenos-sandbox's `cfg(target_os = "linux")` deps; the daemon host
 # builds it on linux-gnu/musl (the crate is pure `libc`/`serde` + its own
 # `p9_wire_format_derive` proc-macro, no crosvm deps). License BSD-3-Clause
 # (deny.toml allow-listed). A security-review-flagged dep like
-# libcontainer/seccompiler: it parses 9P2000.L off a potentially-hostile guest,
+# seccompiler: it parses 9P2000.L off a potentially-hostile guest,
 # so path confinement is asserted by our own escape tests (the crate does not
 # self-confine — it is designed to run inside a minijail; we substitute a
 # per-thread landlock). Pinned to the 0.3 line.
@@ -292,12 +263,14 @@ seccompiler = { version = "0.5", default-features = false }
 # default-OFF `allow_symlinks` knob; when enabled, TSYMLINK is implemented
 # under a target-containment policy (absolute + lexically-escaping targets
 # refuse; the fc_shares.rs call site is the only opt-in). Drop the vendor
-# when an upstream release carries an equivalent knob — upstream HEAD
-# (2026-07-21) still refuses, and Crostini itself chose refusal, so this
-# may be long-lived. A SECOND default-off knob, `max_fids`, bounds the
+# when an upstream release carries an equivalent of all three knobs, of the
+# rules and of `Server::with_root` (below) — upstream HEAD (2026-07-21)
+# still refuses, and Crostini itself chose refusal, so this may be
+# long-lived. A SECOND default-off knob, `max_fids`, bounds the
 # per-connection fid table (repo-correctness R3): upstream leaves it
 # unbounded on both insert paths, which is self-contained in crosvm's
-# minijailed server process but daemon-wide fd exhaustion here. The rules
+# minijailed server process but daemon-wide fd exhaustion here. A THIRD,
+# `read_only`, refuses every request that would change a share. The rules
 # that hold without a knob, and `Server::with_root`, are described with the
 # knobs in `third_party/p9-server-hardening.patch`; symlink threat model in
 # ADR 0027.
@@ -324,7 +297,7 @@ vsock = "0.5"
 # Pinned to exact `=0.3.2`: the crate is generated from Apple's SDK headers, its
 # whole API is `unsafe fn`, and a release can change a selector's signature or a
 # return's ownership with no compile error at a call site that still type-checks.
-# Treat each bump as a security-sensitive review, same discipline as libcontainer:
+# Treat each bump as a security-sensitive review, same discipline as p9:
 # re-read every generated method proxenos-avf calls against the SDK header (selector,
 # argument types, ownership), re-run the live AVF suite and the leak pin. The `objc2`
 # `frameworks v0.4.0` milestone carries a breaking `define_class!` ivars change (one

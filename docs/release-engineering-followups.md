@@ -1016,6 +1016,10 @@ links here rather than carrying the detail inline.
        made here. The operator ruled on 2026-10-18 (paraphrased) that
        release images get the recipe fix (the machine-id and the initrd;
        `owed/release-readiness/t9/02`), not an arm64 runner.
+       2026-12-27: a release builds the macOS guest on an arm64 runner after
+       all, approved by the operator with the plan for rebuildable guests
+       (`rr-253-answer-1`, `owed/release-readiness/t9/163`). The recipe fix
+       stays.
      Consequence: the per-merge dev-bundle lane may trust emulated images —
      each bundle's image is self-consistent, proxd unpacks it again when its
      SHA-256 changes, and the functional proof above covers boot + exec — but **for a
@@ -1033,7 +1037,11 @@ links here rather than carrying the detail inline.
      arm64 runner would not remove the difference by itself: with no `rust-src`
      on either side, a Mac and an arm64 Linux container give different bytes.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
-  unproven. (The DMG-skip observation below predates the fix: the `release`
+  unproven. *(2026-12-27: `release.yml` now builds both guests with Debian's packages
+  of one committed day and a compiler container of ours, the macOS one on an arm64
+  runner, and makes no draft unless a rebuild on fresh machines gave the same bytes.
+  The half stays open until a tag has run so: `owed/release-readiness/t9/163`.)*
+  (The DMG-skip observation below predates the fix: the `release`
   job `needs: guest-image`, and while guest-image failed, a dispatch skipped
   the macOS build outright — which is what the first dry-run showed
   (`release: skipped`). With guest-image green, a branch dispatch now RUNS
@@ -1244,11 +1252,9 @@ links here rather than carrying the detail inline.
   covered only `/`, so every other standalone lockfile quietly got PRs
   (#531/#532). Since 2026-10-08 the root, `ios/mesh-cert-ffi`,
   `spikes/context-delta`, `spikes/iroh-mesh` and `third_party/*` are
-  excluded, and `ee/`, the broker fuzz package and the seccomp-probe
-  fixture get grouped security PRs. The fixture qualifies because CI's
-  linux job sets `PROXENOS_REQUIRE_SECCOMP_PROBE`: a probe test that gives
-  up without running the probe (a failed build included) fails there
-  instead of skipping green. For the root: Dependabot, plain `cargo update`
+  excluded, and `ee/` and the broker fuzz package get grouped security PRs
+  (the seccomp-probe fixture did too, until it went with the container
+  backend). For the root: Dependabot, plain `cargo update`
   and a targeted `cargo update -p` all re-roll wide-range lock edges (one z3
   bump re-pointed 23, 14 of them windows-sys, 2026-10-08; #791's updater and
   `nix` bumps left 15 flipped). While the graph held two
@@ -1263,14 +1269,13 @@ links here rather than carrying the detail inline.
   `cargo_lock_windows_family_edges_are_consistent` tripwire. Since #791 the
   graph holds one `windows` / `windows-core` family, 0.62, because `tauri` 2.12
   left 0.61, so wmi's pair agrees until a dependency brings a second version of
-  either crate back. The lock carries three hand-rebinds since 2026-12-26:
-  `prctl` to `nix` 0.31.3, on the `libcontainer` path (the resolver picks 0.29;
-  0.31.2 can't remain, because `zip` 9.0.5 needs ^0.31.3), `prost-build`
+  either crate back. The lock carries two hand-rebinds since 2026-12-26: `prost-build`
   to `heck` 0.4.1 (proto codegen's identifier casing goes through it), and
-  `tempfile` to `getrandom` 0.3.4. The last two are build inputs of the guest
-  program: with `heck` 0.5 and `getrandom` 0.4 its bytes change, though the
+  `tempfile` to `getrandom` 0.3.4. (A third of that day, `prctl` to `nix`
+  0.31.3, left the lock with `libcontainer`: ADR 0039.) Both are build inputs
+  of the guest program: with `heck` 0.5 and `getrandom` 0.4 its bytes change, though the
   generated proto code does not. The next `cargo update` can re-roll them again.
-  A fourth to look at each time is `tauri-utils` to `toml` 1.1.2 (Tauri's config
+  Another to look at each time is `tauri-utils` to `toml` 1.1.2 (Tauri's config
   and ACL files): cargo picked it itself on 2026-12-26, but 0.9.12 is in the
   lock too and fits as well. Two of 2026-10-30's binds are gone: the old targets
   of `num_enum_derive` (`proc-macro-crate`) and `data-encoding-macro-internal`
@@ -1369,14 +1374,14 @@ links here rather than carrying the detail inline.
   | ID | Crate | How it enters (`cargo tree -i <crate> --all-features --target all -e normal,build`) | Lands in | Exposure, and the check behind it | Fix path | Revisit | Ruling |
   |---|---|---|---|---|---|---|---|
   | RUSTSEC-2024-0437 (vulnerability) | protobuf 3.2.0 | was `libcontainer =0.6.0` (direct, and via `rust-criu 0.4.0`) ← `proxenos-sandbox` | — (no longer in the graph) | — | **FIXED**: `libcontainer =0.7.0` (`rust-criu 0.6.1` → protobuf 3.7.2, the patched release); mask removed | — | accepted, operator 2026-10-12; fixed by the bump, 2026-12-23 (`owed/release-readiness/t7/03`) |
-  | RUSTSEC-2024-0436 (unmaintained) | paste 1.0.15 | `netlink-packet-core 0.8.1` ← `libcontainer =0.7.0` (direct, and via `netlink-packet-route 0.31.0`); iroh's `netwatch 0.20.3` is on 0.9.0 | proc-macro: compile time only; Linux graph | No vulnerability; nothing of paste reaches a binary | `libcontainer` 0.8.0 or later, which takes netlink-packet-core 0.9.0, without paste | the next youki bump (0244) | accepted, operator 2026-10-12 |
+  | RUSTSEC-2024-0436 (unmaintained) | paste 1.0.15 | was `netlink-packet-core 0.8.1` ← `libcontainer =0.7.0` | — (no longer in the graph) | — | **FIXED**: `libcontainer` left with the container backend (ADR 0039); mask removed | — | accepted, operator 2026-10-12; fixed by the removal |
   | RUSTSEC-2025-0075, -0080, -0081, -0098, -0100 (unmaintained) | unic-char-range, unic-common, unic-char-property, unic-ucd-version, unic-ucd-ident 0.9.0 | was `urlpattern 0.3.0` ← `tauri-utils 2.9.2` | — (no longer in the graph) | — | **FIXED**: `cargo update -p tauri-utils` → 2.10.1 (urlpattern ^0.6); masks removed | — | operator 2026-10-12: fix, not accept |
   | RUSTSEC-2024-0370 (unmaintained) | proc-macro-error 1.0.4 | was `glib-macros 0.18.5` and `gtk3-macros 0.18.2` ← gtk-rs 0.18 ← wry/tauri | — (no longer in the graph) | — | **FIXED**: `tauri` 2.13.1 (wry 0.58, gtk 0.19, glib 0.22), which also drops `glib` 0.18.5 (RUSTSEC-2024-0429); mask removed | — | accepted, operator 2026-10-12; fixed by the update, 2026-12-26 (rr-operator-msrv-192-1) |
   | RUSTSEC-2023-0071 (vulnerability) | rsa 0.9.10 | `ssh-key 0.6.7` (`rsa` feature) ← `proxenos-ssh-agent-broker` ← `proxenos-kernel`; also the broker's fuzz lock | proxd, every platform | Marvin is a timing channel in private-key operations. The broker only verifies (`hostkey.rs` `verify`); its `generators` feature (dev and fuzz only; `proxenos-kernel` takes the broker without it) makes Ed25519/ECDSA keys only; no RSA private key exists in proxd | `rsa` 0.10.0, through `ssh-key` 0.7.0, whose `rsa` feature requires it (advisory-db `c5d0516f`, 2026-12-19, `patched = [">= 0.10.0"]`; crates.io's index lists both as stable and not yanked, read 2026-12-19). The root, `ee/` and `spikes/iroh-mesh` lockfiles also hold `rsa` 0.9.10 through `sqlx-mysql` 0.8.6, which none of them builds (`cargo tree -i rsa` with the flags in this table's header, run on each 2026-12-19, shows no such route); that entry goes with `sqlx` 0.9, which needs Rust 1.94 (our MSRV is 1.92) | the move to `ssh-key` 0.7, and to `sqlx` 0.9 for the lockfiles (0244) | accepted, operator 2026-10-12; confirmed 2026-12-19 with the patched release known |
   | RUSTSEC-2026-0387 (vulnerability) | crypto-bigint 0.5.5 | `ssh-key 0.6.7` (`p256`, `p384`, `p521` features) → `p256 0.13.2` / `p384 0.13.1` / `p521 0.13.3` → `elliptic-curve 0.13.8` ← `proxenos-ssh-agent-broker` ← `proxenos-kernel`; also the broker's fuzz lock | proxd, every platform | Timing variability in arithmetic meant to be constant-time; it matters only on secret scalars. The broker only parses host keys and verifies (`hostkey.rs` `verify`, ECDSA through ssh-key's `Verifier`); its `generators` feature (dev and fuzz only) is the one path that makes and signs keys on 0.13. Every shipped secret-key site (entitlementd's voucher issuer and App Store Connect keys) moved to the 0.14 curves (`crypto-bigint` 0.7.10) on 2026-11-04 (`cargo tree -i crypto-bigint@0.5.5 --all-features --target all -e normal,build`: the ssh-key route only) | `ssh-key` 0.7 stable; dropping ssh-key's curve features instead breaks ECDSA host-key verify at runtime (30 of 154 broker tests) unless the broker gains its own ECDSA decoder (measured 2026-11-04, t9/30) | ssh-key 0.7 stable (owed/release-readiness/t9/30): 0.7.0 is out, and the upgrade is `future/0244`'s; the ignore and its `[bans]` guards (root: the 0.13 stack allowed only under ssh-key; `ee/`: banned outright; both enforced by CI's `cargo deny check ... bans`) are removed together | accepted, operator 2026-11-04 (over the decoder), with the route guard (#807) |
   | RUSTSEC-2026-0620 (vulnerability) | curve25519-dalek 4.1.3 | `ed25519-dalek 2.2.0` ← `proxenos-mesh-cert`, `proxenos-ssh-agent-broker` | proxd, `proxenos-test-client`, the coordinator (`proxenos-agora`) and the desktop app on every platform; entitlementd (`ee/`); the iOS app (`ios/mesh-cert-ffi`) | Wrong results from scalar multiplication on the AVX-512 backend. In 4.1.3 that backend sits behind `cfg(nightly)`, which its `build.rs` sets only for a nightly rustc. Proxenos builds on pinned stable (`rust-toolchain.toml`, 1.98.0), so no shipped binary holds it. The backend is x86_64 code, and both targets of the iOS library are arm64. `scripts/fuzz.sh` does build `proxenos-mesh-cert` on nightly: test only | 5.1.0; 4.x has no fix, and `ed25519-dalek 2.2.0` requires `curve25519-dalek ^4`. iroh's 5.0.0-rc.0 copy moved to 5.1.0 on 2026-12-16 | the move to ed25519-dalek 3 (owed/release-readiness/t9/142); the ignores (root, `ee/`, `ios/mesh-cert-ffi`) and the `[bans]` guards on 5.x below 5.1.0 (root and `ee/`) go together | accepted and tracked, operator 2026-12-15 |
   | RUSTSEC-2026-0459 (vulnerability) | libsqlite3-sys 0.30.1 (bundled SQLite) | `sqlx-sqlite 0.8.6` ← `sqlx 0.8.6` ← `proxenos-store` and the crates over it | proxd, `proxenos-test-client`, `proxenos-ssh` and the desktop app on every platform; entitlementd (`ee/`) | Uninitialized memory is returned when a database is opened beside a `-wal` file of another page size, so it needs a pair a less trusted party wrote. proxd opens one database, `state.db` in its state dir (`proxenos-store/src/lib.rs`, the only non-test `SqliteConnectOptions` in `crates/` and `app/`): mode 0700 on Unix, owner and ACL judged on Windows. entitlementd opens only its own store (`store.rs` `open`). An owner who binds the state dir writable into a sandbox hands it that pair; create WARNs on it | libsqlite3-sys 0.39.0, through sqlx 0.9.1 or later (0.9.0 stops below 0.38), which needs Rust 1.94 (our MSRV is 1.92) | an MSRV of 1.94 and sqlx 0.9.1 or later (owed/release-readiness/t9/143) | accepted and tracked, operator 2026-12-15 (proxd) and 2026-12-16 (entitlementd) |
-  | RUSTSEC-2026-0543 (unmaintained) | chrono 0.4.44 | Linux: `libcontainer =0.7.0` and its `procfs 0.18.0`; Windows: iroh's `netwatch 0.20.3` and its `wmi 0.18.4` | Linux: proxd, `proxenos-test-client` and the desktop app; Windows: proxd and the coordinator (`proxenos-agora`); nothing on macOS | No vulnerability. No workspace crate uses chrono itself | none today: no safe upgrade, and libcontainer 0.9.0 and netwatch 0.20.3, the newest on 2026-12-23, both still require it | those four crates leaving chrono | accepted, revisit, operator 2026-12-15 |
+  | RUSTSEC-2026-0543 (unmaintained) | chrono 0.4.44 | Windows: iroh's `netwatch 0.20.3` and its `wmi 0.18.4`; the Linux route (`libcontainer` and its `procfs`) left with the container backend (ADR 0039) | Windows: proxd and the coordinator (`proxenos-agora`); nothing on Linux or macOS | No vulnerability. No workspace crate uses chrono itself | none today: no safe upgrade, and netwatch 0.20.3, the newest on 2026-12-23, still requires it | those two crates leaving chrono | accepted, revisit, operator 2026-12-15 |
 - **Entitlement deployment rings: decide the pre-release / beta story before
   the granting lever gets automated.** Today there is one entitlement
   deployment, one house `comp` row, and no pipeline, so nothing is wrong. Going
@@ -1726,9 +1731,9 @@ links here rather than carrying the detail inline.
      the 2026-10-07 CI build and a 2026-10-17 Odin build, a cross-host
      pair). A change in the hosted runner's own tools (`tar`, `zstd`,
      podman) is unmeasured (`owed/release-readiness/t9/03`). What a release publishes for
-     rebuilding the Firecracker guest names podman and a toolchain without the
-     `rust-src` component (the condition of rr-owed-t9-03-1), in the draft's
-     text since PR #1060.
+     rebuilding the Firecracker guest names Docker and
+     `scripts/rebuild-guest-image.sh` since #1136; until then the draft's text
+     named podman (PR #1060).
      This is the Firecracker half of the
      open byte-honesty question in the `release.yml` item above.
   3. **Size.** The guest adds ~115 MB to the Linux bundle, because the

@@ -1,11 +1,17 @@
 # owed/release-readiness/t7/28 — The Linux container tier never writes `sandbox.create_failed`
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** After 1.0 (operator, 2026-12-23).
 > **Filed:** 2026-12-23 — the libcontainer 0.7.0 bump (`owed/release-readiness/t7/03`), found while reading what a failed create records; number assigned by the orchestrator
+> **Fixed:** e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped
+> crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a
+> fix: the Linux container and libcontainer are gone (ADR 0039), and what this item says of the
+> entry of the other backends, that it names no user, session or task, is
+> owed/release-readiness/t11/18 now; pin none the code that had the fault is gone, so nothing is
+> left that a test could reach; run none; applies when always
 
 ## The gap
 

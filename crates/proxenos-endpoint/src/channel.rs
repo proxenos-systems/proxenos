@@ -4,8 +4,7 @@
 //! The per-sandbox channel ingress (milestone 7.4).
 //!
 //! [`ChannelListener`] adapts a stream of already-accepted connections —
-//! pushed by a sandbox backend's accept loop (Linux: the per-sandbox
-//! `inference.sock` UDS; macOS: the per-VM vsock listener) — into the
+//! pushed by a sandbox backend's accept loop on its per-VM listener — into the
 //! [`axum::serve::Listener`] seam, so the per-sandbox channel is served by
 //! the same [`serve_connections`](crate::serve_connections) and the same
 //! router as the host listener. It differs in the

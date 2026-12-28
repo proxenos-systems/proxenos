@@ -32,7 +32,7 @@ source "$env_file"
 : "${FLEET_LINUX_HOST:?set FLEET_LINUX_HOST in fleet.env}"
 : "${FLEET_LINUX_DIR:=fleet/proxenos}"   # remote sync dir, relative to remote $HOME
 : "${FLEET_TOOLCHAIN_ENV:=}"             # file sourced on the remote (toolchain on PATH)
-: "${FLEET_BASE_IMAGE:=}"                # optional prebuilt rootfs path for the youki container tests
+: "${FLEET_BASE_IMAGE:=}"                # optional prebuilt base image: saves build.rs building one
 : "${FLEET_LOCK:=1}"                     # 1 = serialize this gate against other heavy work on the box
 : "${FLEET_LOCK_WAIT:=3600}"             # seconds to wait for a busy box before refusing
 : "${FLEET_LOCK_ETA:=45}"                # minutes, for the blurb other waiters read
@@ -92,7 +92,7 @@ toolchain=""
 remote_args=""
 for arg in "$@"; do remote_args+=" $(printf '%q' "$arg")"; done
 
-# Optional prebuilt rootfs so the privileged youki container tests run (else skip).
+# Optional prebuilt base image, so that build.rs does not build one with podman.
 # (Deliberately NO FC-guest embed hook: a non-empty embed makes every
 # proxd-spawning hermetic test unpack the ~540 MB guest into /tmp and the gate's
 # concurrency exhausts the tmpfs — the FC live arms run via tools/m85/run-odin.sh,
@@ -109,7 +109,7 @@ if [[ -n "$FLEET_BASE_IMAGE" ]]; then
 fi
 
 # Forward every PROXENOS_REQUIRE_* switch set here (REQUIRE_LANDLOCK,
-# REQUIRE_SECCOMP_PROBE, ...). Each turns a self-skipping privileged test into a
+# REQUIRE_LIVE_SANDBOX, ...). Each turns a self-skipping privileged test into a
 # hard failure; dropped on the way to the box, the gate passes with the tests it
 # was told to require deferred, a fail-open instrument (T7d, 2026-10-15).
 require_env=""
@@ -129,8 +129,8 @@ done < <(compgen -v)
 # stage->stable rsync both preserves the stable incremental cache and protects
 # it from --delete. The staging tree is removed on every child exit.
 # The mtime bump skips EVERY `target` dir, not just the workspace's: a nested
-# one (the seccomp-probe fixture's) bumped with its sources looks fresh to
-# cargo, and the gate ran a probe binary without the arm a test called
+# one bumped with its sources looks fresh to cargo, and the gate once ran a
+# test fixture's binary without the arm a test called
 # (T7e, 2026-10-18). The rsync excludes every `target/`, so none is source.
 promote="stage=\"\$PWD\"; stable=\"\${stage%.upload.*}\";
 cleanup_stage() { rm -rf \"\$stage\"; }
@@ -164,8 +164,8 @@ echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}$([[ "$FLEET_
 # (ssh puts a local terminal in raw mode and sends ^C over; the box's fleet-lock
 # forwards it to the gate's process group).
 # No CARGO_TARGET_DIR override: the synced FLEET_LINUX_DIR already isolates this build
-# from any native checkout, and overriding it makes tests that look for fixture
-# build-artifacts at their in-tree target/ (the musl seccomp-probe) silently skip.
+# from any native checkout, and a test that looks for a build under the in-tree
+# target/ would not find it.
 # Backgrounded and waited on so a signal to THIS process (a harness stopping
 # its task, `kill <pid>`) reaches ssh: run in the foreground, bash defers the
 # trap until ssh exits, i.e. until the remote gate finishes on its own. ssh

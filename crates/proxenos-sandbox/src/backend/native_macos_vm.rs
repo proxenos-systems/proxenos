@@ -4,9 +4,7 @@
 //! [`NativeMacOsVmBackend`] — native sandbox creation via Apple
 //! Virtualization Framework (AVF).
 //!
-//! Concrete struct mirroring `super::native_linux::NativeLinuxBackend`'s
-//! shape (plain text — that module is `cfg(target_os = "linux")`
-//! and not in scope here). The marker [`super::NativeSandboxBackend`]
+//! Concrete struct of the same shape as the Linux and Windows backends. The marker [`super::NativeSandboxBackend`]
 //! trait stays at `name()` only — inherent async methods carry the
 //! surface 4.7's registry composition will eventually wrap.
 //!
@@ -146,7 +144,7 @@ pub(super) struct ActiveVm {
     /// Allocated guest CID.
     cid: u32,
     /// Coordinates wall-clock supervisor vs. destroy() cleanup
-    /// path — same shape as `NativeLinuxBackend::ActiveSandbox`.
+    /// path — the same shape in every backend.
     gate: Arc<ExitGate>,
     /// Supervisor task join handle. `destroy()` aborts it after
     /// the cleanup_in_progress mutex is taken so the supervisor
@@ -222,7 +220,7 @@ impl CreatePlan {
 /// Constructor inputs for [`NativeMacOsVmBackend::new`]. Bundled
 /// rather than passed positionally to avoid clippy's
 /// `too_many_arguments` and to keep the daemon's call site
-/// readable. Mirrors `NativeLinuxBackendDeps`.
+/// readable.
 pub struct NativeMacOsVmBackendDeps {
     /// `${state_dir}` — sandbox bundles, VM state, and per-sandbox
     /// files all hang off this directory.
@@ -233,9 +231,8 @@ pub struct NativeMacOsVmBackendDeps {
     /// Hash-chained audit log; the backend appends `sandbox.*`
     /// events through it.
     pub audit: Arc<dyn AuditLog>,
-    /// In-memory PID/vsock-CID maps the IPC listener consults
-    /// after `SO_PEERCRED` (UDS) or vsock peer-cred (4.5b). The
-    /// vsock_map side is populated by `create()`.
+    /// In-memory vsock-CID map the control handshake consults
+    /// (4.5b). Populated by `create()`.
     pub attribution: Arc<Attribution>,
     /// Credential broker. Used by `create()`'s credential
     /// injection path (env-var resolution before kernel cmdline
@@ -258,9 +255,7 @@ pub struct NativeMacOsVmBackendDeps {
     /// Daemon-side egress proxy (v1.0/3.5). `Some` wires mediated
     /// egress: a `DnsAllowList` sandbox gets a second per-VM vsock
     /// listener on [`NativeMacOsVmBackend::EGRESS_VSOCK_PORT`] routed
-    /// here. Unlike the Linux backend there is no socket path — macOS
-    /// egress is vsock-only (ADR-0007), so the proxy is never
-    /// `bind_uds`'d for the macOS daemon.
+    /// here (ADR-0007).
     pub egress: Option<Arc<EgressProxy>>,
     /// Daemon-side inference-channel sink (v1.0/phase-7). `Some` wires
     /// the per-sandbox inference channel: a spec carrying
@@ -279,10 +274,8 @@ pub struct NativeMacOsVmBackendDeps {
     /// at create — never a silent sandbox without its socket.
     pub agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
     /// The operator's SSH trust stores a `DnsAllowList` sandbox's
-    /// `known_hosts` is derived from (gortyn/3.3 P3-30c, ADR 0037 D3) —
-    /// the container backend's `operator_known_hosts` verbatim; the
-    /// derived files ride the `SshClientFiles` control frame instead of
-    /// the control-directory bind.
+    /// `known_hosts` is derived from (gortyn/3.3 P3-30c, ADR 0037 D3); the
+    /// derived files ride the `SshClientFiles` control frame.
     pub operator_known_hosts: Vec<PathBuf>,
     /// The host's pin store, read per declared fleet seat at create
     /// (gortyn/5.2 P5-3b): the guest's ONLY positive `known_hosts` source for
@@ -357,7 +350,7 @@ pub struct NativeMacOsVmBackend {
     /// credentials, live channels, exec-id allocator) —
     /// single-sourced in [`ControlHost`] (byzantion/7.1). Note the
     /// AVF-specific reason credentials defer to post-handshake
-    /// delivery: AVF has no OCI spec, and the original 4.5c code
+    /// delivery: the original 4.5c code
     /// baked credentials into the kernel cmdline string, which
     /// Apple's framework copied into its own memory pools — out of
     /// Rust's control. H.3 eliminated that path.
@@ -716,7 +709,7 @@ impl NativeMacOsVmBackend {
     /// exited before the signal, so a guest's own exit never reads as this
     /// destroy's kill. An `Err` whose stop is known to have gone out — the
     /// handler did not answer in time, or the dispatch timed out and
-    /// returns `Ok` later — leaves the native-Linux reason hint on the gate
+    /// returns `Ok` later — leaves the reason hint on the gate
     /// (`ExitGate::destroy_signalled`), so the supervisor that then
     /// observes the `Stopped` records it `Killed { 9 }`, not as the guest's
     /// own exit (`record_destroy_stop`), and audits it from the first
@@ -829,15 +822,12 @@ impl NativeMacOsVmBackend {
         super::validate_guest_mount_paths(&spec.mounts)?;
         super::validate_guest_run_dir_mounts(&spec.mounts)?;
 
-        // gortyn/3.3 (P3-30a): the SSH-agent gate, hoisted from the
-        // container backend — `crate::agent::plan_agent_channel`, the one
-        // gate every Unix tier runs. A requested channel needs a wired sink
+        // gortyn/3.3 (P3-30a): the SSH-agent gate,
+        // `crate::agent::plan_agent_channel`, the one gate every Unix tier
+        // runs. A requested channel needs a wired sink
         // with an upstream (`available()`) and a RESOLVED presence
         // capability; both refuse `unavailable`, typed, before any AVF call.
-        // Unlike the container tier there is no `DaemonSocket` precondition:
-        // the guest's `/run/proxenos` is the backend's own tmpfs, not the
-        // control-directory bind.
-        let agent = crate::agent::plan_agent_channel(spec, self.agent.as_deref(), false)?;
+        let agent = crate::agent::plan_agent_channel(spec, self.agent.as_deref())?;
 
         // H.3 of v1-prelim-housekeeping: credentials are NO LONGER
         // resolved at create-time and NO LONGER baked into the
@@ -877,8 +867,8 @@ impl NativeMacOsVmBackend {
         let (mount_tokens, shares) = super::cmdline::macos_vm_mount_tokens(&spec.mounts, image)?;
 
         // gortyn/3.3 (P3-30c): the per-sandbox SSH client plumbing — the
-        // stanza + the derived known_hosts, the container tier's
-        // `plan_plumbing` byte for byte (`DnsAllowList` only; `IdentityAgent`
+        // stanza + the derived known_hosts
+        // (`plan_plumbing`; `DnsAllowList` only; `IdentityAgent`
         // iff the agent channel), bounded by the control frame cap here,
         // and queued for the post-handshake `SshClientFiles` frame.
         let client_files = PendingClientFiles::plan(
@@ -926,7 +916,7 @@ impl NativeMacOsVmBackend {
         // runs it ahead of its own: a refused agent channel must not leave a
         // freshly created harness image behind. `plan_create` runs it again (it
         // reads the spec and the wired sink only).
-        crate::agent::plan_agent_channel(&spec, self.agent.as_deref(), false)?;
+        crate::agent::plan_agent_channel(&spec, self.agent.as_deref())?;
 
         // Each shared folder is looked at once more and, where its volume allows,
         // named by its number, so that a link put at its path from now on changes
@@ -1498,7 +1488,7 @@ impl NativeMacOsVmBackend {
     /// and a later `Stopped` is recorded by the supervisor — `Killed { 9 }`
     /// when this call's stop is known to have gone out (the handler did
     /// not answer in time, or the dispatch timed out and returned `Ok`
-    /// later): `stop_vm_async` leaves the native-Linux reason hint,
+    /// later): `stop_vm_async` leaves the reason hint,
     /// `ExitGate::destroy_signalled`, which the supervisor reads at its
     /// close (`exit_reason`); a stop not known to have gone out
     /// (`Refused`, `Threw`, a dispatch not seen to return, a panicked
@@ -1693,8 +1683,7 @@ impl NativeMacOsVmBackend {
     /// pending map is added once): the nonce, so
     /// no hello from then on completes, and the three post-hello deliveries
     /// (credentials, client files, notices), so none is sent (the #773
-    /// shape; this tier holds all four, where the container tier holds the
-    /// first two). A hello that took the nonce first keeps its channel.
+    /// shape). A hello that took the nonce first keeps its channel.
     async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
         self.control
             .pending_nonces
@@ -2163,8 +2152,8 @@ impl ControlListener for ControlPort {
 /// re-checks the capability, audits, and (on allow) splices the tunnel.
 ///
 /// The originating sandbox is this listener's own `sandbox_id` — the
-/// listener is per-VM, so no per-connection attribution lookup is needed
-/// (unlike the UDS path's `SO_PEERCRED`). The loop ends when its owner
+/// listener is per-VM, so no per-connection attribution lookup is needed.
+/// The loop ends when its owner
 /// aborts it (`AcceptTasks`; the `Err` arm is the type's totality, see
 /// [`run_vsock_listener_loop`]).
 async fn run_egress_listener_loop(
@@ -3158,8 +3147,7 @@ mod tests {
     }
 
     /// A correct nonce but a peer CID that does not map to the claimed sandbox
-    /// in the attribution table is rejected (the vsock counterpart of the
-    /// Linux peer-PID check).
+    /// in the attribution table is rejected.
     #[tokio::test]
     async fn handshake_rejects_attribution_mismatch() {
         let tmp = TempDir::new().unwrap();
@@ -3313,14 +3301,9 @@ mod tests {
             guest_kernel: tmp.path().join("vmlinuz"),
             guest_initrd: tmp.path().join("initrd.img"),
             guest_rootdisk: tmp.path().join("rootdisk.raw"),
-            egress: wiring.egress.then(|| {
-                Arc::new(EgressProxy::new(
-                    capabilities,
-                    audit,
-                    attribution,
-                    sandbox_store,
-                ))
-            }),
+            egress: wiring
+                .egress
+                .then(|| Arc::new(EgressProxy::new(capabilities, audit, sandbox_store))),
             inference: wiring
                 .inference
                 .then(|| Arc::new(NullInferenceSink) as Arc<dyn InferenceConnectionSink>),
@@ -3593,8 +3576,7 @@ mod tests {
     /// The `literal_env` table (gortyn/3.3 P3-30a): with the directive,
     /// `PROXENOS_AGENT_LISTEN` and `SSH_AUTH_SOCK` each name the guest
     /// socket EXACTLY once (a caller literal of either name is replaced,
-    /// not duplicated — the container tier's retain-then-push); without
-    /// it, neither is injected and a caller literal passes through
+    /// not duplicated); without it, neither is injected and a caller literal passes through
     /// untouched. The inference and proxy env are unaffected either way.
     #[tokio::test]
     async fn avf_agent_env_table() {
@@ -3904,8 +3886,7 @@ mod tests {
     /// tmpfs tokens (the entrypoint mounts by index) — brokered or not,
     /// DnsAllowList or not; and the client files are planned iff the
     /// sandbox is `DnsAllowList`, with `IdentityAgent` iff the agent
-    /// channel (the container tier's `plan_plumbing`, byte for byte, from
-    /// this backend's operator sources).
+    /// channel, from this backend's operator sources.
     #[tokio::test]
     async fn avf_run_dir_and_client_files_table() {
         let tmp = TempDir::new().unwrap();
@@ -4412,7 +4393,6 @@ mod tests {
             let egress = Arc::new(EgressProxy::new(
                 capabilities.clone(),
                 audit.clone(),
-                attribution.clone(),
                 sandbox_store.clone(),
             ));
             let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
@@ -5443,7 +5423,6 @@ mod tests {
         let egress = Arc::new(EgressProxy::new(
             capabilities.clone(),
             audit.clone(),
-            attribution.clone(),
             sandbox_store.clone(),
         ));
         let backend_audit: Arc<dyn AuditLog> = if refuse_created {

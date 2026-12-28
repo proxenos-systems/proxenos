@@ -1,6 +1,10 @@
 # future/0247 — A container sandbox sees every host core, so a fixed `pids_max` cannot fit both small and large hosts
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness/T7 (2026-12-27) — by removal, not by a fix: the Linux container
+> is gone ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). A VM sees its own
+> CPUs, so its peak follows the recipe's `cpu_millicores`, as measured below. The text below is as
+> it was filed.
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** Nothing gates on it. Filed from release-readiness T7b on the

@@ -51,10 +51,11 @@ from `RecipesPane.svelte`'s new-recipe literal reds `app (frontend check)`.
 - Runner is cargo-nextest (`cargo install cargo-nextest --locked`, or
   `taiki-e/install-action` in CI). Config: `.config/nextest.toml`. CI uses
   `--profile ci` (adds one retry + JUnit).
-- The Linux real-container test binaries are pinned to the `serial-sandboxes`
-  group (`max-threads = 1`) so they never create containers concurrently:
-  concurrent rootless dbus scope creation wedges ~1-in-6 runs
-  (`docs/future/0009`). nextest runs binaries in parallel by default, so this
+- The tests that start a real Linux micro-VM are pinned to the `serial-sandboxes`
+  group (`max-threads = 1`), so no two start at once. The reason was measured
+  with the former container backend: scopes asked of the user's systemd at the
+  same time got stuck in ~1 of 6 runs (`docs/future/0009`). A micro-VM asks for
+  such a scope too. nextest runs binaries in parallel by default, so this
   cross-binary serialization is required — the in-file mutexes only serialize
   within one binary. **If you add a new test binary that creates a real Linux
   sandbox, add its `binary(...)` to BOTH override filters in
@@ -451,7 +452,7 @@ before the first `/review`; operator, standing, 2026-10-29):
    2026-08-19 sweep beside two gates took odin to load 109, `sshd` unable to
    fork, ~35 min unreachable: `tools/fleet/README.md`), and
    `serial-sandboxes` serializes within one nextest process only, so parallel
-   scratch trees would create containers concurrently (`docs/future/0009`).
+   scratch trees would start micro-VMs concurrently (`docs/future/0009`).
    Parallel jobs only outside that set (capabilities, grants, types and the
    like).
    Check memory before choosing jobs: each job builds and links its own tree,
@@ -465,7 +466,7 @@ before the first `/review`; operator, standing, 2026-10-29):
    `pgrep -af mutants-tmp` lists nothing (a child left in its own process group
    outlives both) and, on Linux, `systemctl --user list-units 'proxenos-*'`
    shows no unit the sweep's tests added since it began: the sandbox backends
-   leave a container or VM behind by design, and the dogfood seat runs its
+   leave a VM behind by design, and the dogfood seat runs its
    own. Defer the sweep when it would complicate or block other work, and
    state the reason in the PR body.
    mac-dev, odin and mjolnir may each sweep when available (fleet-lock, or
@@ -570,10 +571,6 @@ ios/tools/simulator-tests.sh --check-prereqs     # only judge the box: SDK, the 
   sets `DEVELOPER_DIR` to `/Applications/Xcode.app` itself.
 
 ## Live sandbox / VM tests (mostly self-skipping)
-- Linux libcontainer tests self-skip without unprivileged user namespaces +
-  cgroup v2. On Ubuntu CI:
-  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` first. A
-  prebuilt rootfs can be supplied via `PROXENOS_PREBUILT_BASE_IMAGE`.
 - **Landlock deferrals are greppable and can be forbidden.** The Firecracker
   9p share tests drive a fail-closed server, so on a host that cannot arm a
   Landlock ruleset the connection is (correctly) closed and the test cannot
@@ -581,11 +578,7 @@ ios/tools/simulator-tests.sh --check-prereqs     # only judge the box: SDK, the 
   return. Set **`PROXENOS_REQUIRE_LANDLOCK=1`** to turn every such deferral
   into a hard failure — CI's Linux job sets it, and so should any lane whose
   job is to prove the confinement. Grep the token to see what a run actually
-  skipped. **`PROXENOS_REQUIRE_SECCOMP_PROBE=1`** is its twin for the
-  seccomp-probe tests (`native_linux`): a probe test that
-  gives up without running the probe (its build, kernel checks, create, exec)
-  prints `DEFERRED[seccomp-probe-not-run]: <why>`, or fails with it set. CI's
-  Linux job sets both.
+  skipped.
   **`p9_share_closed_when_confinement_cannot_be_armed` never defers** — it
   forces the failure through a nonexistent share root, so it asserts the
   fail-closed property on every Linux lane regardless of the host's LSM. If

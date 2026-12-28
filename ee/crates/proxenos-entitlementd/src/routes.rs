@@ -6,6 +6,8 @@
 //!
 //! The rail's routes are MOUNTED conditionally rather than refusing when
 //! unconfigured, so a deployment without it exposes nothing about it at all.
+//! The BASIC relay registration's `/v1/basic/*` ([`crate::basic_routes`]) are
+//! mounted the same way, on a configured BASIC issuer key.
 //!
 //! The voucher endpoint is deliberately UNAUTHENTICATED beyond possession of
 //! the full 65-byte SEC1 root key — the hash preimage is the auth bar
@@ -44,6 +46,7 @@ use serde::{Deserialize, Serialize};
 use crate::appstore::AppStorePolicy;
 use crate::appstore::anchors::TrustAnchors;
 use crate::appstore::liveness::LivenessCheck;
+use crate::basic_routes::BasicRelays;
 use crate::in_time::InTime;
 use crate::signer::VoucherSigner;
 use crate::store::{RedemptionPolicy, RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _};
@@ -165,14 +168,37 @@ pub(crate) struct RateLimiter {
     max: u32,
     window_secs: u64,
     /// `(the window these counts belong to, per-source counts)`. Holding the
-    /// window ONCE rather than per entry is what makes rollover a single
-    /// `clear()`: in a fixed window every count from an elapsed window is
+    /// window ONCE rather than per entry is what makes rollover one fresh
+    /// map: in a fixed window every count from an elapsed window is
     /// already dead, so there is nothing to scan and nothing to keep.
     seen: Mutex<(u64, HashMap<IpAddr, u32>)>,
 }
 
+/// Whether what is held for `held` is over once a request says it is `now`, both
+/// counted in the same steps of time.
+///
+/// Not when `now` is the step just before: the request read its clock, and
+/// another began the next step before it took the lock. A clock set back by less
+/// than one step looks the same, and what is held then lasts until the clock has
+/// caught up. Any earlier `now` is from a clock that was ahead and has been set
+/// right.
+pub(crate) fn is_over(held: u64, now: u64) -> bool {
+    now > held || now + 1 < held
+}
+
+/// What [`RateLimiter::try_admit`] decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Admission {
+    /// Counted; proceed.
+    Admitted,
+    /// This source has spent its allowance for the window.
+    OverBudget,
+    /// A new source, and the map holds [`RATE_MAP_MAX_SOURCES`] already.
+    SourcesFull,
+}
+
 impl RateLimiter {
-    fn new(config: RateLimitConfig) -> Self {
+    pub(crate) fn new(config: RateLimitConfig) -> Self {
         Self {
             max: config.max_per_window,
             window_secs: config.window_secs.max(1),
@@ -187,39 +213,83 @@ impl RateLimiter {
     /// sources cannot evict an established one — it can only be refused
     /// admission itself once [`RATE_MAP_MAX_SOURCES`] is reached.
     pub(crate) fn admit(&self, ip: IpAddr, now_unix: u64) -> bool {
+        let admission = self.try_admit(ip, now_unix);
+        if admission == Admission::SourcesFull {
+            // Visible by design — reaching this means either a flood or a
+            // limiter sized for the wrong deployment.
+            tracing::warn!(
+                sources = RATE_MAP_MAX_SOURCES,
+                "rate limiter at source capacity; refusing new sources this window"
+            );
+        }
+        admission == Admission::Admitted
+    }
+
+    /// [`RateLimiter::admit`] without its log line, for the BASIC routes: they
+    /// write none at any level (ADR 0028 rule 10, [`crate::basic`]).
+    pub(crate) fn try_admit(&self, ip: IpAddr, now_unix: u64) -> Admission {
         if self.max == 0 {
-            return true;
+            return Admission::Admitted;
         }
         let window = now_unix / self.window_secs;
         let mut guard = self.seen.lock().expect("rate limiter mutex poisoned");
-        let (tracked_window, counts) = &mut *guard;
-        if *tracked_window != window {
-            counts.clear();
-            *tracked_window = window;
+        if is_over(guard.0, window) {
+            *guard = (window, HashMap::new());
         }
+        let (_, counts) = &mut *guard;
         match counts.get_mut(&ip) {
             Some(count) => {
                 if *count >= self.max {
-                    return false;
+                    return Admission::OverBudget;
                 }
                 *count += 1;
-                true
+                Admission::Admitted
             }
             None => {
                 if counts.len() >= RATE_MAP_MAX_SOURCES {
-                    // Saturated: refuse rather than grow. Visible by design —
-                    // reaching this means either a flood or a limiter sized
-                    // for the wrong deployment.
-                    tracing::warn!(
-                        sources = counts.len(),
-                        "rate limiter at source capacity; refusing new sources this window"
-                    );
-                    return false;
+                    // Saturated: refuse rather than grow.
+                    return Admission::SourcesFull;
                 }
                 counts.insert(ip, 1);
-                true
+                Admission::Admitted
             }
         }
+    }
+
+    /// Drop the counts of a window that is over ([`is_over`]). A request does it
+    /// too; this is for the time in which none comes.
+    pub(crate) fn forget_elapsed(&self, now_unix: u64) {
+        let window = now_unix / self.window_secs;
+        let mut guard = self.seen.lock().expect("rate limiter mutex poisoned");
+        if is_over(guard.0, window) {
+            *guard = (window, HashMap::new());
+        }
+    }
+
+    /// Whether [`RateLimiter::try_admit`] would admit `ip` now, counting
+    /// nothing.
+    pub(crate) fn has_room(&self, ip: IpAddr, now_unix: u64) -> bool {
+        if self.max == 0 {
+            return true;
+        }
+        let guard = self.seen.lock().expect("rate limiter mutex poisoned");
+        let (tracked_window, counts) = &*guard;
+        if is_over(*tracked_window, now_unix / self.window_secs) {
+            return true;
+        }
+        match counts.get(&ip) {
+            Some(count) => *count < self.max,
+            None => counts.len() < RATE_MAP_MAX_SOURCES,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tracked_sources(&self) -> usize {
+        self.seen
+            .lock()
+            .expect("rate limiter mutex poisoned")
+            .1
+            .len()
     }
 
     /// Seconds a refused caller should wait, bounded by
@@ -268,6 +338,8 @@ pub struct AppState {
     pub(crate) notification_rate: RateLimiter,
     pub(crate) nonces: NonceStore,
     pub(crate) app_store: Option<AppStoreConfig>,
+    /// The BASIC relay registration, when an issuer key is configured for it.
+    pub(crate) basic: Option<Arc<BasicRelays>>,
     /// Whether to believe `X-Forwarded-For`. OFF by default; see [`client_ip`].
     pub(crate) trust_forwarded_for: bool,
 }
@@ -291,6 +363,7 @@ impl AppState {
             }),
             nonces: NonceStore::new(),
             app_store: None,
+            basic: None,
             trust_forwarded_for: false,
         }
     }
@@ -298,6 +371,13 @@ impl AppState {
     /// Enable the App Store rail, mounting `/v1/subscribe*`.
     pub fn with_app_store(mut self, config: AppStoreConfig) -> Self {
         self.app_store = Some(config);
+        self
+    }
+
+    /// Enable the BASIC relay registration, mounting `/v1/basic/*`. Shared, so
+    /// the clean-up can reach what it keeps in memory.
+    pub fn with_basic_relays(mut self, basic: Arc<BasicRelays>) -> Self {
+        self.basic = Some(basic);
         self
     }
 
@@ -329,6 +409,7 @@ impl AppState {
 /// through [`InTime`].
 pub fn router(state: AppState) -> Router {
     let app_store_configured = state.app_store.is_some();
+    let basic_configured = state.basic.is_some();
     let mut router = Router::new().route("/healthz", get(healthz)).route(
         "/v1/voucher",
         // Per-route, NOT router-wide: a shared layer would silently cap the
@@ -353,6 +434,9 @@ pub fn router(state: AppState) -> Router {
                 "/v1/appstore/notifications",
                 post(crate::notifications::appstore_notification).layer(body_limit),
             );
+    }
+    if basic_configured {
+        router = router.merge(crate::basic_routes::routes());
     }
     router.with_state(Arc::new(state))
 }
@@ -467,7 +551,7 @@ async fn voucher(
     // 65 bytes is the load-bearing gate (a 33-byte compressed key parses as a
     // point but hashes to a DIFFERENT root_pub_hash — mesh-cert's rule);
     // point validity is re-checked by the mint path.
-    let root_pub_sec1 = match crate::decode_hex(&request.root_pub_sec1) {
+    let root_pub_sec1 = match hex::decode(&request.root_pub_sec1).ok() {
         Some(bytes) if bytes.len() == 65 => bytes,
         _ => return refusal(StatusCode::BAD_REQUEST, "malformed_root_key"),
     };
@@ -624,6 +708,22 @@ mod tests {
             1,
             "the elapsed generation is gone, not accumulated"
         );
+    }
+
+    /// A request that read its clock just before the window turned, and came
+    /// second, takes no count of the new window back. A clock set back past the
+    /// window before starts again.
+    #[test]
+    fn a_late_request_does_not_turn_the_window_back() {
+        let limiter = limiter(1, 60);
+        let [a, b] = [1u128, 2].map(|n| IpAddr::V6(Ipv6Addr::from(n)));
+        assert!(limiter.admit(a, 600));
+        assert!(!limiter.has_room(a, 599), "the look agrees with the count");
+        assert!(limiter.admit(b, 599), "late, and counted in the new window");
+        assert!(!limiter.admit(a, 600), "its count is still there");
+        assert!(!limiter.admit(b, 600));
+        assert!(limiter.has_room(a, 539));
+        assert!(limiter.admit(a, 539), "two windows back starts again");
     }
 
     /// The advertised wait is the time to the boundary, capped — never a

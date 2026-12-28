@@ -2,11 +2,11 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! Test-only helpers shared by the in-crate accept-loop tests
-//! (`agent`, `native_linux`, `firecracker`, `fc_shares`): a tracing
+//! (`agent`, `firecracker`, `fc_shares`): a tracing
 //! subscriber that records the LEVEL of each event a loop emits, and the
 //! `RLIMIT_NOFILE` squeeze that drives the descriptor-exhaustion tests.
 //! Hoisted at future/0089, when the Firecracker loops gained the same tests
-//! the agent and native-Linux loops already had — a returned bool cannot
+//! the agent loop already had — a returned bool cannot
 //! prove that a WARN was logged, and "the fatal exit is visible at the
 //! daemon's default level" is a STOP condition of that batch.
 

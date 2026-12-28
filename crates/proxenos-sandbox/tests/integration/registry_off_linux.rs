@@ -9,26 +9,38 @@
 
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_capabilities::{
-    CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
+    CapabilityBinding, CapabilityCheckPass, CapabilityEngine, CapabilityEngineImpl,
+    CapabilityGrant, CheckContext,
 };
 use proxenos_credentials::BrokerImpl;
 use proxenos_credentials::backend::MemoryBackend;
 use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
 use proxenos_sandbox::attribution::Attribution;
 use proxenos_sandbox::{
-    EgressCapabilities, EnvEntry, EnvValue, NetworkingMode, ResourceLimits, SandboxError,
-    SandboxKindRequest, SandboxRegistry, SandboxRegistryImpl, SandboxSpec, SandboxStore,
-    WasiFeatures,
+    EgressCapabilities, EnvEntry, EnvValue, NetworkingMode, ResourceLimits, Sandbox, SandboxError,
+    SandboxKind, SandboxKindRequest, SandboxRecord, SandboxRegistry, SandboxRegistryImpl,
+    SandboxSpec, SandboxStore, TerminationReason, WasiFeatures,
 };
 use proxenos_store::Store;
+use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
 use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
-/// The refusal of one create, which must allocate nothing. The spec carries an
-/// environment value only the VM backends refuse (it would split their kernel
-/// command line), so that answer shows that a create did reach the backend.
-async fn refusal(kind_requested: SandboxKindRequest, networking: NetworkingMode) -> SandboxError {
+/// The registry over this host's real backend, which has no guest to boot.
+struct Fixture {
+    _tmp: TempDir,
+    state_dir: std::path::PathBuf,
+    store: Store,
+    sandbox_store: Arc<SandboxStore>,
+    registry: SandboxRegistryImpl,
+    capabilities: Arc<dyn CapabilityEngine>,
+    user: UserId,
+    session: SessionId,
+    cap_id: CapabilityId,
+}
+
+async fn build_fixture() -> Fixture {
     let tmp = TempDir::new().unwrap();
     // Not yet there, so `Store::open` creates it in custody on Windows.
     let state_dir = tmp.path().join("state");
@@ -52,7 +64,7 @@ async fn refusal(kind_requested: SandboxKindRequest, networking: NetworkingMode)
         use proxenos_sandbox::backend::native_macos_vm::NativeMacOsVmBackendDeps;
         Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
             state_dir: state_dir.clone(),
-            store: sandbox_store,
+            store: sandbox_store.clone(),
             audit: audit.clone(),
             attribution: attribution.clone(),
             broker,
@@ -72,7 +84,7 @@ async fn refusal(kind_requested: SandboxKindRequest, networking: NetworkingMode)
         use proxenos_sandbox::backend::native_windows_vm::NativeWindowsVmBackendDeps;
         Arc::new(NativeWindowsVmBackend::new(NativeWindowsVmBackendDeps {
             state_dir: state_dir.clone(),
-            store: sandbox_store,
+            store: sandbox_store.clone(),
             audit: audit.clone(),
             attribution: attribution.clone(),
             broker,
@@ -120,29 +132,90 @@ async fn refusal(kind_requested: SandboxKindRequest, networking: NetworkingMode)
         .await
         .unwrap();
 
-    let pass = capabilities
-        .check(
-            cap.id,
-            &CapabilityGrant::sandbox_lifecycle_all(),
-            CheckContext {
-                calling_task: None,
-                calling_session: Some(session.id),
-                calling_sandbox: None,
-                operation_summary: "test.registry".into(),
-            },
-        )
-        .await
-        .unwrap();
+    Fixture {
+        _tmp: tmp,
+        state_dir,
+        store,
+        sandbox_store,
+        registry,
+        capabilities,
+        user: user.id,
+        session: session.id,
+        cap_id: cap.id,
+    }
+}
+
+impl Fixture {
+    async fn mint_pass(&self) -> CapabilityCheckPass {
+        self.capabilities
+            .check(
+                self.cap_id,
+                &CapabilityGrant::sandbox_lifecycle_all(),
+                CheckContext {
+                    calling_task: None,
+                    calling_session: Some(self.session),
+                    calling_sandbox: None,
+                    operation_summary: "test.registry".into(),
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    /// Store a sandbox's row, as an earlier proxd left it.
+    async fn insert_row(&self, kind: SandboxKind, closed: bool) -> SandboxId {
+        let now = time::OffsetDateTime::now_utc();
+        let id = SandboxId(uuid::Uuid::new_v4());
+        self.sandbox_store
+            .insert_sandbox(&SandboxRecord {
+                sandbox: Sandbox {
+                    recipe_content_hash: String::new(),
+                    id,
+                    kind,
+                    name: "rec".into(),
+                    owner_user: self.user,
+                    owning_task: None,
+                    created_by_session: self.session,
+                    authorizing_capability: self.cap_id,
+                    created_at: now,
+                    terminated_at: closed.then_some(now),
+                    termination_reason: closed.then_some(TerminationReason::Graceful),
+                    limits: limits(),
+                },
+                spec_payload: vec![],
+                limits_payload: vec![],
+                wasm_module_id: None,
+                backend_handle: None,
+                effective_cpu_millicores: 500,
+                label: "rec".into(),
+                network_policy_capability_id: None,
+                network_policy_blob: None,
+            })
+            .await
+            .unwrap();
+        id
+    }
+}
+
+fn limits() -> ResourceLimits {
+    ResourceLimits {
+        memory_bytes: 1 << 30,
+        cpu_millicores: 500,
+        pids_max: Some(64),
+        wall_time: Duration::from_secs(60),
+        wasm_fuel: None,
+        wasm_epoch_deadline_ms: None,
+    }
+}
+
+/// The refusal of one create, which must allocate nothing. The spec carries an
+/// environment value only the VM backends refuse (it would split their kernel
+/// command line), so that answer shows that a create did reach the backend.
+async fn refusal(kind_requested: SandboxKindRequest, networking: NetworkingMode) -> SandboxError {
+    let fx = build_fixture().await;
     let spec = SandboxSpec {
         kind_requested,
-        limits: ResourceLimits {
-            memory_bytes: 1 << 30,
-            cpu_millicores: 500,
-            pids_max: Some(64),
-            wall_time: Duration::from_secs(60),
-            wasm_fuel: None,
-            wasm_epoch_deadline_ms: None,
-        },
+        limits: limits(),
         mounts: vec![],
         env: vec![EnvEntry {
             name: "SPLITS_THE_LINE".into(),
@@ -162,19 +235,23 @@ async fn refusal(kind_requested: SandboxKindRequest, networking: NetworkingMode)
         recipe_content_hash: String::new(),
         name_hint: "t".into(),
     };
-    let err = registry
+    let err = fx
+        .registry
         .create(
-            pass,
+            fx.mint_pass().await,
             spec,
-            user.id,
+            fx.user,
             None,
-            session.id,
+            fx.session,
             EgressCapabilities::default(),
         )
         .await
         .unwrap_err();
-    assert!(registry.list(user.id, true).await.unwrap().is_empty());
-    assert!(!state_dir.join("sandboxes").exists(), "nothing allocated");
+    assert!(fx.registry.list(fx.user, true).await.unwrap().is_empty());
+    assert!(
+        !fx.state_dir.join("sandboxes").exists(),
+        "nothing allocated"
+    );
     err
 }
 
@@ -211,4 +288,56 @@ async fn host_networking_is_refused_at_the_door() {
             "{kind_requested:?}: {err:?}"
         );
     }
+}
+
+/// A row whose kind has no backend in this build: destroying an active one says
+/// that it does not apply, and the row stays; a closed one keeps the idempotent
+/// success. `registry.rs` has the Linux twin, with the other operations.
+#[tokio::test]
+async fn a_row_of_a_kind_without_a_backend_is_listed_and_an_active_one_is_never_destroyed() {
+    let fx = build_fixture().await;
+    let active = fx.insert_row(SandboxKind::NativeLinux, false).await;
+    let closed = fx.insert_row(SandboxKind::NativeLinux, true).await;
+    let err = fx
+        .registry
+        .destroy(fx.mint_pass().await, active, "test".into())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            SandboxError::KindMismatch {
+                actual: SandboxKind::NativeLinux,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    fx.registry
+        .destroy(fx.mint_pass().await, closed, "test".into())
+        .await
+        .expect("a closed row keeps the idempotent success");
+    let live = fx.registry.list(fx.user, false).await.unwrap();
+    assert_eq!(live.len(), 1, "{live:?}");
+    assert_eq!(live[0].id, active);
+}
+
+/// A destroy that cannot read the sandbox's row is an error, never the success
+/// that a sandbox which does not exist gets. `registry.rs` has the
+/// Linux twin.
+#[tokio::test]
+async fn a_destroy_that_cannot_read_the_row_is_an_error() {
+    let fx = build_fixture().await;
+    let unknown = SandboxId(uuid::Uuid::new_v4());
+    fx.registry
+        .destroy(fx.mint_pass().await, unknown, "test".into())
+        .await
+        .expect("instrument: an unknown sandbox is a success");
+    let pass = fx.mint_pass().await;
+    fx.store.pool().close().await;
+    let outcome = fx.registry.destroy(pass, unknown, "test".into()).await;
+    assert!(
+        matches!(outcome, Err(SandboxError::Storage(_))),
+        "{outcome:?}"
+    );
 }

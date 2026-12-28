@@ -485,10 +485,6 @@ impl SandboxRegistry for FakeSandboxRegistry {
             .collect())
     }
 
-    async fn attribute_connection(&self, _pid: i32) -> Option<SandboxId> {
-        None
-    }
-
     async fn attribute_connection_vsock(&self, _cid: u32) -> Option<SandboxId> {
         None
     }

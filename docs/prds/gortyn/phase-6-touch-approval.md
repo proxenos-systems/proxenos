@@ -2511,6 +2511,21 @@ mac-dev (`kind: met`: the pin went red). The Linux splices ran on odin's real
 Linux gate (`tools/fleet/remote-gate fast`) and the Firecracker live splices
 by hand on odin; each of those is named by its nextest run.*
 
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and
+with it the notice that proxd wrote as a file on the host.
+`a_control_dir_notice_coalesces_only_the_byte_identical_line` went with it;
+`a_slot_notice_keeps_the_newest_line_and_coalesces_repeats` is the same check
+for a VM. `the_container_notice_is_per_sandbox_readable_and_guest_unwritable`
+went too: that the notice arrives is shown by
+`live_refusal_notice_reaches_the_guest_and_the_newest_wins`; that the sandbox
+cannot write it was true of the container only, since a program in a VM is
+root there.
+`the_same_refusal_within_a_second_is_coalesced_and_a_second_later_rewritten`,
+`a_held_notice_writer_holds_the_refusal_until_the_notice_lands` and
+`a_refusals_notice_is_on_disk_when_it_is_answered_and_only_a_refusal_writes`
+stay under their names and read the slot that the control channel sends to the
+VM (`rr-container-tier-removed-2`). The recorded runs stand.*
+
 - **P6-7 — the comment pointer.** Shipped (`6351b06c`; wired live by 6.4c's
   P6-22). `Coverage` carries `approval: Option<ApprovalKeys>`, the
   human-in-loop keys plus an `ApprovalPointer` (`Askable` or `Unavailable`,
@@ -3862,6 +3877,12 @@ two verdict entries only mesh code calls, for the no-mesh lane's clippy
 clause 1: no real sheet was raised; every pin drives a fake helper. The
 kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
 (its call G) close as a P6-21 addendum.*
+
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone.
+`an_unanswered_ask_times_out_and_its_notice_carries_the_timeout` and
+`the_coverage_table` stay with every assertion; their shared helper reads the
+notice from the slot that the control channel sends to the VM, no longer from
+a file on the host (`rr-container-tier-removed-2`). The recorded runs stand.*
 
 - **P6-22 — coverage and the axis at the door.** Shipped (`87e52ee8`, the two
   reads; `54ed6e51`, the tiers; `bd0c01ea`, the door). The two reads come from

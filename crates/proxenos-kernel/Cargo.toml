@@ -59,6 +59,9 @@ proptest.workspace = true
 proxenos-store.workspace = true
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 tempfile.workspace = true
+# The `.mesh` branch's rig hands its listener's connections to the egress proxy
+# as a VM backend does; the seam exists only behind this dev-only feature.
+proxenos-sandbox = { workspace = true, features = ["test-seams"] }
 # Captures what a dispatch error writes to the log.
 tracing-subscriber.workspace = true
 # test-util on top of the workspace features: paused-clock tests only

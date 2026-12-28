@@ -541,6 +541,11 @@ primitive Apple has deprecated in headers, with a documented
 reinforces the reading that macOS offers a non-OS-vendor nothing better
 in-kernel.
 
+> **Note, 2026-12-27 (ADR 0039):** Proxenos has no container tier any more; every
+> Linux sandbox is a micro-VM. What follows compares the container tier of the
+> review date, and the two files and the test it names are gone. The seccomp list
+> and Landlock are now in the micro-VM's guest.
+
 **Linux — best-in-class *default tier*, and the micro-VM gap has
 closed.** MXC, OpenShell
 and Proxenos are all shared-host-kernel containers by default (nono, the
@@ -569,7 +574,7 @@ allowed syscall set"). Proxenos's default tier is, if anything, ahead:
   via `landlock_create_ruleset` / `restrict_self`, fail-closed at the
   entrypoint (a non-enforced ruleset exits 64 unless `/` is mounted RO).
   The Firecracker 9p share plane has its own, separate gate —
-  `probe_landlock_support` refuses a writable `Bind` at create on a host
+  `probe_landlock_support` refuses a `Bind` at create on a host
   that cannot arm a ruleset. Not a gap. Hardening opportunity: ratchet the
   ABI (v4 net, v6 scoping) — tracked in
   `docs/future/0007-landlock-abi-ratchet.md`.

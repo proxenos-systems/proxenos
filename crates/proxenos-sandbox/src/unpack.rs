@@ -3,7 +3,7 @@
 
 //! What unpacking an embedded guest image did, shared by every image module.
 
-/// What [`crate::unpack_if_needed`] did this call.
+/// What an image module's `unpack_if_needed` did this call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnpackOutcome {
     /// No-op: on-disk `.hash` matches the embedded archive's hash.
@@ -14,8 +14,7 @@ pub enum UnpackOutcome {
         /// Hex-encoded SHA-256 of the embedded archive bytes.
         hash: String,
     },
-    /// This platform does not consume a base image (non-Linux).
-    /// The daemon's calling code should silently skip the unpack
-    /// step; the macOS AVF backend in 4.5 handles its own image.
+    /// This `proxd` holds no such image: another platform's, or one built
+    /// without it.
     NotApplicable,
 }

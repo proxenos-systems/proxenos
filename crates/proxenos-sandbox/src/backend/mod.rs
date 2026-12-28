@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Backend marker traits and the native-Linux concrete backend.
+//! Backend marker traits and the concrete backends, one per system.
 //!
 //! Both [`NativeSandboxBackend`] and [`WasmSandboxBackend`] were
 //! deliberately *empty* in milestone 4.1 — the surfaces that
-//! implementers (Linux/youki in 4.4, macOS/AVF in 4.5, Wasmtime in
+//! implementers (Linux in 4.4, macOS/AVF in 4.5, Wasmtime in
 //! 4.6) actually needed were not yet decided. Placing the names here
 //! let the [`SandboxRegistry`](crate::SandboxRegistry) composition
 //! that landed in 4.7 reference them without committing to method
@@ -20,25 +20,21 @@
 //! ONE method has since been added beyond `name()`, and the bar it
 //! cleared is the bar a second addition must clear (repo-correctness
 //! hardening, M6): [`NativeSandboxBackend::teardown_snapshot`] is an
-//! OBSERVATION, not an operation; all four backends already
+//! OBSERVATION, not an operation; every backend already
 //! implemented it inherently and had drifted apart doing so; and it
-//! is the only shape in which a fifth backend fails to COMPILE until
+//! is the only shape in which a further backend fails to COMPILE until
 //! it declares what its teardown leaves behind. `create` / `destroy` /
 //! `reconcile_at_startup` deliberately did NOT move here — ADR 0023
 //! and the phase-8 ledger reject a `dyn` object trait for backend
 //! operations, and this trait is never used as a trait object.
 //!
-//! Milestone 4.4 lands the concrete native-Linux backend in
-//! `native_linux::NativeLinuxBackend` — a struct with inherent
-//! async methods, *not* a trait expansion. Future-shape concerns
-//! (registry composition, capability checks, audit emission) are
-//! handled by 4.7's `SandboxRegistry` impl wrapping the concrete
-//! backend. The `native_linux` module is `cfg(target_os = "linux")`,
-//! so this reference is plain text rather than an intra-doc link
-//! to keep `cargo doc` green on darwin hosts.
+//! Each concrete backend is a struct with inherent async methods, *not* a
+//! trait expansion: registry composition, capability checks and audit
+//! emission are handled by 4.7's `SandboxRegistry` impl wrapping it. The
+//! backends are `cfg`-gated to their own system, so they are named here in
+//! plain text rather than by intra-doc links.
 
-// 4.5b: control_channel becomes cross-platform. Both
-// `NativeLinuxBackend` and `NativeMacOsVmBackend` install a
+// 4.5b: control_channel is cross-platform. Every backend installs a
 // `LiveControlChannel` per active sandbox after the
 // SandboxControlHello handshake; the module's contents
 // (`proxenos_proto::sandbox_control::*`, `proxenos_ipc::Connection`,
@@ -66,7 +62,7 @@ mod fc_cgroup;
 #[cfg(target_os = "linux")]
 mod systemd_scope;
 // byzantion/9.3 (ADR 0026): the in-daemon 9P2000.L file-share server for
-// writable host `Bind`s on the Firecracker tier — the `p9` crate + a
+// host `Bind`s on the Firecracker tier — the `p9` crate + a
 // per-thread landlock restriction. Used only by the sibling `firecracker`
 // module.
 #[cfg(target_os = "linux")]
@@ -75,9 +71,7 @@ mod fc_shares;
 // child; a real `wait()` exit signal racing the wall-clock).
 #[cfg(target_os = "linux")]
 pub mod fc_supervisor_task;
-// byzantion/8.1 (ADR 0023): the Linux micro-VM backend — the fourth
-// twin. Coexists with `native_linux` in one binary (the first runtime
-// two-backend target); the registry dispatches by kind.
+// byzantion/8.1 (ADR 0023): the Linux micro-VM backend.
 #[cfg(target_os = "linux")]
 pub mod firecracker;
 // The VMM version rule, shared with `proxenos-doctor` via `#[path]`.
@@ -89,16 +83,11 @@ pub mod gate;
 pub(crate) mod harness_image;
 // The bounded buffer behind every captured exec (all tiers).
 pub mod kept_output;
-// T7d (ADR 0008 decision 3): the container tier's mode/guarantee classifier.
-// Platform-neutral so every lane pins its table; `proxenos-doctor` compiles
-// the same file via `#[path]`.
+// What the micro-VM tier needs of the host; `proxenos-doctor` compiles the
+// same file via `#[path]`.
 pub mod host_posture;
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
-#[cfg(target_os = "linux")]
-pub mod landlock;
-#[cfg(target_os = "linux")]
-pub mod native_linux;
 // What the Virtualization framework gets for a shared folder.
 #[cfg(target_os = "macos")]
 mod avf_shares;
@@ -106,18 +95,12 @@ mod avf_shares;
 pub mod native_macos_vm;
 #[cfg(target_os = "windows")]
 pub mod native_windows_vm;
-#[cfg(target_os = "linux")]
-pub mod oci_spec;
-// What both Linux tiers read when a sandbox ends: its cgroup's count of
+// What the Firecracker backend reads when a VM ends: its cgroup's count of
 // out-of-memory kills, and its process's `/proc/<pid>/stat`.
 #[cfg(target_os = "linux")]
 mod oom_evidence;
 #[cfg(target_os = "linux")]
 mod proc_stat;
-#[cfg(target_os = "linux")]
-pub mod seccomp;
-#[cfg(target_os = "linux")]
-pub mod supervisor_task;
 #[cfg(target_os = "macos")]
 pub mod vm_supervisor_task;
 #[cfg(target_os = "windows")]
@@ -131,8 +114,6 @@ pub use control_host::ReconcileReport;
 pub use fc_shares::raise_nofile_soft_limit;
 #[cfg(target_os = "linux")]
 pub use firecracker::FirecrackerBackend;
-#[cfg(target_os = "linux")]
-pub use native_linux::NativeLinuxBackend;
 #[cfg(target_os = "macos")]
 pub use native_macos_vm::NativeMacOsVmBackend;
 #[cfg(target_os = "windows")]
@@ -184,26 +165,23 @@ pub struct TeardownSnapshot {
     pub egress_policy: Option<bool>,
 }
 
-/// Marker trait for a native (kernel container or VM) sandbox
-/// backend. Method surface finalized in milestone 4.4 (Linux native
-/// via `youki`) and milestone 4.5 (macOS native via Apple
-/// Virtualization Framework).
+/// Marker trait for a native (VM) sandbox backend.
 ///
 /// Beyond `name`, it carries exactly ONE method, and it is an OBSERVATION,
 /// not an operation: [`teardown_snapshot`](Self::teardown_snapshot). The trait
 /// deliberately does not grow `create`/`destroy`/`reconcile` — those stay
-/// inherent methods on the four concrete backends, per ADR 0023's rejection of
+/// inherent methods on the concrete backends, per ADR 0023's rejection of
 /// a `dyn` object trait for operations, and this trait is never used as a
 /// trait object (adding an `async fn` would preclude that anyway).
 ///
 /// Why it is here rather than in a test helper: it is the only shape in which
-/// a FIFTH backend fails to COMPILE until it declares what its teardown
-/// leaves behind. The repo-correctness-hardening effort found the four
+/// a further backend fails to COMPILE until it declares what its teardown
+/// leaves behind. The repo-correctness-hardening effort found the
 /// backends' teardown paths drifted apart four separate ways (R17, R19, R20,
 /// R22); a forcing function is the deliverable, not another test.
 pub trait NativeSandboxBackend: Send + Sync + std::fmt::Debug {
     /// Stable identifier for the backend, surfaced in the audit
-    /// trail's `backend_kind` column. Examples: `"native_linux"`,
+    /// trail's `backend_kind` column. Examples: `"native_linux_vm"`,
     /// `"native_macos_vm"`.
     fn name(&self) -> &'static str;
 
@@ -229,9 +207,8 @@ pub trait WasmSandboxBackend: Send + Sync + std::fmt::Debug {
 /// Resolve a live process's cgroup-v2 filesystem path from
 /// `/proc/<pid>/cgroup` (the `0::<path>` unified-hierarchy line) as
 /// `/sys/fs/cgroup<path>`. `None` when the pid is gone or the file has
-/// no v2 line. Shared (byzantion/8.4) by the youki supervisor's OOM
-/// read — which layers its own root-mode fallback on top — and the
-/// Firecracker VMM cgroup placement.
+/// no v2 line. Read by the Firecracker VMM's cgroup
+/// placement (byzantion/8.4).
 #[cfg(target_os = "linux")]
 pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
     let contents = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
@@ -249,20 +226,17 @@ pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
 /// Whether this host's cgroup v2 accounts swap per cgroup. The sandbox
 /// cgroups' swap ceiling (future/0181) is written only when it does: on a
 /// kernel booted with `swapaccount=0` or `cgroup.memory=noswap`, or built
-/// without swap, no cgroup has `memory.swap.max`: libcgroups' write of it fails
-/// the whole container create (it opens the file without creating it), and a
-/// VMM never counts as placed (`fc_cgroup`). There a memory limit caps RAM
+/// without swap, no cgroup has `memory.swap.max`, and a VMM given one
+/// never counts as placed (`fc_cgroup`). There a memory limit caps RAM
 /// only, which [`warn_once_if_no_cgroup_swap_accounting`] says at startup.
 ///
 /// A cgroup answer is cached for the process life. Without one (no
-/// memory-enabled first-level cgroup yet, e.g. a non-systemd root host before
-/// its first sandbox), the kernel's own signals decide and the answer is NOT
-/// cached, so the next call re-probes and the first sandbox's cgroup becomes
-/// the evidence. A failed create leaves that evidence: libcgroups 0.7.0
-/// removes only the leaf cgroup, never the memory-enabled `/proxenos`
-/// above it, so a wrong presumption fails only the first
-/// create per boot (and any racing it), whose error says so
-/// (`presumed_swap_note`).
+/// memory-enabled first-level cgroup yet), the kernel's own signals decide and
+/// the answer is NOT cached, so the next call re-probes, and the cgroup of the
+/// first VMM scope becomes the evidence. A failed create leaves that evidence,
+/// so a wrong presumption fails only the first create per boot (and any racing
+/// it), whose error says so (`presumed_swap_note`). Where no scope is made
+/// (`fc_cgroup::no_placement`), no limit is written and no create fails on it.
 #[doc(hidden)]
 #[cfg(target_os = "linux")]
 pub fn host_has_cgroup_swap_accounting() -> bool {
@@ -510,9 +484,9 @@ mod swap_accounting_tests {
     }
 }
 
-/// The startup WARN when this host has no per-cgroup swap accounting (both
-/// Linux backends call it at construction); it shares its once-per-process
-/// guard with the WARN later evidence fires.
+/// The startup WARN when this host has no per-cgroup swap accounting (the
+/// Firecracker backend calls it at construction); it shares its
+/// once-per-process guard with the WARN later evidence fires.
 #[cfg(target_os = "linux")]
 pub(crate) fn warn_once_if_no_cgroup_swap_accounting() {
     if !host_has_cgroup_swap_accounting() {
@@ -563,8 +537,7 @@ const _: () = assert!(KERNEL_COMMAND_LINE_BYTES <= MAX_KERNEL_CMDLINE_BYTES);
 
 /// The VM guest's run directory (gortyn/3.3): where the in-guest relay
 /// binds the SSH-agent socket (`agent.sock`) and the delivered SSH client
-/// files (`ssh_config`, `known_hosts`) land — the same path the container
-/// tier's control-directory bind appears at, so the stanza's paths and
+/// files (`ssh_config`, `known_hosts`) land. The stanza's paths and
 /// `SSH_AUTH_SOCK` are byte-identical on every tier. Every VM sandbox
 /// (brokered or not — the plumbing files need it too) gets it as its OWN
 /// tmpfs, [`guest_run_dir_tmpfs_token`], mounted by the entrypoint's
@@ -719,15 +692,13 @@ pub fn normalize_guest_path(path: &str) -> String {
 /// The longest guest mount path a spec may declare, in bytes: Linux's
 /// `PATH_MAX` (4096 in `include/uapi/linux/limits.h`, which counts the NUL)
 /// less the NUL. Every guest is a Linux kernel, so a longer path can only
-/// fail at its `mount(2)` with `ENAMETOOLONG` — after the sandbox id exists,
-/// and on the container tier after the bundle does. Refusing at the door is
+/// fail at its `mount(2)` with `ENAMETOOLONG` — after the sandbox id exists. Refusing at the door is
 /// the same answer, typed and early. The VM tiers' kernel command line
 /// (2,047 bytes) is the tighter bound there, and stays its own check.
 pub const MAX_GUEST_MOUNT_PATH_BYTES: usize = 4095;
 
 /// The guest directories no spec mount may land at or under, on any tier:
-/// the kernel's own filesystems. The OCI runtime mounts them on the container
-/// tier and the guest prelude on the VM tiers, and the sandbox's own plumbing
+/// the kernel's own filesystems. The guest prelude mounts them, and the sandbox's own plumbing
 /// reads them — the entrypoint reads `/proc/cmdline`, PTY attach opens
 /// `/dev/ptmx` — so a spec mount there would silently swap a kernel interface
 /// for recipe storage. The `/run/proxenos` reservation's reasoning, on every
@@ -740,12 +711,10 @@ pub const RESERVED_GUEST_MOUNT_DIRS: [&str; 3] = ["/dev", "/proc", "/sys"];
 ///
 /// The path reaches two separator-delimited strings verbatim: the guest's
 /// Landlock path lists (`PROXENOS_LANDLOCK_{RO,RW}_PATHS`, joined and split on
-/// `:` — on the container tier and in the Firecracker guest), and the VM
-/// tiers' kernel command line (the `proxenos.tmpfs.<i>` / `proxenos.mount*`
+/// `:` in the Firecracker guest), and the VMs' kernel command line (the `proxenos.tmpfs.<i>` / `proxenos.mount*`
 /// tokens and the Firecracker Landlock env literal, split by the guest with
 /// `split_whitespace`). Neither has an escape. So a `:` split one mount into
-/// extra Landlock entries — a tmpfs at `/x:/` granted landlock RW on `/`, the
-/// rootless container tier's only RO barrier over the shared base image —
+/// extra Landlock entries — a tmpfs at `/x:/` granted landlock RW on `/` —
 /// and whitespace forged command-line tokens (`proxenos.seccomp=off`), the
 /// R24 class `validate_cmdline_env_literal` closed for env literals only.
 ///
@@ -918,9 +887,6 @@ pub(crate) fn validate_guest_mount_paths(mounts: &[crate::Mount]) -> Result<(), 
 ///   is legitimate), and the byte set is exactly the kernel's tokenizer, so it
 ///   closes the forgery without refusing text the kernel reads whole.
 ///
-/// The container tier is unaffected: `split_env` puts literals in the OCI
-/// process env, which is a length-prefixed vector, not a whitespace-split
-/// string.
 pub(crate) fn validate_cmdline_env_literal(name: &str, value: &str) -> Result<(), SandboxError> {
     fn refuse(what: &str, name: &str) -> SandboxError {
         // Typed refusal -> `bad_request` on the wire. The value is never
@@ -1061,10 +1027,10 @@ fn exec_failed_payload(
 
 /// The error a gated close returns when its terminal-row write fails AFTER it
 /// claimed the row and released the host-side state (future/0238): one ERROR,
-/// and a text that says what the row was claimed on (`state`: "stopped", or
-/// the native Unaddressable "orphaned …") and that a retry will not close it —
-/// never "unconfirmed". ONE copy for the four backends, so the normative
-/// wording cannot drift between them.
+/// and a text that says what the row was claimed on (`state`: "stopped", on
+/// every backend) and that a retry will not close it — never "unconfirmed".
+/// ONE copy for the three backends, so the normative wording cannot drift
+/// between them.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn row_write_failed(sandbox_id: SandboxId, state: &str, err: SandboxError) -> SandboxError {
     tracing::error!(
@@ -1153,7 +1119,7 @@ const LOOPS_END_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
 const ROW_WRITE_RETRIES: u32 = 5;
 
 /// The terminal row of an exit that a supervisor owns and could not write yet
-/// (future/0238). ONE copy for the four backends.
+/// (future/0238). ONE copy for the three backends.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[must_use = "the row stays ACTIVE unless `retry` runs"]
 struct UnwrittenRow {

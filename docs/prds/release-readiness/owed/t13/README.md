@@ -297,7 +297,7 @@
 
 **[147](./147-the-attach-relay-stalls-on-a-1-mib-full-duplex-echo.md)** The attach relay stalls on a 1 MiB full-duplex echo — Fixed · defect · moderate · cost. Fixed: PR #925 (2026-12-09) — shipped crates/proxenos-test-client/src/attach_relay.rs::relay; deviation `--raw` is not stall-free: in the final live run it stalled 1 of 3 at 1 MiB and plain mode 3 of 3, a daemon-side stall that owed/release-readiness/t13/151 holds (traced for plain, inferred for `--raw`); pin crates/proxenos-test-client/src/attach_relay.rs::p1_a_1_mib_echo_completes; run 20261210-040117Z-19657-000000 MET 0/2; applies when always
 
-**[148](./148-a-throwaway-proxd-s-native-linux-sandbox-exits-at-create-on-odin.md)** A throwaway proxd's native_linux sandbox exits at create on odin — Owed · limitation · cost.
+**[148](./148-a-throwaway-proxd-s-native-linux-sandbox-exits-at-create-on-odin.md)** A throwaway proxd's native_linux sandbox exits at create on odin — Fixed · limitation · cost. Fixed: e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a fix: the Linux container and libcontainer are gone (ADR 0039), and the cause was never found, and the second half, that attach --raw has not run on Linux, is owed/release-readiness/t13/223 now; pin none the code that had the fault is gone, so nothing is left that a test could reach; run none; applies when always
 
 **[149](./149-the-resource-sampler-runs-only-on-the-linux-guest-jobs-not-on-macos-and-windows.md)** The resource sampler runs only on the Linux guest jobs, not on the macOS and Windows runners — Owed · deferred-feature · cost.
 
@@ -355,9 +355,9 @@
 
 **[176](./176-an-idle-coordinator-session-on-a-single-mesh-relay-outlives-its-member-s-certificate.md)** An idle coordinator session on a single-mesh relay outlives its member's certificate — Owed · hardening · second-opinion.
 
-**[177](./177-live-sandbox-tests-hold-five-fixed-3-s-sleeps-and-failures-that-skip-destroy.md)** live sandbox tests: five fixed 3 s sleeps, failures that skip destroy, and two small faults beside them — Owed · hardening · second-opinion.
+**[177](./177-live-sandbox-tests-hold-five-fixed-3-s-sleeps-and-failures-that-skip-destroy.md)** live Firecracker tests: a failure that skips destroy, and a failed destroy that hides the failed check — Owed · hardening · second-opinion.
 
-**[178](./178-the-ssh-agent-s-refusal-notice-can-hold-blocking-threads-and-outlive-its-sandbox.md)** the SSH agent's refusal notice can hold blocking threads while it waits, and can outlive its sandbox — Owed · limitation · later-phase.
+**[178](./178-the-ssh-agent-s-refusal-notice-can-hold-blocking-threads-and-outlive-its-sandbox.md)** the SSH agent's refusal notice can hold blocking threads while it waits, and can outlive its sandbox — Fixed · limitation · later-phase. Fixed: e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a fix: the Linux container and libcontainer are gone (ADR 0039). The notice on the host was the container's only, and what is left hands each notice to the control channel of a VM, with no thread and no file; pin none the code that had the fault is gone, so nothing is left that a test could reach; run none; applies when always
 
 **[179](./179-a-proxd-stop-can-lose-the-record-of-an-egress-connection-s-close.md)** a proxd stop can lose the record of an egress connection's close — Fixed · defect · medium · second-opinion. Fixed: PR #1009 (2026-12-22) — shipped crates/proxenos-sandbox/src/egress/mod.rs::wait_for_closing_records; deviation the stop waits at most 2 seconds and then warns with the number left, and it also ends a connect, a mesh dial and a status line still in progress, and a connection that reaches its decision after the stop began is never allowed, and no run shows that the stop caused the two red live tests, and no test pins where the wait stands in main.rs; pin proxenos-sandbox::a_close_held_between_its_two_writes_is_whole_after_the_stop; run 20261222-085533Z-11954-000000 MET 2/8; applies when always
 
@@ -425,7 +425,7 @@
 
 **[211](./211-a-session-can-be-recorded-closed-with-no-audit-row-for-its-close.md)** A session can be recorded closed with no audit row for its close — Owed · hardening · low · second-opinion.
 
-**[212](./212-a-cloned-child-can-wait-for-ever-on-stdout-s-lock-while-it-makes-a-container.md)** a cloned child can wait for ever on stdout's lock while it makes a container — Owed · defect · low · second-opinion.
+**[212](./212-a-cloned-child-can-wait-for-ever-on-stdout-s-lock-while-it-makes-a-container.md)** a cloned child can wait for ever on stdout's lock while it makes a container — Fixed · defect · low · second-opinion. Fixed: e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a fix: the Linux container and libcontainer are gone (ADR 0039); pin none the code that had the fault is gone, so nothing is left that a test could reach; run none; applies when always
 
 **[213](./213-a-start-that-fails-after-the-log-is-up-leaves-no-reason-in-proxd-log.md)** a start that fails after the log is up leaves no reason in proxd.log — Owed · hardening · low · fix-optimization.
 
@@ -447,7 +447,7 @@
 
 <!-- owed/release-readiness/t13/222: unfiled -->
 
-<!-- owed/release-readiness/t13/223: unfiled -->
+**[223](./223-sandbox-attach-raw-has-not-run-on-linux.md)** `sandbox attach --raw` has not run on Linux — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/224: unfiled -->
 

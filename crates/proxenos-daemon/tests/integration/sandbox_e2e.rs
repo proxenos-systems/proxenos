@@ -706,13 +706,12 @@ async fn pre_seed_sandbox(
     created_by_session: &str,
     authorizing_capability: &str,
 ) -> Result<()> {
-    // 'native_linux' / 'native_macos_vm' both satisfy the registry's
-    // ensure_native check; pick the host's kind so kind_from_str round
-    // -trips cleanly.
+    // The kind this host's backend serves: the registry refuses a row of any
+    // other kind before the backend sees it.
     let kind = if cfg!(target_os = "macos") {
         "native_macos_vm"
     } else {
-        "native_linux"
+        "native_linux_vm"
     };
     let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
     sqlx::query(

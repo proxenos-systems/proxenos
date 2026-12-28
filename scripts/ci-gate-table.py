@@ -450,7 +450,6 @@ def structure(text, all_jobs):
     # that suite's DEFERRED/skip exits into failures, on both runner kinds.
     nextest = step(all_jobs["linux"], "- name: test (nextest, serial-sandboxes enforced)")
     check("linux-nextest-require-env", env_of(nextest) == {"PROXENOS_REQUIRE_LANDLOCK": '"1"',
-                                                           "PROXENOS_REQUIRE_SECCOMP_PROBE": '"1"',
                                                            "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"',
                                                            "PROXENOS_REQUIRE_SSH_TOOLS": '"1"',
                                                            # Not a REQUIRE: a failed micro-VM test shows its guest's boot
@@ -1348,7 +1347,7 @@ def tag_policy_rows(root):
 # (docs/build/ci-runners.md; read 2026-12-11: 7 repository runners, 0
 # organization runners, none of the `ubuntu-`, `windows-`, `macos-` form), and
 # CI's token cannot read the runner list, so that rule is the operator's.
-HOSTED_IMAGES = frozenset({"ubuntu-latest", "ubuntu-22.04", "windows-latest", "macos-15", "macos-26"})
+HOSTED_IMAGES = frozenset({"ubuntu-latest", "ubuntu-22.04", "ubuntu-24.04-arm", "windows-latest", "macos-15", "macos-26"})
 
 def runs_on_problem(name, block, allowed=None):
     """An allow-list: exactly one one-line runs-on, a hosted image name or the job's own LEVERS string."""

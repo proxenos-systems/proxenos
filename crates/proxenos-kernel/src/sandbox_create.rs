@@ -253,8 +253,8 @@ pub(crate) const SSH_HOOK_CONFIG_DIR: &str = "ssh_config_dir";
 /// See [`SSH_HOOK_CONFIG_DIR`].
 pub(crate) const SSH_HOOK_CLIENT_BINARY_DIR: &str = "client_binary_dir";
 /// See [`SSH_HOOK_CONFIG_DIR`]. The daemon's state directory (gortyn/3.2
-/// S9): not an ssh hook, but the same advisory net — `sandbox-sockets/<id>/`
-/// under it holds every sandbox's control, inference and agent sockets,
+/// S9): not an ssh hook, but the same advisory net — `fc/<id>/`
+/// under it holds a Linux sandbox's control, inference and agent sockets,
 /// beside the audit database and the pin store.
 pub(crate) const SSH_HOOK_STATE_DIR: &str = "state_dir";
 /// See [`SSH_HOOK_CONFIG_DIR`]. The daemon's runtime directory (gortyn/4.4):
@@ -353,19 +353,19 @@ fn covers_runtime_dir(host: &Path, runtime_dir: &Path, ipc_socket_name: Option<&
 /// so the warning names them too (the phase-6 security review's S1; Linux's
 /// helper named by the gortyn/phase-7 code security review's S15).
 /// `state_dir` is the daemon's state directory (gortyn/3.2 S9): any bind,
-/// read-only included, hands the sandbox every other sandbox's control directory
-/// under `sandbox-sockets/` — and so their `agent.sock`, which attributes
-/// by listener — beside the audit database and the pin store. Read-only
-/// mounts prevent file writes, not socket connections.
+/// read-only included, hands the sandbox the daemon's files there, the audit
+/// database and the pin store among them, and a writable one lets it change
+/// them. Under `fc/` (Linux) are the other sandboxes' sockets too; a
+/// Firecracker or AVF guest was measured (2026-12-26) not to reach a host's
+/// socket through a shared folder.
 /// `runtime_dir` is the directory the daemon's IPC socket is ACTUALLY bound in
 /// (gortyn/4.4; taken from the listener's path, never re-derived from the
-/// environment): any bind over it, read-only included, hands the sandbox the
-/// owner-authority listeners themselves — the IPC socket ADR 0007 D1 says a
-/// sandbox never gets, and the host agent door beside it, whose only gate is
-/// uid equality and which a container-tier sandbox passes (container-root IS
-/// the daemon's uid). The door lives here precisely so that this one hook
-/// names every directory whose bind reaches it. Unlike the other three, this
-/// hook is one-way: a bind BELOW the runtime dir reaches neither socket unless
+/// environment): any bind over it, read-only included, covers the
+/// owner-authority listeners — the IPC socket ADR 0007 D1 says a sandbox
+/// never gets, and the host agent door beside it, whose only gate is
+/// uid equality. The door lives here precisely so that this one hook
+/// names every directory whose bind covers it. Unlike the other three, this
+/// hook is one-way: a bind BELOW the runtime dir covers neither socket unless
 /// it names one ([`covers_runtime_dir`]). The rule is
 /// lexical (above), so [`warn_on_ssh_hook_binds`] asks for each bind's two
 /// spellings; a hook whose own path holds a link is tested by its name. `None`
@@ -1075,8 +1075,8 @@ mod tests {
     /// are collapsed without probing the filesystem; `~/.sshx` and a sibling
     /// project dir do not; the client-binary dir is checked the same way; an
     /// unresolvable path (`None`) is simply not checked. gortyn/3.2 S9: the
-    /// daemon's state dir is the third hook — the dir itself, a sandbox's
-    /// control dir under `sandbox-sockets/`, and a parent all cover it; a
+    /// daemon's state dir is the third hook — the dir itself, a path
+    /// inside it (`sandbox-sockets/7f3c`), and a parent all cover it; a
     /// sibling sharing a prefix does not; unset ⇒ not checked. gortyn/4.4:
     /// the runtime dir is the fourth, by the same rule — and a runtime dir that
     /// IS the state dir (the e2e rigs' shape) names both.

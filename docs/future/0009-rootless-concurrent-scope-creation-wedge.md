@@ -60,6 +60,11 @@ leaked scope — is the same, and a reader hitting one will search for the other
 | blast radius | the hung test; a leaked scope | **the whole host** — multi-CPU soft lockup |
 | mitigation | serialize container creation in tests | mask `systemd-nsresourced` |
 
+**Note (2026-12-27, ADR 0039):** the Linux container is gone, and mechanism A in the form below
+with it. A micro-VM asks the same user systemd for one scope per sandbox, so its live tests still
+run one at a time. Mechanism B and the host freezes do not depend on that code and stay as
+described.
+
 ## Mechanism A — concurrent transient-scope creation over the session bus
 
 On the rootless backend, `NativeLinuxBackend::create()` places each container in

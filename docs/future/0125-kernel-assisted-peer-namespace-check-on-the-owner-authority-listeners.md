@@ -1,6 +1,11 @@
 # future/0125 — a kernel-assisted peer-NAMESPACE check on the owner-authority listeners
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness/T7 (2026-12-27) — by removal, not by a fix: the Linux container
+> is gone ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)), the one kind of
+> sandbox that shared the host's kernel. On Firecracker and macOS a guest was measured
+> (2026-12-26) not to reach a host's socket through a shared folder. The text below is as it was
+> filed.
 > **Kind:** hardening
 > **Blocking:** Not blocking. The class it would close is closed today by
 > LOCATION (gortyn/4.4): the host agent door lives beside the IPC socket, in

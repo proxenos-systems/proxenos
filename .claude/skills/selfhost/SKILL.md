@@ -61,9 +61,8 @@ On Linux the service is a systemd `--user` unit, so `logs` tails the journal
   memory backend; see the test-isolation table in `tools/selfhost/README.md`.)
 - `update`/`install` build with the empty-guest-image hatch by DEFAULT (routing-only;
   no sandboxes), so it's just a Rust compile — but still recompiles the workspace;
-  expect a build. On Linux set **`SELFHOST_BASE_IMAGE`** (a real base image, staged
-  OUTSIDE `target/`): proxd does not start without it. It gives no sandbox by itself;
-  that also takes the Firecracker guest (`tools/selfhost/README.md`, "Sandbox-capable mode").
+  expect a build. A sandbox on Linux also takes the Firecracker guest
+  (`tools/selfhost/README.md`, "Sandbox-capable mode").
   **`SELFHOST_BACKENDS`** (newline-separated `backend register` arg-strings, one per
   line, kind-agnostic) names the backends `install` registers — unset registers
   none (no default engine). It does **not** touch `target/`-based dev work beyond

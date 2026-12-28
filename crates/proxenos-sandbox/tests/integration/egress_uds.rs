@@ -1,25 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-// UDS + SO_PEERCRED/LOCAL_PEERPID — Unix-only. The Windows backend uses per-VM
-// HvSocket listeners, not a shared UDS, so this loses no Windows coverage; the
-// gate lets the consolidated test binary compile on `target_os = "windows"`.
+// The fixture listens on a Unix socket, so this file is Unix-only; the gate lets
+// the consolidated test binary compile on `target_os = "windows"`.
 #![cfg(unix)]
 
-//! Integration tests for the daemon-side egress proxy over UDS
+//! Integration tests for the daemon-side egress proxy over a Unix socket
 //! (v1.0/3.3).
 //!
-//! These are **hermetic**: unlike `native_linux.rs` they need no
-//! cgroups, user namespaces, or root. The "sandbox" is simulated by
-//! registering this test process's own PID in [`Attribution`] (the
-//! proxy reads the peer PID off the UDS via `SO_PEERCRED` /
-//! `LOCAL_PEERPID`, and a same-process connection's peer PID is our
-//! own). A local `TcpListener` plays the role of the real destination,
-//! echoing bytes — the proxy is CONNECT-style passthrough, so it never
-//! inspects the tunnelled bytes regardless of whether they are real TLS.
+//! These are **hermetic**: they need no VM and no privilege. The fixture
+//! stands in for a VM backend: it owns one listener per sandbox, as each
+//! backend does, and hands every accepted connection to the proxy with that
+//! sandbox's id ([`EgressProxy::accept_for_tests`]). A local `TcpListener`
+//! plays the role of the real destination, echoing bytes — the proxy is
+//! CONNECT-style passthrough, so it never inspects the tunnelled bytes
+//! regardless of whether they are real TLS.
 //!
-//! Each test runs its own harness/proxy/socket so the single
-//! process-PID → sandbox attribution never collides across cases.
+//! Each test runs its own harness, proxy and socket.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,14 +29,14 @@ use proxenos_capabilities::{
 };
 use proxenos_proto::audit as audit_proto;
 use proxenos_sandbox::egress::EgressProxy;
-use proxenos_sandbox::{Attribution, NetworkConnectionRow, SandboxStore};
+use proxenos_sandbox::{NetworkConnectionRow, SandboxStore};
 use proxenos_store::Store;
 use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
 use tempfile::TempDir;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, UnixStream};
+use tokio::net::{TcpListener, UnixListener, UnixStream};
 use uuid::Uuid;
 
 // =============================================================================
@@ -51,7 +48,6 @@ struct Harness {
     store: Store,
     audit: Arc<dyn AuditLog>,
     engine: Arc<dyn CapabilityEngine>,
-    attribution: Arc<Attribution>,
     proxy: Arc<EgressProxy>,
     sandbox_store: Arc<SandboxStore>,
     socket_path: std::path::PathBuf,
@@ -96,12 +92,10 @@ async fn build_harness_inner(
         store.pool().clone(),
         audit.clone(),
     )) as Arc<dyn CapabilityEngine>;
-    let attribution = Arc::new(Attribution::new());
     let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
     let mut proxy = seams(EgressProxy::new(
         engine.clone(),
         audit.clone(),
-        attribution.clone(),
         sandbox_store.clone(),
     ));
     if let Some((head_read_deadline, inflight)) = limits {
@@ -114,10 +108,25 @@ async fn build_harness_inner(
         store,
         audit,
         engine,
-        attribution,
         proxy,
         sandbox_store,
         socket_path,
+    }
+}
+
+impl Harness {
+    /// The sandbox's own egress listener, as a VM backend runs one: it belongs
+    /// to one sandbox, so the listener is the attribution. Returns the accept
+    /// loop (`abort` it to stop accepting).
+    fn listen_for(&self, sandbox_id: SandboxId) -> tokio::task::JoinHandle<()> {
+        let listener = UnixListener::bind(&self.socket_path).unwrap();
+        let proxy = self.proxy.clone();
+        tokio::spawn(async move {
+            let accepting = proxenos_ipc::UnixAcceptSupport::new();
+            while let Ok((stream, _)) = accepting.accept(&listener).await {
+                proxy.accept_for_tests(sandbox_id, stream);
+            }
+        })
     }
 }
 
@@ -337,9 +346,8 @@ async fn wait_for_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> Vec<AuditEntry>
 }
 
 /// Seed identity, issue a session-bound `NetworkPolicy` capability over
-/// `echo_port`, register the sandbox's policy + this process's PID, and bind
-/// the UDS listener. Returns the sandbox id and the accept-loop handle (drop
-/// it to stop accepting).
+/// `echo_port`, register the sandbox's policy, and start its listener. Returns
+/// the sandbox id and the accept-loop handle.
 async fn arm_one_sandbox(h: &Harness, echo_port: u16) -> (SandboxId, tokio::task::JoinHandle<()>) {
     let (sandbox_id, _user, accept) = arm_sandbox_with_policy(h, one_dest_policy(echo_port)).await;
     (sandbox_id, accept)
@@ -407,9 +415,6 @@ async fn arm_sandbox_with_dial(
         ),
     };
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
-    h.attribution
-        .register_pid(std::process::id() as i32, sandbox_id)
-        .await;
     h.proxy
         .register_sandbox_policy(
             sandbox_id,
@@ -424,7 +429,7 @@ async fn arm_sandbox_with_dial(
             proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
-    let accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
+    let accept = h.listen_for(sandbox_id);
     Armed {
         sandbox: sandbox_id,
         user,
@@ -455,13 +460,12 @@ async fn closed_by_proxy(client: &mut UnixStream) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn allowed_connection_tunnels_and_audits() {
     let h = build_harness().await;
-    let store_pid = std::process::id() as i32;
     let sandbox_id = SandboxId(Uuid::new_v4());
 
     let echo_port = spawn_echo_server().await;
 
     // Seed identity, issue a session-bound NetworkPolicy capability,
-    // and register the sandbox's policy + PID attribution.
+    // and register the sandbox's policy.
     let (user, session) = seed_user_session(&h.store).await;
     let policy = one_dest_policy(echo_port);
     let cap = h
@@ -478,7 +482,6 @@ async fn allowed_connection_tunnels_and_audits() {
         .unwrap();
 
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
-    h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
         .register_sandbox_policy(
             sandbox_id,
@@ -493,7 +496,7 @@ async fn allowed_connection_tunnels_and_audits() {
             proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
-    let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
+    let _accept = h.listen_for(sandbox_id);
 
     // Open a tunnel and round-trip a payload through the echo server.
     let (mut client, status) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
@@ -544,7 +547,6 @@ async fn allowed_connection_tunnels_and_audits() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn denied_when_destination_not_in_policy() {
     let h = build_harness().await;
-    let store_pid = std::process::id() as i32;
     let sandbox_id = SandboxId(Uuid::new_v4());
 
     let echo_port = spawn_echo_server().await;
@@ -565,7 +567,6 @@ async fn denied_when_destination_not_in_policy() {
         .await
         .unwrap();
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
-    h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
         .register_sandbox_policy(
             sandbox_id,
@@ -580,7 +581,7 @@ async fn denied_when_destination_not_in_policy() {
             proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
-    let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
+    let _accept = h.listen_for(sandbox_id);
 
     let (_client, status) =
         connect_and_request(&h.socket_path, "not-allowed.example", echo_port).await;
@@ -729,7 +730,6 @@ async fn bare_https_refuses_port_22_and_labels_refusals_by_the_scheme_default() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn denied_when_capability_revoked() {
     let h = build_harness().await;
-    let store_pid = std::process::id() as i32;
     let sandbox_id = SandboxId(Uuid::new_v4());
 
     let echo_port = spawn_echo_server().await;
@@ -748,7 +748,6 @@ async fn denied_when_capability_revoked() {
         .await
         .unwrap();
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
-    h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
         .register_sandbox_policy(
             sandbox_id,
@@ -763,7 +762,7 @@ async fn denied_when_capability_revoked() {
             proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
-    let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
+    let _accept = h.listen_for(sandbox_id);
 
     // Revoke the capability after registration — the per-connection
     // re-check must catch it even though the in-memory policy is intact.
@@ -824,7 +823,6 @@ async fn wait_for_settled_network_rows(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn revocation_between_connections_denies_next_and_records_both() {
     let h = build_harness().await;
-    let store_pid = std::process::id() as i32;
     let sandbox_id = SandboxId(Uuid::new_v4());
 
     let echo_port = spawn_echo_server().await;
@@ -843,7 +841,6 @@ async fn revocation_between_connections_denies_next_and_records_both() {
         .await
         .unwrap();
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
-    h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
         .register_sandbox_policy(
             sandbox_id,
@@ -858,7 +855,7 @@ async fn revocation_between_connections_denies_next_and_records_both() {
             proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
-    let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
+    let _accept = h.listen_for(sandbox_id);
 
     // 1. First connection: allowed, round-trips a payload.
     let (mut client, status) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
@@ -1034,163 +1031,6 @@ async fn connection_past_the_inflight_cap_is_refused() {
         served_again,
         "the in-flight permit must be released when the connection ends"
     );
-}
-
-// =============================================================================
-// future/0089 — the shared accept loop's fault handling
-// =============================================================================
-
-/// Squeeze `RLIMIT_NOFILE` to zero free descriptors (nextest isolates each
-/// test in its own process; callers self-skip without it). The in-crate twin
-/// lives in `proxenos_sandbox::test_support`, which an integration test
-/// cannot see. Returns the hogs (drop one to free one descriptor) and the
-/// restore guard.
-fn exhaust_descriptors() -> (Vec<std::fs::File>, impl Drop) {
-    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-    use std::os::fd::AsRawFd as _;
-    struct RestoreLimit(Rlimit);
-    impl Drop for RestoreLimit {
-        fn drop(&mut self) {
-            setrlimit(Resource::Nofile, self.0).expect("restore descriptor limit");
-        }
-    }
-    let original = getrlimit(Resource::Nofile);
-    let restore = RestoreLimit(original);
-    let probe = std::fs::File::open("/dev/null").unwrap();
-    let ceiling = (probe.as_raw_fd() as u64 + 8).min(original.current.unwrap_or(u64::MAX));
-    drop(probe);
-    setrlimit(
-        Resource::Nofile,
-        Rlimit {
-            current: Some(ceiling),
-            maximum: original.maximum,
-        },
-    )
-    .unwrap();
-    let mut hogs = Vec::new();
-    loop {
-        assert!(
-            hogs.len() < 4096,
-            "lowered descriptor limit must be exhaustible"
-        );
-        match std::fs::File::open("/dev/null") {
-            Ok(file) => hogs.push(file),
-            Err(error) => {
-                assert_eq!(
-                    error.raw_os_error(),
-                    Some(rustix::io::Errno::MFILE.raw_os_error())
-                );
-                break;
-            }
-        }
-    }
-    (hogs, restore)
-}
-
-/// Wait for the proxy to ANSWER a peer that was connected synchronously
-/// (its CONNECT already written) and return the status line. Under
-/// descriptor exhaustion the answer is `502` — the peer was accepted (the
-/// spare descriptor) but the upstream dial has no descriptor of its own —
-/// and that answer is the signal: a peer the loop never accepted times out
-/// here (Linux: it stays queued behind the spinning pre-fix loop), and a
-/// peer the KERNEL closed on a failed accept reads EOF or a reset instead
-/// (macOS: XNU drops a queued connection when `accept(2)` fails with
-/// EMFILE). Reads through tokio so the current-thread runtime keeps
-/// driving the accept loop while we wait.
-async fn answered_by_proxy(stream: std::os::unix::net::UnixStream, what: &str) -> String {
-    stream.set_nonblocking(true).unwrap();
-    let mut client = UnixStream::from_std(stream).unwrap();
-    let status = tokio::time::timeout(Duration::from_secs(5), read_status_line(&mut client))
-        .await
-        .expect(what);
-    assert!(
-        status.starts_with("HTTP/1.1 "),
-        "{what}: expected a proxy answer, got {status:?}"
-    );
-    status
-}
-
-/// T5: the shared egress loop survives descriptor exhaustion the way the
-/// IPC listener does — the reserve admits the first queued peer, the second
-/// waits through the backoff, one freed descriptor recovers it, and a fresh
-/// peer is served after the limit is restored. Every admitted peer is
-/// ANSWERED by the proxy (see `answered_by_proxy`), which is what
-/// distinguishes the fix from the pre-0089 loop that re-polled EMFILE
-/// without a reserve or a pause and never accepted a queued peer.
-/// Current-thread runtime on purpose: synchronous connects queue before
-/// the loop runs.
-#[tokio::test]
-async fn egress_listener_recovers_descriptor_exhaustion_and_serves_the_queued_peer() {
-    use std::io::Write as _;
-    if std::env::var_os("NEXTEST").is_none() {
-        eprintln!("skipping egress descriptor exhaustion: needs nextest process isolation");
-        return;
-    }
-    let h = build_harness().await;
-    let echo_port = spawn_echo_server().await;
-    let (_sandbox, _user, accept) = arm_sandbox_with_policy(&h, one_dest_policy(echo_port)).await;
-    tokio::task::yield_now().await;
-
-    let req =
-        format!("CONNECT localhost:{echo_port} HTTP/1.1\r\nHost: localhost:{echo_port}\r\n\r\n");
-    let mut first_queued = std::os::unix::net::UnixStream::connect(&h.socket_path).unwrap();
-    first_queued.write_all(req.as_bytes()).unwrap();
-    let mut second_queued = std::os::unix::net::UnixStream::connect(&h.socket_path).unwrap();
-    second_queued.write_all(req.as_bytes()).unwrap();
-    let (mut hogs, restore) = exhaust_descriptors();
-
-    answered_by_proxy(
-        first_queued,
-        "the reserve admits the queued egress peer at exhaustion",
-    )
-    .await;
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    assert!(
-        !accept.is_finished(),
-        "exhaustion must not end the egress accept loop"
-    );
-    drop(hogs.pop().expect("at least one descriptor was consumed"));
-    answered_by_proxy(
-        second_queued,
-        "one free descriptor recovers the second queued peer",
-    )
-    .await;
-    drop(hogs);
-    drop(restore);
-    let (mut fresh, status) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
-    assert!(
-        status.contains("200"),
-        "a fresh peer is served after recovery: {status:?}"
-    );
-    let payload = b"after recovery";
-    fresh.write_all(payload).await.unwrap();
-    fresh.shutdown().await.unwrap();
-    let mut echoed = Vec::new();
-    fresh.read_to_end(&mut echoed).await.unwrap();
-    assert_eq!(&echoed, payload, "echo round-trip after recovery");
-    assert!(!accept.is_finished());
-    accept.abort();
-}
-
-/// T6: a FATAL accept fault ends the shared egress loop instead of spinning
-/// on it. The fault is injected with a connected socket pair posing as the
-/// listener (`accept(2)` ⇒ `EINVAL`, which `proxenos_ipc` classifies fatal).
-/// Pre-0089 the loop `continue`d on every error, so the join never
-/// completed. Two workers so a spinning pre-fix loop cannot starve the timer.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn egress_accept_loop_ends_on_a_fatal_fault_instead_of_spinning() {
-    use std::io::Write as _;
-    let h = build_harness().await;
-    let (ours, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
-    let bogus = std::os::unix::net::UnixListener::from(std::os::fd::OwnedFd::from(ours));
-    bogus.set_nonblocking(true).unwrap();
-    let bogus = tokio::net::UnixListener::from_std(bogus).unwrap();
-    let accept = h.proxy.spawn_accept_loop(bogus);
-    peer.write_all(b"x").unwrap();
-    tokio::time::timeout(Duration::from_secs(2), accept)
-        .await
-        .expect("a fatal accept fault must end the egress loop, not spin")
-        .unwrap();
 }
 
 /// gortyn/5.1 P5-1b (decision 3): the ONE registration every backend runs

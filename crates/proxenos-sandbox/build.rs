@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Builds three embedded image artifacts the daemon ships in its
+//! Builds image artifacts, most of which the daemon ships in its
 //! binary via `include_bytes!`:
 //!
 //! 1. **Linux base-image rootfs** (`proxenos-base-image.tar.zst`) —
-//!    consumed by the native-Linux backend; built only when
-//!    `CARGO_CFG_TARGET_OS == "linux"`. See
+//!    the former container tier's image (ADR 0039). Still built when
+//!    `CARGO_CFG_TARGET_OS == "linux"`, but nothing embeds it. See
 //!    `assets/base-image/{Containerfile,build.sh}` for the recipe.
 //! 2. **macOS AVF guest image** (`proxenos-macos-guest.tar.zst`)
 //!    containing `vmlinuz` + `initrd.img` + `rootdisk.raw` — consumed
@@ -23,7 +23,7 @@
 //!
 //! For each artifact, on the *other* platform we write an empty
 //! placeholder file at `OUT_DIR/<name>` so the `include_bytes!` in
-//! `src/{base_image,macos_guest_image}.rs` succeeds even when the
+//! `src/{macos,windows}_guest_image.rs` succeeds even when the
 //! target-platform cfg gate is wide. The corresponding const is
 //! cfg-gated to its real target, so the placeholder bytes never
 //! reach a runtime that would try to use them.
@@ -141,7 +141,7 @@ fn main() {
 }
 
 /// Build (or placeholder-skip) the `proxenos-base-image.tar.zst`
-/// artifact the Linux native backend embeds. Behavior:
+/// artifact, which nothing embeds since ADR 0039. Behavior:
 ///
 /// - `PROXENOS_PREBUILT_BASE_IMAGE` env-var set → copy the named file
 ///   into `OUT_DIR` and skip the in-script build.
@@ -165,8 +165,8 @@ fn build_linux_base_image(workspace_dir: &Path, out_dir: &Path, target_os: &str)
     // `.tar.zst`, copy it into OUT_DIR and skip the podman build. The
     // Linux jobs that ship proxd build the image in a step of their own
     // and pass it in here, to keep the licence texts written beside it
-    // (owed/release-readiness/t13/72). Only existence is checked: an
-    // empty file ships a proxd with no container image.
+    // (owed/release-readiness/t13/72). Only existence is checked, and an
+    // empty file does as well: proxd does not hold the image.
     println!("cargo:rerun-if-env-changed=PROXENOS_PREBUILT_BASE_IMAGE");
     if let Ok(prebuilt) = std::env::var("PROXENOS_PREBUILT_BASE_IMAGE") {
         copy_prebuilt(&prebuilt, out_dir, artifact);
@@ -174,10 +174,8 @@ fn build_linux_base_image(workspace_dir: &Path, out_dir: &Path, target_os: &str)
     }
 
     if target_os != "linux" {
-        // `include_bytes!` in `src/base_image.rs` is cfg-gated to
-        // Linux; on other targets the const is `&[]`. We still write
-        // an empty placeholder defensively so the file exists at
-        // `OUT_DIR/<artifact>` if the cfg gate widens later.
+        // Nothing reads it; written so that the file exists at
+        // `OUT_DIR/<artifact>` on every target.
         write_placeholder(out_dir, artifact);
         return;
     }
@@ -185,10 +183,10 @@ fn build_linux_base_image(workspace_dir: &Path, out_dir: &Path, target_os: &str)
     // Preflight: container engine present?
     if which("podman").is_none() && which("docker").is_none() {
         panic!(
-            "neither `podman` nor `docker` found in PATH; install one to build \
-             the bundled base image (the rootfs `proxenos-sandbox` ships into \
-             every native sandbox). On Fedora/Aurora: `sudo dnf install podman`. \
-             On Debian/Ubuntu: `sudo apt install podman` or `docker.io`."
+            "neither `podman` nor `docker` found in PATH, and this build still \
+             makes the former container tier's base image, which proxd no longer \
+             uses. Point `PROXENOS_PREBUILT_BASE_IMAGE` at an empty file to skip \
+             it, or install one of the two."
         );
     }
 

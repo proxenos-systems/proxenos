@@ -155,13 +155,12 @@ Two findings shape the design:
    deliberately not built** — it would be machinery guarding nothing.
 2. **A shared or redirected `CARGO_TARGET_DIR` is a correctness trap, not a
    perf choice.** `tools/fleet/README.md` documents it and the code enforces
-   it: `crates/proxenos-sandbox/tests/integration/native_linux.rs:1241`
-   hardcodes the in-tree fixture path
-   `crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/…`, and
-   `crates/proxenos-sandbox/build.rs:336` does
-   `.env_remove("CARGO_TARGET_DIR")` to defend it. Redirect the target dir and
-   the landlock/seccomp enforcement tests **silently skip** — a green run that
-   tested less. **This plan never sets `CARGO_TARGET_DIR`.**
+   it: `crates/proxenos-sandbox/build.rs` does
+   `.env_remove("CARGO_TARGET_DIR")` for the guest program's own build. When
+   this was written, the container backend's landlock/seccomp tests also looked
+   for a fixture under the in-tree target, and **silently skipped** under a
+   redirect; they went with that backend (ADR 0039). **This plan never sets
+   `CARGO_TARGET_DIR`.**
 
 ### Normative specs touched
 
@@ -193,8 +192,8 @@ A deliberate deviation from the fleet's Quadlet convention, and it removes the
 highest-risk item outright. The runner agent runs as a **host systemd service**
 and the toolchain is **Homebrew-on-host**, which
 `ansible/playbooks/install-tools.yml` already implements. Consequently
-`build.rs` calls **host** podman and the `libcontainer` tests use **host** user
-namespaces: **no podman-in-podman, no nested user namespaces.** This is exactly
+`build.rs` calls **host** podman and the tests that make user namespaces use the
+**host's**: **no podman-in-podman, no nested user namespaces.** This is exactly
 the recipe `tools/fleet/README.md` already proves on the Bazzite/Odin devbox
 ("the privileged-test path runs host-native, no container nesting").
 
@@ -418,34 +417,18 @@ Now, on the guests only:
   the runner's tool cache, and each guest has one runner, which runs one job
   at a time. The fixture's own hash of the guest archive costs ~50 ms per
   test on Odin (median of 59 spawns), one pass per test process.
-- **The base image too.** Every Linux proxd unpacks the ~0.9 GB base image
-  into its own `${state_dir}/base-image/` unless the `.hash` there matches,
-  so the same fixture's `link_shared_base_image` (called with the guest's
-  through `link_shared_images`) does for it what the bullet above does for
-  the guest, through the same private-directory, lock and eviction code:
-  one unpack per image hash in `<base>/proxenos-test-base-image-u<uid>/<sha>/`,
-  and `${state_dir}/base-image` a single symlink to its `base-image`. proxd reads the
-  `.hash` through the link and skips its unpack; on a mismatch, while the
-  link's target exists, it removes the link, never the shared tree, and
-  unpacks its own copy. A dangling link (its unpack evicted by a run with
-  another image) makes proxd refuse to start. The tree is the rootfs every
-  native sandbox mounts read-only, but youki's mount-point creation, before
-  that read-only mount, adds empty directories and files to it. Those
-  leftovers persist across tests, and across runs until the image hash
-  changes, so a guest mount path must keep one kind (file or directory) in
-  every test. The fixture's hash pass over this archive, one per test
-  process, is unmeasured; the ~50 ms above is the guest archive's.
-  `<base>` is `PROXENOS_TEST_BASE_IMAGE_DIR`, which a step of its own sets
-  to `$RUNNER_TOOL_CACHE/proxenos-base-image-unpacked` on every self-hosted
-  run, with or without the guest embed, in ci.yml's `linux` job and in
-  nightly-cache-refresh.yml's `refresh-linux` job; elsewhere it is the temp
-  dir (owed/release-readiness/t13/144). The `linux` job's step also removes
-  this user's copy from `/tmp`, a leftover of a run without the variable.
   Locally, Linux gates run at once on one machine from checkouts with
-  different images (several worktrees, say) must each set their own
-  `PROXENOS_TEST_BASE_IMAGE_DIR`, and their own `PROXENOS_TEST_FC_GUEST_DIR`
-  for the guest: in a shared `<base>` one gate's eviction removes the copy
-  the other gate's daemons link to.
+  different guests (several worktrees, say) must each set their own
+  `PROXENOS_TEST_FC_GUEST_DIR`: in a shared `<base>` one gate's eviction
+  removes the copy the other gate's daemons link to.
+- **The base image no longer.** Until the container left proxd (ADR 0039),
+  every Linux proxd unpacked the ~0.9 GB base image too, and the fixture
+  shared that copy in the same way (owed/release-readiness/t13/144). A step in
+  ci.yml's `linux` job and one in nightly-cache-refresh.yml's `refresh-linux`
+  job still set `PROXENOS_TEST_BASE_IMAGE_DIR` to
+  `$RUNNER_TOOL_CACHE/proxenos-base-image-unpacked`, but nothing reads it, and
+  what an earlier run unpacked there stays on the runner's disk until somebody
+  removes it.
 - **Why the copy is not in the guests' `/tmp`.** The first CI run of the
   embed (run 37910947678, `syn-1`) failed 11 daemon tests on both tries with
   `Disk quota exceeded`. The guests' `/tmp` is a 5.9 GB tmpfs mounted with
@@ -457,7 +440,7 @@ Now, on the guests only:
   user's fixture copies from `/tmp` (any there is a leftover, like that
   run's). The per-daemon base-image unpacks then still overran the
   runner's `/tmp` quota at the guests' full concurrency until they were
-  shared too (the bullet above). Test state dirs stay in `/tmp`: the Firecracker backend refuses a
+  shared too; they ended with ADR 0039 (the bullet above). Test state dirs stay in `/tmp`: the Firecracker backend refuses a
   state dir whose `fc/<sandbox id>/v.sock_52007` path passes 107 bytes,
   which leaves about 54 characters for the state dir, and `/tmp/.tmpXXXXXX`
   is 15. Leftover test directories in `/tmp` are this host's concern: a test
@@ -540,11 +523,10 @@ Four steps become hosted-only, each correct on its own merits:
 `actions/checkout` defaults to `clean: true`, which runs **`git clean -ffdx`**;
 the `-x` includes ignored files, so it would delete `target/` on every run and
 the warm cache would never exist. Verified: root `.gitignore:4` is a bare
-`target`, and `git check-ignore` confirms it matches `target`, `ee/target`,
-**and** `crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target`. So
+`target`, and `git check-ignore` confirms it matches `target`, `ee/target`
+**and** `spikes/iroh-mesh/target` (the spike workspace's ~5 GB target). So
 `git clean -ffd` *without* `-x` clears stale untracked files while preserving
-all three build caches. (2026-11-05: it also matches `spikes/iroh-mesh/target`,
-the spike workspace's ~5 GB target, which persists the same way; four in all.)
+all three build caches.
 
 ```yaml
       - uses: actions/checkout@v5
@@ -568,8 +550,7 @@ only; it never deletes. Eviction is a host concern.
 
 - **Persists:** the runner workspace
   `<ci_runner_home>/<n>/_work/proxenos/proxenos`, including `target/`,
-  `ee/target/`, `spikes/iroh-mesh/target/`, the seccomp-probe fixture target,
-  and `app/node_modules` — all
+  `ee/target/`, `spikes/iroh-mesh/target/` and `app/node_modules` — all
   preserved by the `git clean -ffd` rule. Plus a **shared**
   `CARGO_HOME=<ci_runner_home>/cargo-home` across both runners (cargo's
   package-cache lock makes concurrent access safe; it briefly blocks).
@@ -1312,9 +1293,8 @@ Recorded because each cost real time or would have failed silently.
   shipped alone** — applying it re-runs the handler that causes the bug.
 - **`KillMode=mixed` reaches less of a CI job than it looks like it does.** The
   unit's cgroup holds the agent, but a job's heavyweight children are placed in
-  transient scopes under the *user* manager by design: rootless podman, the
-  `libcontainer` sandboxes (rootless takes the systemd cgroup driver,
-  `backend/native_linux.rs`) and firecracker VMMs
+  transient scopes under the *user* manager by design: rootless podman and
+  firecracker VMMs
   (`proxenos-vm-<hex>.scope` in `proxenos-vm-<hex>.slice`,
   `backend/fc_cgroup.rs`). A cgroup-scoped kill
   of the service never touches them; only the graceful SIGINT path reclaims them

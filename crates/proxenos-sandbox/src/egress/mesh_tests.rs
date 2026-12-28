@@ -36,7 +36,6 @@ use super::mesh::{
     MeshDialFailure, MeshDialSeam, MeshDialSlot, MeshPrecheckRefusal, MeshStreamSlot, MeshTunnel,
 };
 use super::{EgressCapabilities, EgressProxy};
-use crate::attribution::Attribution;
 use crate::store::SandboxStore;
 
 pub(super) const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
@@ -228,7 +227,6 @@ pub(super) async fn rig_with(
         EgressProxy::new(
             engine.clone(),
             audit.clone(),
-            Arc::new(Attribution::new()),
             Arc::new(SandboxStore::new(store.pool().clone())),
         )
         .with_mesh_dial(slot.clone(), shutdown.clone(), TaskTracker::new())

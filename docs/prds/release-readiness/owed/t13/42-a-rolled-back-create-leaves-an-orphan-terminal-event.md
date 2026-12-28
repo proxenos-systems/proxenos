@@ -36,6 +36,9 @@ rule holds (the owner is `actor_user` on the event); what is missing is the crea
 - The `Claimed` arm (the close confirmed the stop) appends nothing and closes the row `Killed { 9 }`: no
   orphan there.
 
+Note (2026-12-27, ADR 0039): the Linux container is gone, and with it the ordering that the second
+candidate names as its example. The gap on macOS is as described.
+
 ## Candidate fixes (unverified)
 
 - Mark the entry (or the row) as "created-audit failed" in the rollback, so the supervisor's close

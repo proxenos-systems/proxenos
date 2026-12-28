@@ -12,8 +12,7 @@
 //! env-gated Odin live lane.
 //!
 //! Everything here shares the crate's real `Store`/`AuditLog`/
-//! `IdentityStore`/`CapabilityEngineImpl`/`BrokerImpl(MemoryBackend)`,
-//! the `native_linux.rs` harness shape.
+//! `IdentityStore`/`CapabilityEngineImpl`/`BrokerImpl(MemoryBackend)`.
 
 #![cfg(target_os = "linux")]
 
@@ -47,7 +46,7 @@ use proxenos_sandbox::{
 use proxenos_store::Store;
 use proxenos_types::{SandboxId, SessionId, UserId};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
@@ -210,8 +209,9 @@ async fn build_fixture() -> Fixture {
 /// reports only whatever the running kernel happens to be.
 ///
 /// Forcing [`LandlockSupport::Enforcing`] serves nothing unconfined even on
-/// a Landlock-less host: these are fake-VMM tests, so no guest ever dials
-/// the share mux and `serve_p9_connection` is never entered.
+/// a Landlock-less host: no guest runs behind the fake VMM, and where a test
+/// dials a share's mux itself, the serving thread closes the connection when
+/// it cannot arm Landlock.
 async fn build_fixture_with_landlock(landlock: LandlockSupport) -> Fixture {
     build_fixture_with(
         build_deps().await,
@@ -235,7 +235,6 @@ async fn build_wired_fixture() -> Fixture {
         EgressProxy::new(
             deps.capabilities.clone(),
             deps.audit.clone(),
-            deps.attribution.clone(),
             deps.sandbox_store.clone(),
         )
         .with_loopback_upstream_for_tests(),
@@ -470,12 +469,44 @@ async fn build_live_fixture() -> Option<Fixture> {
 /// still skip.
 #[track_caller]
 fn defer_live_firecracker(why: &str) {
-    assert!(
-        std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
-        "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not be \
-         built: {why}"
+    let required = std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_some();
+    match live_give_up(required, why) {
+        Ok(line) => eprintln!("{line}"),
+        Err(refusal) => panic!("{refusal}"),
+    }
+}
+
+/// [`defer_live_firecracker`]'s decision: the skip line, or the failure where a
+/// live run is `required`.
+fn live_give_up(required: bool, why: &str) -> Result<String, String> {
+    if required {
+        Err(format!(
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not \
+             be built: {why}"
+        ))
+    } else {
+        Ok(format!(
+            "skipping firecracker live test: DEFERRED[live-sandbox]: {why}"
+        ))
+    }
+}
+
+/// `future/0299`: a give-up fails the test where live runs are required, and
+/// is a greppable deferral elsewhere.
+#[test]
+fn a_required_live_give_up_is_a_failure() {
+    assert_eq!(
+        live_give_up(false, "no guest"),
+        Ok("skipping firecracker live test: DEFERRED[live-sandbox]: no guest".to_string())
     );
-    eprintln!("skipping firecracker live test: DEFERRED[live-sandbox]: {why}");
+    assert_eq!(
+        live_give_up(true, "no guest"),
+        Err(
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but the Firecracker live fixture could not \
+             be built: no guest"
+                .to_string()
+        )
+    );
 }
 
 /// The existing file `name` points at, or `None` after
@@ -587,7 +618,6 @@ async fn build_live_fixture_with(agent: Option<Arc<StubAgentSink>>) -> Option<Fi
     let egress = Arc::new(EgressProxy::new(
         deps.capabilities.clone(),
         deps.audit.clone(),
-        deps.attribution.clone(),
         deps.sandbox_store.clone(),
     ));
     let sink = Arc::new(RecordingSink::default());
@@ -787,7 +817,6 @@ async fn a_failed_created_append_tears_the_sandbox_down() {
     let egress = Arc::new(EgressProxy::new(
         deps.capabilities.clone(),
         deps.audit.clone(),
-        deps.attribution.clone(),
         deps.sandbox_store.clone(),
     ));
     let fx = build_fixture_with(
@@ -1103,6 +1132,178 @@ async fn create_neither_resolves_a_credential_nor_shows_it_to_the_vmm() {
     );
     assert!(!capture.contains("API_TOKEN"), "captured:\n{capture}");
     assert!(!capture.contains(&handle_id.to_string()), "{capture}");
+}
+
+/// A VM gets no network device, whatever its networking mode: its only way out
+/// is the proxy over vsock. And it gets the CPU count and the memory that the
+/// spec asks for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_sends_no_network_device_and_the_machine_that_was_asked_for() {
+    let fx = build_wired_fixture().await;
+    let policy = localhost_policy(443);
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    for networking in [
+        NetworkingMode::None,
+        NetworkingMode::DaemonOnly,
+        NetworkingMode::DnsAllowList(policy),
+    ] {
+        let network_policy =
+            matches!(networking, NetworkingMode::DnsAllowList(_)).then_some(np_cap);
+        let mut spec = native_vm_spec();
+        spec.networking = networking.clone();
+        spec.limits.cpu_millicores = 2000;
+        spec.limits.memory_bytes = 256 * 1024 * 1024;
+        let sandbox = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities {
+                    network_policy,
+                    ssh_dial: None,
+                },
+            )
+            .await
+            .expect("create over the fake VMM");
+        let capture = capture_of(&fx, sandbox.id);
+        fx.backend
+            .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+            .await
+            .unwrap();
+        assert!(
+            !capture.contains("/network-interfaces"),
+            "{networking:?}:\n{capture}"
+        );
+        assert!(
+            capture.contains("PUT /machine-config ")
+                && capture.contains("\"vcpu_count\":2")
+                && capture.contains("\"mem_size_mib\":256"),
+            "{networking:?}:\n{capture}"
+        );
+    }
+}
+
+/// What the guest is told of the data planes when one of the two halves is
+/// missing: an allow-list on a daemon without a proxy, an inference mount
+/// without the service, and a mode that allows no destination on a daemon that
+/// has the proxy. Each gets no address at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_injects_no_data_plane_env_without_both_halves() {
+    let mut inference = native_vm_spec();
+    inference.mounts.push(Mount::InferenceSocket);
+    let mut daemon_only = native_vm_spec();
+    daemon_only.networking = NetworkingMode::DaemonOnly;
+    for (case, wired, spec) in [
+        (
+            "an allow-list without a proxy",
+            false,
+            dns_spec(github_policy()),
+        ),
+        ("inference without the service", false, inference),
+        ("daemon-only with a proxy", true, daemon_only),
+    ] {
+        let fx = if wired {
+            build_wired_fixture().await
+        } else {
+            build_fixture().await
+        };
+        let sandbox = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .expect("create over the fake VMM");
+        let capture = capture_of(&fx, sandbox.id);
+        fx.backend
+            .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+            .await
+            .unwrap();
+        assert!(capture.contains("PUT /boot-source "), "{case}:\n{capture}");
+        for name in [
+            "PROXENOS_EGRESS_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "PROXENOS_INFERENCE_LISTEN",
+        ] {
+            assert!(!capture.contains(name), "{case}: {name}\n{capture}");
+        }
+    }
+}
+
+/// A VMM that ends by itself, with nobody having asked for it, is recorded as
+/// that, and its folder goes: the supervisor's own teardown, with no destroy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vm_that_ends_by_itself_is_graceful_and_leaves_no_folder() {
+    let fx = build_fixture().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    let dir = fx.state_dir.join("fc").join(sandbox.id.to_string());
+    std::fs::write(dir.join("fc-fake-vmm-exit"), b"").unwrap();
+
+    let ended = wait_for_kind(&fx.audit, "sandbox.unexpected_termination").await;
+    assert_eq!(ended.len(), 1);
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    assert!(record.sandbox.terminated_at.is_some());
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(TerminationReason::Graceful)
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while dir.exists() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{} stayed",
+            dir.display()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    crate::lifecycle_parity::assert_torn_down(&*fx.backend, sandbox.id).await;
+}
+
+/// A destroy ends the sandbox's agent loop with the other accept loops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_destroy_ends_the_agent_loop() {
+    let fx = build_agent_fixture(true).await;
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            agent_spec(Some(proxenos_types::CapabilityId(Uuid::new_v4()))),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create over the fake VMM");
+    UnixStream::connect(mux_path(&fx, sandbox.id, 52007))
+        .await
+        .expect("instrument: the agent mux is bound");
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+    baseline.assert_returned("native_linux_vm, agent").await;
 }
 
 /// A micro-VM past its wall time is stopped and recorded as that, once.
@@ -2564,104 +2765,157 @@ async fn control_mux_rejects_wrong_nonce() {
         .await;
 }
 
-/// byzantion/9.3 (ADR 0026): the Bind arm flips — a READ-ONLY host Bind is
-/// a typed refusal (the crate's 9p server is rw-only; the phase-9 PRD), and
-/// a WRITABLE Bind is served as a 9p share. The refusal fires before the
-/// sandbox id is allocated (no VMM, no row). The acceptance emits the
-/// `proxenos.mount9p.<i>` cmdline token, adds the guest mountpoint to the
-/// landlock RW set, and binds the share mux (`v.sock_52003`) before start.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn create_ro_bind_refused_writable_bind_accepted() {
-    // Landlock forced ON through the seam: the acceptance arm is about the
-    // 9p share wiring, not about this host's LSM, so it must run on every
-    // Linux lane rather than self-skipping where landlock is unavailable.
-    let fx = build_fixture_with_landlock(LandlockSupport::Enforcing).await;
-
-    // A read-only Bind is refused, naming the folder, before any
-    // spawn — no row written. This arm is independent of landlock.
-    let mut ro_spec = native_vm_spec();
-    ro_spec.mounts = vec![Mount::Bind {
-        host: "/etc".into(),
-        guest: "/host-etc".into(),
-        readonly: true,
-    }];
-    let err = fx
-        .backend
-        .create(
-            fx.mint_pass().await,
-            ro_spec,
-            fx.user,
-            None,
-            fx.session,
-            proxenos_sandbox::EgressCapabilities::default(),
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("cannot be given a read-only folder yet: /etc.")),
-        "expected the read-only folder's refusal, got {err:?}"
-    );
-    assert!(
-        fx.store
-            .list_active_native_linux_vm()
-            .await
-            .unwrap()
-            .is_empty(),
-        "a refused read-only Bind create must leave no row"
-    );
-
-    // A writable Bind is served as a 9p share. Fail-closed: the per-thread
-    // landlock confines every open a share makes, so a host that cannot
-    // arm one refuses instead — that direction is
-    // `create_refuses_writable_bind_when_landlock_is_unenforceable`.
-    let host_share = fx.state_dir.join("share-host");
-    std::fs::create_dir_all(&host_share).unwrap();
-    let mut rw_spec = native_vm_spec();
-    rw_spec.mounts = vec![Mount::Bind {
-        host: host_share.clone(),
-        guest: "/workspace".into(),
-        readonly: false,
-    }];
-    let sandbox = fx
-        .backend
-        .create(
-            fx.mint_pass().await,
-            rw_spec,
-            fx.user,
-            None,
-            fx.session,
-            proxenos_sandbox::EgressCapabilities::default(),
-        )
-        .await
-        .expect("writable Bind create over the fake VMM");
-
-    let dir = fx.state_dir.join("fc").join(sandbox.id.to_string());
-    let capture = std::fs::read_to_string(dir.join("fc-fake-vmm-capture.log"))
-        .expect("fake VMM should have captured the API requests");
-    // The 9p share token rides the /boot-source cmdline (share 0 → 52003).
-    assert!(
-        capture.contains("proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw"),
-        "the cmdline must carry the 9p share token; captured:\n{capture}"
-    );
-    // The guest mountpoint joins the landlock RW set (this spec's only
-    // RW surface — native_vm_spec's /tmp tmpfs was replaced above).
-    assert!(
-        capture.contains("PROXENOS_LANDLOCK_RW_PATHS=/workspace"),
-        "the writable Bind guest path must join the landlock RW set; captured:\n{capture}"
-    );
-    // The share mux was bound before InstanceStart (bind-before-start).
-    assert!(
-        dir.join("v.sock_52003").exists(),
-        "the 9p share mux (v.sock_52003) must be bound before start"
-    );
-
-    fx.backend
-        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
-        .await
-        .unwrap();
+/// The first answer that matters of a share's server: what it replies to a request
+/// for a new folder `made-by-the-guest`, as `(reply type, errno of an Rlerror)`.
+/// `mux` is the share's socket; the caller is the guest, whose one connection this is.
+fn mkdir_over_a_share(mux: &Path) -> std::io::Result<(u8, Option<i32>)> {
+    use std::io::{Read, Write};
+    const TVERSION: u8 = 100;
+    const TATTACH: u8 = 104;
+    const TMKDIR: u8 = 72;
+    const RLERROR: u8 = 7;
+    let text = |s: &str| [&(s.len() as u16).to_le_bytes()[..], s.as_bytes()].concat();
+    let number = |n: u32| n.to_le_bytes().to_vec();
+    let requests = [
+        (TVERSION, [number(65536), text("9P2000.L")].concat()),
+        // fid 0, no afid, uname, aname, n_uname
+        (
+            TATTACH,
+            [number(0), number(u32::MAX), text(""), text(""), number(0)].concat(),
+        ),
+        (
+            TMKDIR,
+            [
+                number(0),
+                text("made-by-the-guest"),
+                number(0o755),
+                number(0),
+            ]
+            .concat(),
+        ),
+    ];
+    let mut stream = std::os::unix::net::UnixStream::connect(mux)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut last = (0, None);
+    for (kind, body) in requests {
+        let size = (7 + body.len()) as u32;
+        stream.write_all(&[&size.to_le_bytes()[..], &[kind, 0, 0], &body].concat())?;
+        let mut head = [0u8; 7];
+        stream.read_exact(&mut head)?;
+        let size = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+        let mut rest = vec![0u8; size as usize - head.len()];
+        stream.read_exact(&mut rest)?;
+        let errno =
+            (head[4] == RLERROR).then(|| i32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]));
+        last = (head[4], errno);
+    }
+    Ok(last)
 }
 
-/// A writable `Bind` shares a folder that exists, named by its own path. Any
+/// byzantion/9.3 (ADR 0026) and owed release-readiness t7/06: create serves a host
+/// `Bind` of either mode as a 9p share, each in its own mode. The command line
+/// carries a `proxenos.mount9p.<i>` token for each, only the writable one joins the
+/// guest's landlock RW set, and the share muxes (`v.sock_52003` …) are bound before
+/// start. Behind the read-only one's mux a server refuses a change, also when the
+/// guest was told that every share is writable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_serves_a_bind_in_either_mode() {
+    const RMKDIR: u8 = 73;
+    const RLERROR: u8 = 7;
+    for told_writable in [false, true] {
+        // Landlock forced ON through the seam: the token half is about the
+        // 9p share wiring, not about this host's LSM, so it must run on every
+        // Linux lane rather than self-skipping where landlock is unavailable.
+        let mut fx = build_fixture_with_landlock(LandlockSupport::Enforcing).await;
+        if told_writable {
+            Arc::get_mut(&mut fx.backend)
+                .expect("nobody else holds the backend yet")
+                .tell_the_guest_every_share_is_writable();
+        }
+        let kept = fx.state_dir.join("kept");
+        let shared = fx.state_dir.join("shared");
+        for folder in [&kept, &shared] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let mut spec = native_vm_spec();
+        spec.mounts = vec![
+            Mount::Bind {
+                host: kept.clone(),
+                guest: "/harness".into(),
+                readonly: true,
+            },
+            Mount::Bind {
+                host: shared.clone(),
+                guest: "/workspace".into(),
+                readonly: false,
+            },
+        ];
+        let sandbox = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .expect("a create with a Bind of each mode over the fake VMM");
+
+        let dir = fx.state_dir.join("fc").join(sandbox.id.to_string());
+        let capture = std::fs::read_to_string(dir.join("fc-fake-vmm-capture.log"));
+        let muxes = [dir.join("v.sock_52003"), dir.join("v.sock_52004")];
+        let bound = muxes.each_ref().map(|mux| mux.exists());
+        let answers = tokio::task::spawn_blocking(move || {
+            muxes.map(|mux| mkdir_over_a_share(&mux).map_err(|e| e.to_string()))
+        })
+        .await
+        .unwrap();
+        // Before the asserts, so that a red run leaves no fake VMM behind.
+        fx.backend
+            .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+            .await
+            .unwrap();
+
+        let capture = capture.expect("fake VMM should have captured the API requests");
+        let (mode, rw_paths) = if told_writable {
+            ("rw", "/harness:/workspace:")
+        } else {
+            ("ro", "/workspace:")
+        };
+        for want in [
+            format!("proxenos.mount9p.0=52003:proxenos_share_0:/harness:{mode}"),
+            "proxenos.mount9p.1=52004:proxenos_share_1:/workspace:rw".to_string(),
+            format!("PROXENOS_LANDLOCK_RW_PATHS={rw_paths}"),
+        ] {
+            assert!(
+                capture.contains(&want),
+                "told_writable {told_writable}: the cmdline must carry {want:?}; captured:\n{capture}"
+            );
+        }
+        assert_eq!(bound, [true, true], "each share mux is bound before start");
+        // On a host that cannot arm landlock the serving threads close their
+        // connections unserved, whatever the seam above says.
+        if probe_landlock_support() == LandlockSupport::Enforcing {
+            assert_eq!(
+                answers,
+                [Ok((RLERROR, Some(libc::EROFS))), Ok((RMKDIR, None))],
+                "told_writable {told_writable}"
+            );
+            assert!(!kept.join("made-by-the-guest").exists());
+            assert!(shared.join("made-by-the-guest").exists());
+        } else {
+            assert!(
+                std::env::var_os("PROXENOS_REQUIRE_LANDLOCK").is_none(),
+                "PROXENOS_REQUIRE_LANDLOCK is set, but this host cannot arm a ruleset"
+            );
+            eprintln!("DEFERRED[landlock-unenforceable]: create_serves_a_bind_in_either_mode");
+        }
+    }
+}
+
+/// A `Bind` of either mode shares a folder that exists, named by its own path. Any
 /// other is refused before a sandbox exists: no row, no per-sandbox directory.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn create_refuses_a_writable_bind_that_is_no_folder() {
@@ -2673,17 +2927,25 @@ async fn create_refuses_a_writable_bind_that_is_no_folder() {
     let file = fx.state_dir.join("file");
     std::fs::write(&file, b"x").unwrap();
 
+    let socket = fx.state_dir.join("socket");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+
     let leads_to = format!("is a link to {folder:?}");
-    for (host, why) in [
+    let refused = [
         (fx.state_dir.join("missing"), "cannot be opened"),
         (file, "is not a folder"),
+        (socket, "is not a folder"),
         (link, leads_to.as_str()),
-    ] {
+    ];
+    for ((host, why), readonly) in refused
+        .iter()
+        .flat_map(|case| [(case, false), (case, true)])
+    {
         let mut spec = native_vm_spec();
         spec.mounts = vec![Mount::Bind {
             host: host.clone(),
             guest: "/workspace".into(),
-            readonly: false,
+            readonly,
         }];
         let created = fx
             .backend
@@ -2704,13 +2966,13 @@ async fn create_refuses_a_writable_bind_that_is_no_folder() {
                     .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
                     .await
                     .unwrap();
-                panic!("{host:?} was shared");
+                panic!("{host:?} was shared, read-only {readonly}");
             }
         };
         assert!(
             matches!(&err, proxenos_sandbox::SandboxError::InvalidSpec(m)
                 if m.contains(why) && m.contains(&format!("{host:?}"))),
-            "{host:?}: {err:?}"
+            "{host:?}, read-only {readonly}: {err:?}"
         );
     }
     assert!(
@@ -2729,7 +2991,7 @@ async fn create_refuses_a_writable_bind_that_is_no_folder() {
 }
 
 /// M1 / R1 acceptance (`docs/prds/repo-correctness-hardening.md`): with
-/// Landlock unavailable, a writable host `Bind` is REFUSED at create — no
+/// Landlock unavailable, a host `Bind` is REFUSED at create — no
 /// unconfined 9P2000.L server is ever spawned.
 ///
 /// This is the assertion the pre-fix suite was structurally incapable of
@@ -2741,7 +3003,7 @@ async fn create_refuses_a_writable_bind_that_is_no_folder() {
 /// Green everywhere, and a ≥ 5.19 host with the LSM off served a hostile
 /// guest an unconfined server at daemon-euid.
 ///
-/// The refusal is bounded: it is per-writable-`Bind`, not per-sandbox — the
+/// The refusal is bounded: it is per-`Bind`, not per-sandbox — the
 /// no-`Bind` arm below is what pins that, and it is what makes the fix
 /// deployable rather than an outage on Landlock-less hosts.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2750,28 +3012,39 @@ async fn create_refuses_writable_bind_when_landlock_is_unenforceable() {
 
     let host_share = fx.state_dir.join("share-host");
     std::fs::create_dir_all(&host_share).unwrap();
-    let mut rw_spec = native_vm_spec();
-    rw_spec.mounts = vec![Mount::Bind {
-        host: host_share.clone(),
-        guest: "/workspace".into(),
-        readonly: false,
-    }];
-    let err = fx
-        .backend
-        .create(
-            fx.mint_pass().await,
-            rw_spec,
-            fx.user,
-            None,
-            fx.session,
-            proxenos_sandbox::EgressCapabilities::default(),
-        )
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("Landlock")),
-        "expected a typed Landlock refusal for a writable Bind, got {err:?}"
-    );
+    // A read-only Bind needs the same confinement: its server follows a link out of
+    // the folder just as well.
+    for readonly in [false, true] {
+        let mut spec = native_vm_spec();
+        spec.mounts = vec![Mount::Bind {
+            host: host_share.clone(),
+            guest: "/workspace".into(),
+            readonly,
+        }];
+        let created = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await;
+        // A red run must not leave the fake VMM behind.
+        if let Ok(sandbox) = &created {
+            let _ = fx
+                .backend
+                .destroy(fx.mint_pass().await, sandbox.id, "test refusal".into())
+                .await;
+        }
+        let err = created.unwrap_err();
+        assert!(
+            matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("Landlock")),
+            "readonly {readonly}: expected a typed Landlock refusal for a Bind, got {err:?}"
+        );
+    }
 
     // The refusal fires before SandboxId allocation, so there is no row, no
     // per-sandbox dir, and — the property that matters — no share listener
@@ -2782,16 +3055,16 @@ async fn create_refuses_writable_bind_when_landlock_is_unenforceable() {
             .await
             .unwrap()
             .is_empty(),
-        "a refused writable Bind must leave no row"
+        "a refused Bind must leave no row"
     );
     let fc_dir = fx.state_dir.join("fc");
     assert!(
         !fc_dir.exists() || std::fs::read_dir(&fc_dir).unwrap().next().is_none(),
-        "a refused writable Bind must bind no share mux (no per-sandbox dir)"
+        "a refused Bind must bind no share mux (no per-sandbox dir)"
     );
 
     // Bounded, not a blanket outage: the SAME Landlock-less backend still
-    // creates a sandbox with no writable Bind. Only the share plane, whose
+    // creates a sandbox with no Bind. Only the share plane, whose
     // opens are confined by the landlock the host cannot arm, is refused.
     let sandbox = fx
         .backend
@@ -2804,7 +3077,7 @@ async fn create_refuses_writable_bind_when_landlock_is_unenforceable() {
             proxenos_sandbox::EgressCapabilities::default(),
         )
         .await
-        .expect("a spec with no writable Bind must still create without landlock");
+        .expect("a spec with no Bind must still create without landlock");
     fx.backend
         .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
         .await
@@ -3388,8 +3661,7 @@ async fn an_exec_without_an_exit_code_shows_the_machine() {
 }
 
 /// Run `argv` in the live guest with an explicit wall budget,
-/// capturing stdout+stderr. Mints a fresh lifecycle pass per exec (the
-/// container `exec_in_echo_hello` idiom).
+/// capturing stdout+stderr. Mints a fresh lifecycle pass per exec.
 async fn exec_with_wall(
     fx: &Fixture,
     id: proxenos_types::SandboxId,
@@ -3704,6 +3976,148 @@ async fn live_fc_writable_bind_roundtrip() {
         .expect("destroy the writable-bind sandbox");
     if let Err(e) = probe {
         panic!("{e}");
+    }
+}
+
+/// A folder shared read-only with a REAL micro-VM can be read and not changed, and
+/// it is proxd that refuses (ADR 0026 decision 5, owed release-readiness t7/06).
+///
+/// Two boots. In the first the guest is as every guest is: it mounts the share
+/// read-only and its own landlock refuses a write as well. In the second it was told
+/// that the share is writable, as if its own protection were gone: a program in this
+/// guest may not remount, so the test cannot take that off from inside. The mount
+/// has to read `rw` there, or nothing would show who refuses. A writable share
+/// beside it takes a write in both, so "refused" is not "broken".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_read_only_bind_is_refused_by_proxd() {
+    // Each line ends with the exit code of one command, its message before it.
+    const SCRIPT: &str = r#"
+cd /workspace || exit 9
+echo "MOUNT $(grep ' /workspace ' /proc/self/mounts)"
+echo "READ $(cat seed.txt)"
+echo "LIST $(ls | tr '\n' ' ')"
+flock seed.txt true 2>&1; echo "FLOCK $?"
+touch /harness/ctl 2>&1; echo "CONTROL $?"
+touch new 2>&1; echo "CREATE $?"
+(echo changed > seed.txt) 2>&1; echo "TRUNCATE $?"
+(echo changed >> seed.txt) 2>&1; echo "APPEND $?"
+mkdir new 2>&1; echo "MKDIR $?"
+ln -s seed.txt new 2>&1; echo "SYMLINK $?"
+ln seed.txt new 2>&1; echo "LINK $?"
+mv seed.txt new 2>&1; echo "RENAME $?"
+rm -f seed.txt 2>&1; echo "UNLINK $?"
+rmdir empty 2>&1; echo "RMDIR $?"
+chmod 600 seed.txt 2>&1; echo "MODE $?"
+touch -d @1 seed.txt 2>&1; echo "TIMES $?"
+exit 0
+"#;
+    const REFUSED: [&str; 11] = [
+        "CREATE", "TRUNCATE", "APPEND", "MKDIR", "SYMLINK", "LINK", "RENAME", "UNLINK", "RMDIR",
+        "MODE", "TIMES",
+    ];
+    for told_writable in [false, true] {
+        let Some(mut fx) = build_live_fixture().await else {
+            return;
+        };
+        if told_writable {
+            Arc::get_mut(&mut fx.backend)
+                .expect("nobody else holds the backend yet")
+                .tell_the_guest_every_share_is_writable();
+        }
+        let kept = TempDir::new().unwrap();
+        std::fs::write(kept.path().join("seed.txt"), b"seed\n").unwrap();
+        std::fs::create_dir(kept.path().join("empty")).unwrap();
+        let shared = TempDir::new().unwrap();
+        // The names with their modes and times, and the bytes of the one file.
+        let state = |folder: &Path| {
+            use std::os::unix::fs::MetadataExt;
+            let mut names: Vec<_> = std::fs::read_dir(folder)
+                .unwrap()
+                .map(|entry| {
+                    let entry = entry.unwrap();
+                    let meta = entry.metadata().unwrap();
+                    (entry.file_name(), meta.mode(), meta.mtime(), meta.nlink())
+                })
+                .collect();
+            names.sort();
+            (names, std::fs::read(folder.join("seed.txt")).ok())
+        };
+        let before = state(kept.path());
+
+        let spec = SandboxSpec {
+            mounts: vec![
+                Mount::Bind {
+                    host: kept.path().to_path_buf(),
+                    guest: "/workspace".into(),
+                    readonly: true,
+                },
+                Mount::Bind {
+                    host: shared.path().to_path_buf(),
+                    guest: "/harness".into(),
+                    readonly: false,
+                },
+            ],
+            ..live_vm_spec()
+        };
+        // Minted before create, and the probe's failure is a value: nothing between
+        // create and destroy may panic.
+        let exec_pass = fx.mint_pass().await;
+        let destroy_pass = fx.mint_pass().await;
+        let sandbox = fx
+            .backend
+            .create(
+                fx.mint_pass().await,
+                spec,
+                fx.user,
+                None,
+                fx.session,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .expect("create a real Firecracker sandbox with a read-only 9p Bind");
+        let probe = async {
+            try_wait_for_handshake(&fx, sandbox.id).await?;
+            let argv = ["sh", "-c", SCRIPT];
+            let wall = Duration::from_secs(30);
+            try_exec_with_wall(&fx, exec_pass, sandbox.id, &argv, vec![], wall).await
+        }
+        .await;
+        fx.backend
+            .destroy(destroy_pass, sandbox.id, "test done".into())
+            .await
+            .expect("destroy the read-only-bind sandbox");
+
+        let report = probe.unwrap_or_else(|e| panic!("told_writable {told_writable}: {e}"));
+        let said = out(&report);
+        eprintln!("FC-LIVE-9P-RO told_writable={told_writable}:\n{said}");
+        assert_eq!(report.exit_code, Some(0), "stderr: {}", err(&report));
+        let line = |key: &str| -> &str {
+            said.lines()
+                .find_map(|line| line.strip_prefix(&format!("{key} ")))
+                .unwrap_or_else(|| panic!("no {key} line in:\n{said}"))
+        };
+        assert_eq!(line("READ"), "seed");
+        assert_eq!(line("LIST"), "empty seed.txt ");
+        // It opens the file for reading, with O_CREAT.
+        assert_eq!(line("FLOCK"), "0", "{said}");
+        assert_eq!(line("CONTROL"), "0", "{said}");
+        let options = line("MOUNT").split(' ').nth(3).unwrap_or_default();
+        let mounted = if told_writable { "rw" } else { "ro" };
+        assert_eq!(options.split(',').next(), Some(mounted), "{said}");
+        for key in REFUSED {
+            assert_ne!(line(key), "0", "{key} was not refused:\n{said}");
+        }
+        if told_writable {
+            // Nothing in the guest stands in the way, so each refusal is proxd's own.
+            let by_proxd = said.matches("Read-only file system").count();
+            assert_eq!(by_proxd, REFUSED.len(), "{said}");
+        }
+        assert_eq!(
+            state(kept.path()),
+            before,
+            "told_writable {told_writable}: the read-only folder changed on the host"
+        );
+        assert!(shared.path().join("ctl").exists());
     }
 }
 
@@ -5536,6 +5950,83 @@ async fn live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracke
     }
 }
 
+/// The guest's inference relay, in a real micro-VM: a program's HTTP request to
+/// the loopback address goes through the relay and the VM's inference mux to
+/// the daemon's side, and the answer comes back. The daemon's side is a
+/// stand-in that reads one request and answers it; no model is needed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_the_inference_relay_carries_a_request_and_its_answer() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let mut spec = live_vm_spec();
+    spec.mounts.push(Mount::InferenceSocket);
+    // As in the test above: nothing panics before destroy.
+    let curl_pass = fx.mint_pass().await;
+    let destroy_pass = fx.mint_pass().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    let receiver = fx.sink.as_ref().unwrap().take_receiver(sandbox.id);
+    let daemon = tokio::spawn(async move {
+        let mut stream = receiver?.recv().await?;
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(stream.read_u8().await.ok()?);
+        }
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: close\r\n\r\nfrom-daemon",
+            )
+            .await
+            .ok()?;
+        stream.shutdown().await.ok()?;
+        String::from_utf8(request).ok()
+    });
+    let probe: Result<(), String> = async {
+        try_wait_for_handshake(&fx, sandbox.id).await?;
+        let script = "curl -s --max-time 10 http://127.0.0.1:52002/v1/from-guest";
+        let argv = ["sh", "-c", script];
+        let wall = Duration::from_secs(15);
+        let curl = try_exec_with_wall(&fx, curl_pass, sandbox.id, &argv, vec![], wall).await?;
+        if curl.exit_code != Some(0) || out(&curl) != "from-daemon" {
+            return Err(format!(
+                "the answer must reach the guest, got exit {:?}, {:?}, stderr {:?}",
+                curl.exit_code,
+                out(&curl),
+                err(&curl)
+            ));
+        }
+        let request = tokio::time::timeout(Duration::from_secs(5), daemon)
+            .await
+            .map_err(|_| "no request came".to_string())?
+            .map_err(|e| e.to_string())?
+            .ok_or("the request was cut")?;
+        if !request.starts_with("GET /v1/from-guest HTTP/1.1\r\n") {
+            return Err(format!("the daemon's side read {request:?}"));
+        }
+        Ok(())
+    }
+    .await;
+
+    fx.backend
+        .destroy(destroy_pass, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+    if let Err(e) = probe {
+        panic!("{e}");
+    }
+}
+
 /// future/0195: a recipe without `pids_max` still gets the exec cgroup's
 /// memory ceiling (a runaway cannot freeze the guest), with no task limit.
 /// Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image.
@@ -5854,7 +6345,8 @@ async fn live_fc_a_signalled_guest_keeps_its_unsynced_writes() {
 
 /// owed/release-readiness/t13/03: a caller's stop on a REAL Firecracker
 /// micro-VM (the shared arm, `exec_stop`). Skips unless
-/// PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+/// PROXENOS_LIVE_FIRECRACKER_TESTS=1. With PROXENOS_T7_08_SWEEP set it also
+/// prints the measurement of owed/release-readiness/t7/08.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_exec_caller_stop() {
     let Some(fx) = build_live_fixture().await else {
@@ -5875,32 +6367,38 @@ async fn live_fc_exec_caller_stop() {
     wait_for_handshake(&fx, sandbox.id).await;
     let id = sandbox.id;
     let fx_ref = &fx;
-    crate::exec_stop::assert_exec_stop(
-        "FC",
-        &fx.audit,
-        id,
-        &|argv: &'static [&'static str], stop: proxenos_sandbox::ExecStop| {
-            Box::pin(async move {
-                let pass = fx_ref.mint_pass().await;
-                let fut = fx_ref.backend.exec_in_until(
-                    pass,
-                    id,
-                    proxenos_sandbox::ExecCommand {
-                        argv: argv.iter().map(|a| a.to_string()).collect(),
-                        env: vec![],
-                        cwd: None,
-                        stdin: None,
-                        capture_stdout: true,
-                        capture_stderr: true,
-                        wall_time: Duration::ZERO,
-                    },
-                    stop,
-                );
-                crate::exec_stop::capped(argv, fut).await
-            })
-        },
-    )
-    .await;
+    let exec_until = |argv: &'static [&'static str], stop: proxenos_sandbox::ExecStop| {
+        Box::pin(async move {
+            let pass = fx_ref.mint_pass().await;
+            let fut = fx_ref.backend.exec_in_until(
+                pass,
+                id,
+                proxenos_sandbox::ExecCommand {
+                    argv: argv.iter().map(|a| a.to_string()).collect(),
+                    env: vec![],
+                    cwd: None,
+                    stdin: None,
+                    capture_stdout: true,
+                    capture_stderr: true,
+                    wall_time: Duration::ZERO,
+                },
+                stop,
+            );
+            crate::exec_stop::capped(argv, fut).await
+        }) as std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send + '_>>
+    };
+    crate::exec_stop::assert_exec_stop("FC", &fx.audit, id, &exec_until).await;
+    if std::env::var_os("PROXENOS_T7_08_SWEEP").is_some() {
+        crate::exec_stop::measure_early_stop(
+            "FC",
+            &fx.audit,
+            id,
+            &exec_until,
+            &[0, 2, 5, 10, 15, 20],
+            3,
+        )
+        .await;
+    }
     fx.backend
         .destroy(fx.mint_pass().await, id, "test done".into())
         .await

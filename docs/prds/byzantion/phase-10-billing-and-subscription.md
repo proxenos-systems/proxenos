@@ -658,6 +658,9 @@ is the one confirmed 10.5 display-hardening item, not a broader UI overhaul.)
 >
 > - **`entitlement:` ⇒ `gated = true`.** The relay-gated banner, with the
 >   subscribe copy. This is the only class that may suggest subscribing.
+>   *2026-12-27 (`owed/release-readiness/t14/06`):* until customers get the
+>   offer, the banner no longer suggests a subscription (ADR 0028, decision
+>   21). Which class raises it does not change.
 > - **`unauthorized:` ⇒ `gated = false`**, and it is NOT a billing problem:
 >   `endpoint not in mesh membership` means a stale or unpublished snapshot,
 >   `warming window at capacity` means the empty slot's bootstrap seats are
@@ -997,6 +1000,10 @@ reason in the Fleet pane.
 > Bun-runner test recast recorded at `161796d` stands; the wire→pane
 > chain closes with links 1–2 live and link 3 deterministic + this
 > observation.
+>
+> *2026-12-27 (`owed/release-readiness/t14/06`):* the banner and the label "not
+> subscribed" that this exit records have new words since; the label reads "no
+> access". The record stays as it is.
 
 > **CONTRACT RESOLUTION 1 — the dormancy gate carries a bootstrap clause
 > (10.5.0).** The gate as first written ("a managed-suffix relay in the

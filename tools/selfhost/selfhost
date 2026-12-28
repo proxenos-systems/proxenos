@@ -52,12 +52,11 @@
 #
 # Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
 #   SELFHOST_HTTP_LISTEN, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
-#   Real images: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE point at REAL
-#   prebuilt images (unset = the fast routing-only hatch). NOTE the hatch
-#   is macOS-ONLY: on Linux proxd unpacks the embedded rootfs unconditionally at
-#   boot and hard-errors on an empty archive, so SELFHOST_BASE_IMAGE is REQUIRED
-#   there even for a routing-only daemon, and it gives no sandbox: that takes
-#   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE too (see tools/selfhost/README.md). Backends:
+#   Real images: SELFHOST_MACOS_GUEST_IMAGE points at a REAL prebuilt image
+#   (unset = the fast routing-only hatch). Linux sandboxes take
+#   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE (see tools/selfhost/README.md);
+#   SELFHOST_BASE_IMAGE names the former container's image, which proxd no
+#   longer holds or needs. Backends:
 #   SELFHOST_BACKENDS = newline-separated `backend register` arg-strings, one
 #   backend per line, kind-agnostic (unset = none registered).
 
@@ -1074,8 +1073,7 @@ prepare_artifact() {
 
 # Build proxd + proxenos-test-client on the host. Sandbox capability is opt-in
 # per platform. macOS/AVF: point SELFHOST_MACOS_GUEST_IMAGE at a REAL prebuilt
-# image. Linux: SELFHOST_BASE_IMAGE only lets proxd start; every sandbox is a
-# micro-VM (ADR 0039), whose guest cargo takes from
+# image. Linux: every sandbox is a micro-VM (ADR 0039), whose guest cargo takes from
 # PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE in this script's environment. Leave
 # them unset for the fast routing-only hatch (an empty placeholder → `sandbox
 # create` fails) — the default, exactly as macOS CI builds. macOS deferred (leave
@@ -1984,9 +1982,9 @@ Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
   overrides the source repo; SELFHOST_ALLOW_UNATTESTED=1 accepts a bundle with
   no provenance attestation; SELFHOST_ALLOW_DOWNGRADE=1 accepts an attested
   bundle OLDER than the running build (refused otherwise; see rollback).
-  Real images: SELFHOST_BASE_IMAGE (a Linux proxd needs it to start) /
-  SELFHOST_MACOS_GUEST_IMAGE (macOS sandboxes; unset = routing-only). Linux
-  sandboxes also need PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE at build time.
+  Real images: SELFHOST_MACOS_GUEST_IMAGE (macOS sandboxes; unset =
+  routing-only). Linux sandboxes need PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE
+  at build time. SELFHOST_BASE_IMAGE is no longer needed.
   SELFHOST_BACKENDS = newline-separated
   `backend register` arg-strings, one backend per line (unset = none registered).
 USAGE

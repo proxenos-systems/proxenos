@@ -99,14 +99,11 @@ is a recorded v2 multi-principal question).
 
 Per platform:
 
-- **Linux (youki):** the backend binds a dedicated `inference.sock` UDS inside
-  the per-sandbox control directory, so the existing `DaemonSocket` directory
-  bind carries it into the guest at the standardized
-  `/run/proxenos/inference.sock` — the `egress.sock` carry, but a per-sandbox
-  socket rather than a shared one. Zero additional OCI mounts (the
-  `InferenceSocket` arm in `build_mounts` is deliberately a no-op). Destroy
-  aborts the accept loop; the control-dir wipe (destroy + startup reconcile)
-  removes the socket file.
+- **Linux (Firecracker):** the per-VM mux socket `v.sock_52002`, bound before the
+  VM starts. Its accept loop serves the inference service when the recipe's
+  channel is wired and drops each connection when it is not. Like egress it has
+  no nonce handshake: the listener belongs to one VM, and that is the
+  attribution. The socket goes with the VM's folder.
 - **macOS (AVF):** a **third per-VM vsock listener** on
   `INFERENCE_VSOCK_PORT = 52002`, beside control (52000) and egress (52001) —
   the established per-VM port pattern's third instance, and like egress a
@@ -116,13 +113,11 @@ Per platform:
   pump** — a dumb byte pump listening on guest-loopback `127.0.0.1:52002`
   (one well-known constant, `proxenos_sandbox::inference::INFERENCE_PORT`,
   shared by the vsock port and the guest TCP port), splicing each accepted
-  connection to the channel (UDS / vsock) thread-per-connection. Gated and
+  connection to the channel (vsock, or HvSocket on Windows) thread-per-connection. Gated and
   addressed by the backend-injected `PROXENOS_INFERENCE_LISTEN` env (the
   `PROXENOS_EGRESS_PROXY` precedent); dies with the agent, no lifecycle of its
-  own. The egress relay and the pump share one `lo` bring-up and (on the
-  Linux container path) one all-capabilities drop — the transient
-  `CAP_NET_ADMIN` grant condition widened in lockstep (egress-wired OR
-  inference-wired), preserving **granted-iff-dropped**.
+  own. The egress relay and the pump share one `lo` bring-up; in the
+  Firecracker guest the entrypoint drops every capability after it.
 
 Daemon-side composition mirrors the egress injection: both backends take an
 `Option<Arc<dyn InferenceConnectionSink>>` at construction; `proxd` implements

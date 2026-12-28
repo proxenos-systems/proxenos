@@ -1,5 +1,5 @@
 # owed/release-readiness/t7/19 — the AppImage's AppArmor profile path has not run on a desktop
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** cost
 > **Blocking:** Gate RELEASE (T7's 0278 batch; REL-9; the run uses REL-5's release AppImage): The
@@ -9,10 +9,13 @@
 > run it. The item's body already says "before release". No desktop run is recorded under
 > `docs/prds/release-readiness/results/` (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — release-readiness 0278 (the operator's ruling of 2026-10-21, paraphrased: check the extracted CI AppImage now, and owe one desktop run before release)
+> **Fixed:** e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — by removal: the AppImage
+> carries no AppArmor profile any more, because only a container needed it (ADR 0039). The run
+> below was never made.
 
 **2026-12-27 (ADR 0039):** proxd starts no container any more, so the run below can no longer be
-made, and no user meets this path. The AppImage still carries the profile; it goes with the rest
-of the container's code, and this item closes with it.
+made, and no user meets this path. The profile went out of the AppImage with the rest of the
+container's code, and this item closed with it.
 
 ## The gap
 

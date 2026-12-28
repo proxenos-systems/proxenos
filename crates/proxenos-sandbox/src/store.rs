@@ -212,34 +212,8 @@ impl SandboxStore {
         rows.into_iter().map(row_to_sandbox_record).collect()
     }
 
-    /// All native-Linux sandboxes with `terminated_at IS NULL`,
-    /// across all owners. Used by
-    /// `crate::backend::native_linux::NativeLinuxBackend::reconcile_at_startup`
-    /// (4.4d) to find orphan candidates after a daemon restart.
-    /// (Plain text — `native_linux` is `cfg(target_os = "linux")`
-    /// and out of scope when documenting on darwin hosts.)
-    /// The returned rows may include sandboxes whose init PID is
-    /// still alive (the caller distinguishes via `/proc/<pid>`
-    /// liveness check).
-    pub async fn list_active_native(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
-        let rows = sqlx::query(&format!(
-            "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
-                    authorizing_capability, spec_payload, limits_payload, \
-                    wasm_module_id, backend_handle, effective_cpu_millicores, \
-                    created_at, terminated_at, termination_reason, label, \
-                    network_policy_capability_id, network_policy_blob \
-             FROM sandboxes \
-             WHERE kind = 'native_linux' AND terminated_at IS NULL \
-             ORDER BY {}",
-            time_sort_key("created_at")
-        ))
-        .fetch_all(&self.pool)
-        .await?;
-        rows.into_iter().map(row_to_sandbox_record).collect()
-    }
-
-    /// Linux micro-VM analog of [`Self::list_active_native`]
-    /// (byzantion/8.1). Used by the Firecracker backend's
+    /// All micro-VM sandboxes with `terminated_at IS NULL`, across all
+    /// owners (byzantion/8.1). Used by the Firecracker backend's
     /// `reconcile_at_startup` (Linux-only; not an intra-doc link — the
     /// backend is `cfg`-gated off elsewhere) to enumerate
     /// `terminated_at IS NULL` rows surviving a previous daemon
@@ -264,7 +238,7 @@ impl SandboxStore {
         rows.into_iter().map(row_to_sandbox_record).collect()
     }
 
-    /// Native-macOS analog of [`Self::list_active_native`]. Used by
+    /// Native-macOS analog of [`Self::list_active_native_linux_vm`]. Used by
     /// `NativeMacOsVmBackend::reconcile_at_startup` (macOS-only; not an
     /// intra-doc link because that backend is `cfg`-gated off on Linux)
     /// to enumerate any `terminated_at IS NULL` rows surviving from a

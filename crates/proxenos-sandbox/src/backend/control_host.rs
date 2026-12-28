@@ -5,11 +5,10 @@
 //! platform backends (byzantion/7.1, executing `docs/future/0047`
 //! remedy 1).
 //!
-//! The platform backends (`native_linux` / `native_macos_vm` /
+//! The platform backends (`firecracker` / `native_macos_vm` /
 //! `native_windows_vm`) are deliberate structural twins: the genuine
-//! platform deltas are the listener transport (UDS / AVF vsock /
-//! HvSocket), peer attribution (SO_PEERCRED PID / vsock CID /
-//! hypervisor-stamped `VmId` GUID), and the VM lifecycle. Everything
+//! platform deltas are the listener transport (hybrid vsock / AVF vsock /
+//! HvSocket), peer attribution (vsock CID / hypervisor-stamped `VmId` GUID), and the VM lifecycle. Everything
 //! else about hosting a sandbox's control channel — the hello parse,
 //! the nonce handshake, credential delivery, the exec surface — is
 //! identical logic that was maintained as a three-file synchronized
@@ -60,16 +59,16 @@ use zeroize::Zeroizing;
 
 /// The ONE hook the shared control-channel host is parameterized
 /// over: resolving a connecting peer's transport identity to the
-/// sandbox the backend attributed at `create()` time. Linux resolves
-/// `PeerInfo.pid` (SO_PEERCRED) via the shared `Attribution` map;
-/// AVF resolves `PeerInfo.cid` (vsock); HCS resolves
+/// sandbox the backend attributed at `create()` time. Firecracker and
+/// AVF resolve `PeerInfo.cid` (vsock) via the shared `Attribution`
+/// map; HCS resolves
 /// `PeerInfo.vm_id` (the hypervisor-stamped GUID) via its
 /// backend-local map. The lookup stays INSIDE
 /// [`ControlHost::accept_control_handshake`], AFTER the nonce pop —
 /// that order is normative and cannot drift per-backend.
 #[async_trait]
 pub(crate) trait PeerAttribution: Send + Sync {
-    /// `"pid"` | `"cid"` | `"vm_id"` — interpolated into the
+    /// `"cid"` | `"vm_id"` — interpolated into the
     /// existing handshake-error wire string, which stays
     /// byte-identical per backend.
     fn peer_kind(&self) -> &'static str;
@@ -84,7 +83,7 @@ pub(crate) trait PeerAttribution: Send + Sync {
 /// individual fields — `create()`, `destroy()`, and the supervisor
 /// tasks hold clones of individual maps, never of the whole host.
 pub(crate) struct ControlHost {
-    /// Tracing label naming the owning backend (`"native_linux"` /
+    /// Tracing label naming the owning backend (`"native_linux_vm"` /
     /// `"native_macos_vm"` / `"native_windows_vm"`); log-only, never
     /// on the wire.
     pub(crate) backend_name: &'static str,
@@ -115,24 +114,22 @@ pub(crate) struct ControlHost {
     /// The VM tiers' SSH client files planned at `create()` (gortyn/3.3
     /// P3-30c), delivered as ONE `SshClientFiles` frame right after the
     /// credentials (step 5) and, like them, before the channel is exposed.
-    /// The container tier never populates it. Daemon restarts forfeit
-    /// pending entries the same way `pending_nonces` does.
+    /// Daemon restarts forfeit pending entries the same way `pending_nonces` does.
     pub(crate) pending_client_files: Arc<RwLock<HashMap<SandboxId, PendingClientFiles>>>,
     /// The VM tiers' refusal-notice slots (gortyn/6.2, P6-10), registered at
     /// `create()` for a sandbox with an agent door and handed to its
     /// `LiveControlChannel` at the handshake (step 4), so a notice set before
     /// the guest dialled in is still delivered. Cleared wherever
-    /// `pending_client_files` is; the container tier (a file) and HCS (no
-    /// agent door) never register one. Daemon restarts forfeit pending
+    /// `pending_client_files` is; HCS (no agent door) never registers one. Daemon restarts forfeit pending
     /// entries the same way `pending_nonces` does.
     pub(crate) pending_notices: Arc<RwLock<HashMap<SandboxId, crate::agent::NoticeSlot>>>,
     /// The VM tiers' EGRESS refusal-notice slots (`future/0214`), the twin of
     /// `pending_notices`: registered at `create()` for a `DnsAllowList`
     /// sandbox whose egress is wired — on AVF and Firecracker, never gated on
     /// the agent door — and handed to its `LiveControlChannel` at the
-    /// handshake (step 4). Cleared wherever `pending_notices` is. The
-    /// container tier (a file) and HCS (no writable run dir in its guest yet:
-    /// owed/release-readiness/t13/52) never register one. Daemon
+    /// handshake (step 4). Cleared wherever `pending_notices` is. HCS
+    /// (no writable run dir in its guest yet:
+    /// owed/release-readiness/t13/52) never registers one. Daemon
     /// restarts forfeit pending entries the same way `pending_nonces` does.
     pub(crate) pending_egress_notices:
         Arc<RwLock<HashMap<SandboxId, crate::egress::EgressNoticeSlot>>>,
@@ -407,8 +404,7 @@ impl ControlHost {
         // can land sees both files or neither. Non-fatal like the
         // credentials: an undelivered frame leaves the stanza absent in
         // the guest, and `ssh` there has no ProxyCommand and no ambient
-        // network — it fails closed. The container tier never queues
-        // here (it wrote the same bytes into the control directory).
+        // network — it fails closed.
         let files = self
             .pending_client_files
             .write()
@@ -1053,8 +1049,7 @@ impl ControlHost {
 
 /// How long a timed-out exec gets after each stop signal for its exit
 /// frame (send included, so a guest that stopped draining the channel
-/// cannot hold the caller either). Five seconds is the sandbox wall
-/// clock's SIGTERM grace (`supervisor_task.rs` `WALL_CLOCK_GRACE`).
+/// cannot hold the caller either).
 #[cfg(not(test))]
 const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 // One second under test: wide enough that a test's own audit appends never
@@ -1185,8 +1180,7 @@ const SSH_CLIENT_FILES_TAG: u32 = 17;
 /// (gortyn/3.3 P3-30c), held until the handshake and sent as ONE
 /// `SshClientFiles` frame at step 5 — after `CredentialEnv`, before the
 /// channel is exposed to `exec_in`, so the first exec a caller can land
-/// sees both files or neither. The container tier writes the same bytes
-/// into the control directory instead and never queues here. Keyed by
+/// sees both files or neither. Keyed by
 /// `SandboxId` in each VM backend's `pending_client_files` table and
 /// cleared wherever `pending_credentials` is (create rollback, destroy,
 /// the supervisor's walk-back).
@@ -1209,8 +1203,8 @@ pub(crate) struct PendingClientFiles {
 impl PendingClientFiles {
     /// Plan the files for a VM sandbox at create: `None` unless the
     /// sandbox is `DnsAllowList` (the `plan_plumbing` rule — nothing
-    /// else has a path off-box); the derivation's gaps are logged exactly
-    /// as the container tier logs them; and the frame is bounded by
+    /// else has a path off-box); the derivation's gaps are logged
+    /// (`log_derivation`); and the frame is bounded by
     /// [`Self::bounded`] before any VM exists.
     pub(crate) fn plan(
         sandbox_id: SandboxId,
@@ -1313,11 +1307,10 @@ pub(crate) async fn send_handshake_error(
 /// Wall-clock budget for the FIRST frame on an accepted control-channel
 /// connection.
 ///
-/// The per-sandbox control listener is guest-reachable: on Linux the guest
-/// dials the bind-mounted UDS, on the VM tiers it dials the per-VM vsock /
-/// HvSocket port. Every tier serves one connection at a time, so this is also
-/// how long a peer that connects and says nothing can hold the listener. One
-/// budget for the whole read, not per byte. Generous: the entrypoint sends its
+/// The per-sandbox control listener is guest-reachable: the guest dials the
+/// per-VM vsock / HvSocket port. Every tier serves one connection at a time,
+/// so this is also how long a peer that connects and says nothing can hold
+/// the listener. One budget for the whole read, not per byte. Generous: the entrypoint sends its
 /// hello as its first act after connecting, so only a peer that is broken or
 /// hostile can reach this.
 const CONTROL_HELLO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -1414,8 +1407,7 @@ pub(crate) async fn serve_control_connections<L, F>(
 
 /// Read the first frame off an accepted control-channel connection,
 /// require a `SandboxControlHello` bound to THIS listener's
-/// `sandbox_id`, and decode it. The caller (the container tier's
-/// `handshake_one_uds`, or what [`serve_control_connections`] runs on the VM tiers) hands
+/// `sandbox_id`, and decode it. The caller (what [`serve_control_connections`] runs) hands
 /// the connection plus the decoded hello to
 /// `accept_control_handshake`, which re-checks the nonce + peer
 /// attribution and installs the `LiveControlChannel`.
@@ -1523,8 +1515,6 @@ pub(crate) async fn read_bound_control_hello(
 /// `killpg` pass FIRST — a `firecracker` child can outlive proxd —
 /// then hands the rows here. The reason is the same for every row, so it
 /// does not say that a VM survived. The caller lists its own kind's rows.
-/// The youki `reconcile_at_startup` stays platform-local — it probes
-/// `/proc` and performs cgroup-scoped kills, genuinely platform logic.
 /// cfg'd to the targets with a caller so ports without one carry no dead fn.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) async fn orphan_active_rows(

@@ -73,3 +73,7 @@ before the capability check, odin), and
 `a_container_recipe_without_the_opt_in_refuses_before_any_mint` (red with the launch's gate
 result discarded, odin). Record `results/T7f.jsonl`; the decision is
 [ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md) (Proposed until ratified).
+
+**2026-12-27:** the micro-VM tier serves a read-only bind now (`owed/release-readiness/t7/06`), so none
+has to be made writable; the container tier and its key are gone
+([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)).

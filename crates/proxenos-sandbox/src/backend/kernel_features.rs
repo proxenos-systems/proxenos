@@ -3,26 +3,16 @@
 
 //! The Landlock probe the Firecracker tier's 9p share plane gates on.
 //!
-//! The container tier's host facts (cgroup v2, the userns sysctls, Landlock's
-//! level, systemd, the session bus) live in
-//! [`host_posture`](super::host_posture), the ONE source both `create`'s
-//! typed refusals and the live test suites' skip predicates read. A
-//! `KernelFeatures` snapshot used to sit here, with a `user_namespaces` field
-//! that folded the AppArmor knob in and an `idmapped_mounts` field nothing
-//! read. Its module doc claimed `create` refused on it, but no production code
-//! called it. It was removed in release-readiness T7d.
-//!
 //! ## Why Landlock is probed, not version-parsed
 //!
 //! [`probe_landlock_support`] answers a security question: may the
-//! Firecracker tier serve a writable host `Bind`, whose opens, creates,
+//! Firecracker tier serve a host `Bind`, whose opens, creates,
 //! removes, renames and links only the 9p serving thread's per-thread Landlock
 //! ruleset confines (`backend::fc_shares`)? So it must observe the LSM itself
 //! rather than infer it. A `landlock_v2: bool` field, probed by parsing
-//! `/proc/sys/kernel/osrelease`, used to sit here. It was written for the youki
-//! tier (where landlock is defence-in-depth beneath a mount namespace) and later
-//! reused as the 9p tier's gate, where a version parse is not a safety
-//! property: a ≥ 5.19 kernel with the LSM compiled out, absent from the boot
+//! `/proc/sys/kernel/osrelease`, used to sit here. It was written for the
+//! former container tier and later reused as the 9p tier's gate, where a
+//! version parse is not a safety property: a ≥ 5.19 kernel with the LSM compiled out, absent from the boot
 //! `lsm=` list, or blocked by an outer seccomp filter passed the gate and was
 //! then served unconfined.
 
@@ -51,13 +41,14 @@ pub enum LandlockSupport {
 /// enough: `Refer`'s absence is *more* restrictive (a v1 domain denies every cross-directory
 /// `rename`/`link` outright), `Truncate` is reachable only through an
 /// open the v1 bits already gate (the server refuses the access mode that
-/// asks for neither read nor write), and the server issues no `ioctl`. A
+/// asks for neither read nor write, and on a read-only share an open that
+/// empties the file), and the server issues no `ioctl`. A
 /// v1-only kernel therefore confines a share correctly, and the serving
 /// thread's `BestEffort` ruleset reports `PartiallyEnforced` there —
 /// enforced, not unenforced.
 ///
 /// The build itself is [`host_posture::probe::landlock_v1_armed`](super::host_posture::probe::landlock_v1_armed),
-/// shared with the container tier's posture and the doctor: two real syscalls
+/// shared with the doctor: two real syscalls
 /// through the same crate wrapper that does the enforcing, the ABI version
 /// query and then `landlock_create_ruleset` with the v1 attribute set. `CompatLevel::HardRequirement` is what
 /// makes the answer a probe — a downgrade becomes an `Err` instead of a

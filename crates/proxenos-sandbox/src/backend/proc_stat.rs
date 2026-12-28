@@ -2,7 +2,7 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! One process's `/proc/<pid>/stat`: is it alive, and is it the one that
-//! was started. Both Linux tiers read it.
+//! was started.
 
 use std::io;
 
@@ -41,7 +41,8 @@ pub(super) fn read_proc_stat(pid: i32) -> io::Result<Option<ProcStat>> {
 }
 
 /// Zombies are dead even though their reaper has not removed `/proc/<pid>`.
-/// Other read failures are unavailable evidence and must not authorize cleanup.
+/// Other read failures are unavailable evidence, never "dead".
+#[cfg(test)]
 pub(super) fn pid_alive(pid: i32) -> io::Result<bool> {
     Ok(read_proc_stat(pid)?.is_some_and(|stat| !matches!(stat.state, b'Z' | b'X')))
 }

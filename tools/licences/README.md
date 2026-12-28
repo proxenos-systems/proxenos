@@ -21,10 +21,10 @@ carries no file it recognises. For npm packages, each bundled package's root lic
 three Tauri plugins carry only `LICENSE.spdx`, so they ship the generic Apache-2.0 text. MPL-2.0
 crates get a line naming their source on crates.io.
 
-**What does not ship.** COPYRIGHT and NOTICE-style files beside the licence. Thirteen crates that
+**What does not ship.** COPYRIGHT and NOTICE-style files beside the licence. Eleven crates that
 publish no licence file of their own ship SPDX's generic text, with its copyright line unfilled:
 alloc-stdlib, block2, dlopen2, dlopen2_derive, objc2, objc2-encode, objc2-foundation, pcsc,
-pcsc-sys, prctl, protobuf-support, ts-rs and ts-rs-macros. ring 0.17.14's `third_party/fiat/LICENSE`
+pcsc-sys, ts-rs and ts-rs-macros. ring 0.17.14's `third_party/fiat/LICENSE`
 and `src/polyfill/once_cell/LICENSE-MIT` do not ship: a clarification would drop the notices
 cargo-about extracts from ring's source headers, so ring has none (its own `LICENSE-BoringSSL`
 ships). curve25519-dalek 4.1.3 ships its LICENSE without the Go Authors section at its end: its

@@ -42,7 +42,7 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   exits.
 
 ### Linux micro-VM sandbox — Firecracker
-- The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
+- The Firecracker backend (ADR 0023) is the third VM twin, and Linux's only one,
   behind the frozen registry — one external micro-VM per sandbox; its
   reconcile runs at every start, also without the tier, on rows and on records
   `fc/<id>/vmm`: identity-checked `killpg` then orphan (check-then-signal,
@@ -53,8 +53,9 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   `create` gained the `SshDial` id, gortyn/phase-5 — by recorded ruling.)
   (2026-10-20: gained the sibling `exec_in_until`,
   `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
-- Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
-  typed); each share takes one connection for its VM's life, served on a
+- Host `Bind`s ride the in-daemon 9p share plane (a read-only one is refused
+  every change host-side: the server's `EROFS`, then landlock);
+  each share takes one connection for its VM's life, served on a
   dedicated landlocked thread, refused at create where landlock cannot be ARMED
   (the LSM's answer, never a kernel-version parse) or the source is missing, no
   folder, a link or gives no answer in 30 s; names, attribute changes and the

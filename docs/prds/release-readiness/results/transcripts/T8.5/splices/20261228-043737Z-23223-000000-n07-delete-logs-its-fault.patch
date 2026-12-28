@@ -1,0 +1,12 @@
+diff --git a/ee/crates/proxenos-entitlementd/src/basic_routes.rs b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+index e7319f40e..8baf5f397 100644
+--- a/ee/crates/proxenos-entitlementd/src/basic_routes.rs
++++ b/ee/crates/proxenos-entitlementd/src/basic_routes.rs
+@@ -384,6 +384,7 @@ async fn delete(
+     let _turn = basic.take_turn().await?;
+     match basic.repo.delete_basic(&root).await {
+         Ok(()) => Ok(done("deleted", None)),
++        Err(error) if { tracing::error!(%error, "delete failed"); false } => unreachable!(),
+         Err(error) => Err(basic.store_failed(&error, now)),
+     }
+ }

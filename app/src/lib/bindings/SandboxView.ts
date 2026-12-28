@@ -9,8 +9,8 @@ export type SandboxView = {
  */
 id: string, 
 /**
- * `kind_str` discriminant (`"native_linux"` | `"native_macos_vm"`
- * | `"wasm_instance"`).
+ * `kind_str` discriminant (`"native_linux_vm"` | `"native_macos_vm"`
+ * | `"native_windows_vm"` | `"wasm_instance"`).
  */
 kind: string, 
 /**

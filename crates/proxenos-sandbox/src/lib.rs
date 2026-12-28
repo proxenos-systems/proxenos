@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Sandboxing substrate: native containers (Linux/WSL via `youki`,
-//! macOS via Apple Virtualization Framework) and a WASM runtime
-//! (Wasmtime) sharing one [`SandboxRegistry`] supervisor surface.
+//! Sandboxing substrate: one VM per sandbox (Firecracker on Linux, Apple
+//! Virtualization Framework on macOS, HCS on Windows) and a WASM runtime
+//! (Wasmtime, deferred) sharing one [`SandboxRegistry`] supervisor surface.
 //!
-//! Phase 4 / milestone 4.1 establishes the data shapes and the trait
-//! interface that every later 4.x milestone bolts implementations
-//! onto. Nothing in this crate yet talks to a kernel container,
-//! launches a VM, or instantiates a WASM module — those land in 4.4
-//! (Linux native), 4.5 (macOS VM), 4.6 (Wasmtime), and 4.7 (registry
-//! composition). The shapes here are normative per
+//! Milestone 4.1 established the data shapes and the trait interface that
+//! the backends and the registry (4.7) implement. The shapes here are
+//! normative per
 //! `docs/foundation/phase-4-sandboxing-substrate.md`.
 //!
 //! # Crate layout
@@ -30,7 +27,7 @@
 //!   backends below.
 //! - [`backend`] — traits [`NativeSandboxBackend`] and
 //!   [`WasmSandboxBackend`]. Surfaces were deliberately empty in 4.1;
-//!   the concrete implementers (Linux/youki in 4.4, macOS VM in 4.5,
+//!   the concrete implementers (Linux in 4.4, macOS VM in 4.5,
 //!   Wasmtime in 4.6) finalized them when they landed.
 //!   `NativeSandboxBackend` since gained ONE method beyond `name()` —
 //!   `teardown_snapshot`, an observation, not an operation
@@ -52,23 +49,15 @@
 //!   the `sandboxes` and `wasm_modules` tables. Mirrors the
 //!   shape of `proxenos_credentials::CredentialStore` and
 //!   `proxenos_capabilities::CapabilityStore`.
-//! - [`attribution`] — [`Attribution`], the in-memory PID and
-//!   vsock-CID maps the registry composition (4.7) consults to
-//!   tag peer connections with the originating sandbox.
-//! - [`base_image`] — embedded base-image rootfs
-//!   ([`BASE_IMAGE_TARBALL`]) plus [`unpack_if_needed`] which the
-//!   Linux daemon calls at startup to materialize
-//!   `${state_dir}/base-image/`. A caller must run it only after the
-//!   native-Linux backend's `reconcile_at_startup`: a survivor from
-//!   before the read-only rootfs mount can chmod the tree it wipes
-//!   (`owed/release-readiness/t7/02`). macOS daemons use the AVF guest
-//!   image (4.5) and short-circuit this path.
+//! - [`attribution`] — [`Attribution`], the in-memory vsock-CID map
+//!   the backends consult to tag a control connection with the
+//!   originating sandbox.
 //! - [`macos_guest_image`] — embedded AVF guest image
 //!   (`MACOS_GUEST_IMAGE_TARBALL`) plus
 //!   `macos_guest_image::unpack_if_needed` which the macOS daemon
 //!   calls at startup to materialize
 //!   `${state_dir}/macos-guest/{vmlinuz,initrd.img,rootdisk.raw}`.
-//!   Linux daemons short-circuit this path symmetrically.
+//!   Linux daemons short-circuit this path.
 //!
 //! # Forward-compat
 //!
@@ -86,7 +75,6 @@ pub mod agent;
 pub mod attach;
 pub mod attribution;
 pub mod backend;
-pub mod base_image;
 pub mod codec;
 pub mod egress;
 pub mod error;
@@ -107,13 +95,12 @@ pub mod sandbox;
 pub mod spec;
 /// The per-sandbox SSH client plumbing (gortyn/3.2, ADR 0037): the
 /// `ssh_config` stanza + the `known_hosts` derived from the operator's
-/// trust store. The container backend writes the files into the control
-/// directory; the VM backends deliver the same bytes over the control
+/// trust store. The backends deliver the files over the control
 /// channel (gortyn/3.3) — one derivation, never forked. The derivation is
 /// pure and compiles on every target (the shared `control_host` names its
-/// types on Windows too); only the container tier's writer is Unix-only,
-/// and the HCS tier has no consumer until it delivers the client files
-/// (PRD decision 8) — hence the Windows-only dead-code allow.
+/// types on Windows too); the HCS tier has no consumer until it delivers
+/// the client files (PRD decision 8) — hence the Windows-only dead-code
+/// allow.
 #[cfg_attr(
     windows,
     allow(
@@ -133,8 +120,7 @@ pub mod windows_guest_image;
 pub use attach::{AttachCommand, AttachEvent, AttachInput, AttachSession};
 pub use attribution::Attribution;
 pub use backend::{NativeSandboxBackend, WasmSandboxBackend};
-pub use base_image::{BASE_IMAGE_TARBALL, embedded_hash, rootfs_path, unpack_if_needed};
-pub use egress::{EgressError, EgressProxy};
+pub use egress::EgressProxy;
 pub use error::SandboxError;
 pub use exec::{ExecCommand, ExecStop, ExecStopCause, ExecutionReport, Signal};
 pub use record::{SandboxRecord, WasmModuleRecord};

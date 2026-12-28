@@ -59,20 +59,19 @@ is the sandbox's whole network posture, `#[non_exhaustive]`:
 | `DnsAllowList(NetworkPolicy)` | the declared allow list, via the egress proxy | this subsystem |
 
 Only `DnsAllowList` carries a policy and engages the egress proxy. With `None`
-and `DaemonOnly` the sandbox has no network: an empty network namespace on the
-Linux container tier, a guest without a network device on the micro-VM tiers.
-`Host` is refused before a tier is chosen (`invariants.md` §Sandboxing).
+and `DaemonOnly` the sandbox has no network: a guest without a network device.
+`Host` is refused before a backend is chosen (`invariants.md` §Sandboxing).
 
 ## Architecture: mediated egress
 
-The as-built data path, identical in shape on both backends:
+The as-built data path, identical in shape on every backend:
 
 ```
 harness in sandbox
    │  HTTPS_PROXY=http://127.0.0.2:3128
    ▼
 in-guest relay  (proxenos-agent-entrypoint, binds 127.0.0.2:3128)
-   │  Linux: bind-mounted Unix socket   macOS: vsock port 52001
+   │  vsock port 52001 (Linux, macOS), HvSocket (Windows)
    ▼
 daemon egress proxy  (EgressProxy, proxenos-sandbox/src/egress)
    │  CONNECT host:port  →  policy match  →  capability re-check  →
@@ -83,18 +82,18 @@ real destination  (daemon-side TcpStream::connect to the judged addresses)
      dialer, by MEMBERSHIP, never DNS → the seat's sshd over `proxenos/ssh/1`
 ```
 
-The sandbox has **no NIC and no route off-box** — an empty network namespace on
-Linux (only `lo`), a NIC-less AVF guest on macOS (only `lo`). The single
+The sandbox has **no NIC and no route off-box**: the guest gets no network
+device on any platform and has only `lo`. The single
 outbound path is the in-guest relay the entrypoint binds at
-`EGRESS_RELAY_ADDR` (`127.0.0.2:3128` — a single source of truth shared by both
+`EGRESS_RELAY_ADDR` (`127.0.0.2:3128` — a single source of truth shared by the
 backends' env injection, so the address can never drift; `127.0.0.2` avoids
 colliding with a harness's own `127.0.0.1:3128`). The relay forwards to the
-daemon's `EgressProxy` over a bind-mounted Unix socket (Linux) or vsock 52001
-(macOS).
+daemon's `EgressProxy` over the VM's own egress port: vsock 52001 on Linux and
+macOS, HvSocket on Windows.
 
 This **diverged from the original design** (veth pair + NAT + nftables +
 a daemon-side DNS resolver, sketched in the PRD and `phase-3-design-notes.md`):
-the empty-netns + `HTTPS_PROXY`-relay posture subsumes all of it, and v1.0/3.6
+the no-NIC + `HTTPS_PROXY`-relay posture subsumes all of it, and v1.0/3.6
 reconciled the docs to match. The reconciliation is not a downgrade — it is
 strictly simpler and closes the same channels (see [DNS](#dns-closed-by-construction)).
 
@@ -104,10 +103,10 @@ strictly simpler and closes the same channels (see [DNS](#dns-closed-by-construc
 one pipeline:
 
 - **`mod.rs`** — `EgressProxy`, constructed once at daemon startup over the
-  shared capability engine, audit log, `Attribution` map, per-sandbox
-  `PolicyRegistry`, and `SandboxStore`. `bind_uds(path)` binds the Linux UDS
-  listener (`0600`, owner-only) and spawns the accept loop; `serve_vsock_connection`
-  is the macOS entry. Backends call `register_sandbox_policy` /
+  shared capability engine, audit log, per-sandbox
+  `PolicyRegistry`, and `SandboxStore`. `serve_vsock_connection` is the entry for
+  every backend, whose own accept loop hands it each connection. Backends call
+  `register_sandbox_policy` /
   `unregister_sandbox_policy` as `DnsAllowList` sandboxes start and stop.
 - **`connect_parser.rs`** — `parse_connect` turns the `CONNECT host:port` request
   line into a `ConnectTarget`. The head is read one byte at a time up to the
@@ -116,8 +115,8 @@ one pipeline:
 - **`policy_registry.rs`** — `PolicyRegistry` maps `SandboxId → RegisteredPolicy`
   (`{ policy, capability_id, session, recipe_id }`), the in-memory authority the
   proxy consults per connection.
-- **`proxy.rs`** — `serve`, the transport-neutral per-connection handler both
-  backends converge on.
+- **`proxy.rs`** — `serve`, the transport-neutral per-connection handler every
+  backend converges on.
 - **`mesh.rs`** — the `.mesh` branch's dial seam (gortyn/5.3): `MeshDialSeam`
   (the local pre-check and the dial), late-bound through `MeshDialSlot`,
   its refusals, `MESH_STREAM_LIMIT` and `MESH_TARGET_STREAM_LIMIT`. The kernel's
@@ -127,11 +126,8 @@ one pipeline:
 
 Every connection runs the same sequence; the audit log records the whole arc:
 
-1. **Attribute** the connection to a `SandboxId`. Linux reads the peer's PID via
-   `SO_PEERCRED` (`read_peer_info`) and looks it up in the `Attribution` map;
-   macOS already knows it from the per-VM vsock listener's CID. An
-   unattributable connection is dropped silently — there is no policy to check it
-   against and no sandbox to attribute a row to.
+1. **Attribute** the connection to a `SandboxId`: the one its listener was made
+   for. Each listener belongs to one VM, so nothing is looked up per connection.
 2. **Load** the sandbox's `RegisteredPolicy` from the `PolicyRegistry`; a
    sandbox with no registered policy is dropped.
 3. **Parse** the `CONNECT` line. A malformed head gets `400 Bad Request`.
@@ -424,7 +420,7 @@ v1.0.** DNS is closed by the no-route posture, two ways:
   the DNS-exfiltration channel that the original design's NXDOMAIN resolver was
   meant to guard is already closed, with no resolver to run.
 
-This is the heart of the v1.0/3.6 reconciliation: the empty-netns posture closes
+This is the heart of the v1.0/3.6 reconciliation: the no-NIC posture closes
 DNS *more* simply than a daemon-side resolver would have. **Reserved for v1.x**
 (each a documented add-on, not a casual change): a DNS-based **transparent
 proxy** — synthetic-loopback answers plus an in-guest interceptor — so
@@ -512,23 +508,20 @@ via a `sandboxes` JOIN (no capability gate, consistent with `SandboxList`); the
 
 ## Backends
 
-Both backends converge on the same transport-neutral `serve`; only attribution
+Every backend converges on the same transport-neutral `serve`; only attribution
 and transport differ.
 
-- **Linux** (`backend/native_linux.rs`, `backend/oci_spec.rs`). The sandbox runs
-  in an empty network namespace; the shared `egress.sock` is hard-linked into the
-  per-sandbox control dir (it rides in via the `/run/proxenos` directory bind) so
-  the guest can reach it, and the netns `lo` is brought up via a transient
-  `CAP_NET_ADMIN` grant+drop (youki-0010 resolved; the cap-drop is gated to the
-  Linux path). Attribution is by peer PID (`SO_PEERCRED`). See
-  [`docs/future/0010`](../future/0010-youki-socket-bind-mount-egress.md) and
-  [`0012`](../future/0012-youki-loopback-bring-up.md).
+- **Linux** (`backend/firecracker.rs`). The guest has no network device. Egress
+  runs over the per-VM mux socket `v.sock_52001` and the in-guest relay.
+  Attribution is by that listener: it belongs to one VM, so there is no lookup
+  per connection. The entrypoint raises `lo` for the relay and then drops every
+  capability, whether a relay is wired or not (`future/0182`).
 - **macOS AVF** (`backend/native_macos_vm.rs`, v1.0/3.5). The guest is NIC-less;
   egress runs over a **second per-VM vsock listener on port 52001** (distinct
   from the 52000 control channel — a data-plane channel earns its own listener,
   see [invariants.md](invariants.md)) plus an in-guest relay. `lo` comes up with
-  the AVF guest root's ambient caps, so the Linux cap-drop is gated off this
-  path. Attribution is by the per-VM listener's CID — no per-connection peer
+  the AVF guest root's ambient caps, and the entrypoint drops none there
+  ([`future/0011`](../future/0011-macos-security-probe-parity.md)). Attribution is by the per-VM listener's CID — no per-connection peer
   lookup. The egress channel has **no nonce handshake**: the guest never asserts
   an identity on it (the daemon attributes by listener), so there is no claim to
   bind.

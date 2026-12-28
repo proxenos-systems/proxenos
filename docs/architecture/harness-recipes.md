@@ -70,10 +70,9 @@ is a pure function from a recipe + launch params + a caller-computed
   path and is never read-only, and the kernel derives the image's path from the
   recipe id.
   After the role mounts, resolution appends `Mount::DaemonSocket` — the control
-  channel is platform plumbing a recipe never declares: native-Linux realizes
-  it as the control-dir bind (the per-sandbox `daemon.sock` + the hard-linked
-  `egress.sock` both ride it), AVF ignores it (control is vsock). 4.7 fix #6 —
-  without it every recipe-launched youki guest died at `--daemon` connect.
+  channel is platform plumbing a recipe never declares. No backend mounts
+  anything for it: every guest reaches the control channel over vsock (HvSocket
+  on Windows).
   Iff the recipe declares `agent_brokering`, resolution also appends
   `Mount::AgentSocket { capability_id }` (gortyn/3.2) — the one channel a
   recipe DOES declare: the presence is recipe content, the path
@@ -121,9 +120,9 @@ launch.
 
 Every builder requests `NativeVm`, and a recipe that names no kind means it. A recipe whose
 kind does not exist is refused where it is registered, changed or launched
-([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). A recipe with a
-**read-only bind** needs a read-write one on Linux (read-only serving is owed:
-[`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)).
+([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). A **read-only bind** is
+served on every platform, and the host refuses every change to it. Read-only holds for the
+share, not for the folder ([`sandboxing.md`](sandboxing.md)).
 
 **Why the harness role never shares on the micro-VM tier.** Historically this
 was forced: provisioning writes symlinks — npm and bun both realize

@@ -1,11 +1,15 @@
 # owed/release-readiness/t7/32 — A failed create can leave a container, or its folders, that no row names
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** After 1.0 (operator, 2026-12-23).
 > **Filed:** 2026-12-23 — the libcontainer 0.7.0 bump (`owed/release-readiness/t7/03`), the second review of PR #1041; number assigned by the orchestrator
+> **Fixed:** e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped
+> crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a
+> fix: the Linux container and libcontainer are gone (ADR 0039); pin none the code that had the
+> fault is gone, so nothing is left that a test could reach; run none; applies when always
 
 ## The gap
 
