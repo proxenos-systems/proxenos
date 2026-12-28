@@ -40,6 +40,8 @@
 #[cfg(feature = "mesh")]
 pub mod access;
 #[cfg(feature = "mesh")]
+pub mod arrivals;
+#[cfg(feature = "mesh")]
 pub mod boot;
 #[cfg(feature = "mesh")]
 pub mod cert;
