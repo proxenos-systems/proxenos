@@ -57,6 +57,11 @@ use tokio::sync::{RwLock, mpsc, oneshot};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+/// How long the use of one credential handle may take before the log says that
+/// the sandbox waits for it. A key store that a person has to unlock takes some
+/// seconds when all is well.
+const KEY_STORE_SLOW: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The ONE hook the shared control-channel host is parameterized
 /// over: resolving a connecting peer's transport identity to the
 /// sandbox the backend attributed at `create()` time. Firecracker and
@@ -462,7 +467,11 @@ impl ControlHost {
     ///    already charged and audited and dropping them converts a charged use
     ///    into nothing at all;
     /// 3. returns the error, naming how many of how many were delivered, so
-    ///    the caller's log says what the audit trail means.
+    ///    the caller's log says what the audit trail means. If the connection
+    ///    is gone by then, none were, and the error names the failure too.
+    ///
+    /// The key store has no time limit here: it may be waiting for a person.
+    /// A wait of [`KEY_STORE_SLOW`] is logged once, and so is its end.
     ///
     /// The caller can be aborted at any await here (a close ends the control
     /// loop). Each use of a handle therefore runs in a task of its own: once
@@ -484,16 +493,42 @@ impl ControlHost {
         let mut resolved: Vec<(String, Zeroizing<String>)> = Vec::with_capacity(total);
         let mut failure: Option<(String, SandboxError)> = None;
 
-        for entry in pending.entries {
+        for (index, entry) in pending.entries.into_iter().enumerate() {
             let broker = Arc::clone(&self.broker);
             let (handle_id, operation) = (entry.handle_id, entry.operation);
             let owning_task = pending.owning_task;
-            let using = tokio::spawn(async move {
+            let mut using = tokio::spawn(async move {
                 broker
                     .use_handle_from_sandbox(handle_id, operation, owning_task, sandbox_id)
                     .await
             });
-            let value = match using.await {
+            let asked = tokio::time::Instant::now();
+            let used = match tokio::time::timeout(KEY_STORE_SLOW, &mut using).await {
+                Ok(used) => used,
+                Err(_) => {
+                    tracing::warn!(
+                        backend = self.backend_name,
+                        sandbox_id = %sandbox_id,
+                        entry = %entry.name,
+                        position = index + 1,
+                        total,
+                        waited_secs = asked.elapsed().as_secs(),
+                        "still waiting for a credential of this sandbox; until it is answered, \
+                         commands in the sandbox are refused as \"not found\" — the key store \
+                         may be locked, or waiting for a person"
+                    );
+                    let used = using.await;
+                    tracing::info!(
+                        backend = self.backend_name,
+                        sandbox_id = %sandbox_id,
+                        entry = %entry.name,
+                        waited_secs = asked.elapsed().as_secs(),
+                        "the wait for a credential of this sandbox is over"
+                    );
+                    used
+                }
+            };
+            let value = match used {
                 Ok(used) => used.map_err(|e| e.to_string()),
                 // The task panicked, or proxd ends.
                 Err(_) => Err("the broker gave no answer".to_string()),
@@ -522,10 +557,15 @@ impl ControlHost {
         // Deliver what was resolved even on the failure path — those uses are
         // already charged and audited.
         if !resolved.is_empty() {
-            let room = outgoing
-                .reserve()
-                .await
-                .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
+            let room = outgoing.reserve().await.map_err(|e| {
+                let earlier = failure.as_ref().map_or_else(String::new, |(name, error)| {
+                    format!("; resolution had failed at {name:?}: {error}")
+                });
+                SandboxError::Backend(format!(
+                    "credential env send: {e}; delivered 0 of {total} entries, {delivered} \
+                     resolved{earlier}"
+                ))
+            })?;
             let entries = resolved
                 .into_iter()
                 .map(
@@ -3357,6 +3397,88 @@ mod tests {
         assert_eq!(env.entries.len(), 1);
         assert_eq!(env.entries[0].value, "shared-secret-bytes");
         assert_eq!(use_count(&th.host.broker, third).await, 0);
+    }
+
+    /// A key store that does not answer gets one WARN at 10 s, and one INFO when
+    /// it answers after all; the credentials still arrive. A read that is
+    /// answered at once has no line.
+    #[tokio::test]
+    async fn a_key_store_that_does_not_answer_is_logged_once() {
+        use std::time::Duration;
+        let tmp = TempDir::new().unwrap();
+        let (secrets, mut asked) = AskingStore::new();
+        let th = test_host_over(&tmp, secrets).await;
+        let (id, pending) = pending_handles(&th, &["FIRST", "SECOND"]).await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        let lines = |level| events.fields_for(level, &id.to_string());
+        let (tx, mut rx) = mpsc::channel::<SandboxControlFrame>(4);
+        let (sent, ()) = tokio::join!(th.host.send_credential_env(id, pending, &tx), async {
+            asked.recv().await.unwrap().send(true).unwrap();
+            let second = asked.recv().await.unwrap();
+            // The clock stands still only while the store is asked: no database
+            // work is under way that a jump could time out.
+            tokio::time::pause();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert_eq!(events.snapshot(), vec![], "no line before 10 s");
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            assert_eq!(lines(tracing::Level::WARN).len(), 1, "one line at 10 s");
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::time::resume();
+            assert_eq!(events.snapshot().len(), 1, "no second line");
+            second.send(true).unwrap();
+        });
+        sent.expect("both are delivered");
+        let warned = &lines(tracing::Level::WARN)[0];
+        assert_eq!(
+            (&*warned["entry"], &*warned["position"], &*warned["total"]),
+            ("SECOND", "2", "2")
+        );
+        assert!(
+            warned["message"].contains("the key store may be locked"),
+            "{warned:?}"
+        );
+        let answered = lines(tracing::Level::INFO);
+        assert_eq!(answered.len(), 1, "{answered:?}");
+        let waited: u64 = answered[0]["waited_secs"].parse().unwrap();
+        assert!(waited >= 71, "the whole wait: {waited} s");
+        assert_eq!(events.snapshot().len(), 2);
+        let Some(ScfBody::CredentialEnv(env)) = rx.try_recv().unwrap().body else {
+            panic!("expected a CredentialEnv frame");
+        };
+        assert_eq!(env.entries.len(), 2);
+    }
+
+    /// The sandbox's connection is gone when its credentials are resolved: the
+    /// error says that none arrived, how many were resolved, and what had
+    /// failed before, if anything.
+    #[tokio::test]
+    async fn credentials_lost_with_the_connection_are_counted() {
+        for second_works in [true, false] {
+            let tmp = TempDir::new().unwrap();
+            let (secrets, mut asked) = AskingStore::new();
+            let th = test_host_over(&tmp, secrets).await;
+            let (id, pending) = pending_handles(&th, &["FIRST", "SECOND"]).await;
+            let (tx, rx) = mpsc::channel::<SandboxControlFrame>(4);
+            drop(rx);
+            let (sent, ()) = tokio::join!(th.host.send_credential_env(id, pending, &tx), async {
+                asked.recv().await.unwrap().send(true).unwrap();
+                asked.recv().await.unwrap().send(second_works).unwrap();
+            });
+            let err = sent.expect_err("nobody receives").to_string();
+            let resolved = if second_works { 2 } else { 1 };
+            assert!(
+                err.contains(&format!("delivered 0 of 2 entries, {resolved} resolved")),
+                "{err}"
+            );
+            assert_eq!(
+                err.contains("resolution had failed at \"SECOND\": "),
+                !second_works,
+                "{err}"
+            );
+        }
     }
 
     /// A `LiveControlChannel` whose `outgoing` is already FULL, so the

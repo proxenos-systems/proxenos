@@ -4142,6 +4142,99 @@ mod tests {
         );
     }
 
+    /// The lines of the supervisor about `id`, by level.
+    fn supervisor_lines(
+        events: &crate::test_support::SandboxEvents,
+        level: tracing::Level,
+        id: SandboxId,
+    ) -> Vec<String> {
+        let fields = events.fields_for(level, &id.to_string());
+        fields.iter().map(|f| f["message"].clone()).collect()
+    }
+
+    /// A VMM that does not end after the stop at its time limit (its signal goes
+    /// to a decoy) gets one WARN after the kill's bound, and one INFO when it has
+    /// ended; the row stays active until then.
+    #[tokio::test]
+    async fn a_vmm_that_outlives_its_time_limits_stop_is_logged_once() {
+        use tracing::Level;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend::fc_supervisor_task",
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        let (mut decoy, decoy_pid, _pidfd) = decoy();
+        let fixture =
+            destroy_fixture_in(false, None, Duration::from_millis(100), Some(decoy_pid)).await;
+        let lines = |level| supervisor_lines(&events, level, fixture.id);
+        tokio::time::timeout(Duration::from_secs(10), decoy.wait())
+            .await
+            .expect("the wall clock signals its group")
+            .unwrap();
+
+        // The clock stands still only while the supervisor waits: no database
+        // work is under way that a jump could time out.
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(events.snapshot(), vec![], "no line within the bound");
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let warned = lines(Level::WARN);
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(warned[0].contains("has not ended"), "{warned:?}");
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        tokio::time::resume();
+        assert_eq!(events.snapshot().len(), 1, "no second line");
+        fixture.assert_active().await;
+
+        fixture.sigkill();
+        fixture.await_the_reap().await;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while fixture.terminal_events().await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the end closes the row");
+        assert_eq!(
+            fixture.reason().await,
+            Some(TerminationReason::WallClockExceeded)
+        );
+        let ended = lines(Level::INFO);
+        assert_eq!(ended.len(), 1, "{ended:?}");
+        assert!(ended[0].contains("has ended after all"), "{ended:?}");
+    }
+
+    /// The stop at the time limit fails (0 names no process group, so nothing is
+    /// signalled): a WARN says so at once. A destroy that owns the cleanup leaves
+    /// this task no stop, and no line however long the VMM stays.
+    #[tokio::test]
+    async fn a_failed_stop_at_the_time_limit_is_logged_and_a_destroys_is_not() {
+        use tracing::Level;
+        // The destroy's first: its supervisor stays silent beside the next one.
+        for destroy_owns in [true, false] {
+            let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+                "proxenos_sandbox::backend::fc_supervisor_task",
+            ));
+            let _subscriber = tracing::subscriber::set_default(events.clone());
+            let fixture =
+                destroy_fixture_in(false, None, Duration::from_millis(100), Some(0)).await;
+            fixture
+                .gate
+                .destroy_owns_cleanup
+                .store(destroy_owns, Ordering::Release);
+            tokio::time::pause();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if destroy_owns {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                assert_eq!(events.snapshot(), vec![], "the destroy's to say");
+            } else {
+                let warned = supervisor_lines(&events, Level::WARN, fixture.id);
+                assert_eq!(warned.len(), 1, "{warned:?}");
+                assert!(warned[0].contains("could not be killed"), "{warned:?}");
+            }
+            tokio::time::resume();
+        }
+    }
+
     /// future/0118, the other order: a destroy that neither signalled nor saw an
     /// end leaves everything to the wall clock, which then closes the row.
     ///

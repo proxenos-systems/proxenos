@@ -421,6 +421,10 @@ Linux build box, then install it:
 On fsn1 (B0b), the binary is production's own; don't replace it. **Undo:**
 delete the file.
 
+**Before an update.** Read the relay's `[coordinator] relay_urls`. With more
+than one entry, agora from this build on does not start: name the box's own
+relay only.
+
 ### B3. The ceremony that names the relay (with R4's runbook)
 
 This is the Q2 default. agora-beta boots from the test mesh's root (the
@@ -643,7 +647,12 @@ limit was set on that box, and `MemorySwapMax` is `0`. `infinity` means that
 there is no limit: stop, and look at the unit. A relay that hits the limit
 restarts, with what every restart brings: its connections drop, and until
 the members hand their lists in again it knows only the one in its boot
-file, which can be older (owed release-readiness/t13/48).
+file, which can be older (owed release-readiness/t13/48). Two parts of what
+the relay holds are bounded by design: a key cache of fixed size, and what
+the coordinator's endpoint keeps for past arrivals, which each replacement
+frees for new ones; the size that the system shows for the process need not
+fall when that happens, and can go on growing until a restart
+(`crates/proxenos-agora/README.md`).
 
 Then, from the Mac:
 

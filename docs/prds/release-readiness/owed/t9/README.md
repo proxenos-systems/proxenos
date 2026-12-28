@@ -134,7 +134,7 @@
 
 **[65](./65-a-relay-row-missing-a-key-is-refused-without-its-position.md)** a relay row missing a key is refused without its position — Owed · hardening · cost.
 
-**[66](./66-a-hosted-relay-s-coordinator-holds-state-for-every-stranger-it-refuses.md)** a hosted relay's coordinator holds state for every stranger it refuses — Owed · hardening · later-phase.
+**[66](./66-a-hosted-relay-s-coordinator-holds-state-for-every-stranger-it-refuses.md)** a hosted relay's coordinator holds state for every stranger it refuses — Fixed · hardening · later-phase. Fixed: PR #1148 (2026-12-28) — shipped crates/proxenos-agora/src/replace.rs::serve_hosted; deviation the bound is the coordinator's part only, a replacement of its endpoint after a count of arrivals, which frees what that endpoint kept for past arrivals (measured in live bytes on macOS and Linux, the records kept outside the repository), the size that the system shows for the process need not fall with it and on Linux still grew over many replacements, its cause is not established and nothing was measured at the shipped count, so that size stays open in owed t9/182 and is decided again before the public launch, the relay's key cache is bounded by its fixed size and no replacement frees it, the box-level memory ceiling with restart is the operator's setting on the box (docs/beta/operator-runbook.md) and nothing here sets it, and the door's rebuild, a seat's endpoint and a long idle are owed t9/182 too; pin proxenos-agora::the_coordinator_is_replaced_at_the_count_and_serves_its_member_again; run 20261228-192902Z-44412-000000 MET 0/1; applies when agora runs as a hosted relay
 
 **[67](./67-the-local-appimage-build-does-not-check-bun-or-freeze-the-lockfile.md)** the local AppImage build does not check bun against the pin or freeze the lockfile — Owed · defect · low · cost.
 
@@ -366,7 +366,7 @@
 
 **[181](./181-the-release-workflow-does-not-check-the-locks-for-advisories.md)** The release workflow does not check the locks for advisories — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/182: unfiled -->
+**[182](./182-the-snapshot-door-s-endpoint-is-not-rebuilt-and-t9-66-leaves-three-points-open.md)** the snapshot door's endpoint is not rebuilt, and t9/66 leaves three points open — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/183: unfiled -->
 

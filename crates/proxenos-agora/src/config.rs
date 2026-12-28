@@ -297,7 +297,8 @@ pub struct CoordinatorSection {
     pub transport_key: PathBuf,
     /// Home-relay URLs for the coordinator endpoint (typically agora's own
     /// relay half's public URL, so members reach the coord service through
-    /// it). Empty = relays disabled (the LAN-coordinator config).
+    /// it). Empty = relays disabled (the LAN-coordinator config). A hosted
+    /// relay takes at most one entry, its own: more are refused.
     #[serde(default)]
     pub relay_urls: Vec<String>,
     /// mDNS LAN discovery for the coordinator endpoint. Absent = ON for a
@@ -317,6 +318,7 @@ impl Config {
             toml::from_str(&text).map_err(|e| anyhow::anyhow!("parse {}: {e}", path.display()))?;
         config.path = Some(path.to_path_buf());
         config.refuse_a_door_at_port_0()?;
+        config.refuse_a_second_hosted_relay_address()?;
         Ok(config)
     }
 
@@ -341,6 +343,29 @@ impl Config {
                 "{file}[relay.entitlement.door] bind = {}: the door needs a fixed port, the one \
                  joining machines dial; port 0 picks a new port at every start",
                 door.bind
+            );
+        }
+        Ok(())
+    }
+
+    /// A hosted relay names one relay address, its own: more than one entry
+    /// in `[coordinator] relay_urls` is refused. The coordinator's endpoint
+    /// is replaced by a count of what passes this box's own relay
+    /// ([`crate::replace`]); what reaches it over a second relay is not
+    /// counted. Called at load and at the hosted relay's start, like
+    /// [`Self::refuse_a_door_at_port_0`]. A single-mesh relay is not asked.
+    pub(crate) fn refuse_a_second_hosted_relay_address(&self) -> anyhow::Result<()> {
+        let hosted = self.relay.as_ref().is_some_and(|r| r.entitlement.is_some());
+        let entries = self.coordinator.as_ref().map_or(0, |c| c.relay_urls.len());
+        if hosted && entries > 1 {
+            let file = self
+                .path
+                .as_ref()
+                .map(|p| format!("{}: ", p.display()))
+                .unwrap_or_default();
+            anyhow::bail!(
+                "{file}[coordinator] relay_urls has {entries} entries: a hosted relay names one \
+                 relay address, its own"
             );
         }
         Ok(())
@@ -657,6 +682,50 @@ transport_key = "/k"
         assert_eq!(started, refusal);
         std::fs::write(&path, door("0.0.0.0:443")).unwrap();
         Config::load(&path).expect("a fixed port loads");
+    }
+
+    /// A hosted relay names one relay address, its own: more than one entry
+    /// in `[coordinator] relay_urls` is refused, the same one twice too. At
+    /// load the refusal names the file; at the hosted relay's start, for a
+    /// `Config` built from text, it names none. No entry and one entry load,
+    /// and a single-mesh relay keeps its two.
+    #[tokio::test]
+    async fn a_hosted_relay_with_two_relay_addresses_is_refused_at_load_and_at_the_start() {
+        const HOSTED_MODE: &str = "[relay.entitlement]\nissuer_pubs = [\"/i.sec1\"]\n";
+        const OWN: &str = "\"https://relay.example.org\"";
+        const TWO: &str = "\"https://relay.example.org\", \"https://other.example.org\"";
+        const TWICE: &str = "\"https://relay.example.org\", \"https://relay.example.org\"";
+        let dir = tempfile::tempdir().unwrap();
+        let root_pub = dir.path().join("r.sec1");
+        std::fs::write(&root_pub, b"r").unwrap();
+        let config = |entitlement: &str, relay_urls: &str| {
+            format!(
+                "root_pub = {root_pub:?}\nboot_snapshot = \"/s.bin\"\n[relay]\n\
+                 http_bind = \"0.0.0.0:3340\"\n{entitlement}[coordinator]\n\
+                 transport_key = \"/k\"\nrelay_urls = [{relay_urls}]\n"
+            )
+        };
+        let refusal = "[coordinator] relay_urls has 2 entries: a hosted relay names one relay \
+                       address, its own";
+        let path = dir.path().join("agora.toml");
+        for two in [TWO, TWICE] {
+            std::fs::write(&path, config(HOSTED_MODE, two)).unwrap();
+            let err = Config::load(&path).expect_err("two entries").to_string();
+            assert_eq!(err, format!("{}: {refusal}", path.display()));
+        }
+        let built: Config = toml::from_str(&config(HOSTED_MODE, TWO)).unwrap();
+        let started = tokio::time::timeout(std::time::Duration::from_secs(10), crate::run(built))
+            .await
+            .expect("start-up returns before anything serves")
+            .expect_err("two entries")
+            .to_string();
+        assert_eq!(started, refusal);
+        for one_or_none in [OWN, ""] {
+            std::fs::write(&path, config(HOSTED_MODE, one_or_none)).unwrap();
+            Config::load(&path).expect("no entry and one entry load");
+        }
+        std::fs::write(&path, config("", TWO)).unwrap();
+        Config::load(&path).expect("a single-mesh relay keeps its two");
     }
 
     #[test]

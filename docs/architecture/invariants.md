@@ -5075,6 +5075,30 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   another mesh over a real relay, by
   `one_endpoint_over_the_relay_cannot_hold_every_slot` and
   `one_mesh_over_the_relay_cannot_hold_every_slot`.
+- **A hosted relay replaces its coordinator's endpoint** after 450,000 arrivals, at most
+  once in 2 minutes. An arrival is a relay connection that the gate lets in, a direct dial
+  to the coordinator whose handshake finishes, is refused or fails, or a dial by relay
+  whose handshake is refused, fails or finishes under another key than its relay
+  connection's; one that the handshake deadline cuts off does not count. The relay
+  connections open at a replacement count again for the next one. The old endpoint leaves
+  the box's relay before the new one
+  binds; after two waits of 5 s the new one binds anyway, with a log line if the relay
+  still holds the old one's connection. Slots,
+  revocations and the machines' relay connections stay; a machine's connection to the
+  coordinator ends. The numbers are choices. Pinned by
+  `a_hosted_relay_replaces_by_the_named_constants`,
+  `a_replacement_is_due_at_the_count_once_the_gap_has_passed` and
+  `the_coordinator_is_replaced_at_the_count_and_serves_its_member_again`; what counts as
+  an arrival, by `hosted_arrivals_count_every_admission_and_every_end`,
+  `relay_arrivals_and_direct_handshakes_are_counted_together`,
+  `a_member_that_dials_by_relay_is_one_arrival`,
+  `handshakes_under_other_keys_over_one_relay_connection_are_counted`,
+  `a_handshake_the_deadline_ends_is_not_counted_as_resolved` and
+  `connections_open_at_a_replacement_count_for_the_next_one`; the order at the relay, by
+  `a_replacement_takes_the_old_endpoint_out_of_the_relay_first`,
+  `a_stale_connection_that_comes_back_is_not_taken_for_gone` and
+  `a_connection_whose_end_never_comes_holds_the_bind_for_two_waits_only`; that the slots
+  and the revocations stay, by `a_replacement_keeps_the_slots_and_the_revocations`.
 - **A mesh endpoint limits each connection:** at most 32 MiB that the peer has sent and
   nobody has read yet, at most 100 streams both ways at once, no one-way stream and no
   datagram, set at every bind and rebind. The relay's snapshot door has tighter limits of
