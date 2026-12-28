@@ -132,7 +132,7 @@ impl Generations {
         }
         let carried = std::mem::take(&mut self.current);
         // One generation back is still spendable; two back cannot be. A
-        // clock set back by more than a generation lands here too and drops
+        // clock set back past the generation before lands here too and drops
         // both, which costs the holders one extra round trip.
         self.previous = if epoch == self.epoch + 1 {
             carried
@@ -642,7 +642,7 @@ mod tests {
     }
 
     /// A request that read its clock just before the generation turned, and came
-    /// second, drops no live nonce. A clock set back by more than one does.
+    /// second, drops no live nonce. A clock set back past the one before does.
     #[test]
     fn a_late_request_does_not_turn_the_generation_back() {
         let store = NonceStore::with_ttl(120);

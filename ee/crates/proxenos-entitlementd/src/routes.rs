@@ -167,8 +167,8 @@ pub(crate) struct RateLimiter {
     max: u32,
     window_secs: u64,
     /// `(the window these counts belong to, per-source counts)`. Holding the
-    /// window ONCE rather than per entry is what makes rollover a single
-    /// `clear()`: in a fixed window every count from an elapsed window is
+    /// window ONCE rather than per entry is what makes rollover one fresh
+    /// map: in a fixed window every count from an elapsed window is
     /// already dead, so there is nothing to scan and nothing to keep.
     seen: Mutex<(u64, HashMap<IpAddr, u32>)>,
 }
@@ -709,8 +709,8 @@ mod tests {
     }
 
     /// A request that read its clock just before the window turned, and came
-    /// second, takes no count of the new window back. A clock set back by more
-    /// than one window starts again.
+    /// second, takes no count of the new window back. A clock set back past the
+    /// window before starts again.
     #[test]
     fn a_late_request_does_not_turn_the_window_back() {
         let limiter = limiter(1, 60);

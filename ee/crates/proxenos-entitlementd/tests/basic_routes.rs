@@ -209,6 +209,7 @@ async fn a_nonce_is_spent_by_the_first_attempt_good_or_bad() {
 /// The limit also stands before the decode, so junk is counted like the rest.
 #[tokio::test]
 async fn a_limited_caller_spends_no_nonce() {
+    away_from_the_turn_of_an_hour().await;
     let service = Service::start().await;
     let root = Root::new(0x21);
     let nonce = service.nonce().await;
@@ -243,6 +244,7 @@ async fn a_limited_caller_spends_no_nonce() {
 /// number and itself both sent from there.
 #[tokio::test]
 async fn ten_whole_actions_an_hour_pass_from_one_address() {
+    away_from_the_turn_of_an_hour().await;
     let service = Service::start().await;
     let peer = service.fresh_peer();
     for n in 1..=10 {
@@ -257,8 +259,8 @@ async fn ten_whole_actions_an_hour_pass_from_one_address() {
 }
 
 /// Callers of the free routes who hang up while the database is locked leave
-/// their connections busy until it is free again. Those are never the paid
-/// routes' connections, however many hang up.
+/// their connections busy until it is free again, or until the busy timeout. Those
+/// are never the paid routes' connections, however many hang up.
 #[tokio::test]
 async fn callers_who_hang_up_take_no_connection_from_the_paid_routes() {
     let service = Service::start().await;
@@ -298,6 +300,7 @@ async fn deleting_the_registration_leaves_a_paid_subscription_alone() {
 /// must count the client that it names, on each of the five routes.
 #[tokio::test]
 async fn the_limits_count_the_forwarded_client() {
+    away_from_the_turn_of_an_hour().await;
     let service = Service::with(|state| state.trusting_forwarded_for(true)).await;
     let proxy = service.fresh_peer();
     // The limit stands before the body is decoded, so a body that is no request
@@ -557,9 +560,10 @@ async fn malformed_requests_are_refused_by_name() {
     assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
 }
 
-/// Wait until midnight UTC is not about to fall into the test.
-async fn away_from_midnight() {
-    let left = 86_400 - now().rem_euclid(86_400);
+/// Wait until the turn of an hour, midnight UTC among them, is not about to fall
+/// into the test: the counts start again then, and the daily totals move on.
+async fn away_from_the_turn_of_an_hour() {
+    let left = 3_600 - now().rem_euclid(3_600);
     if left < 30 {
         tokio::time::sleep(Duration::from_secs(left.unsigned_abs() + 1)).await;
     }
@@ -568,7 +572,7 @@ async fn away_from_midnight() {
 /// A service whose count of today is a whole day's: the registrations of the day
 /// it started on are never shown.
 async fn running_for_days() -> Service {
-    away_from_midnight().await;
+    away_from_the_turn_of_an_hour().await;
     let service = Service::start().await;
     let earlier = u64::try_from(now()).expect("positive") - 3 * 86_400;
     service.basic.daily_totals(earlier);
@@ -642,7 +646,7 @@ async fn every_internal_error_is_counted() {
 /// The page is on its own listener only, and today's count is not on it.
 #[tokio::test]
 async fn the_totals_page_is_apart_and_holds_back_the_running_day() {
-    away_from_midnight().await;
+    away_from_the_turn_of_an_hour().await;
     let mut service = Service::start().await;
     service.act(&Root::new(0x21), REGISTER).await;
     let get = || {
