@@ -5582,10 +5582,19 @@ mod tests {
             let server = server.clone();
             tokio::spawn(async move { while server.accept().await.is_ok() {} })
         };
-        until("the slots filled a second time", || {
-            server.handshakes_started.load(Ordering::Relaxed) >= dials
-        })
-        .await;
+        // As `until`, but a failure says how many had started (owed release-readiness/t13/214).
+        let mut count = 0;
+        for _ in 0..200 {
+            count = server.handshakes_started.load(Ordering::Relaxed);
+            if count >= dials {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(
+            count >= dials,
+            "never: the slots filled a second time: {count} of {dials} handshakes started"
+        );
         let said = said();
         assert_eq!(said.len(), 1, "one line for two fillings: {said:?}");
         assert!(said[0].contains(" WARN mesh: "), "{said:?}");

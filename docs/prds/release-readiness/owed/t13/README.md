@@ -449,7 +449,7 @@
 
 **[223](./223-sandbox-attach-raw-has-not-run-on-linux.md)** `sandbox attach --raw` has not run on Linux — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/224: unfiled -->
+**[224](./224-a-sandbox-s-new-connections-can-be-cut-off-while-it-downloads.md)** A sandbox's new connections can be cut off while it downloads — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t13/225: unfiled -->
 
