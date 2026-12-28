@@ -118,7 +118,7 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   keeps failing is a bounded-retry DEGRADED START (rows stay active, one loud
   WARN, the daemon starts) — never a refusal to start.
 - The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (1 GiB floor).
-  Reached by `NativeVm` only (`Native` is refused): harness role = the
+  Reached by `NativeVm` only: harness role = the
   recipe's harness image on SCSI LUN 1 (per-VM write ACE set by proxd, never
   the helper; READ handle + `LockFileEx`); workspace = vp9fs share when
   supplied (the one 564 port; the helper adds it after the start with the

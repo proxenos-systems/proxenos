@@ -6246,7 +6246,7 @@ Field meanings:
 
 - **Date:** 2026-11-16
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-readd-later-4
 - **Question:** A note to the operator showed that the re-add warning of rr-859-row-1 missed two cases the continuity marker also misses: the removed member's endpoint back with a different key, and a keyless member's endpoint back with a key. Warn in those too?
 - **Decision:** Warn in all three cases, each with its own approved words after the same opening: the key dropped (rr-859-row-1's line, unchanged), replaced, or added. When the keys match, or neither side has one, the continuity marker already shows a re-enrollment, so no fourth case exists. The membership diff and the signing engine are not changed.
 - **Why:** The reason the arbiter put to the operator: a key changed in place on a member that stays gets its own row, and the same change by remove-and-re-add read as an unrelated machine. The operator gave none of their own.
@@ -11923,7 +11923,7 @@ Field meanings:
 
 - **Date:** 2026-10-20
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-container-tier-removed-1
 - **Question:** On a Linux daemon without the container opt-in, a stored container-tier recipe ran the whole launch (pre-issuing capabilities and credential handles and reserving the managed harness folder) before the registry refused it, then revoked everything. File an owed item, or fix it in #698?
 - **Decision:** Fix it in #698. The kernel carries the daemon's container opt-in, unset meaning unchecked, and on Linux refuses a native or unspecified-tier recipe beside the existing checks that run before any capability is minted, reusing the sandbox crate's refusal text. One kernel test with its splice.
 - **Why:** It is a tightening: the same refusal and text, earlier, before any grant exists.

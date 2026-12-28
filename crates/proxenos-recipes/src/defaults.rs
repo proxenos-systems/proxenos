@@ -150,9 +150,7 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
         // macOS/Windows (the native backend IS a VM); on Linux it routes
         // to the Firecracker tier — role mounts become guest tmpfs when the
         // launch supplies no host paths and 9p shares when it does
-        // (byzantion/9.5), and a KVM-less host refuses `unavailable` (never
-        // a silent container downgrade). The container-tier escape hatch is
-        // `recipe register --tier container`.
+        // (byzantion/9.5), and a KVM-less host refuses `unavailable`.
         kind_requested: SandboxKindRequest::NativeVm,
         limits: ResourceLimits {
             memory_bytes: 4 << 30,
@@ -293,10 +291,7 @@ pub fn claude_code_variant(
 ) -> Result<HarnessRecipe, RecipeError> {
     let mut r = claude_code_broker_recipe();
     r.name = name.into();
-    // release-readiness T7f (ADR 0038): every builder requests the VM
-    // floor, the seeds' posture. On Linux the container tier is opt-in
-    // (`[sandbox] allow_container`); the CLI's `--tier container` sets this
-    // field after the build, and a daemon without the key refuses it.
+    // Every builder requests the VM.
     r.kind_requested = SandboxKindRequest::NativeVm;
     // The endpoint defaults to the broker (the cloned base); an explicit
     // base_url may redirect it at a direct backend. `None` stays brokered.
@@ -386,12 +381,7 @@ pub fn claude_code_interactive_broker_variant(
 ) -> Result<HarnessRecipe, RecipeError> {
     let mut r = claude_code_broker_recipe();
     r.name = name.into();
-    // release-readiness T7f (ADR 0038): the VM floor, like every builder.
-    // On Linux's Firecracker tier the harness role is guest tmpfs, so a
-    // subscription login lasts one launch until harness images land; the
-    // opt-in container tier (`--tier container` + `[sandbox]
-    // allow_container`) keeps it (harness-recipes.md
-    // §`claude-code-subscription`).
+    // The VM, like every builder.
     r.kind_requested = SandboxKindRequest::NativeVm;
     // The brokered base's npm+github policy, plus the two hosts interactive
     // claude's hardcoded startup preflight + auth gate require (HTTPS — v1.0
@@ -1231,9 +1221,8 @@ mod tests {
         );
     }
 
-    /// release-readiness T7f (ADR 0038): the three brokered SEEDS and both
-    /// registered variants request the VM floor — on Linux the container
-    /// tier is opt-in, so no builder may produce it by default.
+    /// The three brokered SEEDS and both registered variants request the VM,
+    /// the only kind of sandbox that starts (ADR 0039).
     #[test]
     fn every_builder_requests_the_vm_floor() {
         for seed in [
@@ -1908,7 +1897,7 @@ mod tests {
         assert_eq!(
             r.kind_requested,
             SandboxKindRequest::NativeVm,
-            "the builder requests the VM floor (a registered copy takes --tier)"
+            "the builder requests the VM"
         );
         assert_eq!(
             r.id,

@@ -1,630 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Milestone 4.9 LIVE end-to-end test: drive the full sandbox lifecycle
-//! (`create -> exec -> destroy`) and the flagship security scenarios
-//! through the host-facing IPC RPCs against a real `proxd` subprocess
-//! that creates a REAL native-Linux container.
+//! Milestone 4.9 LIVE end-to-end test (Linux half): the lifecycle and the
+//! security scenarios of a sandbox through the host-facing IPC RPCs, against a
+//! real `proxd` subprocess that starts a REAL Firecracker micro-VM.
 //!
 //! This complements the hermetic `sandbox_e2e.rs` (capability / error /
-//! ownership wiring with no live container) and the backend-level
-//! `proxenos-sandbox/tests/native_linux.rs` (drives the backend directly,
-//! bypassing the IPC / dispatch / capability wire). 4.9 is the only test
-//! that proves the WHOLE stack live, through the daemon.
+//! ownership wiring with no live sandbox) and the backend's own live tests
+//! (`proxenos-sandbox/tests/integration/firecracker.rs`), which bypass the IPC /
+//! dispatch / capability wire. The macOS twin is `sandbox_live_e2e_macos.rs`; what
+//! only this tier has, and a credential's way into the guest, is in
+//! `sandbox_live_e2e_firecracker.rs`.
 //!
-//! The backend-neutral harness (the `proxd` subprocess driver + the IPC /
-//! credential / spec helpers) lives in `tests/common/mod.rs`, shared with the
-//! macOS AVF analogue `sandbox_live_e2e_macos.rs`. Only the Linux-specific
-//! bits stay here: kernel-feature gating, the static-musl `seccomp-probe`
-//! fixture, and the `/proc`-based liveness check.
-//!
-//! Gating: needs cgroup v2 + unprivileged user namespaces (kernel
-//! features) AND a `proxd` whose embedded base image is non-empty. `proxd`
-//! embeds the base image at BUILD time (`base_image.rs`'s `include_bytes!`),
-//! so the proxd binary used here is only useful if it was *built* with the
-//! image present (a host build, or `PROXENOS_PREBUILT_BASE_IMAGE` set). When
-//! the embedded image is empty (or cgroups/systemd are unavailable),
-//! `SandboxCreate` fails and the test self-skips with a clear message, so
-//! `cargo test --workspace` stays green on unprivileged / no-image CI.
-//!
-//! The spawned `proxd` runs as the test process's (non-root) uid, so it
-//! exercises the rootless path (systemd user cgroup manager) — see
-//! docs/decisions/0008. The entrypoint's "peer closed or recv error" line
-//! under `--nocapture` is expected teardown noise, not a failure.
+//! A host without the tier (KVM, the firecracker binary, an embedded guest)
+//! answers a create `unavailable`, which skips, or fails where the tier is
+//! required (`common::defer_firecracker_tier`).
 
 #![cfg(target_os = "linux")]
-
-// The host-door leg writes a `[mesh]` table, which a mesh-less proxd refuses.
-#[cfg(feature = "mesh")]
-mod host_door;
 
 use crate::common::*;
 use anyhow::{Context, Result, anyhow};
 use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery};
-use proxenos_capabilities::{CapabilityGrant, CredentialOperation, encode_grant};
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_proto::sandbox as sbx;
-use proxenos_types::CredentialId;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::TempDir;
-use uuid::Uuid;
-
-// =============================================================================
-// Gating (Linux-only): `common::kernel_skip_reason` (the host_posture::classify
-// refusals the backend's create would return); the base-image availability is
-// probed by the first live
-// `SandboxCreate` instead (see `common::create_live`).
-// =============================================================================
-
-// =============================================================================
-// Test A — happy-path lifecycle (create -> exec(credential+workspace) ->
-// destroy), with the handle.used/calling_sandbox audit + cleanup asserts.
-// =============================================================================
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_happy_path_create_exec_destroy() -> Result<()> {
-    let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_happy_path_create_exec_destroy: {reason}");
-        return Ok(());
-    }
-
-    // Host workspace with a known file.
-    let workspace = TempDir::new()?;
-    let file_bytes = b"proxenos-live-e2e-workspace-payload\n";
-    std::fs::write(workspace.path().join("data.txt"), file_bytes)?;
-
-    // The secret + its sha256, so the in-guest /bin/sh compares the EXACT
-    // value without ever echoing it to stdout.
-    let secret = b"s3cr3t-live-e2e-value";
-    let secret_hash = sha256_hex(secret);
-
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-
-    let open = open_session(&mut d).await?;
-    assert_eq!(open.bindings[0].role_id, "owner");
-    let sandbox_id; // captured for the audit assert after shutdown
-
-    {
-        // Resolve the owner's seeded caps; CredentialUse is NOT seeded, so mint it.
-        let caps = list_capabilities(&mut d, "session").await?;
-        let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
-        let manage_cap = find_cap(&caps, "credential_manage")?;
-
-        // Enroll a credential, mint a CredentialUse cap covering it, issue a handle.
-        let credential_id = enroll_credential(&mut d, secret, &manage_cap).await?;
-        let cred_uuid = Uuid::parse_str(&credential_id).context("credential_id is a UUID")?;
-        let use_grant = CapabilityGrant::CredentialUse {
-            credential_ids: vec![CredentialId(cred_uuid)],
-            operations: vec![CredentialOperation::EnvInject(SECRET_ENV.into())],
-        };
-        let use_cap = issue_capability(&mut d, &encode_grant(&use_grant), "live-cred-use").await?;
-        let handle_id = issue_handle(
-            &mut d,
-            &credential_id,
-            vec![format!("env_inject:{SECRET_ENV}")],
-            &use_cap,
-        )
-        .await?;
-
-        // Create the sandbox (RO workspace + credential env + daemon socket).
-        let spec = live_spec_with_credential(workspace.path(), &handle_id);
-        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
-            Ok(c) => c,
-            Err(e) => {
-                // No embedded image / no cgroups / no systemd-user -> self-skip.
-                defer_live_sandbox(
-                    "live_happy_path_create_exec_destroy",
-                    &format!(
-                        "SandboxCreate failed (proxd likely built without an embedded base \
-                         image, or no cgroups/systemd here): {e}"
-                    ),
-                );
-                return Ok(());
-            }
-        };
-        sandbox_id = created.sandbox_id.clone();
-        assert_eq!(created.kind, "native_linux");
-
-        // Mint a SandboxExec cap naming this sandbox. The dispatch builds the
-        // required grant from the sandbox NAME (not its id), so fetch the
-        // backend-assigned name (`<name_hint>-<id[..8]>`) and scope to it.
-        let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
-        let exec_grant = CapabilityGrant::SandboxExec {
-            sandbox_patterns: vec![summary.name.clone()],
-        };
-        let exec_cap = issue_capability(&mut d, &encode_grant(&exec_grant), "live-exec").await?;
-
-        // Exec a REAL dynamic binary that reads the workspace file and compares
-        // the credential's EXACT value (via sha256, never echoing the secret).
-        let script = format!(
-            "cat /workspace/data.txt && test \"$(printf %s \"${SECRET_ENV}\" | sha256sum | cut -d' ' -f1)\" = \"{secret_hash}\""
-        );
-        let cmd = sbx::ExecCommandProto {
-            argv: vec!["/bin/sh".into(), "-c".into(), script],
-            env: vec![],
-            cwd: String::new(),
-            stdin: vec![],
-            has_stdin: false,
-            capture_stdout: true,
-            capture_stderr: true,
-            wall_time_ms: 15_000,
-        };
-        let report = sandbox_exec_when_ready(&mut d, &created.sandbox_id, &cmd, &exec_cap).await?;
-        assert!(
-            report.has_exit_code,
-            "exec produced no exit code: {report:?}"
-        );
-        let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-        assert_eq!(
-            report.exit_code, 0,
-            "exec should succeed (exact secret + workspace read); stderr: {stderr}"
-        );
-        assert_eq!(
-            &report.stdout[..],
-            &file_bytes[..],
-            "stdout should be the workspace file bytes"
-        );
-
-        // Prove the Bun donor stage landed in the rootfs (commit 8b13f12):
-        // `bun` runs in-guest. Invoked by absolute path — /usr/local/bin is
-        // NOT on a bare exec's default PATH (only recipe launches set it).
-        // Readiness is already established above, so a plain `sandbox_exec`
-        // suffices; a SEPARATE exec keeps the exact-stdout assertion intact.
-        // (Validated on the x86_64 devbox alongside the Linux rootfs SHA
-        // recapture.)
-        let bun = sandbox_exec(
-            &mut d,
-            &created.sandbox_id,
-            &recipe_sh("/usr/local/bin/bun --version", 15_000),
-            &exec_cap,
-        )
-        .await?;
-        assert!(
-            bun.has_exit_code,
-            "bun --version produced no exit code: {bun:?}"
-        );
-        let bun_stderr = String::from_utf8_lossy(&bun.stderr).into_owned();
-        assert_eq!(
-            bun.exit_code, 0,
-            "`bun --version` should run in-guest (Bun donor stage); stderr: {bun_stderr}"
-        );
-        let bun_version = String::from_utf8_lossy(&bun.stdout).trim().to_string();
-        assert!(
-            !bun_version.is_empty(),
-            "`bun --version` printed nothing; stderr: {bun_stderr}"
-        );
-        eprintln!("live_happy_path: in-guest bun {bun_version}");
-
-        // Destroy.
-        sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
-    }
-
-    // ---- Shutdown + audit / cleanup asserts -----------------------------
-    let state_dir = d.state_dir.path().to_path_buf();
-    let (store, audit) = d.shutdown_and_open_audit().await?;
-
-    let chain = audit.verify_chain(false).await.context("verify chain")?;
-    assert!(
-        chain.valid,
-        "chain invalid at {:?}",
-        chain.first_invalid_sequence
-    );
-
-    let entries = audit.query(AuditQuery::default()).await?;
-    // handle.used with calling_sandbox == sandbox_id (resolved at handshake).
-    let handle_used = entries
-        .iter()
-        .filter(|e| e.event_kind == "handle.used")
-        .filter_map(|e| audit_proto::HandleUsedPayload::decode(&e.payload[..]).ok())
-        .find(|p| p.calling_sandbox == sandbox_id);
-    assert!(
-        handle_used.is_some(),
-        "expected a handle.used audit with calling_sandbox == {sandbox_id}; kinds present: {:?}",
-        entries
-            .iter()
-            .map(|e| e.event_kind.as_str())
-            .collect::<Vec<_>>()
-    );
-    // The lifecycle chain is present.
-    let kinds: std::collections::HashSet<&str> =
-        entries.iter().map(|e| e.event_kind.as_str()).collect();
-    for k in [
-        "sandbox.created",
-        "sandbox.exec_started",
-        "sandbox.exec_completed",
-        "sandbox.destroyed",
-    ] {
-        assert!(
-            kinds.contains(k),
-            "missing audit kind {k}; present: {kinds:?}"
-        );
-    }
-
-    // Cleanup: control DIR removed (the per-sandbox <id>/ holding daemon.sock).
-    let control_dir = state_dir.join("sandbox-sockets").join(&sandbox_id);
-    assert!(
-        !control_dir.exists(),
-        "per-sandbox control dir not cleaned: {}",
-        control_dir.display()
-    );
-
-    store.close().await;
-    Ok(())
-}
-
-// =============================================================================
-// Linux-only fixtures: the static-musl `seccomp-probe` + kernel checks.
-// =============================================================================
-
-/// Every way a probe test gives up without running the probe (kernel
-/// features, the probe build, a failed create, a kernel too old for the
-/// right under test) exits through here: a greppable deferral, and a hard
-/// failure where `PROXENOS_REQUIRE_SECCOMP_PROBE` is set (CI's Linux job).
-/// Mirrors `native_linux.rs::defer_probe`, which carries the why.
-fn defer_probe(why: &str) {
-    assert!(
-        std::env::var_os("PROXENOS_REQUIRE_SECCOMP_PROBE").is_none(),
-        "PROXENOS_REQUIRE_SECCOMP_PROBE is set, but a probe test did not run the probe: {why}"
-    );
-    eprintln!("DEFERRED[seccomp-probe-not-run]: {why}");
-}
-
-/// Build the static-pie musl `seccomp-probe` fixture; `None` through
-/// [`defer_probe`] if the musl target / build is unavailable. Mirrors
-/// `native_linux.rs::build_probe`.
-fn build_probe() -> Option<PathBuf> {
-    let mut here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    while !here.join("Cargo.lock").exists() {
-        if !here.pop() {
-            defer_probe("build_probe: no workspace root above CARGO_MANIFEST_DIR");
-            return None;
-        }
-    }
-    let manifest = here.join("crates/proxenos-sandbox/tests/fixtures/seccomp-probe/Cargo.toml");
-    if !manifest.exists() {
-        defer_probe(&format!(
-            "build_probe: manifest not found at {}",
-            manifest.display()
-        ));
-        return None;
-    }
-    let status = match std::process::Command::new("cargo")
-        .args([
-            "build",
-            "--target",
-            "x86_64-unknown-linux-musl",
-            "--release",
-            "--manifest-path",
-        ])
-        .arg(&manifest)
-        .status()
-    {
-        Ok(status) => status,
-        Err(e) => {
-            defer_probe(&format!("build_probe: could not run cargo: {e}"));
-            return None;
-        }
-    };
-    if !status.success() {
-        defer_probe(&format!("build_probe: cargo build failed: {status}"));
-        return None;
-    }
-    let probe = here.join(
-        "crates/proxenos-sandbox/tests/fixtures/seccomp-probe/\
-         target/x86_64-unknown-linux-musl/release/seccomp-probe",
-    );
-    if !probe.exists() {
-        defer_probe(&format!(
-            "build_probe: artifact not found at {}",
-            probe.display()
-        ));
-        return None;
-    }
-    Some(probe)
-}
-
-/// A read-only bind of the probe binary at `/host/seccomp-probe`.
-fn probe_mount(probe: &Path) -> sbx::MountProto {
-    bind_mount(probe, "/host/seccomp-probe", true)
-}
-
-/// An `ExecCommandProto` invoking the probe with `subcommand`.
-fn probe_cmd(subcommand: &str) -> sbx::ExecCommandProto {
-    sbx::ExecCommandProto {
-        argv: vec!["/host/seccomp-probe".into(), subcommand.into()],
-        env: vec![],
-        cwd: String::new(),
-        stdin: vec![],
-        has_stdin: false,
-        capture_stdout: true,
-        capture_stderr: true,
-        wall_time_ms: 30_000,
-    }
-}
-
-/// Parse `<major>.<minor>` from `/proc/sys/kernel/osrelease` ≥ floor.
-fn kernel_at_least(want_major: u32, want_minor: u32) -> bool {
-    let Ok(rel) = std::fs::read_to_string("/proc/sys/kernel/osrelease") else {
-        return false;
-    };
-    let mut parts = rel.trim().split('.');
-    let major = parts.next().and_then(|s| s.parse::<u32>().ok());
-    let minor = parts.next().map(|s| {
-        s.chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect::<String>()
-            .parse::<u32>()
-            .unwrap_or(0)
-    });
-    matches!((major, minor), (Some(a), Some(b)) if (a, b) >= (want_major, want_minor))
-}
-
-// =============================================================================
-// clone3 / glibc-fork probe (seccomp `clone3` -> EPERM fallback watch-item)
-// =============================================================================
-
-/// Deliberate probe for the `clone3` seccomp watch-item. Proxenos's seccomp
-/// profile denies `clone3` with the profile default `EPERM` (not `ENOSYS`)
-/// and allows the legacy `clone`. glibc's `fork`/`posix_spawn` fall back to
-/// `clone` only on `ENOSYS`, NOT on `EPERM` — so a dynamically-linked
-/// (Debian-trixie glibc) process that forks its own subprocess could fail
-/// to spawn if its libc reaches for `clone3` first. The musl entrypoint
-/// (which uses `clone`) and a single non-forking `exec` like `echo` never
-/// surface this; it only appears when the spawned command ITSELF forks a
-/// grandchild. This runs exactly that path — a glibc shell pipeline
-/// (`sh -c 'ls / | wc -l'`, two real glibc binaries plus the shell's fork
-/// for the pipe) — and asserts it runs cleanly. A non-zero exit / spawn
-/// error here means the trixie glibc reaches for `clone3` and the profile
-/// must give `clone3` its own `ENOSYS` rule (see the seccomp profile).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_glibc_fork_pipeline_clone3() -> Result<()> {
-    let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_glibc_fork_pipeline_clone3: {reason}");
-        return Ok(());
-    }
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    let lifecycle = open_owner_lifecycle(&mut d).await?;
-    let Some((sandbox_id, exec_cap)) = create_live(
-        &mut d,
-        &lifecycle,
-        vec![daemon_socket_mount()],
-        vec![],
-        minimal_limits(),
-        "live-fork",
-        "live_glibc_fork_pipeline_clone3",
-    )
-    .await?
-    else {
-        return Ok(());
-    };
-
-    let cmd = sbx::ExecCommandProto {
-        argv: vec!["/bin/sh".into(), "-c".into(), "ls / | wc -l".into()],
-        env: vec![],
-        cwd: String::new(),
-        stdin: vec![],
-        has_stdin: false,
-        capture_stdout: true,
-        capture_stderr: true,
-        wall_time_ms: 15_000,
-    };
-    let report = sandbox_exec_when_ready(&mut d, &sandbox_id, &cmd, &exec_cap).await?;
-    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
-    assert_eq!(
-        report.exit_code, 0,
-        "glibc fork pipeline failed (clone3 watch-item: seccomp denies clone3 \
-         with EPERM and glibc may not fall back to clone) — stderr: {stderr}"
-    );
-    // `wc -l` over a non-empty `/` is a positive integer; proves both the
-    // fork(s) and the two exec'd glibc binaries ran.
-    let count: u32 = stdout.trim().parse().unwrap_or(0);
-    assert!(
-        count > 0,
-        "expected a positive line count from `ls / | wc -l`, got stdout {stdout:?}"
-    );
-
-    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
-    Ok(())
-}
-
-// =============================================================================
-// Test B — flagship security boundaries through the daemon (AC5, AC6)
-// =============================================================================
-
-/// landlock-escape + seccomp-deny, exact-errno via the probe, driven through
-/// `SandboxExec`. The probe exits 0 only when it observed the EXPECTED denial
-/// (`EROFS` or `EACCES` for a rootfs write — the read-only rootfs mount,
-/// then landlock beneath it; `EPERM` for seccomp). A clean audit trail (exec_completed, no
-/// internal failure) satisfies the PRD's "fails gracefully" requirement.
-///
-/// Also asserts the PERMITTED side of the landlock partition: writing
-/// `/dev/null` (`O_WRONLY|O_TRUNC`) SUCCEEDS — the regression guard for the
-/// `DEFAULT_WRITABLE_DEVICES` grant. Without it the RO `/` rule blocks the
-/// write and ordinary tools (git, anything redirecting to `/dev/null`) break.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_landlock_and_seccomp_deny() -> Result<()> {
-    let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        defer_probe(&format!("live_landlock_and_seccomp_deny: {reason}"));
-        return Ok(());
-    }
-    let Some(probe) = build_probe() else {
-        return Ok(());
-    };
-
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    let lifecycle = open_owner_lifecycle(&mut d).await?;
-    let Some((sandbox_id, exec_cap)) = create_live(
-        &mut d,
-        &lifecycle,
-        vec![daemon_socket_mount(), probe_mount(&probe)],
-        vec![],
-        minimal_limits(),
-        "live-sec",
-        "live_landlock_and_seccomp_deny",
-    )
-    .await?
-    else {
-        defer_probe(
-            "live_landlock_and_seccomp_deny: SandboxCreate failed (the reason is logged above)",
-        );
-        return Ok(());
-    };
-
-    // rootfs-escape: write /etc/passwd -> EROFS/EACCES (probe exits 0).
-    let report =
-        sandbox_exec_when_ready(&mut d, &sandbox_id, &probe_cmd("etc-write"), &exec_cap).await?;
-    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-    assert_eq!(
-        report.exit_code, 0,
-        "the /etc/passwd write must be denied (EROFS or EACCES); probe stderr: {stderr}"
-    );
-    // On kernel >= 6.2, truncate too (EROFS from the mount, else landlock's EACCES).
-    if kernel_at_least(6, 2) {
-        let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("etc-truncate"), &exec_cap).await?;
-        assert_eq!(
-            r.exit_code,
-            0,
-            "truncate must be denied (EROFS or EACCES) on kernel >= 6.2; stderr: {}",
-            String::from_utf8_lossy(&r.stderr)
-        );
-    } else {
-        defer_probe("live_landlock_and_seccomp_deny: kernel < 6.2, etc-truncate not checked");
-    }
-    // landlock-escape beneath the read-only mount: a create on the writable
-    // /dev tmpfs -> EACCES, which only landlock gives (probe exits 0).
-    let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("dev-create"), &exec_cap).await?;
-    assert_eq!(
-        r.exit_code,
-        0,
-        "landlock should deny a create under /dev with EACCES; stderr: {}",
-        String::from_utf8_lossy(&r.stderr)
-    );
-    // landlock beneath the read-only mount, on a file the sandbox owns on the
-    // writable /proc: a write-open, and on kernel >= 6.2 a truncate -> EACCES.
-    let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("proc-write"), &exec_cap).await?;
-    assert_eq!(
-        r.exit_code,
-        0,
-        "landlock should deny a /proc write-open with EACCES; stderr: {}",
-        String::from_utf8_lossy(&r.stderr)
-    );
-    if kernel_at_least(6, 2) {
-        let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("proc-truncate"), &exec_cap).await?;
-        assert_eq!(
-            r.exit_code,
-            0,
-            "landlock should deny a /proc truncate with EACCES on kernel >= 6.2; stderr: {}",
-            String::from_utf8_lossy(&r.stderr)
-        );
-    } else {
-        defer_probe("live_landlock_and_seccomp_deny: kernel < 6.2, proc-truncate not checked");
-    }
-    // seccomp-deny: keyctl -> EPERM (probe exits 0).
-    let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("keyctl"), &exec_cap).await?;
-    assert_eq!(
-        r.exit_code,
-        0,
-        "seccomp should deny keyctl with EPERM; stderr: {}",
-        String::from_utf8_lossy(&r.stderr)
-    );
-
-    // landlock-PERMIT: writing /dev/null must SUCCEED (`> /dev/null` opens it
-    // O_WRONLY|O_TRUNC). Regression guard for the DEFAULT_WRITABLE_DEVICES
-    // grant — without it the RO `/` rule EACCES's the write and git can't run.
-    let devnull = sandbox_exec(&mut d, &sandbox_id, &sh_check(": > /dev/null"), &exec_cap).await?;
-    assert_eq!(
-        devnull.exit_code,
-        0,
-        "writing /dev/null must succeed under rootless landlock; stderr: {}",
-        String::from_utf8_lossy(&devnull.stderr)
-    );
-
-    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
-
-    // Clean audit trail: the boundary execs completed (no internal failure).
-    let (store, audit) = d.shutdown_and_open_audit().await?;
-    let entries = audit.query(AuditQuery::default()).await?;
-    let kinds: std::collections::HashSet<&str> =
-        entries.iter().map(|e| e.event_kind.as_str()).collect();
-    assert!(
-        kinds.contains("sandbox.exec_completed"),
-        "expected sandbox.exec_completed in the audit trail: {kinds:?}"
-    );
-    assert!(
-        !kinds.contains("sandbox.exec_failed"),
-        "boundary execs should complete cleanly, not fail internally: {kinds:?}"
-    );
-    assert!(
-        audit.verify_chain(false).await?.valid,
-        "audit chain invalid"
-    );
-    store.close().await;
-    Ok(())
-}
-
-/// cgroup-OOM (AC5): a 64 MiB sandbox; `memhog` allocates until the cgroup
-/// OOM-killer fires. The exec report must show the child did NOT exit cleanly
-/// (killed / non-zero) — the live, daemon-tier proof that the memory limit
-/// enforces. (Sandbox-level `MemoryLimitExceeded` classification is a backend
-/// concern; here only the exec child OOMs, not the long-lived init.)
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_cgroup_oom() -> Result<()> {
-    let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        defer_probe(&format!("live_cgroup_oom: {reason}"));
-        return Ok(());
-    }
-    let Some(probe) = build_probe() else {
-        return Ok(());
-    };
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    let lifecycle = open_owner_lifecycle(&mut d).await?;
-    let mut limits = minimal_limits();
-    limits.memory_bytes = 64 * 1024 * 1024;
-    let Some((sandbox_id, exec_cap)) = create_live(
-        &mut d,
-        &lifecycle,
-        vec![daemon_socket_mount(), probe_mount(&probe)],
-        vec![],
-        limits,
-        "live-oom",
-        "live_cgroup_oom",
-    )
-    .await?
-    else {
-        defer_probe("live_cgroup_oom: SandboxCreate failed (the reason is logged above)");
-        return Ok(());
-    };
-
-    let report =
-        sandbox_exec_when_ready(&mut d, &sandbox_id, &probe_cmd("memhog"), &exec_cap).await?;
-    let clean_exit = report.has_exit_code && report.exit_code == 0;
-    assert!(
-        !clean_exit,
-        "memhog should be OOM-killed before exiting cleanly; report: {report:?}"
-    );
-    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
-    Ok(())
-}
 
 /// wall-clock (AC5): a 3s-wall-time sandbox terminates with
-/// `WallClockExceeded`. Exercises the supervisor's wall-clock -> SIGTERM
-/// (entrypoint-handled) -> zombie-aware grace -> finalize path live.
+/// `WallClockExceeded`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_wall_clock_terminates() -> Result<()> {
     let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_wall_clock_terminates: {reason}");
-        return Ok(());
-    }
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
+    let mut d = LiveDaemon::spawn().await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let mut limits = minimal_limits();
     limits.wall_time_ms = 3_000;
@@ -642,35 +51,39 @@ async fn live_wall_clock_terminates() -> Result<()> {
         return Ok(());
     };
 
-    // Poll for wall-clock termination rather than a fixed 7s sleep: return as soon
-    // as the supervisor terminates the sandbox (a few seconds past its 3s wall-time
-    // limit). A generous bound still FAILS with a clear message if termination
-    // never fires — a broken wall-clock arm must surface as a failure, never a hang
-    // or a silent pass.
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    let summary = loop {
-        let s = sandbox_get(&mut d, &sandbox_id).await?;
-        if !s.terminated_at.is_empty() {
-            break s;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "sandbox not terminated within 20s of its 3s wall-clock limit \
-             (wall-clock termination appears broken); last summary: {s:?}"
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        // Poll for wall-clock termination rather than a fixed 7s sleep: return as soon
+        // as the supervisor terminates the sandbox (a few seconds past its 3s wall-time
+        // limit). A generous bound still FAILS with a clear message if termination
+        // never fires — a broken wall-clock arm must surface as a failure, never a hang
+        // or a silent pass.
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let summary = loop {
+            let s = sandbox_get(d, &sandbox_id).await?;
+            if !s.terminated_at.is_empty() {
+                break s;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "sandbox not terminated within 20s of its 3s wall-clock limit \
+                 (wall-clock termination appears broken); last summary: {s:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        assert_eq!(
+            summary.termination_reason, "wall_clock_exceeded",
+            "expected wall_clock_exceeded; got {:?}",
+            summary.termination_reason
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    };
-    assert_eq!(
-        summary.termination_reason, "wall_clock_exceeded",
-        "expected wall_clock_exceeded; got {:?}",
-        summary.termination_reason
-    );
+        Ok(())
+    })
+    .await?;
     Ok(())
 }
 
 // =============================================================================
 // Test C — live multi-user isolation (ownership opacity against a real
-// container). A second live IPC identity isn't obtainable from one test
+// sandbox). A second live IPC identity isn't obtainable from one test
 // process (auth is SO_PEERCRED uid -> user), so we reassign a live sandbox's
 // owner to a side-channel-seeded user B and assert A can no longer see it.
 // =============================================================================
@@ -678,11 +91,7 @@ async fn live_wall_clock_terminates() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_multi_user_isolation() -> Result<()> {
     let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_multi_user_isolation: {reason}");
-        return Ok(());
-    }
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
+    let mut d = LiveDaemon::spawn().await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, _exec_cap)) = create_live(
         &mut d,
@@ -698,206 +107,71 @@ async fn live_multi_user_isolation() -> Result<()> {
         return Ok(());
     };
 
-    // Sanity: A (the owner) sees its own live sandbox.
-    let summary = sandbox_get(&mut d, &sandbox_id).await?;
-    assert_eq!(summary.id, sandbox_id);
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        // Sanity: A (the owner) sees its own live sandbox.
+        let summary = sandbox_get(d, &sandbox_id).await?;
+        assert_eq!(summary.id, sandbox_id);
 
-    // Side-channel: seed user B and reassign the live sandbox's owner to B.
-    {
+        // Side-channel: seed user B and reassign the live sandbox's owner to B.
         let pool = open_side_pool(d.state_dir.path()).await?;
         let user_b = seed_user_b(&pool).await?;
-        reassign_owner(&pool, &sandbox_id, &user_b).await?;
-        pool.close().await;
-    }
 
-    // A can no longer see B's sandbox: get -> not_found, list excludes it.
-    let id = d.req_id();
-    let body = round_trip(
-        &mut d.conn,
-        id,
-        proto::client_frame::Body::SandboxGet(proto::SandboxGetRequest {
-            sandbox_id: sandbox_id.clone(),
-        }),
-    )
-    .await?;
-    match body {
-        proto::server_frame::Body::Error(e) => {
-            assert_eq!(e.code, "not_found", "A must not see B's sandbox; got {e:?}")
+        let hidden: Result<()> = async {
+            reassign_owner(&pool, &sandbox_id, &user_b).await?;
+
+            // A can no longer see B's sandbox: get -> not_found, list excludes it.
+            let id = d.req_id();
+            let body = round_trip(
+                &mut d.conn,
+                id,
+                proto::client_frame::Body::SandboxGet(proto::SandboxGetRequest {
+                    sandbox_id: sandbox_id.clone(),
+                }),
+            )
+            .await?;
+            match body {
+                proto::server_frame::Body::Error(e) => {
+                    anyhow::ensure!(
+                        e.code == "not_found",
+                        "A must not see B's sandbox; got {e:?}"
+                    )
+                }
+                other => return Err(anyhow!("expected not_found, got {other:?}")),
+            }
+            let lid = d.req_id();
+            let list_body = round_trip(
+                &mut d.conn,
+                lid,
+                proto::client_frame::Body::SandboxList(proto::SandboxListRequest {
+                    include_terminated: true,
+                }),
+            )
+            .await?;
+            let listed = expect_ok(list_body, |b| match b {
+                proto::server_frame::Body::SandboxList(r) => Some(r),
+                _ => None,
+            })?;
+            anyhow::ensure!(
+                !listed.sandboxes.iter().any(|s| s.id == sandbox_id),
+                "A's list leaked B's sandbox"
+            );
+            Ok(())
         }
-        other => return Err(anyhow!("expected not_found, got {other:?}")),
-    }
-    let lid = d.req_id();
-    let list_body = round_trip(
-        &mut d.conn,
-        lid,
-        proto::client_frame::Body::SandboxList(proto::SandboxListRequest {
-            include_terminated: true,
-        }),
-    )
-    .await?;
-    let listed = expect_ok(list_body, |b| match b {
-        proto::server_frame::Body::SandboxList(r) => Some(r),
-        _ => None,
-    })?;
-    assert!(
-        !listed.sandboxes.iter().any(|s| s.id == sandbox_id),
-        "A's list leaked B's sandbox"
-    );
+        .await;
 
-    // Cleanup: reassign back to A and destroy (avoid leaking the container).
-    let owner_a = summary.owner_user.clone();
-    {
-        let pool = open_side_pool(d.state_dir.path()).await?;
-        reassign_owner(&pool, &sandbox_id, &owner_a).await?;
+        // Back to A first, whatever was seen: only the owner can destroy it.
+        reassign_owner(&pool, &sandbox_id, &summary.owner_user).await?;
         pool.close().await;
-    }
-    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
-    Ok(())
-}
-
-// =============================================================================
-// Test D — live daemon-restart orphan reconciliation (AC9)
-// =============================================================================
-
-/// AC9, daemon-restart path: after a hard `proxd` SIGKILL, the restarted
-/// daemon's `reconcile_at_startup` reaps the orphaned sandbox BEFORE binding
-/// its IPC listener — marking the row Orphaned, wiping the per-sandbox control
-/// dir, and auditing `sandbox.orphan_reconciled`. This proves the full restart
-/// path live, through the daemon and across a real `proxd` process boundary.
-///
-/// Reason classification: in the LIVE path the surviving container's entrypoint
-/// self-terminates on control-channel loss (`linux.rs` returns `Ok(())` ->
-/// `exit(0)` when the daemon connection drops — intentional hygiene, no zombie
-/// containers), so by reconcile time the init is gone and the reason is
-/// `pid_dead`. The alive-survivor branches (`daemon_restart` cgroup-scoped
-/// SIGKILL, `backend_unreachable`) are unit-tested at the backend tier with a
-/// synthetic alive pid (`native_linux.rs`); we accept any valid reconcile
-/// reason here and assert the reconcile EFFECT.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_daemon_restart_reconciles_orphan() -> Result<()> {
-    let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_daemon_restart_reconciles_orphan: {reason}");
-        return Ok(());
-    }
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    let lifecycle = open_owner_lifecycle(&mut d).await?;
-    let Some((sandbox_id, exec_cap)) = create_live(
-        &mut d,
-        &lifecycle,
-        vec![daemon_socket_mount()],
-        vec![],
-        minimal_limits(),
-        "live-orphan",
-        "live_daemon_restart_reconciles_orphan",
-    )
-    .await?
-    else {
-        return Ok(());
-    };
-
-    // Ensure the container is fully up (handshake complete) so the restart sees
-    // a live survivor whose libcontainer state loads (reason: daemon_restart).
-    let ready = sbx::ExecCommandProto {
-        argv: vec!["/bin/echo".into(), "ready".into()],
-        env: vec![],
-        cwd: String::new(),
-        stdin: vec![],
-        has_stdin: false,
-        capture_stdout: true,
-        capture_stderr: true,
-        wall_time_ms: 15_000,
-    };
-    let report = sandbox_exec_when_ready(&mut d, &sandbox_id, &ready, &exec_cap).await?;
-    assert_eq!(report.exit_code, 0, "pre-restart readiness exec failed");
-
-    // Read the container init pid (host pid ns) via the side channel so we can
-    // confirm the cgroup-scoped reconcile kill actually reaped it.
-    let init_pid: i64 = {
-        let pool = open_side_pool(d.state_dir.path()).await?;
-        let row: (Option<String>,) =
-            sqlx::query_as("SELECT backend_handle FROM sandboxes WHERE id = ?")
-                .bind(&sandbox_id)
-                .fetch_one(&pool)
-                .await
-                .context("read backend_handle")?;
-        pool.close().await;
-        row.0
-            .context("backend_handle is null")?
-            .parse()
-            .context("backend_handle is not a pid")?
-    };
-    let control_dir = d.state_dir.path().join("sandbox-sockets").join(&sandbox_id);
-    assert!(
-        control_dir.exists(),
-        "control dir should exist before restart"
-    );
-    assert!(
-        Path::new(&format!("/proc/{init_pid}")).exists(),
-        "container init pid {init_pid} should be alive before restart"
-    );
-
-    // Hard restart: SIGKILL proxd (the container survives) -> a fresh proxd
-    // reconciles the survivor at startup.
-    d.restart().await?;
-
-    // The survivor is reconciled. (New daemon -> fresh session; same OS uid
-    // resolves to the same owner, so Get on the orphaned sandbox is allowed.)
-    open_session(&mut d).await?;
-    let summary = sandbox_get(&mut d, &sandbox_id).await?;
-    assert!(
-        !summary.terminated_at.is_empty(),
-        "reconciled sandbox should be terminated: {summary:?}"
-    );
-    assert_eq!(
-        summary.termination_reason, "orphaned",
-        "expected termination_reason 'orphaned'; got {:?}",
-        summary.termination_reason
-    );
-    assert!(
-        !control_dir.exists(),
-        "reconcile should wipe the per-sandbox control dir: {}",
-        control_dir.display()
-    );
-    // The container init is gone (it self-exited on control-channel loss; for
-    // an alive survivor reconcile's cgroup-scoped SIGKILL would reap it).
-    assert!(
-        wait_pid_gone(init_pid, Duration::from_secs(5)).await,
-        "container init pid {init_pid} should be gone after reconcile"
-    );
-
-    // Audit: sandbox.orphan_reconciled for this sandbox, any valid reason.
-    let (store, audit) = d.shutdown_and_open_audit().await?;
-    let entries = audit.query(AuditQuery::default()).await?;
-    let reconciled = entries
-        .iter()
-        .filter(|e| e.event_kind == "sandbox.orphan_reconciled")
-        .filter_map(|e| audit_proto::SandboxOrphanReconciledPayload::decode(&e.payload[..]).ok())
-        .find(|p| p.sandbox_id == sandbox_id)
-        .expect("expected a sandbox.orphan_reconciled audit for the survivor");
-    assert!(
-        matches!(
-            reconciled.reason.as_str(),
-            "pid_dead" | "daemon_restart" | "backend_unreachable"
-        ),
-        "reconcile reason should be a valid orphan reason; got {:?}",
-        reconciled.reason
-    );
-    assert!(
-        audit.verify_chain(false).await?.valid,
-        "audit chain invalid"
-    );
-    store.close().await;
-    Ok(())
+        hidden?;
+        sandbox_destroy(d, &sandbox_id, &lifecycle).await
+    })
+    .await
 }
 
 // =============================================================================
 // Test H — v1.0/3.4–3.7: DnsAllowList egress, BOTH paths proven live.
 //
-// Proves youki-0010 resolved: a `DnsAllowList` sandbox CREATES (the shared
-// egress socket rides in via the hard-linked control directory, not a
-// socket-file bind, which youki 0.6.0 refused), `lo` comes up in the sandbox
-// netns, the in-guest relay reaches the daemon egress proxy, and the proxy enforces
+// The in-guest relay reaches the daemon's egress proxy, and the proxy enforces
 // policy. Two tests drive a real `curl` through `HTTPS_PROXY` and assert the
 // audit log:
 //   * `..._denies`: an OUT-of-policy destination -> `destination_not_in_policy`
@@ -952,79 +226,57 @@ fn curl_via_proxy(url: &str) -> sbx::ExecCommandProto {
     }
 }
 
+/// The spec of a `DnsAllowList` sandbox with this policy.
+fn egress_spec(
+    policy: proxenos_proto::capabilities::NetworkPolicyProto,
+    mounts: Vec<sbx::MountProto>,
+    name_hint: &str,
+) -> sbx::SandboxSpecProto {
+    sbx::SandboxSpecProto {
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
+        limits: Some(minimal_limits()),
+        mounts,
+        networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
+        label: format!("live-e2e {name_hint}"),
+        name_hint: name_hint.into(),
+        policy: Some(policy),
+        ..Default::default()
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_dns_allow_list_egress_denies() -> Result<()> {
     let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_dns_allow_list_egress_denies: {reason}");
+
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
+
+    // Policy: allow `example.com:443` (HTTPS) only. v1.0/3.7: a
+    // DnsAllowList sandbox now REQUIRES a matching `NetworkPolicy`
+    // capability — the create-time gate enforces `requested ⊆ grant` —
+    // so mint one from the same policy the spec embeds.
+    let (policy, policy_proto) = https_policy("example.com", 443);
+    let np_cap = issue_network_policy(&mut d, policy, "live-egress-deny-np").await?;
+    let spec = egress_spec(policy_proto, vec![daemon_socket_mount()], "live-egress");
+    let Some((sandbox_id, exec_cap)) = create_live_spec(
+        &mut d,
+        &lifecycle_cap,
+        &np_cap,
+        &spec,
+        "live_dns_allow_list_egress_denies",
+    )
+    .await?
+    else {
         return Ok(());
-    }
-
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    let open = open_session(&mut d).await?;
-    assert_eq!(open.bindings[0].role_id, "owner");
-
-    let sandbox_id;
-    {
-        let caps = list_capabilities(&mut d, "session").await?;
-        let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
-
-        // Policy: allow `example.com:443` (HTTPS) only. v1.0/3.7: a
-        // DnsAllowList sandbox now REQUIRES a matching `NetworkPolicy`
-        // capability — the create-time gate enforces `requested ⊆ grant` —
-        // so mint one from the same policy the spec embeds.
-        let (policy, policy_proto) = https_policy("example.com", 443);
-        let np_cap = issue_network_policy(&mut d, policy, "live-egress-deny-np").await?;
-
-        // A DnsAllowList sandbox REQUIRES the daemon-socket mount: the egress
-        // socket surfaces via the same `/run/proxenos` directory bind (it is
-        // hard-linked into the per-sandbox control dir at create).
-        let spec = sbx::SandboxSpecProto {
-            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
-            limits: Some(minimal_limits()),
-            mounts: vec![daemon_socket_mount()],
-            env: vec![],
-            networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
-            wasm_module_id: String::new(),
-            wasi_features: None,
-            label: "live-e2e egress deny".into(),
-            recipe_content_hash: String::new(),
-            recipe_id: String::new(),
-            name_hint: "live-egress".into(),
-            policy: Some(policy_proto),
-        }
-        .encode_to_vec();
-
-        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
-            Ok(c) => c,
-            Err(e) => {
-                defer_live_sandbox(
-                    "live_dns_allow_list_egress_denies",
-                    &format!(
-                        "SandboxCreate failed (proxd likely built without an embedded base \
-                         image, or no cgroups/systemd here): {e}"
-                    ),
-                );
-                return Ok(());
-            }
-        };
-        sandbox_id = created.sandbox_id.clone();
-        assert_eq!(created.kind, "native_linux");
-
-        let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
-        let exec_grant = CapabilityGrant::SandboxExec {
-            sandbox_patterns: vec![summary.name.clone()],
-        };
-        let exec_cap =
-            issue_capability(&mut d, &encode_grant(&exec_grant), "live-egress-exec").await?;
-
+    };
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
         // OUT-of-policy destination -> denied at the policy gate. `.invalid`
         // never resolves, but the proxy denies on the CONNECT host:port string
         // BEFORE any DNS, so the result is deterministic. (The IN-policy ALLOW
         // path is proven live by `live_dns_allow_list_egress_allows`.)
         let out = sandbox_exec_when_ready(
-            &mut d,
-            &created.sandbox_id,
+            d,
+            &sandbox_id,
             &curl_via_proxy("https://blocked.invalid/"),
             &exec_cap,
         )
@@ -1035,8 +287,9 @@ async fn live_dns_allow_list_egress_denies() -> Result<()> {
             String::from_utf8_lossy(&out.stderr)
         );
 
-        sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
-    }
+        sandbox_destroy(d, &sandbox_id, &lifecycle_cap).await
+    })
+    .await?;
 
     // ---- Shutdown + audit asserts -------------------------------------------
     let (store, audit) = d.shutdown_and_open_audit().await?;
@@ -1084,7 +337,7 @@ async fn live_dns_allow_list_egress_denies() -> Result<()> {
 /// real `NetworkPolicy` capability reaches an in-policy destination — the
 /// per-connection capability re-check passes, the proxy opens the tunnel, and
 /// bytes flow. The destination is a host-side echo server: the daemon proxy
-/// `connect`s to it host-side (the sandbox's empty netns cannot), so the test
+/// `connect`s to it host-side (the guest has no network device), so the test
 /// is deterministic and needs no internet. curl's TLS handshake against the
 /// non-TLS echo fails — we assert the AUDITS, not curl's exit:
 /// `network.connection_allowed` (authorized by the issued np cap) and
@@ -1093,10 +346,6 @@ async fn live_dns_allow_list_egress_denies() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_dns_allow_list_egress_allows() -> Result<()> {
     let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_dns_allow_list_egress_allows: {reason}");
-        return Ok(());
-    }
 
     // Host-side echo server: the in-policy destination the proxy connects to.
     // future/0158: the egress proxy refuses a loopback upstream, so the
@@ -1114,66 +363,36 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
     };
     let echo_port = spawn_echo_server(lan).await;
 
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    let open = open_session(&mut d).await?;
-    assert_eq!(open.bindings[0].role_id, "owner");
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
 
-    let sandbox_id;
-    let np_cap;
-    {
-        let caps = list_capabilities(&mut d, "session").await?;
-        let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
-
-        // Policy + matching capability: allow only the echo server
-        // (<lan>:<echo_port>, HTTPS/CONNECT).
-        let (policy, policy_proto) = lan_https_policy(&lan.to_string(), echo_port);
-        np_cap = issue_network_policy(&mut d, policy, "live-egress-allow-np").await?;
-
-        let spec = sbx::SandboxSpecProto {
-            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
-            limits: Some(minimal_limits()),
-            mounts: vec![daemon_socket_mount()],
-            env: vec![],
-            networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
-            wasm_module_id: String::new(),
-            wasi_features: None,
-            label: "live-e2e egress allow".into(),
-            recipe_content_hash: String::new(),
-            recipe_id: String::new(),
-            name_hint: "live-egress-allow".into(),
-            policy: Some(policy_proto),
-        }
-        .encode_to_vec();
-
-        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
-            Ok(c) => c,
-            Err(e) => {
-                defer_live_sandbox(
-                    "live_dns_allow_list_egress_allows",
-                    &format!(
-                        "SandboxCreate failed (proxd likely built without an embedded base \
-                         image, or no cgroups/systemd here): {e}"
-                    ),
-                );
-                return Ok(());
-            }
-        };
-        sandbox_id = created.sandbox_id.clone();
-        assert_eq!(created.kind, "native_linux");
-
-        let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
-        let exec_grant = CapabilityGrant::SandboxExec {
-            sandbox_patterns: vec![summary.name.clone()],
-        };
-        let exec_cap =
-            issue_capability(&mut d, &encode_grant(&exec_grant), "live-egress-allow-exec").await?;
-
+    // Policy + matching capability: allow only the echo server
+    // (<lan>:<echo_port>, HTTPS/CONNECT).
+    let (policy, policy_proto) = lan_https_policy(&lan.to_string(), echo_port);
+    let np_cap = issue_network_policy(&mut d, policy, "live-egress-allow-np").await?;
+    let spec = egress_spec(
+        policy_proto,
+        vec![daemon_socket_mount()],
+        "live-egress-allow",
+    );
+    let Some((sandbox_id, exec_cap)) = create_live_spec(
+        &mut d,
+        &lifecycle_cap,
+        &np_cap,
+        &spec,
+        "live_dns_allow_list_egress_allows",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
         // In-policy CONNECT to the echo server. curl's TLS handshake fails
         // against a non-TLS echo (non-zero exit, ignored) — the point is that
         // the tunnel OPENS and bytes cross it.
         let inn = sandbox_exec_when_ready(
-            &mut d,
-            &created.sandbox_id,
+            d,
+            &sandbox_id,
             &curl_via_proxy(&format!("https://{lan}:{echo_port}/")),
             &exec_cap,
         )
@@ -1184,8 +403,9 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
             String::from_utf8_lossy(&inn.stderr)
         );
 
-        sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
-    }
+        sandbox_destroy(d, &sandbox_id, &lifecycle_cap).await
+    })
+    .await?;
 
     // ---- Shutdown + audit asserts -------------------------------------------
     let (store, audit) = d.shutdown_and_open_audit().await?;
@@ -1274,74 +494,37 @@ async fn live_real_internet_git_clone_allows() -> Result<()> {
         eprintln!("skipping live_real_internet_git_clone_allows: {reason}");
         return Ok(());
     }
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_real_internet_git_clone_allows: {reason}");
+
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
+
+    // Allow github.com (apex + subdomains), 443/HTTPS — mint the cap from
+    // the SAME policy the spec embeds so the create-time `requested ⊆ grant`
+    // gate passes.
+    let (policy, policy_proto) = github_clone_policy();
+    let np_cap = issue_network_policy(&mut d, policy, "live-git-clone-np").await?;
+    let spec = egress_spec(
+        policy_proto,
+        vec![daemon_socket_mount(), tmpfs_mount("/tmp", 64 * 1024 * 1024)],
+        "live-git-clone",
+    );
+    let Some((sandbox_id, exec_cap)) = create_live_spec(
+        &mut d,
+        &lifecycle_cap,
+        &np_cap,
+        &spec,
+        "live_real_internet_git_clone_allows",
+    )
+    .await?
+    else {
         return Ok(());
-    }
-
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    let open = open_session(&mut d).await?;
-    assert_eq!(open.bindings[0].role_id, "owner");
-
-    let sandbox_id;
-    let np_cap;
-    {
-        let caps = list_capabilities(&mut d, "session").await?;
-        let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
-
-        // Allow github.com (apex + subdomains), 443/HTTPS — mint the cap from
-        // the SAME policy the spec embeds so the create-time `requested ⊆ grant`
-        // gate passes.
-        let (policy, policy_proto) = github_clone_policy();
-        np_cap = issue_network_policy(&mut d, policy, "live-git-clone-np").await?;
-
-        // DnsAllowList REQUIRES the daemon-socket mount (the egress socket
-        // surfaces via the same `/run/proxenos` bind); a tmpfs at `/tmp` gives
-        // git a writable clone destination (the rootfs is read-only).
-        let spec = sbx::SandboxSpecProto {
-            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
-            limits: Some(minimal_limits()),
-            mounts: vec![daemon_socket_mount(), tmpfs_mount("/tmp", 64 * 1024 * 1024)],
-            env: vec![],
-            networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
-            wasm_module_id: String::new(),
-            wasi_features: None,
-            label: "live-e2e real-internet git clone allow".into(),
-            recipe_content_hash: String::new(),
-            recipe_id: String::new(),
-            name_hint: "live-git-clone".into(),
-            policy: Some(policy_proto),
-        }
-        .encode_to_vec();
-
-        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
-            Ok(c) => c,
-            Err(e) => {
-                defer_live_sandbox(
-                    "live_real_internet_git_clone_allows",
-                    &format!(
-                        "SandboxCreate failed (proxd likely built without an embedded base \
-                         image, or no cgroups/systemd here): {e}"
-                    ),
-                );
-                return Ok(());
-            }
-        };
-        sandbox_id = created.sandbox_id.clone();
-        assert_eq!(created.kind, "native_linux");
-
-        let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
-        let exec_grant = CapabilityGrant::SandboxExec {
-            sandbox_patterns: vec![summary.name.clone()],
-        };
-        let exec_cap =
-            issue_capability(&mut d, &encode_grant(&exec_grant), "live-git-clone-exec").await?;
-
+    };
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
         // The real clone over verified HTTPS. exit 0 is the proof that the CA
         // bundle validated github's cert through the spliced tunnel.
         let clone = sandbox_exec_when_ready(
-            &mut d,
-            &created.sandbox_id,
+            d,
+            &sandbox_id,
             &git_clone_cmd(HELLO_WORLD_REPO, "/tmp/hello"),
             &exec_cap,
         )
@@ -1360,8 +543,8 @@ async fn live_real_internet_git_clone_allows() -> Result<()> {
 
         // The clone really materialized content (not just an empty exit 0).
         let checked = sandbox_exec(
-            &mut d,
-            &created.sandbox_id,
+            d,
+            &sandbox_id,
             &sh_check("test -f /tmp/hello/README"),
             &exec_cap,
         )
@@ -1373,8 +556,9 @@ async fn live_real_internet_git_clone_allows() -> Result<()> {
             String::from_utf8_lossy(&checked.stderr)
         );
 
-        sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
-    }
+        sandbox_destroy(d, &sandbox_id, &lifecycle_cap).await
+    })
+    .await?;
 
     // ---- Shutdown + audit asserts -------------------------------------------
     let (store, audit) = d.shutdown_and_open_audit().await?;
@@ -1443,67 +627,34 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
         eprintln!("skipping live_real_internet_git_clone_denies: {reason}");
         return Ok(());
     }
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_real_internet_git_clone_denies: {reason}");
+
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
+
+    // Policy allows github.com only; the gitlab clone below is out of policy.
+    let (policy, policy_proto) = github_clone_policy();
+    let np_cap = issue_network_policy(&mut d, policy, "live-git-deny-np").await?;
+    let spec = egress_spec(
+        policy_proto,
+        vec![daemon_socket_mount(), tmpfs_mount("/tmp", 64 * 1024 * 1024)],
+        "live-git-deny",
+    );
+    let Some((sandbox_id, exec_cap)) = create_live_spec(
+        &mut d,
+        &lifecycle_cap,
+        &np_cap,
+        &spec,
+        "live_real_internet_git_clone_denies",
+    )
+    .await?
+    else {
         return Ok(());
-    }
-
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
-    let open = open_session(&mut d).await?;
-    assert_eq!(open.bindings[0].role_id, "owner");
-
-    let sandbox_id;
-    {
-        let caps = list_capabilities(&mut d, "session").await?;
-        let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
-
-        // Policy allows github.com only; the gitlab clone below is out of policy.
-        let (policy, policy_proto) = github_clone_policy();
-        let np_cap = issue_network_policy(&mut d, policy, "live-git-deny-np").await?;
-
-        let spec = sbx::SandboxSpecProto {
-            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
-            limits: Some(minimal_limits()),
-            mounts: vec![daemon_socket_mount(), tmpfs_mount("/tmp", 64 * 1024 * 1024)],
-            env: vec![],
-            networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
-            wasm_module_id: String::new(),
-            wasi_features: None,
-            label: "live-e2e real-internet git clone deny".into(),
-            recipe_content_hash: String::new(),
-            recipe_id: String::new(),
-            name_hint: "live-git-deny".into(),
-            policy: Some(policy_proto),
-        }
-        .encode_to_vec();
-
-        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
-            Ok(c) => c,
-            Err(e) => {
-                defer_live_sandbox(
-                    "live_real_internet_git_clone_denies",
-                    &format!(
-                        "SandboxCreate failed (proxd likely built without an embedded base \
-                         image, or no cgroups/systemd here): {e}"
-                    ),
-                );
-                return Ok(());
-            }
-        };
-        sandbox_id = created.sandbox_id.clone();
-        assert_eq!(created.kind, "native_linux");
-
-        let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
-        let exec_grant = CapabilityGrant::SandboxExec {
-            sandbox_patterns: vec![summary.name.clone()],
-        };
-        let exec_cap =
-            issue_capability(&mut d, &encode_grant(&exec_grant), "live-git-deny-exec").await?;
-
+    };
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
         // Out-of-policy clone -> the proxy 403s the CONNECT, so git fails.
         let clone = sandbox_exec_when_ready(
-            &mut d,
-            &created.sandbox_id,
+            d,
+            &sandbox_id,
             &git_clone_cmd(GITLAB_OUT_OF_POLICY_REPO, "/tmp/blocked"),
             &exec_cap,
         )
@@ -1520,8 +671,9 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
             String::from_utf8_lossy(&clone.stderr)
         );
 
-        sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
-    }
+        sandbox_destroy(d, &sandbox_id, &lifecycle_cap).await
+    })
+    .await?;
 
     // ---- Shutdown + audit asserts -------------------------------------------
     let (store, audit) = d.shutdown_and_open_audit().await?;
@@ -1561,8 +713,7 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
 }
 
 // =============================================================================
-// Test H — byzantion/9.2: the writable-bind live roundtrip. All prior live
-// coverage binds RO-only (e.g. live_spec_with_credential); this proves the
+// Test H — byzantion/9.2: the writable-bind live roundtrip: it proves the
 // rw claim in BOTH directions (guest-touch → host-observe AND host-touch →
 // guest-observe) and decodes the 9.1 sandbox.created mount record — the
 // suite's first SandboxCreatedPayload decode.
@@ -1571,41 +722,34 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
     let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_sandbox_writable_bind_roundtrip: {reason}");
-        return Ok(());
-    }
 
     // Host workspace seeded with a file (the host-touch direction).
     let workspace = TempDir::new()?;
     let seed_bytes = b"proxenos-9-2-host-seed\n";
     std::fs::write(workspace.path().join("host-seed.txt"), seed_bytes)?;
 
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
+    let mut d = LiveDaemon::spawn().await?;
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
-    let sandbox_id;
-    {
-        let Some((id, exec_cap)) = create_live(
-            &mut d,
-            &lifecycle_cap,
-            vec![
-                daemon_socket_mount(),
-                bind_mount(workspace.path(), "/workspace", /* readonly= */ false),
-            ],
-            vec![],
-            minimal_limits(),
-            "live-rw-bind",
-            "live_sandbox_writable_bind_roundtrip",
-        )
-        .await?
-        else {
-            return Ok(());
-        };
-        sandbox_id = id;
-
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle_cap,
+        vec![
+            daemon_socket_mount(),
+            bind_mount(workspace.path(), "/workspace", /* readonly= */ false),
+        ],
+        vec![],
+        minimal_limits(),
+        "live-rw-bind",
+        "live_sandbox_writable_bind_roundtrip",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
         // host-touch → guest-observe: the seeded file reads back in-guest.
         let report = sandbox_exec_when_ready(
-            &mut d,
+            d,
             &sandbox_id,
             &recipe_sh("cat /workspace/host-seed.txt", 15_000),
             &exec_cap,
@@ -1624,7 +768,7 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
 
         // guest-touch → host-observe: write in-guest, read it host-side.
         let report = sandbox_exec(
-            &mut d,
+            d,
             &sandbox_id,
             &recipe_sh(
                 "printf proxenos-9-2-from-guest > /workspace/from-guest.txt",
@@ -1642,8 +786,9 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
             .context("the guest-written file must appear host-side")?;
         assert_eq!(&host_read[..], b"proxenos-9-2-from-guest");
 
-        sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await?;
-    }
+        sandbox_destroy(d, &sandbox_id, &lifecycle_cap).await
+    })
+    .await?;
 
     // ---- Shutdown + the 9.1 mount record --------------------------------
     let (store, audit) = d.shutdown_and_open_audit().await?;
@@ -1661,7 +806,7 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
         .filter_map(|e| audit_proto::SandboxCreatedPayload::decode(&e.payload[..]).ok())
         .find(|p| p.sandbox_id == sandbox_id)
         .expect("a sandbox.created payload for the rw-bind sandbox");
-    // Backend truth: exactly the rw bind, realized "bind"; the DaemonSocket
+    // Backend truth: exactly the rw bind, realized "9p"; the DaemonSocket
     // channel is never recorded as a mount; backend records carry no role.
     assert_eq!(
         created.mounts.len(),
@@ -1675,7 +820,7 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
     let resolved = std::fs::canonicalize(workspace.path()).unwrap();
     assert_eq!(m.host_path, resolved.to_string_lossy());
     assert!(m.read_write, "the record must say read_write");
-    assert_eq!(m.realization, "bind");
+    assert_eq!(m.realization, "9p");
     assert!(m.role.is_empty(), "backend records carry no role");
     store.close().await;
     Ok(())
@@ -1687,11 +832,7 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_killed_cli_closes_its_session() -> Result<()> {
     let _serial = serial_guard().await;
-    if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_killed_cli_closes_its_session: {reason}");
-        return Ok(());
-    }
-    let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
+    let mut d = LiveDaemon::spawn().await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, exec_cap)) = create_live(
         &mut d,
@@ -1707,6 +848,10 @@ async fn live_killed_cli_closes_its_session() -> Result<()> {
         return Ok(());
     };
     // The control channel is up before the CLI's exec (a VM boots first).
-    sandbox_exec_when_ready(&mut d, &sandbox_id, &sh_check("true"), &exec_cap).await?;
-    assert_killed_cli_closes_its_session(&mut d, &sandbox_id, "CONTAINER").await
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        sandbox_exec_when_ready(d, &sandbox_id, &sh_check("true"), &exec_cap).await?;
+        assert_killed_cli_closes_its_session(d, &sandbox_id, "FIRECRACKER").await?;
+        sandbox_destroy(d, &sandbox_id, &lifecycle).await
+    })
+    .await
 }

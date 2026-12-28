@@ -141,7 +141,7 @@ mod tests {
 
     fn fixture_spec(mounts: Vec<Mount>) -> SandboxSpec {
         SandboxSpec {
-            kind_requested: SandboxKindRequest::Native,
+            kind_requested: SandboxKindRequest::NativeVm,
             limits: ResourceLimits {
                 memory_bytes: 64 * 1024 * 1024,
                 cpu_millicores: 500,

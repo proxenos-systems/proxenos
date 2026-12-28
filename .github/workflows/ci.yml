@@ -332,12 +332,15 @@ jobs:
     # the hosted default whatever the lever says.
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
-    # default. Only the jobs that can land on hardware we own carry a timeout
-    # (this one, linux-app-check and linux-app-build). The guests get 45. Hosted
-    # gets 75, the linux-app-build budget: hosted was ~26 min warm (1585 s) and
-    # a cold run, after a toolchain bump, is longer. The queue's check timeout
-    # (120) bounds it from above.
-    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER != '' && 45 || 75 }}
+    # default. This job, linux-app-check and linux-app-build take their limit
+    # from the runner they land on. The guests get 45. Hosted gets 105. 75 of it is the linux-app-build budget: hosted was ~26 min warm
+    # (1585 s) and a cold run, after a toolchain bump, is longer. The other 30
+    # are for the hosted Firecracker steps at the end, whose own limits add up
+    # to that: `continue-on-error` does not cover this limit, so without them a
+    # step that hangs could cancel the job after every check had passed. The
+    # queue's check timeout (120) bounds it from above: a hosted queue run that
+    # uses all 105 leaves 15 for preflight, the wait for a runner and ci-gate.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER != '' && 45 || 105 }}
     steps:
       - name: Mask this machine's addresses in the log (self-hosted)
         # First, so that the addresses `hostname -I` gives are masked in every later line.
@@ -678,13 +681,13 @@ jobs:
         # landlock today — the confinement assertions pass here — so a deferral
         # is a regression in the lane, not a property of the host.
         # PROXENOS_REQUIRE_SECCOMP_PROBE does the same for the seccomp-probe
-        # tests (native_linux's and sandbox_live_e2e's `defer_probe`): every
+        # tests (native_linux's `defer_probe`): every
         # way they give up without running the probe (its build, the kernel
         # checks, create, exec) fails instead. They are what proves the
         # seccomp and landlock denials, and they run in full here today.
         # PROXENOS_REQUIRE_LIVE_SANDBOX widens that to every live-sandbox
-        # give-up in proxd's integration suites (`require_live_sandbox`: the
-        # kernel prerequisites, a failed create, a refused recipe launch), and
+        # give-up in proxd's integration suites that is no missing tier
+        # (`require_live_sandbox`: a failed create, a failed recipe launch), and
         # to a host-posture refusal in proxenos-sandbox's native_linux suite
         # (`should_skip`).
         # Their bare "skipping" exits let a hosted run whose creates all
@@ -847,7 +850,7 @@ jobs:
         # Built here and not taken from guest-image-firecracker: that would need
         # an artifact, which anyone can download, with its sources beside it.
         # Only with main's kernel: compiling one makes the image step take 20
-        # minutes (1203 s in run 49951761422), too long beside this job's 75.
+        # minutes (1203 s in run 49951761422), more than this step's 15.
         # So a change of the kernel or of build.sh gets no live test here.
         id: hosted-guest
         if: steps.hosted-kernel.outputs.cache-hit == 'true'
@@ -942,6 +945,14 @@ jobs:
     # ~5m; 60 covers a cold self-hosted build, tighten after measurement.
     timeout-minutes: 60
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       # See the linux job's checkout comment: default `clean` runs
       # `git clean -ffdx`, and -x deletes the ignored warm target/ a
       # persistent runner exists to keep.
@@ -1218,6 +1229,14 @@ jobs:
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: "false"
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # See the macos job's checkout comment: default `clean` runs
@@ -4386,6 +4405,14 @@ jobs:
     # runner, and every PR's `macos` job queues behind it.
     timeout-minutes: 45
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       # See the macos job: `clean` would delete a persistent runner's ignored
       # target/; fetch-depth 2 gives the filter the PR merge's parents.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

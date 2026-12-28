@@ -156,7 +156,8 @@ pub fn kind_from_str(s: &str) -> Option<SandboxKind> {
 /// request variant must touch this match.
 pub fn kind_request_str(k: SandboxKindRequest) -> &'static str {
     match k {
-        SandboxKindRequest::Native => "native",
+        // The word that every number without a kind has had here.
+        SandboxKindRequest::Unknown(_) => "native",
         SandboxKindRequest::Wasm => "wasm",
         SandboxKindRequest::NativeVm => "native_vm",
     }
@@ -215,7 +216,7 @@ pub fn termination_reason_from_str(s: &str) -> Option<TerminationReason> {
 fn spec_to_proto(spec: &SandboxSpec) -> proto::SandboxSpecProto {
     let (networking_tag, policy) = networking_to_proto(&spec.networking);
     proto::SandboxSpecProto {
-        kind_requested: kind_request_to_proto(spec.kind_requested) as i32,
+        kind_requested: kind_request_to_proto(spec.kind_requested),
         limits: Some(limits_to_proto(&spec.limits)),
         mounts: spec.mounts.iter().map(mount_to_proto).collect(),
         env: spec.env.iter().map(env_entry_to_proto).collect(),
@@ -325,39 +326,33 @@ pub fn proto_to_limits(p: &proto::ResourceLimitsProto) -> ResourceLimits {
     }
 }
 
-/// Convert a [`SandboxKindRequest`] to its wire enum. `pub` since
+/// Convert a [`SandboxKindRequest`] to its wire number. `pub` since
 /// v1.0/phase-4 (the `proxenos-recipes` codec reuses the enum) — keeping
 /// the conversion here means a future kind variant updates encode/decode
 /// in its owning crate, where the match is exhaustive.
-pub fn kind_request_to_proto(k: SandboxKindRequest) -> proto::SandboxKindRequestProto {
+pub fn kind_request_to_proto(k: SandboxKindRequest) -> i32 {
     use proto::SandboxKindRequestProto as P;
     match k {
-        SandboxKindRequest::Native => P::SandboxKindRequestNative,
-        SandboxKindRequest::Wasm => P::SandboxKindRequestWasm,
-        SandboxKindRequest::NativeVm => P::SandboxKindRequestNativeVm,
+        SandboxKindRequest::Unknown(number) => number,
+        SandboxKindRequest::Wasm => P::SandboxKindRequestWasm as i32,
+        SandboxKindRequest::NativeVm => P::SandboxKindRequestNativeVm as i32,
     }
 }
 
 /// Reverse of [`kind_request_to_proto`] — the one decode rule for this enum
 /// everywhere it appears (sandbox specs and recipes alike). UNSPECIFIED is
-/// the platform's own sandbox, per the sandbox.proto comment: `Native` on
-/// Linux, `NativeVm` on macOS and Windows. `pub` since v1.0/phase-4 — see
-/// [`kind_request_to_proto`].
+/// `NativeVm` on every platform, per the sandbox.proto comment. `pub` since
+/// v1.0/phase-4 — see [`kind_request_to_proto`].
 pub fn proto_to_kind_request(i: i32) -> SandboxKindRequest {
-    kind_request_on(i, cfg!(target_os = "linux"))
-}
-
-/// [`proto_to_kind_request`] with the platform as an argument, so both
-/// platforms' rows run on every lane.
-fn kind_request_on(i: i32, linux: bool) -> SandboxKindRequest {
     use proto::SandboxKindRequestProto as P;
     match P::try_from(i) {
         Ok(P::SandboxKindRequestWasm) => SandboxKindRequest::Wasm,
-        Ok(P::SandboxKindRequestNativeVm) => SandboxKindRequest::NativeVm,
-        Ok(P::SandboxKindRequestUnspecified) if !linux => SandboxKindRequest::NativeVm,
-        // NATIVE, and a value this build does not know: never read as the VM
-        // the caller did not name, so off Linux it is refused at create.
-        _ => SandboxKindRequest::Native,
+        Ok(P::SandboxKindRequestNativeVm | P::SandboxKindRequestUnspecified) => {
+            SandboxKindRequest::NativeVm
+        }
+        // Never read as the VM the caller did not name, and no error here: one
+        // stored recipe that did not decode would hide all the others.
+        Err(_) => SandboxKindRequest::Unknown(i),
     }
 }
 
@@ -910,21 +905,23 @@ fn parse_uuid(s: &str, ctx: &'static str) -> Result<Uuid, SandboxError> {
 mod tests {
     use super::*;
 
-    /// owed/release-readiness/t7/13: a request that names no kind is the
-    /// platform's own sandbox; NATIVE and an unknown value stay `Native` on
-    /// both, which off Linux is a refusal.
+    /// A request that names no kind is the VM on every platform; a number that
+    /// has none stays that number, the removed container's among them.
     #[test]
     fn a_kind_left_out_decodes_to_the_platforms_own_sandbox() {
-        use SandboxKindRequest::{Native, NativeVm, Wasm};
-        for (wire, on_linux, elsewhere) in [
-            (0, Native, NativeVm),
-            (1, Native, Native),
-            (2, Wasm, Wasm),
-            (3, NativeVm, NativeVm),
-            (99, Native, Native),
+        use SandboxKindRequest::{NativeVm, Unknown, Wasm};
+        for (wire, kind) in [
+            (0, NativeVm),
+            (1, Unknown(1)),
+            (2, Wasm),
+            (3, NativeVm),
+            (99, Unknown(99)),
         ] {
-            assert_eq!(kind_request_on(wire, true), on_linux, "{wire} on Linux");
-            assert_eq!(kind_request_on(wire, false), elsewhere, "{wire} elsewhere");
+            assert_eq!(proto_to_kind_request(wire), kind, "{wire}");
+            assert_eq!(
+                kind_request_to_proto(kind),
+                if wire == 0 { 3 } else { wire }
+            );
         }
     }
     use crate::spec::EnvValue;

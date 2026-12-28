@@ -9,7 +9,8 @@
 //! optional field absent when `None`, never `null`. Compatible, not
 //! byte-identical: Swift's encoder leaves key order unspecified and writes
 //! `/` as `\/`; this crate writes keys sorted and `/` plain, and each side
-//! reads the other's output to an equal value. Storage is the caller's.
+//! reads the other's output to an equal value, but for the iOS record's key
+//! history (README). Storage is the caller's.
 
 use std::collections::{BTreeMap, BTreeSet};
 

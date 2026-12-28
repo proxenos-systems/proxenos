@@ -22,6 +22,7 @@ use crate::types::HarnessRecipe;
 use async_trait::async_trait;
 use proxenos_audit::{AuditLog, build_event};
 use proxenos_proto::audit as audit_proto;
+use proxenos_sandbox::SandboxKindRequest;
 use proxenos_sandbox::codec::kind_request_str;
 use proxenos_types::{RecipeId, SessionId};
 use sqlx::SqlitePool;
@@ -75,6 +76,18 @@ impl SqliteRecipeRegistry {
     }
 }
 
+/// A recipe whose kind does not exist is refused where one is registered, changed
+/// or launched. Not in [`HarnessRecipe::validate`], which every read runs too: a
+/// stored one would then hide all the others from a list.
+pub fn refuse_unknown_kind(kind: SandboxKindRequest) -> Result<(), RecipeError> {
+    match kind {
+        SandboxKindRequest::Unknown(_) => {
+            Err(RecipeError::InvalidEncoding(proxenos_sandbox::UNKNOWN_KIND))
+        }
+        _ => Ok(()),
+    }
+}
+
 #[async_trait]
 impl RecipeRegistry for SqliteRecipeRegistry {
     // ---- reads --------------------------------------------------------------
@@ -97,6 +110,7 @@ impl RecipeRegistry for SqliteRecipeRegistry {
         descriptor: HarnessRecipe,
         actor: SessionId,
     ) -> Result<RecipeId, RecipeError> {
+        refuse_unknown_kind(descriptor.kind_requested)?;
         let recipe = HarnessRecipe {
             // Server-assigned; the caller's id field is ignored (clients
             // never assert server-assigned identity).
@@ -123,6 +137,7 @@ impl RecipeRegistry for SqliteRecipeRegistry {
         expected_content_hash: &str,
         actor: SessionId,
     ) -> Result<String, RecipeError> {
+        refuse_unknown_kind(descriptor.kind_requested)?;
         let stored = self
             .store
             .get_stored(&descriptor.id)

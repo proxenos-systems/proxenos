@@ -6,7 +6,7 @@
 # is none today.
 #
 # Run:  cargo deny --manifest-path macos/proxenos-factor-ffi/Cargo.toml --locked \
-#         --config macos/proxenos-factor-ffi/deny.toml check advisories
+#         --config macos/proxenos-factor-ffi/deny.toml check -D index-failure advisories
 # (cargo-deny 0.20.2, as in the lane; 0.19.8 takes --config after `check`.)
 
 [graph]
@@ -18,3 +18,5 @@ all-features = true
 yanked = "deny"
 # The default reports an unsound crate only when it is a direct dependency.
 unsound = "all"
+# Named here because cargo-deny 0.22 makes "workspace" the default.
+unmaintained = "all"

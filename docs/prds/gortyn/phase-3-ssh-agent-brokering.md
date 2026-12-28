@@ -1230,6 +1230,9 @@ per-gate rulings close this list.
   461 → 607 → 387 µs across the re-collections), each stated in the record it
   belongs to rather than silently replaced. RATIFIED at 3.4 — the G3 ruling
   below.
+  *Note (2026-12-27, ADR 0039): the test went with the Linux container tier.
+  The recorded figures stand for that tier; the micro-VM has none
+  (`owed/release-readiness/t7/36`).*
 - **P3-19a–e — the network path (decision 9).** Shipped: the admission rule
   (`NetworkPolicy::admitting_protocol`, the proxy's one policy read; a
   refused target's label is the scheme-default macro — `:22` → `ssh`,
@@ -1382,6 +1385,8 @@ place, no number moved):*
   nothing beyond the injected `SSH_AUTH_SOCK`. **Firecracker's fleet line is
   the M3.3 rig record, stated as such**: no Firecracker dogfood leg ran
   (honest-close list).
+  *Note (2026-12-27, ADR 0039): the container tier is gone, so the Linux tier
+  that is left has no fleet line (`owed/release-readiness/t7/36`).*
 - **G2 — the adversarial corpus over the protocol core.** RATIFIED at 3.1 on
   the pure crate (`results/M3.1.jsonl`, nine criteria, MET) and re-cut at the
   3.2 branch head. Unchanged at this close.

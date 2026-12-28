@@ -2495,7 +2495,13 @@ mod tests {
         let mut last = String::new();
         for n in 0..512 {
             last = format!("notice {n:05}\n");
-            notice.publish(last.clone()).await.unwrap();
+            notice
+                .publish(crate::agent::RefusalLine::shared(
+                    "forbidden_type",
+                    last.clone(),
+                ))
+                .await
+                .unwrap();
             tokio::task::yield_now().await;
         }
         let (signals, notices) = read_until(&mut guest, |s, n| {
@@ -2530,7 +2536,13 @@ mod tests {
         });
         let mut next_signal = 0i64;
         for n in 0..sent_notices {
-            notice.publish(format!("notice {n:05}\n")).await.unwrap();
+            notice
+                .publish(crate::agent::RefusalLine::shared(
+                    "forbidden_type",
+                    format!("notice {n:05}\n"),
+                ))
+                .await
+                .unwrap();
             if n % 10 == 0 && next_signal < sent_signals {
                 channel
                     .outgoing
@@ -2573,7 +2585,13 @@ mod tests {
             .write()
             .await
             .insert(sandbox_id, slot);
-        notice.publish("early\n".into()).await.unwrap();
+        notice
+            .publish(crate::agent::RefusalLine::shared(
+                "forbidden_type",
+                "early\n".into(),
+            ))
+            .await
+            .unwrap();
 
         let (daemon, mut guest) = conn_pair();
         th.host
@@ -3845,8 +3863,9 @@ mod tests {
     /// it (the size parsed out of `guest_run_dir_tmpfs_token` as the
     /// entrypoint parses it), holds the largest client files the frame cap
     /// admits — a `known_hosts` filling the frame beside the measured
-    /// 450-byte stanza, 4,097 pages — AND a notice REWRITE: the first
-    /// notice's page, then the second's staging sibling beside it until the
+    /// 450-byte stanza, 4,097 pages — AND a REWRITE of the SSH refusal notice
+    /// at its bound, `AGENT_NOTICE_MAX_BYTES`: the first copy, then the
+    /// second's staging sibling beside it until the
     /// rename frees the first. Every file goes through the entrypoint's own
     /// writer, in tag 17's order. Sized for tag 17 alone (two pages over the
     /// cap), the second notice failed `ENOSPC` and the first stayed for the
@@ -3861,9 +3880,8 @@ mod tests {
     /// mount, or whose pages are not the guests' 4 KiB, cannot model the
     /// guest and says `DEFERRED` loudly. Linux only: CI's linux lane allows
     /// unprivileged user namespaces, and odin's real gate runs it. Splices:
-    /// the pre-fix `+ 2 * 4096` turns this red (the second notice); dropping
-    /// the `2 * EGRESS_NOTICE_PAGE_BYTES` term turns it red at the egress
-    /// notice (86/87).
+    /// two pages in place of the `2 * AGENT_NOTICE_PAGE_BYTES` term turn this
+    /// red, and so does dropping the `2 * EGRESS_NOTICE_PAGE_BYTES` term.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite() {
@@ -3914,14 +3932,14 @@ mod tests {
             return;
         }
 
-        let notices: [&[u8]; 2] = [
-            b"proxenos-agent-refusal/1 at=2026-09-30T00:00:01Z reason=approval_declined \
-              key=- timeout_secs=30 meaning=\"the first\"\n",
-            b"proxenos-agent-refusal/1 at=2026-09-30T00:00:02Z reason=approval_timeout \
-              key=- timeout_secs=30 meaning=\"the second\"\n",
-        ];
-        // The egress notice at its derived bound, then a rewrite of it at the
-        // same size (a different content, so the rename is real).
+        // Each notice at its derived bound, then a rewrite of it at the same
+        // size (a different content, so the rename is real).
+        let agent_bound = crate::agent::AGENT_NOTICE_MAX_BYTES;
+        assert_eq!(
+            agent_bound.div_ceil(4096) * 4096,
+            super::super::AGENT_NOTICE_PAGE_BYTES
+        );
+        let notices: [Vec<u8>; 2] = [vec![b'a'; agent_bound], vec![b'b'; agent_bound]];
         let egress_bound = crate::egress::notice::EGRESS_NOTICE_MAX_BYTES;
         assert_eq!(
             egress_bound.div_ceil(4096) * 4096,
@@ -3968,8 +3986,8 @@ mod tests {
             let writes: [(&str, &[u8], i32); 6] = [
                 ("known_hosts", &files.known_hosts, 81),
                 ("ssh_config", &files.ssh_config, 82),
-                (AGENT_REFUSAL_FILENAME, notices[0], 83),
-                (AGENT_REFUSAL_FILENAME, notices[1], 84),
+                (AGENT_REFUSAL_FILENAME, &notices[0], 83),
+                (AGENT_REFUSAL_FILENAME, &notices[1], 84),
                 (EGRESS_REFUSAL_FILENAME, &egress[0], 86),
                 (EGRESS_REFUSAL_FILENAME, &egress[1], 87),
             ];
@@ -3980,7 +3998,7 @@ mod tests {
                 }
             }
             match std::fs::read(dir.join(AGENT_REFUSAL_FILENAME)) {
-                Ok(line) if line == notices[1] => {}
+                Ok(content) if content == notices[1] => {}
                 _ => return 85,
             }
             match std::fs::read(dir.join(EGRESS_REFUSAL_FILENAME)) {

@@ -1307,7 +1307,9 @@ pub enum BindAddr {
 /// Upper bound on concurrently-driven inbound handshakes. Bounds the memory a
 /// handshake flood can pin while still preventing a single stalled peer from
 /// head-of-line-blocking admissions. A seat shares the slots out by source
-/// ([`SEAT_HANDSHAKE_SHARES`]); nothing here limits the rate of dials.
+/// ([`SEAT_HANDSHAKE_SHARES`]), and dials that come over a relay have shares of
+/// their own ([`SEAT_RELAYED_PER_ID`], [`COORDINATOR_RELAYED_PER_ID`],
+/// [`COORDINATOR_RELAYED_PER_MESH`]); nothing here limits the rate of dials.
 const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 
 /// How long one inbound handshake may hold its slot before the accept loop
@@ -1325,7 +1327,9 @@ const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 ///
 /// It bounds how long ONE handshake holds a slot, not how many new handshakes a
 /// peer opens: a seat's `HandshakeShares`, or a [`SourceCap`] that is not off,
-/// bounds how many one direct source has at once.
+/// bounds how many one direct source has at once, and `SEAT_RELAYED_PER_ID`,
+/// `COORDINATOR_RELAYED_PER_ID` and `COORDINATOR_RELAYED_PER_MESH` how many one
+/// endpoint id or one mesh has by relay.
 pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The least time between two of one endpoint's lines that every handshake

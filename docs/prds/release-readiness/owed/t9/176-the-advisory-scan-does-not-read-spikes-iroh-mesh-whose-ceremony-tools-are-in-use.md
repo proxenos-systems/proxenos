@@ -30,6 +30,9 @@ which of the others the ceremony tools can reach; the lock also serves the spike
 - `mesh-root` is untrusted by design: the phone shows what it signs, and the operator checks it there.
 - The snapshot that `coord-publish` sends is signed by the root, and the coordinator checks the signature.
 - The computer that runs these tools is still the operator's own, so a flaw in one of them matters there.
+- *(Note, 2026-12-27: the lock took `serde_json` 1.0.157, which clears its three, so 10 of the 13
+  vulnerability findings are left. The five committed request fixtures came out the same with
+  the new lock. All five say `"op":"none"` for grants, so a request with grants was not compared.)*
 
 ## Candidate fix
 

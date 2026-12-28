@@ -14,14 +14,10 @@ A sandbox is a unit of isolated execution with a host-OS-native implementation,
 composed behind the [`SandboxRegistry`](capabilities.md) trait
 ([`registry_impl.rs`](../../crates/proxenos-sandbox/src/registry_impl.rs)):
 
-- **Linux / WSL** — by default a Firecracker micro-VM, reached over hybrid
+- **Linux** — a Firecracker micro-VM, reached over hybrid
   vsock ([ADR 0023](../decisions/0023-linux-microvm-firecracker-backend.md)).
-  Only when the owner opts in
-  ([ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md)), a
-  `libcontainer`-managed container: cgroup v2 resource limits, an allow-list
-  seccomp profile, landlock RO/RW path partitioning, and a user namespace that
-  maps the container's `uid 0` to the daemon's host UID
-  ("root inside, daemon outside").
+  It is Linux's only tier
+  ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)).
 - **macOS** — an Apple Virtualization Framework VM (`proxenos-avf`), reached over
   a per-VM virtio-vsock listener.
 - **Windows** — a Linux virtual machine of the Host Compute Service, reached
@@ -31,6 +27,11 @@ composed behind the [`SandboxRegistry`](capabilities.md) trait
 The native backends are `cfg`-mutually-exclusive; the registry holds the
 host-OS backend behind a per-target type alias, and on Linux the micro-VM
 backend beside it.
+
+**proxd starts no container.** The code of the former Linux container tier
+(youki, `backend/native_linux.rs`) is still in the tree, uncalled, until a later
+change removes it. What this document says below about the container tier
+describes that code, not a sandbox that anyone can start.
 
 ### Filesystem mounts
 
@@ -134,8 +135,7 @@ Per [Amendment 06](amendments/06-platform-with-sandboxed-harnesses.md), a
 sandboxed harness has no ambient network, filesystem, keychain, or host-process
 access. Everything it obtains from the platform arrives over the daemon channels
 of its own sandbox (control, network egress, inference): vsock on macOS and in
-the Linux micro-VM, HvSocket on Windows, and sockets that are bind-mounted into
-it only in the Linux container tier:
+the Linux micro-VM, and HvSocket on Windows:
 
 - **Credentials** arrive as environment variables, resolved by the daemon via
   `Broker::use_handle_from_sandbox` and pushed over the control channel as a
@@ -334,7 +334,8 @@ identities and signatures only. Per PRD decisions 2–6
   tier the guest's clock may differ from it by an unmeasured skew, so
   comparing `at=` with a guest-side attempt time is only as reliable as the
   guest's clock sync. It is never the SSH notice's file: a
-  background egress refusal cannot replace `agent-refusal`. The container
+  background egress refusal cannot replace `agent-refusal`, which keeps one
+  line per (key, reason), the newest first (`invariants.md`). The container
   tier writes it into the read-only control directory before the refusal is
   answered; AVF and Firecracker get it as control frame tag 21, which may
   land just after the answer (as tag 18's SSH notice may). HCS gets no file yet: its guest has a read-only
@@ -502,7 +503,7 @@ part of 4.8: `create` needs cgroup access and `exec` needs a completed
 control-channel handshake, neither available unprivileged. It landed in milestone
 4.9 — the daemon-tier live e2e (`sandbox_live_e2e.rs` on Linux,
 `sandbox_live_e2e_macos.rs` on macOS AVF) drives the whole lifecycle against a
-real container/VM through a real `proxd`. 4.8's own e2e
+real VM through a real `proxd`. 4.8's own e2e
 (`crates/proxenos-daemon/tests/integration/sandbox_e2e.rs`) covers the dispatch →
 capability → ownership → error layer hermetically, self-skipping the
 registry-dependent assertions on a host with no native backend.

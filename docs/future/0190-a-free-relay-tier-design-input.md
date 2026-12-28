@@ -73,8 +73,9 @@ describe the offer.
 
 **What doesn't apply in the test period.** There is no device or purchase
 gate in the test period (decision 17), and the public release's gate is
-still to be ruled. Until that ruling, these parts are a candidate design for
-the release, not the test-period design:
+still to be ruled. *(Settled 2026-12-27: ADR 0028 decision 21.)* Until that
+ruling, these parts are a candidate design for the release, not the
+test-period design:
 - §1's platform records;
 - the device half of §4;
 - the Apple and Google lines of §7 and §10;
@@ -302,7 +303,8 @@ operator's TENTATIVE direction (2026-10-15) is invite codes for the private
 beta and a one-time purchase for the public beta and the release. Nothing is
 decided: the T8 PRD's D3
 ([`t8-free-relay-tier.md`](../prds/release-readiness/t8-free-relay-tier.md))
-carries the options for the ruling.*
+carries the options for the ruling.* *(Settled 2026-12-27: ADR 0028 decision
+21.)*
 
 **Registration.**
 1. Root asks entitlementd for a nonce.
@@ -817,7 +819,8 @@ The connect token is unsigned and has no approver (§5).
 - Root's registration and subscription panes;
 - the desktop Fleet pane;
 - the pricing page;
-- the note of the release that ships free relays.
+- the note of the release that ships free relays;
+- the fair-use page (the limits and the "Speed" line).
 
 The base is S2's round-1 copy (M8), corrected by rounds 2 and 3.
 
@@ -838,6 +841,11 @@ The base is S2's round-1 copy (M8), corrected by rounds 2 and 3.
   Proxenos sees when your mesh is online."
 - **Limits:** "Free relays cap each connection's speed and each mesh's
   connections."
+- **Speed (approved by the operator, 2026-12-27; letter for letter):** "Free
+  relays limit each device's speed. While a device sends something large
+  through one, such as a file copy, SSH and other live use to or from that
+  device can freeze for 10 seconds or more, and new connections can fail until
+  it is done. Direct connections don't have this limit."
 - **The tier oracle:** "Anyone with your mesh's public key (a current or former
   device, or a relay) can learn whether it's registered free."
 - **Liveness:** "Anyone who knows a device's address, including anyone who

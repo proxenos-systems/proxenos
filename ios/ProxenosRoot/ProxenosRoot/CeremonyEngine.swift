@@ -419,6 +419,10 @@ enum CeremonyEngine {
             throw CeremonyError.alreadySigned(epoch: signedAs)
         }
         let epoch = baseline.lastSignedEpoch + 1
+        // The key history this signing adds to, before the first signature. A
+        // rebuilt record has no member list, so what this signing takes from
+        // the mesh is not recorded either.
+        var keys = stored == nil && epoch > 1 ? .starting(after: epoch) : baseline.keys
         // The anti-rollback floor (ADR 0030 d5/d11): this phone's records
         // must be AHEAD of the fleet's installed epoch. Refuse, never
         // skip ahead — a silently bumped epoch would still sign from
@@ -581,7 +585,7 @@ enum CeremonyEngine {
         // a fresh validity window per re-mint; a cert carries the member's
         // capability key in the tag-9 slot, or an empty slot for a member
         // that holds none. The request's decode checks a present key's form
-        // (32 bytes of hex) and refuses one equal to its member's endpoint
+        // (32 bytes of hex) and refuses one equal to any member's endpoint
         // or repeated across members. It does not run the shim's own
         // checks, which can still refuse a key here; the sign then fails
         // with the shim's error.
@@ -693,6 +697,8 @@ enum CeremonyEngine {
             nextTombstones.append(
                 Baseline.Tombstone(uuid: removed.name, lastPetname: last))
         }
+        keys.record(epoch: epoch, before: baseline.members, after: signedMembers)
+        next.keyHistory = keys
         petnameMap = petnameMap.filter { signedUUIDs.contains($0.key) }
         for (index, petname) in petnames.enumerated() {
             if let petname {

@@ -14,7 +14,7 @@
 
 <!-- owed/release-readiness/t14/05: unfiled -->
 
-<!-- owed/release-readiness/t14/06: unfiled -->
+**[06](./06-the-released-apps-offer-relay-access-that-is-not-on-sale.md)** the released apps offer relay access that is not on sale — Owed · deferred-feature · later-phase.
 
 <!-- owed/release-readiness/t14/07: unfiled -->
 

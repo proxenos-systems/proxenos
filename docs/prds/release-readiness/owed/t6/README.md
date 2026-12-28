@@ -18,7 +18,7 @@
 
 **[07](./07-one-vm-that-cannot-be-stopped-keeps-every-windows-start-degraded.md)** One VM that cannot be stopped keeps every Windows start degraded — Owed · defect · minor · second-opinion.
 
-**[08](./08-hcss-not-found-and-disconnected-answers-are-not-counted-as-a-stop.md)** After Windows' VM service restarts, a running VM cannot be stopped, and a restarted helper reports it gone — Owed · defect · medium · cost.
+**[08](./08-hcss-not-found-and-disconnected-answers-are-not-counted-as-a-stop.md)** After Windows' VM service restarts, a running VM cannot be stopped, and a restarted helper reports it gone — Fixed · defect · medium · cost. Fixed: PR #1117 (2026-12-27) — shipped crates/proxenos-hcs-helper/src/stop_policy.rs::stop_uvm; deviation a helper that restarted after Windows' VM service leaves our VM alone with an error that names `hcsdiag kill`, a helper that holds no handle says gone after one list without the VM, the 3 s before the second list are chosen and that wait was not run live, and not measured are a crash of the service, several VMs at once and the installed helper; pin proxenos-hcs-helper::a_vm_without_a_handle_that_answers_is_stopped_by_its_id; run 20261227-195859Z-53588-000000 MET 0/1; applies when a VM of a sandbox is stopped on Windows
 
 <!-- owed/release-readiness/t6/09: unfiled -->
 

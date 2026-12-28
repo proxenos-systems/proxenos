@@ -22,7 +22,7 @@ unfilled; for selectors, the canonical MPL-2.0 text, which names no holder:
   which still depends on it on youki's main branch. The release predates the repository's
   LICENSE file, added in a 2017 commit. The repository has been inactive for about eleven years
   (the operator's check).
-- **selectors 0.38.0** (repository servo/stylo; the AppImage and the DMG). MPL-2.0, and neither
+- **selectors 0.41.0** (repository servo/stylo; the AppImage and the DMG). MPL-2.0, and neither
   the crate nor the repository at the packaged commit carries a licence file. The canonical
   MPL-2.0 text ships.
 - Crates whose released package omits a licence file that their repository holds at the

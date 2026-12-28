@@ -805,8 +805,8 @@ later ring:
 Production (`entitlement.proxenos.systems`) runs Apple's sandbox today, with
 the byzantion/10.6a rehearsal's throwaway bundle and product ids. It becomes
 **comp-only** at the beta stand-up (W2 step 8), and its App Store rail comes
-back with the real ids at the public release. The issuer key stays, so relay
-pins don't move and no relay restarts.
+back with the real ids when relay access is sold (ADR 0028 decision 21). The
+issuer key stays, so relay pins don't move and no relay restarts.
 
 The live database starts over **empty**, holding only the house root's
 `--until never` comp row. The old database, with the rehearsal rows, leaves
@@ -896,8 +896,8 @@ the two values step 1 prints, and `<V>` is the data volume.
    **After step 7** the restored compose file would mount a shredded key
    and name a revoked one, so the rail can't come back. Rolling back then
    means the old database under the CURRENT comp-only file: run the same
-   line without `cp -a <F>.pre-comp-only <F> &&`. The rail itself returns
-   only at the release, with its own key.
+   line without `cp -a <F>.pre-comp-only <F> &&`. The rail itself returns only
+   when relay access is sold (ADR 0028 decision 21), with its own key.
 
 6. **Clear the host's old copy.** Only after step 5 passes and the Mac's
    archive hashes matched in step 2:
@@ -911,8 +911,8 @@ the two values step 1 prints, and `<V>` is the data volume.
 
 7. **Retire the rehearsal key.** Delete the host's copy, then ⚠ revoke the
    key `GGX4Z26KZB` in App Store Connect and delete its copy on your Mac.
-   Revocation is irreversible, so the rail can't come back with that key;
-   the release brings its own.
+   Revocation is irreversible, so the rail can't come back with that key; it
+   gets a key of its own when relay access is sold (ADR 0028 decision 21).
 
    ```
    ! ssh root@<entitlement host> 'shred -u /srv/proxenos/asc.p8 && ls /srv/proxenos/'

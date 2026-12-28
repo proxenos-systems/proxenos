@@ -9,9 +9,10 @@
 > **Scope:** the free relay tier for the **test period** (ADR 0028 decision
 > 17: from the first free relay to the public release), and the named
 > decisions the public release needs (§Named decisions). Gate RELEASE item
-> REL-6 closes on T8.1–T8.10, plus T8.11 (invite codes) and T8.12 (the
-> one-time purchase) only if the operator rules them in (D3's stages are a
-> TENTATIVE direction).
+> REL-6 closes on T8.1–T8.10, plus T8.11 (invite codes) only if the operator
+> rules it in. T8.12 (the one-time purchase) does not gate the first public
+> release and is built only when the operator decides to offer it (ADR 0028
+> decision 21).
 > **Not in scope:** a device gate (decision 10 is the recorded fallback,
 > D3); the Android Root app; any change to paid relays beyond binding rule
 > 1 and RT2-03 (D4's paid-box cap waits for T8.2's measurement, and nothing
@@ -37,7 +38,9 @@ deny-list and, only if the operator rules them in, RAM-only rolling counters
 (D1) and revocation entries (D7). They are testing-grade:
 the structural limits and the deny-list are the only abuse bound in the test
 period. The test period produces the evidence the operator needs to rule on
-the public release's gate.
+the public release's gate. *(2026-12-27: the gate is ruled, none. The evidence
+now answers whether the free relays can be sustained and whether abuse needs a
+gate; ADR 0028 decision 21.)*
 
 Three goals, each answered once in §Warrant:
 - **G1. Free admission.** A seat with a FREE voucher and its own DeviceCert
@@ -50,6 +53,7 @@ Three goals, each answered once in §Warrant:
   egress budget; the box's `tc` cap bounds total spend (§The cost bound).
 - **G3. The release evidence.** The test period yields what decision 17's
   release ruling and the numbers need, without a durable per-mesh record.
+  *(2026-12-27: now for the two questions above; ADR 0028 decision 21.)*
 
 ## Decision
 
@@ -85,6 +89,7 @@ Three goals, each answered once in §Warrant:
 - **Rulings are test-period rulings.** Every ruling of 2026-10-15 is scoped
   to the test period. The public release's gate is decision 17's open
   ruling, taken before REL-6 on this PRD's evidence (§Named decisions D3).
+  *(Settled 2026-12-27: no gate, ADR 0028 decision 21.)*
 - **Normative text changes only in the operator's words:** ADR 0028, ADR
   0012's note, `invariants.md` and `.claude/rules/mesh.md` (T8.9).
 - **Dependencies.** One possible new dev-dependency: `cargo-fuzz`'s
@@ -167,7 +172,8 @@ Three goals, each answered once in §Warrant:
   only, counts-only, never per mesh · the cheapest alternative, ruling the
   gate without test-period data, is what the operator declined on
   2026-10-15, when they scoped the rulings to the test period because the
-  release's needs aren't known yet.
+  release's needs aren't known yet. *(2026-12-27: ruled, no gate; see the
+  thesis.)*
 - **RT2-03, the `(rail, plan)` table:** the deployed service produces the
   state by configuration. The voucher route mints PAID for any active row
   without reading its plan, so any product id the deployment adds to
@@ -315,6 +321,11 @@ entry and its expiry, never automatic.
   Fleet pane, the pricing page and the release note (T8.8, T8.9).
 - **The fair-use page** (T8.9): testing-grade, the per-connection and
   per-mesh limits in plain words, blocks and their expiry, "box full".
+- **The speed limit's words** (operator ruling, 2026-12-27,
+  rr-operator-3058): `future/0190` §10's "Speed" line, letter for letter, on
+  the fair-use page and in each place of rule 12's list. A user meets it
+  first in Root's ceremony that adds a free relay (T8.8), before any traffic
+  uses one.
 - **Changelog fragments** per user-visible change: the RT2-03 clamp (if
   kept), the member-cert ceiling, the lifetime choice, the free relays.
 - **Public dashboards,** if published: what they show (daily totals,
@@ -322,7 +333,10 @@ entry and its expiry, never automatic.
 - **BYO relay as a first-class path** in the docs and on the fair-use page
   (D3).
 - **The test period's terms** in the release note: free relays may change
-  or end, and the public release may add a gate (decision 17).
+  or end, and the public release may add a gate (decision 17). *(2026-12-27:
+  no gate at the public release, but bad-faith usage can lead to one later.
+  The limits can change with actual usage, and the free relays end only with a
+  notice period; ADR 0028 decision 21.)*
 
 ### Evidence
 
@@ -541,7 +555,9 @@ Stop-and-ask, a signed format (binding rule 14).
 
 **The names (ruled 2026-10-15, D3 Q-c and with it).**
 - The new tier's identity is BASIC, not FREE: "free" names the test
-  period's price, not a tier.
+  period's price, not a tier. *(2026-12-27: the free offer keeps the BASIC
+  identifier, but it is an offer of its own with the lowest limits; ADR 0028
+  decision 21.)*
 - The existing paid tier's identifier PAID becomes PREMIUM. It is a name
   change only: value 1 and its frozen golden vectors stay byte-identical.
   Once BASIC is purchased too, "PAID" no longer separates the tiers.
@@ -556,6 +572,12 @@ Stop-and-ask, a signed format (binding rule 14).
   PREMIUM. Code names follow the BASIC/PREMIUM identity from B3 on.
 
 ### D3. The gate, staged (needed before broad testing and before REL-6)
+
+**Settled 2026-12-27 (ADR 0028 decision 21), in place of stages 2b and 3:** no
+purchase and no gate is required at the public beta or the first public
+release. A paid tier can be added at any time if there is demand. T8.10's
+counts answer whether the free relays can be sustained. Stage 2a (invite codes)
+stays open.
 
 Decision 17's open ruling. As ratified, the test period has no gate, and
 bad-faith usage triggers one earlier. On 2026-10-15 the operator set out a
@@ -623,10 +645,11 @@ direction.**
   - Premium relays (the $9.99/yr plan) have much higher limits, higher
     availability and more locations.
 - **Sustainability:** §The cost bound's steady-connection estimates (from
-  ~$0.52 to ~$10 a month across its rows), together with T8.2/T8.7's burst
-  and reconnect measurements, inform N2 and the $2.99 lifetime purchase.
-  The table is not a worst-case per-mesh cost under churn. Even its lowest
-  row spends the net price within months at full use, so sustainability
+  ~$1.30 to ~$10 a month across the rows still open), together with
+  T8.2/T8.7's burst and reconnect measurements, inform N2 and the $2.99
+  lifetime purchase. The table is not a worst-case per-mesh cost under
+  churn. Even the lowest of them spends the net price within two months at
+  full use, so sustainability
   rests on typical use being far lower, plus fair use and the deny-list
   (H12); the box cap is the unconditional spend control.
 - **Why a purchase rather than a device ID (privacy shape):** it has the
@@ -660,7 +683,9 @@ direction.**
     feedback and debug payloads) is recorded as a possible LATER option,
     separate from BASIC. Nothing is built for it.
   - **Q-c. The tier's identity is BASIC,** in the signed format and the
-    copy. "Free" names the test period's price, not a tier.
+    copy. "Free" names the test period's price, not a tier. *(2026-12-27: the
+    free offer keeps the BASIC identifier, but it is an offer of its own with
+    the lowest limits; ADR 0028 decision 21.)*
   - **Q-b. One active root per Apple Account.** The binding rules are
     below.
 
@@ -742,8 +767,12 @@ direction.**
   is the already-stated economic escape (paying again), not a rebind.
   Family Sharing stays off; the store checks above must confirm that it
   cannot supply additional usable purchase identities for this product.
-- **The sandbox exception (stage 2b, only if T8.12 is ruled in).** One
-  per-plan policy at entitlementd's bind and mint doors:
+- **The sandbox exception (stage 2b, only if T8.12 is ruled in).**
+  *(2026-12-27: stage 2b is replaced, so this exception is looked at again when
+  T8.12 is planned. Q-a's ruling stands: beta purchases end at release. If
+  T8.12 is built after the first public release, neither this exception nor its
+  release acceptance applies. ADR 0028 decision 21.)* One per-plan policy at
+  entitlementd's bind and mint doors:
   - sandbox rows redeem for the BASIC plan only;
   - they only ever mint BASIC vouchers;
   - the exact signed product and environment are stored with the purchase
@@ -777,7 +806,8 @@ direction.**
   authorization to build that tentative milestone.
 - If ruled in, the one-time purchase, with its binding rule, is built
   before the public beta opens, as its own milestone (T8.12) with its own
-  Warrant.
+  Warrant. *(2026-12-27: no longer tied to the public beta. It is built when
+  the operator decides to offer it; ADR 0028 decision 21.)*
 
 **The other release options** (the operator leans to A):
 - **B. Keep invite codes into the release.** Pros: no purchase, and no
@@ -966,6 +996,16 @@ The rate (N2) is set between two bounds (operator ruling, 2026-10-15):
   not account for new-connection credit; it cannot reserve N24 for a mesh
   under arbitrary reconnect churn.
 
+**The lowest N2 is 125 kB/s (operator ruling, 2026-12-27,
+rr-operator-3058).** The table's 50 kB/s row is out. While a device sends
+bulk through a capped relay, ssh to or from it waits in the same queue
+(`owed/release-readiness/t13/20`): up to 9.9 s at 125 kB/s and 46 s at
+50 kB/s, measured on a loopback rig with iroh 1.2.0. A higher rate shortens
+the wait and does not end it, so the limit is documented instead, in the
+words of `future/0190` §10 ("Speed"). D3's "usable at low latency for
+inference, ssh and signing" holds while the device sends no bulk. The final
+N2 and N3 still come from T8.2, whose readings may raise the 125 kB/s.
+
 **Steady-connection estimate per mesh.** A relay forwards only what a
 sender pushed, and every sender's connection has a `client_rx` bucket
 (H7). For a fixed set of at most N4 connections over T seconds, relayed
@@ -975,7 +1015,7 @@ that credit and protocol/transport overhead:
 
 | `client_rx` (N2) | per-root cap (N4) | steady rate | base TB / month | at ~$1/TB |
 |---|---|---|---|---|
-| 50 kB/s (0.4 Mbit/s) | 4 | 200 kB/s | 0.52 | ~$0.52 |
+| 50 kB/s (0.4 Mbit/s), ruled out 2026-12-27 | 4 | 200 kB/s | 0.52 | ~$0.52 |
 | 125 kB/s (1 Mbit/s) | 4 | 500 kB/s | 1.30 | ~$1.30 |
 | 125 kB/s (1 Mbit/s) | 8 | 1 MB/s | 2.59 | ~$2.59 |
 | 500 kB/s (4 Mbit/s) | 8 | 4 MB/s | 10.37 | ~$10.37 |
@@ -1023,7 +1063,8 @@ root is just a keypair, and anyone can make as many as they like.
 - *Who it hurts first.* Honest users' availability ("box full", a shared
   egress rate), before it hurts the operator's costs (the egress is capped).
 - *Mitigation.* None per root. The fix is a gate: decision 17's release
-  ruling, or an earlier gate on the trigger below.
+  ruling, or an earlier gate on the trigger below. *(2026-12-27: that ruling
+  was no gate; a gate comes only on the trigger. ADR 0028 decision 21.)*
 
 **2. Connection and handshake floods.**
 - *What it is.* Each connect costs two signature verifications, and
@@ -1093,7 +1134,7 @@ Three tiers:
 
 Nothing gates automatically. The thresholds are re-baselined from measured
 data after the first weeks of T8.10. Decision 17's release ruling is not
-pre-decided here.
+pre-decided here. *(Settled 2026-12-27: no gate, ADR 0028 decision 21.)*
 
 ## Observability
 
@@ -1143,7 +1184,7 @@ is saturated.
 | # | Number | Source |
 |---|---|---|
 | N1 | member-cert ceiling: 90 days of remaining life | ruled (decision 20, as reworded 2026-10-15) |
-| N2 | `client_rx` bytes/s per connection | derived from T8.2 (ssh interactive, signing, inference token streams) |
+| N2 | `client_rx` bytes/s per connection | derived from T8.2 (ssh interactive, signing, inference token streams); at least 125 kB/s (ruled 2026-12-27, §The cost bound) |
 | N3 | `client_rx` burst | derived from T8.2 |
 | N4 | per-root live-connection cap | the operator's (devices per free mesh is a product number) × rule 7's one active + one inactive; QUESTION FOR OPERATOR |
 | N5 | per-endpoint cap: 1 active + 1 inactive | ruled (rule 7) |
@@ -1222,6 +1263,15 @@ file. B-numbers are build sessions (§Session plan).
   while an ssh session runs; a large-prompt inference upload; signing
   (agent-forward bursts); mesh control traffic (keepalives, the embedded
   coordinator's exchange). Peak and sustained, per direction.
+- Added 2026-12-27 (operator ruling, rr-operator-3058): two more cases, an
+  ssh session through a rate-limited relay while one bulk transfer runs, and
+  while three run at once, on the iroh version we ship. Each case runs with
+  the bulk on a connection other than the ssh one, once in each direction,
+  and has an open session and a new ssh dial while the bulk runs: it is a new
+  dial that closes a silent cached connection, with the sessions on it. If
+  125 kB/s cuts running sessions there, the lowest N2 goes up. A new dial
+  that only fails is what the approved words already say; it is recorded and
+  brought to the operator with N2.
 - D6's desk check (no code): can a phone + laptop free mesh coordinate?
 - fsn1's real monthly egress (the provider graph).
 - A rig box's RAM per connection and its throughput (the byzantion H3c
@@ -1397,7 +1447,8 @@ file. B-numbers are build sessions (§Session plan).
 
 - The fair-use page, with BYO relay presented as a first-class path (D3);
   rule 12's copy in Root, the Fleet pane, the pricing
-  page, the release note (finding #16's "box full" line included).
+  page, the release note (finding #16's "box full" line included); §10's
+  "Speed" line, letter for letter, on the fair-use page and in those places.
 - Normative text in the operator's words: `invariants.md`'s free-box rules
   (the hosted-relay text is paid-only), Root's egress lines, "nothing
   root-signed leaves except …", `.claude/rules/mesh.md`.
@@ -1413,7 +1464,8 @@ file. B-numbers are build sessions (§Session plan).
   the cert carries no signing time (D8), so that disclosure line is
   re-worded in the operator's words.
 - `README.md`'s stale billing bullet; ADR 0036 decision 4's lapse note.
-- **T8-9** Accept: the operator approves every normative line;
+- **T8-9** Accept: the operator approves every normative line; the "Speed"
+  line stands letter for letter on the fair-use page and in rule 12's places;
   `tracker.mjs lint` OK. No record.
 
 ### T8.10 — evidence and close (B10, attended)

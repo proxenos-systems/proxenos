@@ -109,7 +109,7 @@ filter = """
 # sweep test stops every empty slice it finds — never beside a live VM exit.
 # `base_image::` (owed/release-readiness/t13/122): each unpacks the whole
 # bundled rootfs, as every Linux proxd start does before its socket binds. All
-# eight ran beside `sandbox_live_e2e::host_door` when its proxd missed the
+# eight ran beside a live daemon test when its proxd missed the
 # rig's 30 s discovery wait (2026-12-08). Here none overlaps another member.
 test-group = "serial-sandboxes"
 

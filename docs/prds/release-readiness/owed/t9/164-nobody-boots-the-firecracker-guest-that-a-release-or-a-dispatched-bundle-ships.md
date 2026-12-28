@@ -15,6 +15,10 @@ on a dispatch in `ci.yml` and `branch-bundles.yml`, and at a release tag in `rel
 image. The hosted jobs do not try: our texts say that a hosted runner has no `/dev/kvm`, and nobody has measured
 that lately.
 
+(Note 2026-12-27: measured since. A hosted runner has a `/dev/kvm` that a job can open, and the live Firecracker
+tests passed there: rr-operator-hosted-fc-1, PR #1115. So `release.yml` could boot the guest it has just built, one
+of the "three more ways" under "Candidate fix"; the choice stays the operator's.)
+
 The self-hosted `linux` lane boots a guest on every pull request and queue run. Until #1019 that was the hosted
 build of the same run; since then it is the lane's own build of the same commit. In run 51184347895 the two were
 the same bytes (sha256 `e1f1ae3a…`). They can differ when Debian publishes a package between two builds, and
@@ -35,8 +39,8 @@ run on a Linux machine with KVM, with the draft's own archive.
 
 That leaves the dispatched bundle. Three more ways, none needed for the gate:
 
-- If a hosted runner does offer `/dev/kvm`: `release.yml` boots the guest it has just built before it makes the
-  draft. No person and no machine of ours is needed. To be measured first; the choice is the operator's.
+- `release.yml` boots the guest it has just built before it makes the draft, now that a hosted runner is known to offer
+  `/dev/kvm` (the note above). No person and no machine of ours is needed. The choice is the operator's.
 - On a dispatch, a job on a KVM runner that reads the uploaded image and boots it. It would be the first job there
   that runs what a dispatch on main made.
 - On pull requests, the two archives' sums compared, with a warning when they differ. An early sign only: it says

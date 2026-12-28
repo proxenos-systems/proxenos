@@ -7,7 +7,7 @@
 //! API socket and answers `204`, so the REAL spawn → own-pgid →
 //! handle-capture → mux-bind (bind-before-start) → five-PUT-configure →
 //! killpg-reap lifecycle runs on any Linux host, including the
-//! no-KVM hosted CI lane. The full guest handshake over the real vsock
+//! hosted CI lane. The full guest handshake over the real vsock
 //! mux (happy path) and the daemon-crash orphan-survival case are the
 //! env-gated Odin live lane.
 //!
@@ -2331,15 +2331,15 @@ async fn create_delivers_the_client_files_after_ready_iff_dns_allow_list() {
         .await
         .unwrap();
     let capture = capture_of(&fx, brokered.id);
-    // The frame cap plus four pages: tag 17's two files and the refusal
-    // notice with its staging sibling (the gortyn/phase-6 security review's
-    // S8), plus the egress refusal notice at its bound with its staging
-    // sibling (`future/0214`; `GUEST_RUN_DIR_TMPFS_BYTES` is crate-private,
-    // so spelled here).
+    // The frame cap plus two pages, tag 17's two files, plus each refusal
+    // notice at its bound with its staging sibling (the gortyn/phase-6
+    // security review's S8; `future/0214`; `GUEST_RUN_DIR_TMPFS_BYTES` is
+    // crate-private, so spelled here).
     let run_dir_token = format!(
         "proxenos.tmpfs.1=/run/proxenos:{}",
         proxenos_ipc::MAX_FRAME_BYTES
-            + 4 * 4096
+            + 2 * 4096
+            + 2 * proxenos_sandbox::agent::AGENT_NOTICE_MAX_BYTES.div_ceil(4096) * 4096
             + 2 * proxenos_sandbox::egress::notice::EGRESS_NOTICE_MAX_BYTES.div_ceil(4096) * 4096
     );
     assert_eq!(
@@ -2577,7 +2577,7 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
     // Linux lane rather than self-skipping where landlock is unavailable.
     let fx = build_fixture_with_landlock(LandlockSupport::Enforcing).await;
 
-    // A read-only Bind is refused (naming the phase-9 PRD), before any
+    // A read-only Bind is refused, naming the folder, before any
     // spawn — no row written. This arm is independent of landlock.
     let mut ro_spec = native_vm_spec();
     ro_spec.mounts = vec![Mount::Bind {
@@ -2598,8 +2598,8 @@ async fn create_ro_bind_refused_writable_bind_accepted() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("phase-9")),
-        "expected a phase-9 read-only-Bind refusal, got {err:?}"
+        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("cannot be given a read-only folder yet: /etc.")),
+        "expected the read-only folder's refusal, got {err:?}"
     );
     assert!(
         fx.store
@@ -3936,6 +3936,17 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         "seccomp should DENY mount(2): {}",
         out(&mnt)
     );
+    // The allow-list itself: mode 2 above is any filter's, and mount(2) also wants
+    // a capability that this guest root does not have. keyctl (250) with an
+    // operation that does not exist gets EPERM from the allow-list alone; the
+    // kernel would say EOPNOTSUPP.
+    let keyctl = perl_errnos(
+        &fx,
+        sandbox.id,
+        "e(syscall(250, 2147483647, 0, 0, 0, 0) == 0);",
+    )
+    .await;
+    assert_eq!(keyctl, "1", "want EPERM");
 
     // (f) exec-time env delivery to children (the post-handshake CredentialEnv
     // frame rides the same shared control channel — covered by control_host's
@@ -5057,7 +5068,8 @@ async fn guest_notice_reads(fx: &Fixture, id: SandboxId, want: &str) -> String {
 /// - One line arrives byte-identical, mode 0644.
 /// - A burst of distinct lines, published while an exec streams output over
 ///   the same channel (the slot takes no FIFO capacity and collapses to the
-///   newest), ends with the guest holding the NEWEST.
+///   newest), ends with the guest holding the NEWEST content: one line for
+///   each reason, the newest first.
 /// - The writer leaves no staging file behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_refusal_notice_reaches_the_guest_and_the_newest_wins() {
@@ -5095,7 +5107,11 @@ async fn live_refusal_notice_reaches_the_guest_and_the_newest_wins() {
 
     let base = OffsetDateTime::now_utc();
     let first = notice_line(base, "key_not_covered");
-    notice.publish(first.clone()).await.expect("set the slot");
+    let shared = proxenos_sandbox::agent::RefusalLine::shared;
+    notice
+        .publish(shared("key_not_covered", first.clone()))
+        .await
+        .expect("set the slot");
     assert_eq!(
         guest_notice_reads(&fx, sandbox.id, &first).await,
         first,
@@ -5107,25 +5123,35 @@ async fn live_refusal_notice_reaches_the_guest_and_the_newest_wins() {
     // The burst: 64 distinct lines (a second apart, cycling through the
     // registered reasons), one every 5 ms while an exec streams about 2 MB
     // of output in 40 chunks over the same control channel, so notice frames
-    // and exec output frames really interleave.
-    let lines: Vec<String> = (0..64)
+    // and exec output frames really interleave. The burst covers every reason,
+    // so what the file holds after it is the newest line of each reason, the
+    // newest first (`future/0214`).
+    let reasons = proxenos_audit::AGENT_REQUEST_REASONS;
+    let lines: Vec<(&str, String)> = (0..64)
         .map(|i| {
-            notice_line(
-                base + time::Duration::seconds(i64::from(i) + 1),
-                proxenos_audit::AGENT_REQUEST_REASONS
-                    [i as usize % proxenos_audit::AGENT_REQUEST_REASONS.len()],
-            )
+            let reason = reasons[i % reasons.len()];
+            let at = base + time::Duration::seconds(i as i64 + 1);
+            (reason, notice_line(at, reason))
         })
         .collect();
-    let newest = lines.last().expect("a burst").clone();
+    assert!(lines.len() > reasons.len(), "the burst covers every reason");
+    let newest: String = lines
+        .iter()
+        .rev()
+        .take(reasons.len())
+        .map(|(_, line)| line.as_str())
+        .collect();
     let streaming = exec_sh(
         &fx,
         sandbox.id,
         "for i in $(seq 40); do head -c 16384 /dev/zero | od -v; sleep 0.01; done",
     );
     let publishing = async {
-        for line in &lines {
-            notice.publish(line.clone()).await.expect("set the slot");
+        for (reason, line) in &lines {
+            notice
+                .publish(shared(reason, line.clone()))
+                .await
+                .expect("set the slot");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };

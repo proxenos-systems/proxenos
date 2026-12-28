@@ -5,7 +5,8 @@
 > **Ratified:** 2026-07-22 — Ratified-by: Dustin Douglas (the ADR-0023/0026
 > pattern: operator sign-off on the phase-10 PRD's resolved-decisions ledger
 > WAS the ratification act, recorded at byzantion/10.0).
-> **Amended:** 2026-10-30 — the tier identifiers BASIC (value 2) and PREMIUM
+> **Amended:** 2026-12-27 — selling relay access does not gate the first public
+> release (decision 21); 2026-10-30 — the tier identifiers BASIC (value 2) and PREMIUM
 > (value 1, formerly PAID, bytes unchanged), as ruled 2026-10-15
 > (§Amendment); 2026-10-21 — decision 20 names its clock-skew allowance (one
 > day; N23) and that the hosted relay enforces the ceiling too; 2026-10-15 —
@@ -419,12 +420,18 @@ carries a note.
 
     *Not built for the test period. Decision 17 rules on it before the
     public release.*
+
+    *Settled for the first public release by decision 21: neither a device
+    registration nor a purchase is required.*
 11. **Avoid a $0.99 purchase unless it is strictly necessary.** If it ever
     becomes necessary, it applies to both iOS and Android, as a one-time
     purchase that permanently unlocks free-relay access for that device. It
     is not an Android-only fallback. The default free registration on both
     platforms is per-device keying, with no purchase. *Not built for the test
     period. Decision 17 rules on it before the public release.*
+
+    *Settled for the first public release by decision 21: neither a device
+    registration nor a purchase is required.*
 12. **Free admission is stateless, and free boxes are relay-only.**
     - At connect, a seat presents its BASIC voucher plus its DeviceCert.
     - The relay checks four things:
@@ -484,6 +491,9 @@ carries a note.
       only.
     - A released app with in-app purchase launches only once the managed
       relays are ready.
+
+    *Decision 21: the first public release does not wait for it; it can be
+    offered at any time.*
 16. **Free relays carry traffic, not just connection setup (2026-10-15).**
     Free relays relay sustained traffic at a capped per-connection rate. They
     are not limited to the connection-establishment window.
@@ -500,6 +510,8 @@ carries a note.
       - no gate;
       - decision 10's device registration (design: `future/0190` §4);
       - decision 11's one-time purchase.
+
+    *Settled by decision 21: no gate.*
 18. **Both proof-of-possession proposals are ratified (2026-10-15).**
     Registration and renewal each carry a root proof-of-possession. Renewal
     carries no platform proof (binding rule 6).
@@ -520,6 +532,55 @@ carries a note.
       re-verifies when its clock corrects, as a seat does (a clock that was
       behind; an expired drop stays sticky).
     - The ceiling lands before free admission.
+21. **Selling relay access does not gate the first public release
+    (2026-12-27).**
+    - Free relays stay free for as long as Proxenos can sustain them. The test
+      period measures what they cost. Their limits can change with actual
+      usage, but the speed per connection is never set below 125 kB/s. Free
+      access ends in favor of BASIC only if it cannot be sustained, and with a
+      notice period.
+    - The release does not wait for paid access, BASIC or PREMIUM. The
+      operator can add it at any time, before the release or as part of it
+      too, if there is demand or the free relays cost too much. What testers
+      say weighs in that decision. The conditions for selling in decisions 5
+      and 15 stay; one of them is that beta testers are never charged. A paid
+      tier beside the free one needs no notice period; ending free access
+      does, and its length is set then.
+    - Beside the conditions above and every owed item that blocks a first paid
+      release (among them release-readiness t13/73, a backup of the production
+      subscriptions and a restore drill, and t14/04, a check by hand of the
+      free-period words), a first sale takes these steps, in this order: the
+      rehearsal in Apple's sandbox (release-readiness BETA-3;
+      if the sandbox cannot refund, its expired variant counts); the production
+      rail is switched on; the operator makes one real purchase that is
+      charged, not the free trial, and has it refunded before the first bind,
+      and the service must refuse that bind with `403 subscription_not_live`
+      (T12). Only then do customers get the offer. How the operator can buy
+      before customers can, and keep the purchase from binding until the
+      refund, is settled when the sale is planned. If Apple allows that only
+      after a release, the offer opens after the release.
+    - Until customers get the offer, no product is on sale to them, and no
+      released app offers one or tells them to subscribe.
+    - The tiers build on each other. Free has the lowest speed and the
+      tightest limits, set against abuse and to bound the cost. BASIC, if it
+      is sold, is a one-time purchase with somewhat higher limits. PREMIUM is
+      the yearly plan: relays in more locations, with much higher limits. If
+      demand is the reason for a paid tier, it comes beside the free one and
+      does not replace it. The limits of BASIC and PREMIUM are set when they
+      are offered.
+    - Until BASIC is sold, a free mesh's voucher carries the BASIC identifier.
+      If free and a bought BASIC are ever offered side by side with different
+      limits, relays must be able to tell them apart: by a new tier value,
+      which changes a signed format (binding rule 14), or by separate relays
+      with an issuer key of their own. That is decided then.
+    - Self-hosted relays stand outside the tiers. Whoever runs their own relay
+      needs no registration and no voucher from Proxenos, and Proxenos sets no
+      limits on it and charges nothing for it. A change to the free tier, or
+      its end, does not touch them.
+    - The public release has no device or purchase gate, which settles
+      decision 17: free registration needs the root's proof-of-possession,
+      plus the structural limits and the deny-list. Bad-faith usage is the
+      trigger to add a gate.
 
 ### What changes in decisions 1–5 and 7
 
@@ -547,7 +608,8 @@ carries a note.
   PREMIUM is value 1, named PAID before this ruling, with its bytes
   unchanged. Lowercase "free" and "paid" describe the offer, not an
   identifier. Branding sits above the format and never enters this ADR or
-  code names.
+  code names. *Decision 21 says how the free offer and a bought BASIC
+  relate.*
 - **Decision 4's comp paragraph** said the anonymous self-serve machinery
   "stays dead". On free boxes it returns, bounded by the rules below.
   entitlementd gains free registration, renewal and delete routes.
@@ -561,7 +623,8 @@ carries a note.
     (decisions 14 and 18). Each is scoped to one single-use server nonce.
   - The trial is no longer "the only free relay path".
   - If decision 17's ruling adds a device gate, the gate restates these
-    bounds first. Binding rule 5 is that restatement's floor.
+    bounds first. Binding rule 5 is that restatement's floor. *Decision 21:
+    this holds for any device gate added later.*
 - **Decision 7 applies to paid boxes only.**
   - Free boxes have no slot registry, no warming, no slot creation and no
     coordinator role. Admission there is decision 12's stateless check.
@@ -675,10 +738,12 @@ invariants at the build.
      and a blocked mesh can re-root. The structural limits (rule 7) and the
      deny-list (rule 11) are the abuse bound.
    - **After the test period.** Whether this rule holds past the public
-     release is decision 17's open ruling.
+     release is decision 17's open ruling. *Settled by decision 21: it
+     holds.*
 5. **The registration binding — for a device gate only.** Nothing in this
    rule is built for the test period. It binds a device gate if decision
-   17's ruling adds one.
+   17's ruling adds one. *Decision 21: that ruling was no gate. This rule
+   binds any device gate added later.*
    - **No linkable value.** No value reaches Apple or Google that they could
      link to the root without entitlementd's discarded nonce.
    - **What each proof carries.** The App Attest attestation challenge is the
@@ -816,7 +881,8 @@ invariants at the build.
       relay keeping membership.
     - **Blocks and their expiry.**
     - If decision 17's ruling adds a device or purchase gate, what Apple or
-      Google keep and see is disclosed before the gate ships.
+      Google keep and see is disclosed before the gate ships. *Decision 21:
+      this holds for any gate added later.*
 
     The copy is drafted in `future/0190` §10.
 13. **The tier gate stays in the library.**

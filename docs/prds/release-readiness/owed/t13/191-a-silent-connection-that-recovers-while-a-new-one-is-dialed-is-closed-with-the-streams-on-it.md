@@ -20,7 +20,7 @@ not whether the connection has received anything since.
 
 ## Bounds
 
-- ssh leg: the gap is the length of one dial, up to 30 seconds. On main since t13/12.
+- ssh leg: up to 30 seconds, or about 60 when the request waited behind a dial that failed (since #1098). On main since t13/12.
 - Agent leg: 30 seconds when the peer's one dial succeeds, up to about 60 when it fails and a waiting request then dials
   by itself. New with the PR for t13/23: before it, this leg replaced the connection only after a stream failed to open.
 - Beside it, on the agent leg: a request that arrives during the dial can wait on the old connection before it joins the

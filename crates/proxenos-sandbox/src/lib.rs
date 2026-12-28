@@ -140,7 +140,7 @@ pub use exec::{ExecCommand, ExecStop, ExecStopCause, ExecutionReport, Signal};
 pub use record::{SandboxRecord, WasmModuleRecord};
 pub use registry::{EgressCapabilities, SandboxRegistry};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub use registry_impl::{ContainerOptIn, SandboxRegistryImpl, container_gate};
+pub use registry_impl::{SandboxRegistryImpl, UNKNOWN_KIND};
 pub use sandbox::{Sandbox, SandboxKind, TerminationReason};
 pub use spec::{
     AVF_HARNESS_IMAGE, EnvEntry, EnvValue, HARNESS_IMAGE_BYTES, Mount, NetworkingMode,

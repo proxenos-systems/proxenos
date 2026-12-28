@@ -61,32 +61,63 @@ struct MemberRow: View {
     }
 }
 
+/// The line that names the last holder of a key an entry carries.
+struct HolderLine: View {
+    let text: String
+    var warns = true
+
+    /// A member that takes back its own earlier value is told plainly. One that
+    /// moves its key into the other role is not: the two roles stay apart.
+    static func warnsOfOwn(
+        _ holder: MembershipDiff.Holder, in slot: MembershipDiff.KeySlot
+    ) -> Bool { holder.slot != slot }
+
+    var body: some View {
+        if warns {
+            Label {
+                Text(verbatim: text)
+            } icon: {
+                ApprovalGlyph.checkThisChange.image.foregroundStyle(.orange)
+            }
+            .font(.footnote.bold())
+        } else {
+            Text(verbatim: text)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// The head of a new member's row: the marker, whether it is a new machine
 /// or the re-enrollment of a removed member, the identity it will enroll
 /// as, and its endpoint and capability-key lines. The petname field and
 /// the collision flag beneath it stay with the screen, which owns their
 /// state. Plain values in, so a test can render it without the model.
 struct NewMemberSummary: View {
-    /// The removed member's display name when this entry carries its keys.
+    /// The display name of the member this request removes, when this entry
+    /// carries its keys.
     let reenrollmentOf: String?
     /// The identity detail of the uuid this phone allocated, once known.
     let enrollsAs: String?
     let endpointIDHex: String
     let capabilityPubkeyHex: String?
-    /// The removed member whose endpoint this entry re-adds with a
-    /// different capability key, and how the key changes.
-    var readd: (name: String, change: ReaddKeyChange)? = nil
+    /// The removed member whose endpoint this entry brings back.
+    var readdOf: String? = nil
+    /// The members that last held its endpoint and its capability key.
+    var holderLines: [String] = []
 
-    /// A re-enrollment when the keys are a removed member's, a re-added
-    /// machine when only the endpoint is, else a new machine. The full
-    /// sentence for each is in the change's detail.
+    /// A re-enrollment when the keys are those of a member this request
+    /// removes and no other member is named for them; else a re-added machine
+    /// when the last holder of the endpoint gave it up by its removal, here or
+    /// earlier, whatever the key; else a new machine, whose holder lines name
+    /// any other member. The full sentence for each is in the change's detail.
     static func heading(reenrollmentOf prior: String?, readdOf removed: String?) -> String {
         if let prior { return ApprovalShortCopy.reenroll(prior) }
         return removed.map(ApprovalShortCopy.readdMachine) ?? ApprovalShortCopy.addMachine
     }
 
     var heading: String {
-        Self.heading(reenrollmentOf: reenrollmentOf, readdOf: readd?.name)
+        Self.heading(reenrollmentOf: reenrollmentOf, readdOf: readdOf)
     }
 
     var body: some View {
@@ -130,15 +161,7 @@ struct NewMemberSummary: View {
                     .font(.footnote)
                     .foregroundStyle(.primary)
                 }
-                if let readd {
-                    Label {
-                        Text(verbatim: ApprovalShortCopy.readdLine(readd.name, readd.change))
-                    } icon: {
-                        ApprovalGlyph.checkThisChange.image
-                            .foregroundStyle(.orange)
-                    }
-                    .font(.footnote.bold())
-                }
+                ForEach(holderLines, id: \.self) { HolderLine(text: $0) }
             }
             .ownHeight()
         }

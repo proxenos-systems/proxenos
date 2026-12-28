@@ -11,16 +11,16 @@
 Proxenos is a **control plane for a daemon that creates rootless sandboxes**, and
 that single fact decides the packaging:
 
-- **Flatpak is structurally infeasible and is a recorded non-goal.** `proxd`
-  creates youki containers (unprivileged user namespaces); a Flatpak runs under
-  bubblewrap, where nested rootless userns is restricted — worse on the
-  immutable/AppArmor configs in play. So `proxd`-with-youki cannot run inside a
-  Flatpak. That would relegate Flatpak to GUI-only-plus-a-separately-installed
+- **Flatpak is a recorded non-goal.** `proxd` would need the host's folders,
+  `/dev/kvm` and the session bus, so little of Flatpak's sandbox would be left,
+  and `proxd` runs on without the app. (Not tried since the container tier went,
+  [ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md).) The
+  alternative would relegate Flatpak to GUI-only-plus-a-separately-installed
   host daemon — a two-step install whose sandbox buys little (the app reaches a
   host daemon that creates host sandboxes). Not worth the complexity.
 - **AppImage is the honest fit:** unsandboxed and self-contained. It bundles
   `proxd` and the webkit2gtk-4.1 runtime, so the app installs/manages the daemon
-  on the host and youki works normally. One download, runs.
+  on the host. One download, runs.
 - **Snap / AUR / `deb`-as-distribution / Windows** are out of scope. `deb` is
   built as a *convenience only* (it declares a webkit dependency rather than
   bundling it), never a distribution target.
@@ -36,8 +36,8 @@ touching the base**:
   floor** (the Tauri-2 floor).
 - The daemon lifecycle is a **systemd *user* service** under
   `~/.config/systemd/user/` (writable), not a system service or an
-  `rpm-ostree` layer. Rootless youki already works on these kernels (the
-  daemon CI's rootless-userns path).
+  `rpm-ostree` layer. The micro-VM needs nothing installed into the base either: its
+  VMM and guest come with the bundle.
 
 ## The bring-up shape: a `desktop` cargo feature, not a bare cfg flip
 
@@ -191,6 +191,10 @@ executable and never from `PATH` (gortyn/phase-7's decision 3), so
 
 ### The AppArmor profile (Ubuntu 24.04+)
 
+**Nobody needs to load this profile any more:** it is for container sandboxes, and proxd
+starts none ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). The
+AppImage still carries it; it goes with the rest of the container's code. As built:
+
 Under `kernel.apparmor_restrict_unprivileged_userns=1` an unprofiled proxd
 cannot use the user namespace a rootless container sandbox needs
 (`docs/future/0278`). The AppImage carries a profile template
@@ -295,10 +299,12 @@ Full enumeration: `tools/selfhost/README.md` → "Test isolation".
 empty-guest-image hatch (routing-only — the offload tools need only inference),
 exactly as the CI `linux-app-build` job does. Setting `SELFHOST_BASE_IMAGE` to a
 real base image (staged outside `target/` — build.rs's `copy_prebuilt` truncates a
-same-tree source to 0 bytes) instead builds a **sandbox-capable** `proxd` that
-launches agents in rootless youki sandboxes — the same youki path the daemon CI
-exercises — so the app/daemon can be dogfooded "for real" against this persistent
-daemon, with selfhost's current/LKG/promote/rollback loop. The macOS analog is
+same-tree source to 0 bytes) is required on Linux: `proxd` does not start without that
+image, though no sandbox runs it any more (ADR 0039). To launch agents in sandboxes,
+`proxd` also needs the Firecracker guest, which the build takes from
+`PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` in its environment (selfhost does not set
+it), a `firecracker` binary and `/dev/kvm`. A bundle (`--from latest`) carries the guest
+and the binary. The macOS analog is
 `SELFHOST_MACOS_GUEST_IMAGE` (left unset = macOS stays routing-only — Linux-first).
 Backends come from `SELFHOST_BACKENDS` (a kind-agnostic list of `backend register`
 arg-strings, forward-compatible with the Lemonade/vLLM adapters). No daemon change:
@@ -307,39 +313,20 @@ distinct-unit / shared-socket caveat above is unchanged.
 
 ## Sandbox mode and privileges (ADR 0008)
 
-**The container tier is opt-in ([ADR 0038](../decisions/0038-linux-container-tier-is-opt-in.md),
-release-readiness T7f).** Recipes, the CLI and the app request the virtualized
-(Firecracker) tier by default, and the bundle ships its VMM and guest. A
-container create refuses `unavailable` until `allow_container = true` is set
-under `[sandbox]` in `<state_dir>/config.toml` and proxd restarts; only create is
-gated, so a running container sandbox keeps working. Set the key on a host
-without the virtualized tier (no `/dev/kvm`, VT-x off, a user outside the `kvm`
-group, WSL2), for a **read-only bind** (the Firecracker tier serves read-write
-binds only; the alternative is a read-write bind; read-only serving is
-[`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)), or to keep an `--interactive`
-subscription login across launches. Stored container-tier recipes from an
-earlier release refuse at launch until the key is set or the recipe is
-re-registered with `--tier virtualized`. An older proxd refuses a
-`config.toml` that contains the key, so remove it before a downgrade. The rest
-of this section describes the container tier as it runs once opted in.
+**Every sandbox is a Firecracker micro-VM
+([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)).** The bundle ships
+its VMM and guest. A host without the prerequisites (no `/dev/kvm`, VT-x off, a user
+outside the `kvm` group, not x86-64) refuses a create `unavailable`, naming what is missing
+and, where there is one, the fix, and the startup log says so in a WARN; the rest of
+`proxd` runs. `proxenos-doctor virtualization` checks the same facts. A **read-only bind**
+is refused: the micro-VM serves read-write folders only
+([`owed/release-readiness/t7/06`](../prds/release-readiness/owed/t7/06-the-micro-vm-tier-refuses-read-only-binds.md)).
 
 Both shipped units, the app's `proxd.service` and selfhost's
 `proxenos-dogfood.service`, are systemd **user** units, so `proxd` runs as the
-logged-in user and the container tier is **rootless**, the ADR 0008 default. The
-daemon picks the mode from its real uid: uid 0 is root mode, any other uid is
-rootless (`host_uid != 0` in `native_linux.rs`). Neither unit grants anything
+logged-in user. Neither unit grants anything
 more: the binary carries no setuid bit or file capabilities, and neither unit
 sets `AmbientCapabilities=`, so real and effective uid agree.
-
-`proxd` says which mode it runs, and what that mode guarantees, in ONE line per
-start: INFO `native-Linux sandbox posture`, or a WARN naming each caveat and
-refusal. With the container tier off, that line instead says it is off and names
-the opt-in (INFO, or WARN under root mode), and the caveats are the doctor's.
-`proxenos-doctor sandbox` prints the same report from the same source
-(`backend/host_posture.rs`, compiled into the doctor via `#[path]`) plus the
-opt-in rule, without reading `config.toml`, and `--mode root|rootless` checks
-the other mode's prerequisites from a user shell. The doctor checks host facts;
-it does not run a sandbox.
 
 **Why the logged-in user, not a dedicated service account.** ADR 0008 decision 1
 names a dedicated non-root user; the shipped units run as the logged-in user
@@ -354,101 +341,39 @@ A lingering service account could run its own `systemd --user`, session bus and
 Secret Service; it could not share the user's runtime approval at the seat, or
 the user's keyring.
 
-**What each mode needs, and what it guarantees.**
-- **Cited** means read from the code or a pinned dependency.
-- **Measured** means observed on a named host and run: odin (Bazzite, uid 1000,
-  2026-10-15), `proxenos-doctor sandbox` and the odin gate's live container
-  tests.
-- **Not probed** means the daemon does not check it before a create.
+**What the micro-VM needs.** `/dev/kvm` (the `kvm` group where the distro ships it 0660,
+not root) and Linux 5.10 or later with `pidfd_open` allowed. Linux binds a Unix socket at a
+path of at most 107 bytes, so a state directory of more than 54 bytes leaves no room for a
+micro-VM's sockets and there is no sandbox; the startup line and `proxenos-doctor
+virtualization` say so. `proxd` itself does not start without `libseccomp.so.2`, as long as
+the container's code is linked into it.
 
-| Touchpoint | Root mode | Rootless mode | Source |
-|---|---|---|---|
-| Daemon uid | 0 (uid 0 inside a user namespace, e.g. a toolbox shell, is WARNed: proxd picks root mode while libcgroups and libcontainer treat it as rootless) | the logged-in user | cited: `native_linux.rs` driver selection, `oci_spec.rs` `build_root(.., host_uid == 0)`, libcgroups `common.rs` `is_true_root` |
-| cgroup hierarchy | unified v2 only | unified v2 only | cited: libcgroups built with `["v2", "systemd"]` (workspace `Cargo.toml`); a v1/hybrid host refuses create in both modes |
-| cgroup driver | cgroupfs at the absolute `/proxenos/<id>` (libcgroups picks cgroupfs for any absolute path, although libcontainer forces its systemd flag whenever a user namespace is configured) | systemd `--user` transient scope under the user slice | cited: `oci_spec.rs` cgroup placement, libcgroups `common.rs` `create_cgroup_manager_with_root`; measured rootless: odin |
-| systemd booted | n/a | required: libcgroups' systemd manager refuses when `/run/systemd/system` is absent (0.6.0 panicked) | cited: libcgroups `common.rs` `create_systemd_cgroup_manager`; probed (libcgroups' own `booted()` test), refused when absent |
-| cgroup controller delegation | n/a | `cpu`, `memory` and `pids` must be delegated to `user@<uid>.service` (the spec sets all three) | cited: `oci_spec.rs` `build_resources`; not probed |
-| User session bus | not used | required: `DBUS_SESSION_BUS_ADDRESS` or `$XDG_RUNTIME_DIR/bus`, resolved as libcgroups 0.7.0 resolves it | cited: libcgroups `systemd/dbus_native/dbus.rs`; probed, refused when absent |
-| `busctl` | not used | required on PATH; libcgroups runs `busctl --user status` and reads `OwnerUID=` from it | cited: libcgroups `dbus.rs`; PATH presence probed, its output not probed |
-| Lingering | n/a | `loginctl enable-linger $USER` for a seat that must run without a login session (a user unit stops at logout) | cited: `tools/selfhost/README.md` |
-| User namespace | created, single-id map 0→0 | created, single-id map 0→the user; no `newuidmap`/subuid (a single mapping of one's own uid needs neither) | cited: `oci_spec.rs` `build_linux`, libcontainer `user_ns.rs` |
-| Userns sysctls | `user.max_user_namespaces=0` refuses create (root's containers get a user namespace too) | `user.max_user_namespaces=0` and `kernel.unprivileged_userns_clone=0` each refuse create | cited: `host_posture.rs`; re-probed at every create |
-| AppArmor userns restriction (Ubuntu 24.04+) | not affected | `kernel.apparmor_restrict_unprivileged_userns=1` blocks creates unless an AppArmor profile for `proxd` grants `userns`. The app writes one for the stable proxd to `<state_dir>/apparmor/proxd` (two sudo lines load it). WARNed at startup and relabelled after a failed create unless proxd's own label is exactly `proxd (unconfined)` | cited: `host_posture.rs` `apparmor_likely_cause`; measured: Ubuntu 26.04.1, AppArmor 5.0.2 (T7h): unprofiled the create fails (`userns_create` → `unprivileged_userns`, `sys_admin` DENIED), profiled it succeeds; Ubuntu 24.04 itself unmeasured; the decisive probe stays `docs/future/0279` |
-| Rootfs read-only | OCI `root.readonly` set; libcontainer 0.7.0 remounts `/` read-only inside the container's user namespace and restates the mount's current flags (0.6.0 did not, the likely cause of 0248's failure); no root run has been measured on 0.7.0. Landlock beneath it | a recursive bind of the rootfs onto `/` with `ro`, the LAST spec mount; libcontainer binds by `open_tree` + `mount_setattr`, which only adds the read-only flag, so it holds on a locked-flag source too. Landlock beneath it, still REQUIRED: the daemon sets `PROXENOS_LANDLOCK_REQUIRED=1` and the entrypoint exits 64 on a non-enforcing Landlock even with `/` read-only | cited: `oci_spec.rs` `build_root`, `rootfs_ro_mount`; libcontainer 0.7.0 `process/init/process.rs`, `rootfs/mount.rs` `mount_into_container`; entrypoint `linux.rs` (`refuses_unenforced_landlock`); measured rootless: odin, a `/tmp` tmpfs (`nosuid,nodev`) and a btrfs home (2026-10-17, `docs/future/0277`); root UNSUPPORTED this release (0248) |
-| Metadata writes on the shared base image | denied by the mount | denied by the mount (`EROFS`): `chmod`, `chown`, `utime`, xattrs, inode flags. Every container sandbox shares ONE base-image directory; libcontainer still creates missing mount points in it at create (`owed/release-readiness/t7/01`) | cited: `native_linux.rs` `a_sandbox_cannot_change_the_shared_rootfs`, `the_rootfs_refuses_xattr_and_inode_flag_writes`; measured: odin |
-| Landlock ABI | any (defence in depth) | any; the mount denies `truncate()` on the rootfs, so ABI 1–2 is no longer a caveat; none refuses create | cited: `host_posture.rs` |
-| Landlock path list | the read-only list always holds `/`; a spec env entry of the same name comes before the daemon's, and youki keeps the last of duplicate keys | same | cited: `landlock.rs` `compute_paths`, libcontainer `process/init/context.rs`; ordering pinned (`oci_spec.rs`) |
-| `CAP_NET_ADMIN` | on the container init, inside its own user namespace, only when egress or inference is wired, to bring up loopback. The entrypoint clears the effective, permitted and inheritable sets before it serves any exec; the bounding set keeps `CAP_NET_ADMIN`, inert under `no_new_privs` | same | cited: `oci_spec.rs` `capabilities_for`; entrypoint `drop_all_capabilities` |
-| `no_new_privileges` + seccomp allow-list | set | set | cited: `oci_spec.rs` |
-| Kill and observe paths | uid ownership only: `pidfd_open` with `PIDFD_NONBLOCK`, the identity-checked `cgroup.kill`, `/proc/<pid>/cgroup` reads | same | cited: `native_linux.rs`; `pidfd_open` probed, refused when absent (`host_posture.rs`) |
-| IPC clients | root only: the listener refuses any peer whose uid is not the daemon's | the logged-in user only. A sandbox's processes run as that same uid, so the boundary against them is path reachability: the shared socket is never bind-mounted in (ADR 0007), and binds that reach the runtime dir WARN | cited: `proxenos-ipc` `listener.rs` (`verify_uid`) |
-| Daemon libraries | `libseccomp.so.2` must load; absent, `proxd` does not start | same | cited: workspace `Cargo.toml` |
-| `/dev/kvm` (micro-VM tier only) | readable/writable; the VMM is not placed in a cgroup, and each create WARNs | the `kvm` group on distros shipping 0660; micro-VMs are placed in scopes of `systemd --user`, over the session bus; `busctl` is not needed for them | cited: `firecracker.rs` `probe_kvm`, `fc_cgroup.rs`; `proxenos-doctor virtualization` |
-| proxd's own LSM confinement (SELinux/AppArmor) | unmeasured | the shipped profile is `flags=(unconfined)` + `userns`: it confines nothing, and processes proxd starts inherit it (measured T7h: the container payload reads `proxd (unconfined)`; seccomp + the capability drop still refuse `unshare`/`mount` there); SELinux unmeasured (0248) | 0248 names SELinux labels as a possible factor; T7h |
+**What it uses from the user's session.** Each micro-VM gets a scope of `systemd --user`
+with a memory limit, asked for over the session bus. Without systemd, its bus or the
+unified cgroup v2 hierarchy the micro-VM runs all the same, with a WARN at each create and
+no memory limit on the host; the guest's own memory stays capped by the size of its VM. If
+systemd takes the request and the limit does not hold, the create fails. A seat that must
+run without a login session needs `loginctl enable-linger $USER`, since a user unit stops
+at logout.
 
-**The audit's answer to ADR 0008's question** ("nothing in the shipped shape
-needs root beyond the optional mount-RO layer"): nothing in the container tier
-needs root. Rootless needs the user's session (systemd, the bus, `busctl`,
-lingering for a headless seat) and an unprivileged user namespace. Root adds the
-cgroupfs driver. Root mode is unsupported in this release
-(below). Both modes mount the rootfs read-only (rootless by a bind, since
-2026-10-18). The micro-VM tier needs `/dev/kvm`, a
-group, not root. Nothing found lets an exec skip the entrypoint's Landlock:
-- the backend has no tenant-exec path;
-- a missing `no_new_privs` exits 64;
-- the read-only list is never empty, so the entrypoint's "both lists empty"
-  arm cannot be reached on the container tier.
-
-**A degraded host refuses at create, typed.** Where this mode cannot run a
-confined sandbox, a container create refuses `unavailable`, naming the missing
-prerequisite and its fix, before anything is allocated. Exactly these facts are
-probed:
-- either mode: no cgroup v2, `user.max_user_namespaces=0`, or `pidfd_open` with
-  `PIDFD_NONBLOCK` refused (Linux below 5.10, or a seccomp profile);
-- rootless: no Landlock, systemd not booted, no session bus, no `busctl` on
-  PATH, or `unprivileged_userns_clone=0`.
-
-A state directory too long for a sandbox's sockets is refused the same way.
-Linux binds a Unix socket at a path of at most 107 bytes, so a container create
-is refused when the state directory's path is over 42 bytes (over 39 for a
-sandbox with the inference channel), and over 54 the micro-VM tier is absent.
-This is computed from the path, not probed. proxd WARNs of it at startup when the
-container tier is on, and over 54 also in the line that says why the micro-VM
-tier is absent. `proxenos-doctor virtualization` checks the micro-VM tier's
-limit; `proxenos-doctor sandbox` does not check the container tier's.
-
-A rootless host on Landlock ABI 1–2, or under the AppArmor userns restriction
-without the shipped profile, still runs, with the caveat WARNed once at startup.
-Under the restriction without it, a create that then fails inside libcontainer
-is refused `unavailable` with a hedged "likely cause" and the fixes, and its
-detail goes to the log. The rows marked "not probed" still fail late, as `internal`.
+**Who may talk to `proxd`.** The logged-in user only: the listener refuses any peer whose
+uid is not the daemon's.
 
 ### Root mode: UNSUPPORTED in this release
 
 **Root is not a supported fallback for this release** (operator ruling,
-2026-10-15, paraphrased: root is descoped). A host that cannot run rootless
-gets the typed `unavailable` refusal and its fix, not a root unit. A root `proxd`
-WARNs at every start that root mode is unsupported, and so does
-`proxenos-doctor sandbox --mode root`, whatever the host's prerequisites read.
+2026-10-15, paraphrased: root is descoped). A root `proxd` WARNs at every start that
+root mode is unsupported.
 
 Why:
 - **A root seat is a whole-seat change, not a unit swap.** A root `proxd`
   serves root clients only (the IPC listener's `verify_uid`), so the app and
-  the CLI would run as root, and a sandbox's processes run as root through the
-  0→0 map.
+  the CLI would run as root.
 - **The root unit's own environment is missing pieces.** The credential broker
   needs a Secret Service on a bus a system unit does not have, and a system unit
   has no `XDG_RUNTIME_DIR`, where `proxd` puts its IPC socket.
-- **Root create is unproven.** The one root container create on record failed
-  at youki's exec stage, on libcontainer 0.6.0: a live test binary run under
-  `sudo` on odin, with its bundle under `/tmp`. A real root `proxd` has never
-  been run (`docs/future/0248`). The likely cause, unmeasured, was 0.6.0's bare
-  read-only remount. It is gone from the code of 0.7.0, which restates the
-  mount's flags (the table above), but no root run has been made on 0.7.0.
-
-The way back is `docs/future/0248` (the failure) and `docs/future/0276` (a
-privileged CI lane). The root code paths stay in the tree and are reported,
-not removed.
+- **A root `proxd` places no micro-VM in a cgroup**, so its sandboxes have no
+  memory limit on the host.
 
 ## Rendering on a modern host: the EGL repack (v1.0/10.4)
 
@@ -545,9 +470,9 @@ gracefully when the in-repo `offload` tool / a `claude` binary are absent.
 
 Atomic desktops are culturally Flatpak-first (Fedora recommends Flatpak and does
 not officially endorse AppImage; the same sentiment recurs in the webkitgtk
-threads). Worth knowing, but it does **not** reopen the decision: the
-daemon-can't-live-in-bubblewrap constraint is unchanged, so AppImage stays the
-right vehicle for *this* app even on a Flatpak-first distro.
+threads). Worth knowing, but it does **not** reopen the decision: `proxd` needs the
+same from an atomic desktop as from any other host ("Why AppImage" above), so
+AppImage stays the right vehicle for *this* app even on a Flatpak-first distro.
 
 ## Build + CI
 

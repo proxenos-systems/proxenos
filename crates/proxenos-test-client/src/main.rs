@@ -1738,12 +1738,11 @@ async fn sandbox_dispatch(
             // (byzantion/8.3); build_spec_payload takes the mapped enum so
             // there is no second string list to drift.
             let kind_requested = match kind.as_str() {
-                "native" => sbx::SandboxKindRequestProto::SandboxKindRequestNative,
                 "native-vm" => sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm,
                 "wasm" => sbx::SandboxKindRequestProto::SandboxKindRequestWasm,
                 other => {
                     return Err(anyhow!(
-                        "--kind must be one of native | native-vm | wasm (got {other:?})"
+                        "--kind must be one of native-vm | wasm (got {other:?})"
                     ));
                 }
             };
@@ -2086,8 +2085,8 @@ fn attach_argv(argv: &[String], tmux: Option<(&str, [String; 2])>) -> Vec<String
 /// never heard of is refused rather than guessed): the two tmux arguments
 /// before `new-session`. Each guest root is read-only, so the socket goes
 /// in the tier's writable tmpfs.
-/// - On Linux (the container tier's OCI `/tmp`, the Firecracker guest's
-///   backend `/tmp`): `-L proxenos-<session>`. tmux then keeps the socket
+/// - On Linux (the Firecracker guest's backend `/tmp`; a stored
+///   `native_linux` row too): `-L proxenos-<session>`. tmux then keeps the socket
 ///   in its own `$TMUX_TMPDIR/tmux-<uid>/` (`/tmp/tmux-0/`), which it
 ///   creates 0700 and refuses to use unless the caller owns it and no one
 ///   else can enter it. A fixed `-S` path in the 1777 `/tmp` skipped those
@@ -2113,8 +2112,8 @@ fn tmux_socket_args(kind: &str, session: &str) -> anyhow::Result<[String; 2]> {
              image ships no tmux. Attach without --tmux."
         )),
         other => Err(anyhow!(
-            "--tmux is unavailable on a {other:?} sandbox: only the macOS, Linux container \
-             and Linux micro-VM guests ship tmux"
+            "--tmux is unavailable on a {other:?} sandbox: only the macOS and Linux guests \
+             ship tmux"
         )),
     }
 }
@@ -3634,7 +3633,6 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             model,
             credential,
             interactive,
-            tier,
             agent_brokering,
             agent_forward,
             agent_approval,
@@ -3649,7 +3647,6 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 model.as_deref(),
                 credential.as_deref(),
                 *interactive,
-                *tier,
                 *agent_brokering,
                 agent_forward.as_deref(),
                 *agent_approval,
@@ -3702,7 +3699,6 @@ async fn recipe_register(
     model: Option<&str>,
     credential: Option<&str>,
     interactive: bool,
-    tier: cli::TierArg,
     agent_brokering: bool,
     agent_forward: Option<&str>,
     agent_approval: cli::AgentApprovalArg,
@@ -3717,7 +3713,6 @@ async fn recipe_register(
         model,
         credential,
         interactive,
-        tier,
         agent_brokering,
         agent_forward,
         agent_approval,
@@ -3737,21 +3732,12 @@ fn build_registered_recipe(
     model: Option<&str>,
     credential: Option<&str>,
     interactive: bool,
-    tier: cli::TierArg,
     agent_brokering: bool,
     agent_forward: Option<&str>,
     agent_approval: cli::AgentApprovalArg,
     ssh: &[String],
     ssh_private: &[String],
 ) -> anyhow::Result<proxenos_recipes::HarnessRecipe> {
-    // `--interactive --tier virtualized` is accepted since 2026-09-24: the
-    // operator widened the subscription runbook to the VM tier
-    // (harness-recipes.md §`claude-code-subscription`). Before that it was
-    // refused as "recorded container-only" (byzantion/8.3).
-    let kind_for_tier = match tier {
-        cli::TierArg::Container => proxenos_recipes::SandboxKindRequest::Native,
-        cli::TierArg::SeparateKernel => proxenos_recipes::SandboxKindRequest::NativeVm,
-    };
     // Build the descriptor client-side from the selected built-in harness; the
     // daemon ignores the descriptor's id and assigns a server-side one.
     let credential_id = credential
@@ -3793,10 +3779,6 @@ fn build_registered_recipe(
             cli::HarnessArg::ClaudeCode => unreachable!("guarded by the outer match"),
         };
         r.name = name.to_string();
-        // The seeded builders request the VM floor (byzantion/8.3); a
-        // REGISTERED copy carries the operator's explicit `--tier` choice
-        // (default: virtualized; `container` needs the daemon's Linux opt-in).
-        r.kind_requested = kind_for_tier;
         if let Some(m) = model {
             r.endpoint_config.model_override = Some(m.to_string());
         }
@@ -3829,21 +3811,15 @@ fn build_registered_recipe(
              local pool; the terminal pane is not sealed. Use the keyless `claude -p` recipe for \
              a fully-sealed flagship."
         );
-        let mut r =
+        let r =
             proxenos_recipes::claude_code_interactive_broker_variant(name, model, credential_id)
                 .map_err(|e| anyhow!("could not build the interactive recipe variant: {e}"))?;
-        // `--tier` decides (default `virtualized`, the builder's own floor);
-        // `--tier container` needs the daemon's opt-in on Linux.
-        r.kind_requested = kind_for_tier;
         r.validate()
             .map_err(|e| anyhow!("the interactive recipe variant is invalid: {e}"))?;
         r
     } else {
-        let mut r = proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
+        let r = proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
             .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?;
-        // `--tier` decides (default `virtualized`, the builder's own floor);
-        // `--tier container` needs the daemon's opt-in on Linux.
-        r.kind_requested = kind_for_tier;
         r.validate()
             .map_err(|e| anyhow!("the recipe variant is invalid: {e}"))?;
         r
@@ -4451,19 +4427,12 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
     });
     // byzantion/8.3: the tier is a first-class recipe property (the seeds
     // request the VM floor) — surfaced so `recipe list`/`get` show it. The
-    // UNSPECIFIED zero is the platform's own sandbox (sandbox.proto's decode
-    // rule); an unknown future value renders a placeholder, never a wrong
-    // tier.
+    // UNSPECIFIED zero is the VM (sandbox.proto's decode rule); an unknown
+    // future value renders a placeholder, never a wrong tier.
     let kind_requested = match sbx::SandboxKindRequestProto::try_from(r.kind_requested) {
         Ok(sbx::SandboxKindRequestProto::SandboxKindRequestWasm) => "wasm",
-        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm) => "native_vm",
-        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestUnspecified)
-            if !cfg!(target_os = "linux") =>
-        {
-            "native_vm"
-        }
-        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestNative)
-        | Ok(sbx::SandboxKindRequestProto::SandboxKindRequestUnspecified) => "native",
+        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm)
+        | Ok(sbx::SandboxKindRequestProto::SandboxKindRequestUnspecified) => "native_vm",
         Err(_) => "<unknown kind>",
     };
     json!({
@@ -5146,39 +5115,16 @@ mod arm_agent_forward_tests {
 }
 
 #[cfg(test)]
-mod register_tier_tests {
-    //! `recipe register --tier` lands on the built descriptor on every
-    //! harness branch — `--interactive` included since the 2026-09-24
-    //! widening, which must neither refuse it nor silently keep the
-    //! interactive variant's container pin.
+mod register_kind_tests {
+    //! `recipe register` requests the VM on every harness branch,
+    //! `--interactive` included.
 
     use super::*;
-    use cli::{HarnessArg, TierArg};
+    use cli::HarnessArg;
     use proxenos_recipes::SandboxKindRequest;
 
-    fn kind(harness: HarnessArg, interactive: bool, tier: TierArg) -> SandboxKindRequest {
-        // The interactive variant requires an enrolled credential's id.
-        let credential = interactive.then_some("00000000-0000-4000-8000-000000000001");
-        build_registered_recipe(
-            "t",
-            harness,
-            None,
-            None,
-            credential,
-            interactive,
-            tier,
-            false,
-            None,
-            cli::AgentApprovalArg::Deny,
-            &[],
-            &[],
-        )
-        .unwrap_or_else(|e| panic!("{harness:?} interactive={interactive} {tier:?}: {e}"))
-        .kind_requested
-    }
-
     #[test]
-    fn register_tier_lands_on_every_branch_including_interactive() {
+    fn a_registered_recipe_requests_the_vm_on_every_branch() {
         for (harness, interactive) in [
             (HarnessArg::ClaudeCode, false),
             (HarnessArg::ClaudeCode, true),
@@ -5186,13 +5132,24 @@ mod register_tier_tests {
             (HarnessArg::Opencode, false),
             (HarnessArg::Hermes, false),
         ] {
+            // The interactive variant requires an enrolled credential's id.
+            let credential = interactive.then_some("00000000-0000-4000-8000-000000000001");
+            let recipe = build_registered_recipe(
+                "t",
+                harness,
+                None,
+                None,
+                credential,
+                interactive,
+                false,
+                None,
+                cli::AgentApprovalArg::Deny,
+                &[],
+                &[],
+            )
+            .unwrap_or_else(|e| panic!("{harness:?} interactive={interactive}: {e}"));
             assert_eq!(
-                kind(harness, interactive, TierArg::Container),
-                SandboxKindRequest::Native,
-                "{harness:?} interactive={interactive}"
-            );
-            assert_eq!(
-                kind(harness, interactive, TierArg::SeparateKernel),
+                recipe.kind_requested,
                 SandboxKindRequest::NativeVm,
                 "{harness:?} interactive={interactive}"
             );
@@ -5208,7 +5165,7 @@ mod register_approval_tests {
     //! `recipe get` renders the rung from the proto.
 
     use super::*;
-    use cli::{AgentApprovalArg, HarnessArg, TierArg};
+    use cli::{AgentApprovalArg, HarnessArg};
     use proxenos_recipes::AgentApproval;
 
     const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
@@ -5226,7 +5183,6 @@ mod register_approval_tests {
             None,
             None,
             false,
-            TierArg::Container,
             brokering,
             forward,
             rung,
@@ -5344,16 +5300,14 @@ mod register_approval_tests {
         );
     }
 
-    /// owed/release-readiness/t7/13: a recipe with no kind is shown as what
-    /// this host's daemon decodes it to.
+    /// A recipe with no kind is shown as what the daemon decodes it to.
     #[test]
     fn recipe_json_shows_a_kind_left_out_as_the_platforms_own() {
-        let own = if cfg!(target_os = "linux") {
-            "native"
-        } else {
-            "native_vm"
-        };
-        for (wire, shown) in [(0, own), (1, "native"), (99, "<unknown kind>")] {
+        for (wire, shown) in [
+            (0, "native_vm"),
+            (1, "<unknown kind>"),
+            (99, "<unknown kind>"),
+        ] {
             let r = recipesproto::HarnessRecipeProto {
                 kind_requested: wire,
                 ..Default::default()
@@ -5423,7 +5377,6 @@ mod ssh_destination_tests {
             None,
             None,
             false,
-            cli::TierArg::Container,
             false,
             None,
             cli::AgentApprovalArg::Deny,

@@ -254,6 +254,14 @@ jobs:
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: "false"
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # Not -x: the wipe below removes target/ alone, after its checks.
@@ -483,6 +491,14 @@ jobs:
     runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-15"') }}
     timeout-minutes: 60
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           clean: ${{ runner.environment == 'github-hosted' }}

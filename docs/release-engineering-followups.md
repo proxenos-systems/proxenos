@@ -104,6 +104,10 @@ links here rather than carrying the detail inline.
   release, so the gap covers no supported mode; `future/0276`. (5) **Accepted
   risk (operator, 2026-10-15):** the hosted-CI in-container PTY substrate gap stays
   a documented limitation; `future/0052`.
+  **Status (ADR 0039, 2026-12-27):** the Linux container tier is removed. The
+  startup posture line and `proxenos-doctor sandbox` of (1) are gone with it, and
+  (5) ends with `future/0052`; `proxenos-doctor virtualization` reports on the
+  micro-VM.
 - **Windows DPAPI / Credential-Manager custody (v1.0/phase-12, deferred from
   M12.5b)** — **credential-vault half DISCHARGED at byzantion/7.2** (2026-07-13):
   `keyring`'s `windows-native` feature is on, the Windows daemon boots
@@ -1328,7 +1332,9 @@ links here rather than carrying the detail inline.
   `ee/` had no ignore list and no finding then. Of the root's 21 masks, ten
   were DROPPED (upstream withdrew the gtk-rs GTK3 advisories,
   `withdrawn = "2026-08-14"`, advisory-db commit `b266fb89`, after the
-  gtk-rs repository was unarchived; gtk 0.18.2 is still locked), seven
+  gtk-rs repository was unarchived; gtk 0.18.2 stayed locked until
+  2026-12-26, when Tauri 2.13.1 took gtk 0.19 and dropped
+  `proc-macro-error`: #1114, the RUSTSEC-2024-0370 row below), seven
   were FIXED by in-req lockfile updates, and four survive as **accepted**
   risks, one row each below (a fifth, RUSTSEC-2026-0387, was ruled on
   2026-11-04: its own row, #807; three more on 2026-12-15, the last
@@ -1415,7 +1421,14 @@ links here rather than carrying the detail inline.
   due at the App Store release (release-readiness T12), not at go-public.
 
 - **A refund BEFORE the first bind still creates an `active` subscription —
-  FIXED IN CODE 2026-08-07; the LIVE arm is still a go-live gate.** Found by
+  FIXED IN CODE 2026-08-07; the LIVE arm is still a go-live gate.**
+  *(2026-12-27: the gate is the first sale of relay access, not an App Store
+  release before it. Two proofs come before customers get the offer: the
+  sandbox rehearsal below (release-readiness BETA-3 says what counts if the
+  sandbox cannot refund), and one real purchase (T12). ADR 0028 decision 21 has
+  the order. Accepted risk for a release that ships before customers get the
+  offer (REL-1): this entry may stay open, because without a product on sale no
+  customer has a real purchase to refund.)* Found by
   the automated review on PR #168 (`54bd3fc`), confirmed link-by-link against
   the tree. Fixed as decided below (option 1, failing closed); the as-built,
   and what has NOT been proven live, are at the end of this entry. Left in
