@@ -227,8 +227,8 @@ open-ended `comp` row is not clamped.
 A mesh registers itself for the free relays, with its root's signature and no
 account (ADR 0028 rules 1, 4 and 6). `--basic-issuer-key-file`
 (`PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE`) mounts five routes; without it
-they do not exist. All are `POST` under `/v1/basic/`, with a body of at most
-1024 bytes:
+they do not exist. All are `POST` under `/v1/basic/`. `nonce` reads no body; the
+others take one of at most 1024 bytes:
 
 | route | does | answers `200` with |
 |---|---|---|
@@ -252,7 +252,7 @@ A refusal's `error` is one of:
 | `rate_limited` | 429 + `Retry-After` | over a limit below |
 | `unreadable_body` | 413 or 400 | over 1024 bytes, or the body broke off |
 | `malformed_request` | 400 | not the route's JSON, or a number or signature that is not hex |
-| `malformed_root_key` | 400 | not a 65-byte uncompressed SEC1 key |
+| `malformed_root_key` | 400 | not 65 bytes in hex |
 | `bad_nonce` | 401 | the number is unknown, used or older than 120 seconds |
 | `bad_signature_encoding` | 401 | not a 64-byte `r‖s` signature |
 | `malformed_bind` | 401 | the 65 bytes are no P-256 key |
@@ -313,7 +313,8 @@ meshes and everything paid go on; only new registrations are refused.
 2. Raise the limit: `MAX_REGISTRATIONS` in a new build, with no new migration.
    Look at the free disk space first: a million rows are about 120 MB, and the
    hourly clean-up needs at least as much again for the write-ahead log (both
-   estimated). With more rows it also holds the write lock for longer.
+   estimated). With more rows it also holds the write lock for longer; past 5
+   seconds, paid writes that wait for it fail.
 3. Or wait: a row that nobody renews ends after 90 to 120 days.
 4. The last resort is to take two settings out of the configuration together:
    `PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE` and
@@ -373,12 +374,12 @@ Without a BASIC issuer key (`--basic-issuer-key-file`, from
 the clean-up runs all the same. Our code writes no log line on those routes, at
 any level: a line would put a time beside a sign-up. For the same reason `serve`
 switches off the database driver's own line per statement, the warning about a
-slow one included, for the paid routes too: they share its connections. Two
-warnings about those connections stay, for both sides: the driver's, when a
-request waited more than two seconds for one, and ours, when one came back
-inside a transaction and was closed, as a dropped request can cause. The driver
-also reports a connection that turned out to be broken. None of these lines says
-which request.
+slow one included, for the paid routes too: both sides open the database with the
+same settings. Two warnings about those connections stay, for both sides: the
+driver's, when a request waited more than two seconds for one, and ours, when one
+came back inside a transaction and was closed, as a dropped request can cause.
+The driver also reports a connection that turned out to be broken. None of these
+lines says which request.
 
 Two daily totals show part of what the silence hides.
 `serve --metrics-listen <address>` answers `GET /metrics` there, in Prometheus'
@@ -437,8 +438,8 @@ Use the by-hand procedure in
 in two cases: to delete only this root's rows while another root's row is still
 marked `active`, and on a host whose build is older than this. In the first case the
 procedure leaves the root's free relay registration in place: run `root delete
-<hash>` once more afterwards, which then reaches nothing else. An older build has
-no `root delete`, or one that misses the rows under other roots: its
+<hash> --yes --include-live` afterwards, which then reaches nothing else. An older
+build has no `root delete`, or one that misses the rows under other roots: its
 `root delete --help` does not list `--include-other-root-live`. In the
 procedure's listing, `live` is 0 once a period has ended. Under another root, go
 by `status` instead: a row marked `active` there may be a paying mesh's, for the
@@ -473,6 +474,11 @@ Production gets a short-retention backup, proved by a restore drill, before the 
 - rebinds older than that are no longer visible in `comp list`.
 
 # Runbook 2 — the issuer ceremony
+
+This runbook is for the key of the PAID relays (`--issuer-key-file`). The key for
+the free relays is another one, made with `keygen --tier basic` (see "Free relay
+registration"): never pin it on a paid relay, and do not rotate it by the steps
+below. Steps for rotating it are not written yet.
 
 The issuer key is what relays pin. It is generated once, never enters the
 repository, never leaves the host it was generated on, and has no backup by
