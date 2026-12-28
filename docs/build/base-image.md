@@ -442,7 +442,7 @@ scripts/rebuild-guest-image.sh macos --expect <sha256>
 ```
 
 At a release's tag, and without `--expect`, the command compares with that release's
-`guest-images.sha256`.
+`guest-images.sha256`; not for `windows`, which no release has yet.
 
 It needs git and Docker, on an Apple Silicon Mac or on Linux. podman is refused:
 podman 5.7.0 wrote images without what their last build step makes

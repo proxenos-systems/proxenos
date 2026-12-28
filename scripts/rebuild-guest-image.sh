@@ -13,7 +13,7 @@
 # --expect    the sha256 to compare with: of the archive, or for `windows` of the raw
 #             disk, because qemu-img writes random ids into the .vhdx it is packed as.
 #             Without it, at a release's tag, the hash comes from that release's
-#             guest-images.sha256
+#             guest-images.sha256; not for `windows`, which no release has yet
 # --no-cache  take no layer that an earlier build left in Docker
 # --out       an empty or new folder for what is built (default: a new temporary one)
 #
@@ -60,13 +60,13 @@ out="$(cd "$out" && pwd -P)"
 
 # Before the build, so that a release without a list stops here and not after it.
 listed="" tag=""
-if [[ -z "$expect" ]]; then tag="$(git -C "$root" describe --tags --exact-match --match 'v*' 2>/dev/null)" || tag=""; fi
+if [[ -z "$expect" && "$image" != windows ]]; then tag="$(git -C "$root" describe --tags --exact-match --match 'v*' 2>/dev/null)" || tag=""; fi
 if [[ -n "$tag" ]]; then
     url="https://github.com/proxenos-systems/proxenos/releases/download/$tag/guest-images.sha256"
     sums="$(curl -fsSL --retry 3 "$url")" || stop "no $url; give the expected sha256 with --expect"
     listed="$(grep -F -- "  $file" <<<"$sums")" || listed=""
-    [[ -n "$listed" || "$image" == windows ]] || stop "$url does not name $file; give the expected sha256 with --expect"
-    echo "Release $tag lists ${listed:-no Windows guest}"
+    [[ -n "$listed" ]] || stop "$url does not name $file; give the expected sha256 with --expect"
+    echo "Release $tag lists $listed"
 fi
 
 commit="$(git -C "$root" rev-parse HEAD)"

@@ -370,7 +370,8 @@ FAKE_SUMS=$listed row the-releases-hash 0 MATCHES rebuild macos
 called the-list-of-this-tag "^curl .*/releases/download/v9\.9\.9/guest-images\.sha256$"
 FAKE_SUMS="$other  proxenos-macos-guest.tar.zst\n$same  proxenos-firecracker-guest.tar.zst\n" \
     row another-hash-than-the-releases 1 'DOES NOT MATCH' rebuild macos
-FAKE_SUMS=$listed KERNEL_SUM="$(expected windows)" row a-release-without-a-windows-guest 0 'NOTHING COMPARED' rebuild windows
+: >"$CALLS"; KERNEL_SUM="$(expected windows)" row the-windows-guest-at-a-tag 0 'NOTHING COMPARED' rebuild windows
+uncalled the-windows-guest-asks-no-release '^curl '
 : >"$CALLS"; row a-release-without-a-list 2 'guest-images.sha256; give the expected sha256 with --expect' rebuild macos
 uncalled a-release-without-a-list-builds-nothing '^docker build'
 : >"$CALLS"; FAKE_SUMS="Not Found\n" row a-list-without-the-guest 2 'does not name proxenos-macos-guest.tar.zst' rebuild macos
