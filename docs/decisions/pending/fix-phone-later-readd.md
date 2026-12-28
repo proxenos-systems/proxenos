@@ -9,7 +9,7 @@
 
 - **Date:** 2026-12-27
 - **Decided by:** operator
-- **Status:** partly superseded by rr-operator-readd-later-3. Still in force: the warning, its words, the caution, and that it refuses nothing. Superseded: where the endpoint and key are kept, and the lines in the three guarded files.
+- **Status:** partly superseded by rr-operator-readd-later-3
 - **Question:** The phone app warns of a re-added machine only when one request both removes and re-adds it (owed t9/51). Shall a signed removal keep the machine's endpoint and public capability key in the phone's record, so that the review of a later request can warn too? The change needs exact lines in three guarded files. Shall the words be "removed earlier"; shall such a machine also bring the caution to check with the sender, with "Close without signing" highlighted; and shall the app tell it too when the key is unchanged, which is wider than the item?
 - **Decision:** Yes to all of it, with the words for invariants.md and ADR 0030.
 - **Why:** The reasons shown: today such a machine looks like a new one, even with its key swapped or dropped, and one that comes back with its old key may have been removed because it was lost.
@@ -29,7 +29,7 @@
 
 - **Date:** 2026-12-27
 - **Decided by:** operator
-- **Status:** partly superseded by rr-operator-readd-later-4: the key comparison and the sentence "No other member has held it since." in two rare cases. The rest is in force.
+- **Status:** partly superseded by rr-operator-readd-later-4
 - **Question:** The re-add warning (rr-operator-readd-later-1) covers only a removed machine's endpoint. A review also calls a machine new when it takes over what a member gives up by a change, and does not name a removed machine whose endpoint or key a member takes. Shall one history in the phone's record, of what members give up by a change or a removal, replace the two tombstone fields, and the review name the last holder of every new or changed endpoint and capability key? And shall the request decoder refuse one member's endpoint as another's capability key?
 - **Decision:** Yes to both. Where the review names nobody, it says if older keys are not on record; the history warns and refuses nothing. The lines in `Baseline.swift`, `CeremonyEngine.swift`, `CeremonyRequest.swift` and `MembershipDiff.swift`, the seven stored names, the screen words and the texts are approved by name.
 - **Why:** The note is information, not a barrier. For someone who often removes and re-adds machines, it confirms that the expected one came back; for anyone else, it is a cue to check. Also shown: the review then also names a machine that gave up an endpoint or key in an earlier request, for everything given up since the history starts; and the stored names cannot change once released.

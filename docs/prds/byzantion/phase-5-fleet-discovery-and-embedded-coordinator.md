@@ -1289,8 +1289,8 @@ REPLACED by:*
 > comes in a later request, and names the last holder of every new or
 > changed endpoint and capability key. It can't name one that a member gave
 > up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
-> rr-operator-readd-later-3.
+> epoch on it holds earlier keys, or that it has no member list. Recorded in
+> the rulings ledger as rr-operator-readd-later-3.
 
 *At byzantion/5.3 close — invariants.md, the mesh block ADDs:*
 

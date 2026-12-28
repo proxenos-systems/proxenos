@@ -234,7 +234,13 @@ every relay change, removed member, endpoint change and capability-key
 change, and every new machine whose endpoint or key a member gave up in an
 earlier request, also says "If you only expected a renewal, check with the
 sender first.", and "Close without signing" is then highlighted: expected
-when the request was composed to make that change)
+when the request was composed to make that change; a new or changed endpoint
+or key that a member gave up earlier also names that member (for example
+"Same endpoint as NAME, removed earlier · key unchanged"): expected only when
+that machine comes back or its key moved; "Keys given up before epoch N are
+not on record" is normal on a phone that signed before its key history
+starts, whenever nobody is known to have held a new or changed endpoint or
+key)
 → **Grant plane**: `Grant set: sequence
 (last) → $SEQ`, the cadence row, the fleet-scope row, then the sections —
 REVOKED first and always expanded (first ceremony: none), REISSUED (§3's

@@ -127,8 +127,8 @@ cross-node attribution shape and the audit-aggregation rule land as one spec.
 > comes in a later request, and names the last holder of every new or
 > changed endpoint and capability key. It can't name one that a member gave
 > up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
-> rr-operator-readd-later-3.
+> epoch on it holds earlier keys, or that it has no member list. Recorded in
+> the rulings ledger as rr-operator-readd-later-3.
 
 ## Non-goals (each with its recorded trigger)
 
@@ -224,8 +224,8 @@ path is spent).
 > comes in a later request, and names the last holder of every new or
 > changed endpoint and capability key. It can't name one that a member gave
 > up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
-> rr-operator-readd-later-3.
+> epoch on it holds earlier keys, or that it has no member list. Recorded in
+> the rulings ledger as rr-operator-readd-later-3.
 
 **3 — Envelope shape: domain-separated wrapper, device-UUID identities, no
 replay ledger, epoch-scoped revocation.** The envelope is a NEW wrapper proto
@@ -738,8 +738,8 @@ composes v2 requests.
 > comes in a later request, and names the last holder of every new or
 > changed endpoint and capability key. It can't name one that a member gave
 > up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
-> rr-operator-readd-later-3.
+> epoch on it holds earlier keys, or that it has no member list. Recorded in
+> the rulings ledger as rr-operator-readd-later-3.
 
 *Resolved shapes:* the v2 schema is
 `{"version": 2, "ceremony_id": "<uuid>", "members": [{name, endpoint_id hex,
@@ -769,8 +769,8 @@ stays MANDATORY.
 > comes in a later request, and names the last holder of every new or
 > changed endpoint and capability key. It can't name one that a member gave
 > up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
-> rr-operator-readd-later-3.
+> epoch on it holds earlier keys, or that it has no member list. Recorded in
+> the rulings ledger as rr-operator-readd-later-3.
 
 *Test matrix:* Swift suite — v2 decode/validate table (v1 refused, unversioned
 refused, missing/duplicate/malformed capability keys refused, key == endpoint
@@ -794,8 +794,8 @@ epoch-4-shaped snapshot vector case.
 > comes in a later request, and names the last holder of every new or
 > changed endpoint and capability key. It can't name one that a member gave
 > up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
-> rr-operator-readd-later-3.
+> epoch on it holds earlier keys, or that it has no member list. Recorded in
+> the rulings ledger as rr-operator-readd-later-3.
 
 *Milestone non-goals:* no revocation ceremony (trigger unchanged); no app UX
 pass beyond the diff presentation (operator-led, later); no Android.
@@ -986,8 +986,8 @@ ADDs:*
 > comes in a later request, and names the last holder of every new or
 > changed endpoint and capability key. It can't name one that a member gave
 > up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
-> rr-operator-readd-later-3.
+> epoch on it holds earlier keys, or that it has no member list. Recorded in
+> the rulings ledger as rr-operator-readd-later-3.
 
 *At byzantion/3.4 close (= the phase close):* CLAUDE.md — the phase-3 status
 entry (SHORT closed form), `workspace version **0.15.0**` and `kinds total
