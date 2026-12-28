@@ -905,6 +905,7 @@ pub(crate) async fn dial(
     relay_url: Option<String>,
     hints: Vec<SocketAddr>,
     stale: Option<Arc<dyn MeshConn>>,
+    peer_device_uuid: String,
     target_service: String,
     loop_tx: mpsc::Sender<Event>,
     reply: oneshot::Sender<SshDialReply>,
@@ -931,7 +932,7 @@ pub(crate) async fn dial(
     // must cover the stream's whole life. `register()`'s insert-then-check
     // tears down a revoked peer's fresh conn immediately, and then there is no
     // connection to open a stream on.
-    match open_registered_stream(conn, stale, &loop_tx).await {
+    match open_registered_stream(conn, stale, &peer_device_uuid, &loop_tx).await {
         Ok((registered_conn, stream)) => {
             let _ = reply.send(handshake(&*registered_conn, stream, &target_service).await);
             None
@@ -946,8 +947,9 @@ pub(crate) async fn dial(
         }
     }
     // The registry owns the selected connection (watcher + sweep). A losing
-    // physical candidate is closed inside `open_registered_stream`; a
-    // retained one deliberately survives for later streams.
+    // physical candidate is closed inside `open_registered_stream`, or by the
+    // loop when the device has left this endpoint; a retained one deliberately
+    // survives for later streams.
 }
 
 /// Funnel a fresh ssh connection through the supervisor's canonical cache
@@ -960,6 +962,7 @@ pub(crate) async fn dial(
 pub(crate) async fn open_registered_stream(
     candidate: Arc<Candidate>,
     mut stale: Option<Arc<dyn MeshConn>>,
+    peer_device_uuid: &str,
     loop_tx: &mpsc::Sender<Event>,
 ) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), MeshCallError> {
     loop {
@@ -967,6 +970,7 @@ pub(crate) async fn open_registered_stream(
         if loop_tx
             .send(Event::SshOutbound {
                 conn: candidate.clone(),
+                peer_device_uuid: peer_device_uuid.to_owned(),
                 stale: stale.take(),
                 registered: registration_complete,
             })
@@ -993,11 +997,13 @@ pub(crate) async fn open_registered_stream(
             }
         };
         let Some(selected) = selected else {
-            // `register()` already removed and closed the candidate. Keep
-            // the dial leg from touching it, and classify the mid-dial
-            // revocation as reachability rather than target refusal.
+            // The loop has dealt with the candidate: `register()` closed it, or it
+            // is registered for the device that this endpoint has now. Keep the
+            // dial leg from touching it, and classify the change of the list
+            // as reachability rather than target refusal.
             return Err(MeshCallError::Unreachable(
-                "the installed authorized set stopped admitting this connection during ssh dial"
+                "the installed authorized set stopped admitting this connection for this device \
+                 during ssh dial"
                     .into(),
             ));
         };
@@ -2778,7 +2784,13 @@ mod dial_tests {
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let acknowledged = conn_for_open.clone();
         let open = tokio::spawn(async move {
-            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+            open_registered_stream(
+                crate::outbound::dialed(conn_for_open),
+                None,
+                "the-peer",
+                &loop_tx,
+            )
+            .await
         });
 
         let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
@@ -2823,7 +2835,13 @@ mod dial_tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let open = tokio::spawn(async move {
-            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+            open_registered_stream(
+                crate::outbound::dialed(conn_for_open),
+                None,
+                "the-peer",
+                &loop_tx,
+            )
+            .await
         });
         let event = loop_rx.recv().await.unwrap();
         let Event::SshOutbound { registered, .. } = event else {
@@ -2859,7 +2877,13 @@ mod dial_tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(2);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let open = tokio::spawn(async move {
-            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+            open_registered_stream(
+                crate::outbound::dialed(conn_for_open),
+                None,
+                "the-peer",
+                &loop_tx,
+            )
+            .await
         });
         let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
             .await
@@ -2931,7 +2955,13 @@ mod dial_tests {
         let open = {
             let candidate = candidate.clone();
             tokio::spawn(async move {
-                open_registered_stream(crate::outbound::dialed(candidate), None, &loop_tx).await
+                open_registered_stream(
+                    crate::outbound::dialed(candidate),
+                    None,
+                    "the-peer",
+                    &loop_tx,
+                )
+                .await
             })
         };
         let Some(Event::SshOutbound { registered, .. }) = loop_rx.recv().await else {
@@ -3174,7 +3204,13 @@ mod dial_tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let open = tokio::spawn(async move {
-            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+            open_registered_stream(
+                crate::outbound::dialed(conn_for_open),
+                None,
+                "the-peer",
+                &loop_tx,
+            )
+            .await
         });
         let queued = loop_rx.recv().await.unwrap();
         let Event::SshOutbound { registered, .. } = queued else {
@@ -3219,6 +3255,7 @@ mod dial_tests {
                 relay_url,
                 hints,
                 None,
+                "the-peer".into(),
                 target_service,
                 loop_tx,
                 reply,
@@ -3256,6 +3293,7 @@ mod dial_tests {
                 relay_url,
                 hints,
                 stale,
+                "the-peer".into(),
                 target_service,
                 loop_tx,
                 reply,
@@ -3825,6 +3863,7 @@ mod dial_tests {
                 conn,
                 stale,
                 registered,
+                ..
             }) => {
                 assert_eq!(conn.peer_id(), id_target);
                 assert_eq!(conn.alpn(), SSH_ALPN.to_vec());

@@ -5,10 +5,11 @@
 
 use crate::hash::{HashInput, compute_entry_hash};
 use crate::{
-    AuditEntry, AuditError, AuditEvent, AuditLog, AuditQuery, ChainVerification, GENESIS_HASH,
-    RETIRED_KINDS, genesis_hash_input,
+    AuditEntry, AuditError, AuditEvent, AuditLog, AuditPage, AuditQuery, ChainVerification,
+    GENESIS_HASH, PageCut, RETIRED_KINDS, genesis_hash_input,
 };
 use async_trait::async_trait;
+use futures_util::TryStreamExt as _;
 use proxenos_types::{SandboxId, SessionId, TaskId, UserId, hex};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use time::OffsetDateTime;
@@ -127,6 +128,47 @@ impl AuditRow {
     }
 }
 
+/// The entries of `filter`, oldest first.
+fn select(filter: &AuditQuery) -> QueryBuilder<Sqlite> {
+    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT ");
+    qb.push(SELECT_COLUMNS);
+    qb.push(" FROM audit_entries WHERE 1=1");
+
+    if let Some(seq) = filter.since_sequence {
+        // EXCLUSIVE (`>`), as `AuditQuery::since_sequence`'s own doc states
+        // and as BOTH cursor consumers assume — each advances to the LAST
+        // sequence received and re-queries, so an inclusive bound
+        // re-delivers the cursor entry on every poll. The `as i64` cast is
+        // deliberate and unchanged (sqlite has no unsigned type; the
+        // column is signed and monotonic from 0 — the genesis row, inserted
+        // with `sequence` literal 0 by
+        // `proxenos-store/migrations/0001_initial.sql`).
+        qb.push(" AND sequence > ").push_bind(seq as i64);
+    }
+    if let Some(kind) = filter.event_kind.as_deref() {
+        qb.push(" AND event_kind = ").push_bind(kind.to_string());
+    }
+    if let Some(user) = filter.actor_user {
+        qb.push(" AND actor_user = ").push_bind(user.0.to_string());
+    }
+    if let Some(session) = filter.actor_session {
+        qb.push(" AND actor_session = ")
+            .push_bind(session.0.to_string());
+    }
+    if let Some(task) = filter.actor_task {
+        qb.push(" AND actor_task = ").push_bind(task.0.to_string());
+    }
+    if let Some(sandbox) = filter.actor_sandbox {
+        qb.push(" AND actor_sandbox = ")
+            .push_bind(sandbox.0.to_string());
+    }
+    qb.push(" ORDER BY sequence ASC");
+    if let Some(limit) = filter.limit {
+        qb.push(" LIMIT ").push_bind(limit as i64);
+    }
+    qb
+}
+
 #[async_trait]
 impl AuditLog for SqliteAuditLog {
     async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
@@ -161,48 +203,32 @@ impl AuditLog for SqliteAuditLog {
     }
 
     async fn query(&self, filter: AuditQuery) -> Result<Vec<AuditEntry>, AuditError> {
-        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT ");
-        qb.push(SELECT_COLUMNS);
-        qb.push(" FROM audit_entries WHERE 1=1");
-
-        if let Some(seq) = filter.since_sequence {
-            // EXCLUSIVE (`>`), as `AuditQuery::since_sequence`'s own doc states
-            // and as BOTH cursor consumers assume — each advances to the LAST
-            // sequence received and re-queries, so an inclusive bound
-            // re-delivers the cursor entry on every poll. The `as i64` cast is
-            // deliberate and unchanged (sqlite has no unsigned type; the
-            // column is signed and monotonic from 0 — the genesis row, inserted
-            // with `sequence` literal 0 by
-            // `proxenos-store/migrations/0001_initial.sql`).
-            qb.push(" AND sequence > ").push_bind(seq as i64);
-        }
-        if let Some(kind) = filter.event_kind.as_deref() {
-            qb.push(" AND event_kind = ").push_bind(kind.to_string());
-        }
-        if let Some(user) = filter.actor_user {
-            qb.push(" AND actor_user = ").push_bind(user.0.to_string());
-        }
-        if let Some(session) = filter.actor_session {
-            qb.push(" AND actor_session = ")
-                .push_bind(session.0.to_string());
-        }
-        if let Some(task) = filter.actor_task {
-            qb.push(" AND actor_task = ").push_bind(task.0.to_string());
-        }
-        if let Some(sandbox) = filter.actor_sandbox {
-            qb.push(" AND actor_sandbox = ")
-                .push_bind(sandbox.0.to_string());
-        }
-        qb.push(" ORDER BY sequence ASC");
-        if let Some(limit) = filter.limit {
-            qb.push(" LIMIT ").push_bind(limit as i64);
-        }
-
-        let rows: Vec<AuditRow> = qb
+        let rows: Vec<AuditRow> = select(&filter)
             .build_query_as::<AuditRow>()
             .fetch_all(&self.pool)
             .await?;
         rows.into_iter().map(AuditRow::into_entry).collect()
+    }
+
+    async fn query_page(
+        &self,
+        filter: AuditQuery,
+        max_bytes: usize,
+    ) -> Result<AuditPage, AuditError> {
+        let mut cut = PageCut::new(filter.limit.unwrap_or(u32::MAX), max_bytes);
+        // One row more than the limit, in the same read: whether it is there is `more`.
+        let one_more = AuditQuery {
+            limit: filter.limit.map(|limit| limit.saturating_add(1)),
+            ..filter
+        };
+        let mut query = select(&one_more);
+        let mut rows = query.build_query_as::<AuditRow>().fetch(&self.pool);
+        while let Some(row) = rows.try_next().await? {
+            if !cut.take(row.into_entry()?) {
+                break;
+            }
+        }
+        Ok(cut.page)
     }
 
     async fn verify_chain(&self, fast: bool) -> Result<ChainVerification, AuditError> {
@@ -692,6 +718,138 @@ mod tests {
             "every row exactly once, in order — no duplicate keys for a keyed \
              consumer to choke on"
         );
+    }
+
+    /// Entries of kind `k` with payloads of these sizes, after the genesis row.
+    async fn log_of(sizes: &[usize]) -> (SqliteAuditLog, Store, TempDir) {
+        let (log, store, tmp) = fresh_log().await;
+        for size in sizes {
+            let event = AuditEvent {
+                payload: vec![7; *size],
+                ..sample_event("k")
+            };
+            log.append(event).await.unwrap();
+        }
+        (log, store, tmp)
+    }
+
+    fn of_kind_k(limit: Option<u32>) -> AuditQuery {
+        AuditQuery {
+            limit,
+            event_kind: Some("k".into()),
+            ..Default::default()
+        }
+    }
+
+    /// A page ends at the caller's limit or before the first entry that does not fit,
+    /// and `more` is true exactly when an entry follows it. An entry too large for any
+    /// page comes without its payload, whose size it gives.
+    #[tokio::test]
+    async fn a_page_ends_at_either_bound_and_says_whether_entries_follow() {
+        // What an entry of ten payload bytes counts.
+        const ONE: usize = crate::ENTRY_FRAME_BYTES + 1 + 10;
+        let small = [10, 10, 10];
+        let large = [10, ONE * 3, 10];
+        for (at, sizes, limit, max_bytes, rows, more, left_out) in [
+            ("no entry", &[][..], Some(5), ONE, 0, false, None),
+            (
+                "the limit exactly",
+                &small[..],
+                Some(3),
+                ONE * 9,
+                3,
+                false,
+                None,
+            ),
+            (
+                "one entry over it",
+                &small[..],
+                Some(2),
+                ONE * 9,
+                2,
+                true,
+                None,
+            ),
+            ("no limit", &small[..], None, ONE * 9, 3, false, None),
+            (
+                "the bytes exactly",
+                &small[..],
+                Some(9),
+                ONE * 3,
+                3,
+                false,
+                None,
+            ),
+            (
+                "one byte too few",
+                &small[..],
+                Some(9),
+                ONE * 3 - 1,
+                2,
+                true,
+                None,
+            ),
+            (
+                "one too large",
+                &large[..],
+                Some(9),
+                ONE * 3,
+                3,
+                false,
+                Some(ONE * 3),
+            ),
+            (
+                "one too large at the limit",
+                &large[..],
+                Some(2),
+                ONE * 3,
+                2,
+                true,
+                Some(ONE * 3),
+            ),
+        ] {
+            let (log, _store, _tmp) = log_of(sizes).await;
+            let page = log.query_page(of_kind_k(limit), max_bytes).await.unwrap();
+            assert_eq!((page.rows.len(), page.more), (rows, more), "{at}");
+            for (n, row) in page.rows.iter().enumerate() {
+                assert_eq!(row.entry.sequence, n as u64 + 1, "{at}");
+                let gone = left_out.filter(|_| n == 1);
+                assert_eq!(
+                    row.payload_bytes_left_out,
+                    gone.map(|size| size as u64),
+                    "{at}"
+                );
+                let payload = if gone.is_some() { 0 } else { sizes[n] };
+                assert_eq!(row.entry.payload.len(), payload, "{at}");
+            }
+        }
+    }
+
+    /// No row is decoded after the first entry that does not fit: one that cannot be
+    /// decoded stands behind it here, and does not fail the page.
+    #[tokio::test]
+    async fn a_full_page_reads_no_further_row() {
+        const TWO: usize = (crate::ENTRY_FRAME_BYTES + 1 + 10) * 2;
+        let (log, _store, _tmp) = log_of(&[10, 10, 10]).await;
+        sqlx::query(
+            "INSERT INTO audit_entries (\
+               id, sequence, timestamp, event_kind, payload, prev_hash, entry_hash\
+             ) VALUES ('no-uuid', 4, '2026-01-01T00:00:00Z', 'k', ?, ?, ?)",
+        )
+        .bind(Vec::<u8>::new())
+        .bind(vec![0u8; 32])
+        .bind(vec![0u8; 32])
+        .execute(&log.pool)
+        .await
+        .unwrap();
+        let whole = log.query_page(of_kind_k(None), TWO * 9).await;
+        assert!(
+            matches!(whole, Err(AuditError::ChainBroken(4))),
+            "{whole:?}"
+        );
+
+        let page = log.query_page(of_kind_k(None), TWO).await.unwrap();
+        assert_eq!((page.rows.len(), page.more), (2, true));
     }
 
     #[tokio::test]

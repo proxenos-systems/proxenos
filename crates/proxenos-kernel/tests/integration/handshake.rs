@@ -1270,6 +1270,93 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
     h.shutdown().await;
 }
 
+/// Read the log to its end by `more`, as a client does. Returns every entry, and how
+/// many answers it took. Any answer that says that rows follow holds one to go on from.
+async fn read_to_the_end(conn: &mut Connection, kind: &str) -> (Vec<proto::AuditEntry>, usize) {
+    let (mut entries, mut since) = (Vec::new(), None);
+    for answers in 1..=20 {
+        let req_id = 100 + answers as u64;
+        conn.send(&query_audit_filtered_frame(req_id, since, 0, kind))
+            .await
+            .unwrap();
+        let answer = expect_query_audit(conn, req_id).await;
+        since = answer.entries.last().map(|last| last.sequence);
+        entries.extend(answer.entries);
+        match answer.more.expect("this daemon always says") {
+            true => assert!(since.is_some(), "an empty answer leads nowhere"),
+            false => return (entries, answers),
+        }
+    }
+    panic!("the read does not end");
+}
+
+/// More entries than one frame holds come in several answers, each once and in order,
+/// with a kind filter and without. An entry that no frame holds comes without its
+/// payload and with its size, and the read goes on behind it.
+#[tokio::test]
+async fn an_audit_log_larger_than_a_frame_is_read_in_parts() {
+    const MIB: usize = 1024 * 1024;
+    let h = Harness::start().await;
+    let mut written = Vec::new();
+    for size in [6 * MIB, 6 * MIB, 6 * MIB, 17 * MIB, 10] {
+        let event = proxenos_audit::AuditEvent {
+            kind: "a.test".into(),
+            actor_user: None,
+            actor_session: None,
+            actor_task: None,
+            actor_sandbox: None,
+            payload: vec![7; size],
+        };
+        let entry = h.kernel.audit.append(event).await.unwrap();
+        written.push((entry.sequence, size));
+    }
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+
+    for kind in ["a.test", ""] {
+        let (entries, answers) = read_to_the_end(&mut conn, kind).await;
+        assert!(answers > 1, "{kind:?}: one frame does not hold them");
+        assert!(
+            entries.is_sorted_by(|a, b| a.sequence < b.sequence),
+            "{kind:?}: each entry once, in order"
+        );
+        let read: Vec<_> = entries
+            .iter()
+            .filter(|e| e.event_kind == "a.test")
+            .map(|e| match e.payload_bytes_left_out {
+                None => (e.sequence, e.payload.len()),
+                Some(size) => {
+                    assert!(e.payload.is_empty(), "{kind:?}");
+                    assert_eq!(size as usize, 17 * MIB, "{kind:?}: only the largest");
+                    (e.sequence, size as usize)
+                }
+            })
+            .collect();
+        assert_eq!(read, written, "{kind:?}");
+    }
+
+    // The caller's own limit ends an answer the same way.
+    for (limit, more) in [(4, true), (5, false)] {
+        conn.send(&query_audit_filtered_frame(50, None, limit, "a.test"))
+            .await
+            .unwrap();
+        let first = expect_query_audit(&mut conn, 50).await;
+        let since = first.entries.last().map(|last| last.sequence);
+        let left = limit - first.entries.len() as u32;
+        conn.send(&query_audit_filtered_frame(51, since, left, "a.test"))
+            .await
+            .unwrap();
+        let second = expect_query_audit(&mut conn, 51).await;
+        assert_eq!(first.more, Some(true));
+        assert_eq!(second.more, Some(more), "limit {limit}");
+        assert_eq!(first.entries.len() + second.entries.len(), limit as usize);
+    }
+
+    drop(conn);
+    h.shutdown().await;
+}
+
 #[test]
 fn legacy_query_without_optional_cursor_decodes_as_chain_start() {
     let request = proto::QueryAuditLogRequest::decode(&[][..]).unwrap();
@@ -1539,6 +1626,7 @@ impl proxenos_kernel::stoa::PeerAuditDialer for StubDialer {
                     sequence: 1,
                     ..Default::default()
                 }],
+                more: Some(true),
             }),
         }
     }
@@ -1683,6 +1771,7 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
             assert_eq!(r.origin_device_uuid, "dev-remote");
             assert_eq!(r.entries.len(), 1);
             assert_eq!(r.entries[0].id, "remote-1");
+            assert_eq!(r.more, Some(true), "as the serving seat gave it");
         }
         other => panic!("expected QueryPeerAudit, got {other:?}"),
     }

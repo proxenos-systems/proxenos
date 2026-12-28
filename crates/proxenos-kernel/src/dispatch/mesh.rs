@@ -113,6 +113,7 @@ pub(crate) async fn handle_query_peer_audit(
                     proto::QueryPeerAuditLogResponse {
                         origin_device_uuid: reply.origin_device_uuid,
                         entries: reply.entries,
+                        more: reply.more,
                     },
                 )),
             })

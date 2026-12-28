@@ -5281,6 +5281,7 @@ name = "proxenos-audit"
 version = "0.31.1"
 dependencies = [
  "async-trait",
+ "futures-util",
  "proptest",
  "prost",
  "proxenos-proto",

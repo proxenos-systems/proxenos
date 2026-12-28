@@ -700,6 +700,9 @@ pub(crate) enum Event {
     /// by direction and never judges it.
     SshOutbound {
         conn: Arc<Candidate>,
+        /// The device that the request is for, looked at again here: it may have moved
+        /// to another endpoint while the dial ran.
+        peer_device_uuid: String,
         /// The exact cached connection whose `open_stream` failed before
         /// this fresh candidate was dialed. Only pointer identity can prove
         /// that the CURRENT canonical entry is the stale one: a different
@@ -707,7 +710,8 @@ pub(crate) enum Event {
         stale: Option<Arc<dyn MeshConn>>,
         /// Completion acknowledgment. `Some` is the ONE registered outbound
         /// ssh connection this leg must use (possibly an earlier cold-dial
-        /// winner); `None` means registration failed its current-set check.
+        /// winner); `None` means that there is none for this request: registration
+        /// failed its current-set check, or the device is at this endpoint no more.
         /// Before this fires the leg holds a candidate, which has no stream.
         registered: oneshot::Sender<Option<Arc<dyn MeshConn>>>,
     },
@@ -809,15 +813,17 @@ pub(crate) enum Event {
     /// target-side by direction and never judges it.
     AgentOutbound {
         conn: Arc<Candidate>,
+        /// As `SshOutbound`'s.
+        peer_device_uuid: String,
         /// The exact connection that failed this request before this event: a
         /// cached one that missed, or a canonical whose `open_stream` failed —
         /// pointer identity is the only proof that the CURRENT canonical
         /// entry is the stale one.
         stale: Option<Arc<dyn MeshConn>>,
         /// Completion acknowledgment. `Some` is the ONE registered outbound
-        /// agent connection this leg must use; `None` means registration
-        /// failed its current-set check. Before this fires the leg holds a
-        /// candidate, which has no stream.
+        /// agent connection this leg must use; `None` means that there is none for
+        /// this request, for either of `SshOutbound`'s two reasons. Before this
+        /// fires the leg holds a candidate, which has no stream.
         registered: oneshot::Sender<Option<Arc<dyn MeshConn>>>,
     },
     /// A COLD agent dial leg (one the loop tracked as its peer's single
@@ -888,6 +894,18 @@ struct ParkedAgentDial {
     open: crate::ssh_agent::AgentOpen,
     stale: Option<Arc<dyn MeshConn>>,
     reply: oneshot::Sender<crate::ssh_agent::AgentDialReply>,
+}
+
+impl ParkedAgentDial {
+    /// The request again, for the loop.
+    fn into_event(self) -> Event {
+        Event::AgentDial {
+            peer_device_uuid: self.peer_device_uuid,
+            open: self.open,
+            stale: self.stale,
+            reply: self.reply,
+        }
+    }
 }
 
 /// One peer's advisory status snapshot (byzantion/4.2): everything the fleet
@@ -4449,7 +4467,14 @@ impl SupervisorCore {
                             });
                             return;
                         }
-                        self.start_ssh_flight(audience, stale, target_service, reply, Vec::new());
+                        self.start_ssh_flight(
+                            audience,
+                            stale,
+                            peer_device_uuid,
+                            target_service,
+                            reply,
+                            Vec::new(),
+                        );
                     }
                 }
             }
@@ -4478,12 +4503,7 @@ impl SupervisorCore {
                 {
                     let mut waiting = Vec::new();
                     for dial in parked {
-                        let audience = self
-                            .authorized
-                            .read()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .endpoint_of(&dial.peer_device_uuid);
-                        if audience != Some(peer)
+                        if self.endpoint_of(&dial.peer_device_uuid) != Some(peer)
                             || self.reusable_ssh(peer, dial.stale.as_ref()).is_some()
                         {
                             self.on_event(dial.into_event(peer));
@@ -4502,6 +4522,7 @@ impl SupervisorCore {
                         self.start_ssh_flight(
                             peer,
                             first.stale,
+                            first.peer_device_uuid,
                             first.target_service,
                             first.reply,
                             waiting,
@@ -4511,6 +4532,7 @@ impl SupervisorCore {
             }
             Event::SshOutbound {
                 conn,
+                peer_device_uuid,
                 stale,
                 registered,
             } => {
@@ -4518,6 +4540,12 @@ impl SupervisorCore {
                 let peer = candidate.peer_id();
                 let selected = self.select_dialed_ssh(conn, stale);
                 let canonical = selected.is_some();
+                let selected = self.for_device(
+                    &candidate,
+                    selected,
+                    &peer_device_uuid,
+                    b"ssh-cache-coalesced",
+                );
                 // A failed send means the dial leg was torn down after this
                 // event was queued. A retained candidate belongs to the
                 // registry, and a rejected one was already closed; only a
@@ -4655,6 +4683,7 @@ impl SupervisorCore {
                             relay_url,
                             hints,
                             stale,
+                            peer_device_uuid,
                             open,
                             self.tx.clone(),
                             reply,
@@ -4696,6 +4725,12 @@ impl SupervisorCore {
                     && let Some((_, parked)) = self.agent_dial_flights.by_peer.remove(&peer)
                 {
                     for dial in parked {
+                        // As the ssh one: a device that is no longer at `peer` goes
+                        // through the loop as a new request does.
+                        if self.endpoint_of(&dial.peer_device_uuid) != Some(peer) {
+                            self.on_event(dial.into_event());
+                            continue;
+                        }
                         if let Some(conn) = self.reusable_agent(peer, dial.stale.as_ref()) {
                             self.tasks.spawn(crate::ssh_agent::reuse(
                                 conn,
@@ -4714,6 +4749,7 @@ impl SupervisorCore {
                             relay_url,
                             hints,
                             dial.stale,
+                            dial.peer_device_uuid,
                             dial.open,
                             self.tx.clone(),
                             dial.reply,
@@ -4723,6 +4759,7 @@ impl SupervisorCore {
             }
             Event::AgentOutbound {
                 conn,
+                peer_device_uuid,
                 stale,
                 registered,
             } => {
@@ -4730,6 +4767,12 @@ impl SupervisorCore {
                 let peer = candidate.peer_id();
                 let selected = self.select_dialed_agent(conn, stale);
                 let canonical = selected.is_some();
+                let selected = self.for_device(
+                    &candidate,
+                    selected,
+                    &peer_device_uuid,
+                    b"agent-cache-coalesced",
+                );
                 // A failed send means the dial leg was torn down after this
                 // event was queued. A retained candidate belongs to the
                 // registry, and a rejected one was already closed; only a
@@ -4747,12 +4790,7 @@ impl SupervisorCore {
                     && let Some((_, parked)) = self.agent_dial_flights.by_peer.remove(&peer)
                 {
                     for dial in parked {
-                        self.on_event(Event::AgentDial {
-                            peer_device_uuid: dial.peer_device_uuid,
-                            open: dial.open,
-                            stale: dial.stale,
-                            reply: dial.reply,
-                        });
+                        self.on_event(dial.into_event());
                     }
                 }
             }
@@ -5488,12 +5526,42 @@ impl SupervisorCore {
         (!stale.is_some_and(|missed| Arc::ptr_eq(missed, &conn))).then_some(conn)
     }
 
+    /// The device's endpoint in the list in force now.
+    fn endpoint_of(&self, device_uuid: &str) -> Option<MeshId> {
+        self.authorized
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .endpoint_of(device_uuid)
+    }
+
+    /// What a request's own dial gets: the connection that its peer has now, when its
+    /// device is still at that endpoint. When not, the connection stays where it is
+    /// registered and this request gets none. A `candidate` that is no registered
+    /// connection then has no user left, and is closed.
+    fn for_device(
+        &self,
+        candidate: &Candidate,
+        selected: Option<Arc<dyn MeshConn>>,
+        device_uuid: &str,
+        coalesced: &'static [u8],
+    ) -> Option<Arc<dyn MeshConn>> {
+        let conn = selected?;
+        if self.endpoint_of(device_uuid) == Some(candidate.peer_id()) {
+            return Some(conn);
+        }
+        if !candidate.is(&conn) {
+            candidate.close(CLOSE_SHUTDOWN, coalesced);
+        }
+        None
+    }
+
     /// The peer's ONE cold ssh dial, at its address as it is now, for this request and
     /// for the `parked` ones. It runs to its end although its own caller has gone.
     fn start_ssh_flight(
         &mut self,
         peer: MeshId,
         stale: Option<Arc<dyn MeshConn>>,
+        peer_device_uuid: String,
         target_service: String,
         reply: oneshot::Sender<crate::ssh::SshDialReply>,
         parked: Vec<ParkedSshDial>,
@@ -5508,6 +5576,7 @@ impl SupervisorCore {
             relay_url,
             hints,
             stale,
+            peer_device_uuid,
             target_service,
             self.tx.clone(),
             reply,
@@ -7034,6 +7103,9 @@ mod tests {
 
     /// Generous outer bound for every await (the ~20x multiplier discipline).
     const PATIENCE: Duration = Duration::from_secs(15);
+
+    /// The other device of the tests whose list calls it `id_d`.
+    const DEV_D: &str = "00000000-0000-4000-8000-0000000000dd";
 
     fn random_secret() -> iroh::SecretKey {
         let mut seed = [0u8; 32];
@@ -13627,6 +13699,7 @@ mod tests {
         let (registered, selected) = oneshot::channel();
         core.on_event(Event::AgentOutbound {
             conn: core.dialed(Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN))),
+            peer_device_uuid: D.into(),
             stale: None,
             registered,
         });
@@ -13704,6 +13777,7 @@ mod tests {
         let (registered, selected) = oneshot::channel();
         core.on_event(Event::SshOutbound {
             conn: core.dialed(Arc::new(StubConn::with_alpn(id_d, SSH_ALPN))),
+            peer_device_uuid: registration_order::TARGET_UUID.into(),
             stale: None,
             registered,
         });
@@ -13811,6 +13885,7 @@ mod tests {
         let (registered, _selected) = oneshot::channel();
         core.on_event(Event::SshOutbound {
             conn: core.dialed(accepting(id_d)),
+            peer_device_uuid: registration_order::TARGET_UUID.into(),
             stale: None,
             registered,
         });
@@ -13848,6 +13923,7 @@ mod tests {
             } else {
                 Event::SshOutbound {
                     conn: core.dialed(accepting(id_d)),
+                    peer_device_uuid: registration_order::TARGET_UUID.into(),
                     stale: None,
                     registered,
                 }
@@ -13982,6 +14058,7 @@ mod tests {
                 let (registered, _selected) = oneshot::channel();
                 core.on_event(Event::SshOutbound {
                     conn: core.dialed(Arc::new(StubConn::with_alpn(id_d, SSH_ALPN))),
+                    peer_device_uuid: registration_order::TARGET_UUID.into(),
                     stale: None,
                     registered,
                 });
@@ -14034,6 +14111,7 @@ mod tests {
         let (registered, _selected) = oneshot::channel();
         core.on_event(Event::SshOutbound {
             conn: core.dialed(Arc::new(SeededConn::new(id_d, Vec::new()))),
+            peer_device_uuid: registration_order::TARGET_UUID.into(),
             stale: None,
             registered,
         });
@@ -14295,6 +14373,23 @@ mod tests {
             );
         }
 
+        /// A newer list: the requests' device is at `now_at` (`None`: on it no more),
+        /// and another device has its old endpoint.
+        fn move_target(&mut self, now_at: Option<MeshId>) {
+            const OTHER_UUID: &str = "00000000-0000-4000-8000-0000000000a3";
+            let mut members = vec![
+                (self.core.local_id, registration_order::SELF_UUID),
+                (self.id_d, OTHER_UUID),
+            ];
+            members.extend(now_at.map(|id| (id, registration_order::TARGET_UUID)));
+            let snapshot = snapshot_bytes(&self.root, 2, &members, &[]);
+            assert!(
+                self.core
+                    .try_install(&snapshot, SnapshotSource::File, now_unix())
+                    .installed()
+            );
+        }
+
         /// One request into the loop, as the client sends it (`stale` unset)
         /// or as a `reuse` leg sends it back.
         fn request(
@@ -14328,6 +14423,26 @@ mod tests {
                 answered_from: None,
                 reply,
             });
+            rx
+        }
+
+        /// One request that waits behind flight 7 of the target's endpoint. The silent
+        /// connection there is one it may ride, or the one it already missed on.
+        fn park(&mut self, may_ride: bool) -> oneshot::Receiver<crate::ssh_agent::AgentDialReply> {
+            let (reply, rx) = oneshot::channel();
+            let parked = ParkedAgentDial {
+                peer_device_uuid: registration_order::TARGET_UUID.into(),
+                open: crate::ssh_agent::AgentOpen {
+                    correlation_id: "a-test".into(),
+                    principal: None,
+                },
+                stale: (!may_ride).then(|| self.silent_conn.clone()),
+                reply,
+            };
+            self.core
+                .agent_dial_flights
+                .by_peer
+                .insert(self.id_d, (7, vec![parked]));
             rx
         }
 
@@ -14491,6 +14606,7 @@ mod tests {
         let (registered, selected) = oneshot::channel();
         rig.core.on_event(Event::AgentOutbound {
             conn: rig.core.dialed(Arc::new(second.clone())),
+            peer_device_uuid: registration_order::TARGET_UUID.into(),
             stale: Some(stale),
             registered,
         });
@@ -14573,6 +14689,194 @@ mod tests {
                 "released={released}"
             );
             accepting.abort();
+        }
+    }
+
+    /// The device of a request that waits for the peer's shared dial moves to an
+    /// endpoint with a connection, and another device stays at the old one. When that
+    /// dial fails, the request is answered over the device's own connection: it rides
+    /// none to the old endpoint, and nobody is dialed.
+    #[tokio::test(start_paused = true)]
+    async fn a_parked_agent_request_follows_its_device_to_another_endpoint() {
+        for old_is_cached in [false, true] {
+            let mut rig = SilentAgentRig::new(&random_secret()).await;
+            let mut reply = rig.park(old_is_cached);
+            let moved = *random_secret().public().as_bytes();
+            rig.move_target(Some(moved));
+            let (near, far) = tokio::io::duplex(1 << 12);
+            let near = Box::new(PlainMeshStream::new(near)) as Box<dyn MeshStream>;
+            let conn = SeededConn::with_alpn(moved, SSH_AGENT_ALPN, vec![near]);
+            assert!(rig.core.register_stub(Arc::new(conn), Direction::WeDialed));
+            let mut far = crate::ssh_agent::AgentWire::new(Box::new(PlainMeshStream::new(far)));
+            let decision = crate::ssh_agent::AgentDecision {
+                body: Some(crate::ssh_agent::agent_decision::Body::Accepted(
+                    crate::ssh_agent::AgentAccepted {},
+                )),
+            };
+            far.write_frame(&decision).await.unwrap();
+
+            rig.core.on_event(Event::AgentDialSettled {
+                peer: rig.id_d,
+                flight: 7,
+            });
+            let answer = tokio::time::timeout(Duration::from_secs(1), &mut reply)
+                .await
+                .unwrap_or_else(|_| panic!("old_is_cached={old_is_cached}: no answer"))
+                .expect("by a leg, never dropped");
+            assert!(
+                answer.is_ok(),
+                "old_is_cached={old_is_cached}: got {:?}",
+                answer.map(|_| ())
+            );
+            assert_eq!(rig.opened(), 0, "old_is_cached={old_is_cached}");
+            assert!(
+                rig.core.agent_dial_flights.by_peer.is_empty(),
+                "old_is_cached={old_is_cached}: no dial"
+            );
+        }
+    }
+
+    /// The same when the newer list has no such device: the request ends at once, as a
+    /// new one would, and nothing is asked of the endpoint that the device had.
+    #[tokio::test(start_paused = true)]
+    async fn a_parked_agent_request_ends_when_its_device_has_left_the_member_list() {
+        for old_is_cached in [false, true] {
+            let mut rig = SilentAgentRig::new(&random_secret()).await;
+            let mut reply = rig.park(old_is_cached);
+            rig.move_target(None);
+            let before = rig.core.tasks.len();
+            rig.core.on_event(Event::AgentDialSettled {
+                peer: rig.id_d,
+                flight: 7,
+            });
+            let answer = reply.try_recv();
+            assert!(
+                matches!(&answer, Ok(Err(MeshCallError::UnknownPeer(_)))),
+                "old_is_cached={old_is_cached}: got {:?}",
+                answer.map(|answer| answer.map(|_| ()))
+            );
+            assert_eq!(rig.core.tasks.len(), before, "no leg");
+        }
+    }
+
+    /// A device that moves while its request's own dial runs: the connection was made to
+    /// the endpoint that it had, and another device is there now. The loop looks again
+    /// when the connection registers. The request ends at once with no stream on it, and
+    /// the connection stays, as the one to that endpoint.
+    #[tokio::test]
+    async fn a_dial_opens_no_stream_when_its_device_moved_meanwhile() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        const MARK: &[u8; 21] = b"the test's own stream";
+        for alpn in [SSH_AGENT_ALPN, SSH_ALPN] {
+            let at = String::from_utf8_lossy(alpn);
+            let target = random_secret();
+            let mut rig = SilentAgentRig::over(&target, alpn).await;
+            let hook = AdmissionHook::new(rig.core.authorized.clone());
+            let peer = IrohTransport::bind_local(target, vec![alpn.to_vec()], hook);
+            let peer = peer.await.unwrap().0;
+            rig.core.static_peers = vec![StaticPeer {
+                id: rig.id_d,
+                relay_url: None,
+                hints: peer.bound_sockets(),
+            }];
+            let accepted =
+                tokio::spawn(
+                    async move { (peer.accept().await.unwrap().into_conn_for_test(), peer) },
+                );
+            let stale = Some(rig.silent_conn.clone());
+            let is_agent = alpn == SSH_AGENT_ALPN;
+            let agent = is_agent.then(|| rig.request(stale.clone()));
+            let ssh = (!is_agent).then(|| rig.ssh_request(stale));
+            let outbound = rig.next().await;
+            rig.move_target(Some(*random_secret().public().as_bytes()));
+            rig.core.on_event(outbound);
+
+            let answer = tokio::time::timeout(PATIENCE, async {
+                match agent {
+                    Some(reply) => reply.await.unwrap().map(|_| ()),
+                    None => ssh.unwrap().await.unwrap().map(|_| ()),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{at}: the request ends at once"));
+            assert!(
+                matches!(&answer, Err(MeshCallError::Unreachable(_))),
+                "{at}: got {answer:?}"
+            );
+
+            // The connection is the registered one to that endpoint, and the first
+            // stream on it is the test's.
+            let live = if is_agent {
+                rig.core.live_dialed_agent(rig.id_d)
+            } else {
+                rig.core.live_dialed_ssh(rig.id_d)
+            };
+            let (_, conn) = live.unwrap_or_else(|| panic!("{at}: the connection stays"));
+            assert!(!Arc::ptr_eq(&conn, &rig.silent_conn), "{at}: the new one");
+            let mut mark = conn.open_stream().await.unwrap();
+            mark.write_all(MARK).await.unwrap();
+            let (at_peer, _peer) = accepted.await.unwrap();
+            let first = tokio::time::timeout(PATIENCE, async {
+                let mut first = at_peer.accept_stream().await.unwrap();
+                let mut got = [0u8; MARK.len()];
+                first.read_exact(&mut got).await.map(|_| got)
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{at}: another stream came first"));
+            assert_eq!(&first.unwrap(), MARK, "{at}");
+        }
+    }
+
+    /// The same move while the endpoint already has a connection that another request
+    /// uses: the late one, which no request uses, is closed, and the other stays open
+    /// and registered.
+    #[tokio::test]
+    async fn a_late_dial_for_a_moved_device_closes_only_its_own_connection() {
+        for alpn in [SSH_AGENT_ALPN, SSH_ALPN] {
+            let at = String::from_utf8_lossy(alpn);
+            let mut rig = SilentAgentRig::over(&random_secret(), alpn).await;
+            rig.move_target(Some(*random_secret().public().as_bytes()));
+            let late = StubConn::with_alpn(rig.id_d, alpn);
+            let closes = late.closes.clone();
+            let conn = rig.core.dialed(Arc::new(late));
+            let peer_device_uuid = registration_order::TARGET_UUID.to_owned();
+            let (registered, selected) = oneshot::channel();
+            let is_agent = alpn == SSH_AGENT_ALPN;
+            rig.core.on_event(if is_agent {
+                Event::AgentOutbound {
+                    conn,
+                    peer_device_uuid,
+                    stale: None,
+                    registered,
+                }
+            } else {
+                Event::SshOutbound {
+                    conn,
+                    peer_device_uuid,
+                    stale: None,
+                    registered,
+                }
+            });
+            assert!(selected.await.unwrap().is_none(), "{at}: none for it");
+
+            let reason: &[u8] = if is_agent {
+                b"agent-cache-coalesced"
+            } else {
+                b"ssh-cache-coalesced"
+            };
+            assert_eq!(
+                closes.lock().unwrap().as_slice(),
+                &[(CLOSE_SHUTDOWN, reason.to_vec())],
+                "{at}: the late connection has no user"
+            );
+            let live = if is_agent {
+                rig.core.live_dialed_agent(rig.id_d)
+            } else {
+                rig.core.live_dialed_ssh(rig.id_d)
+            };
+            let (_, live) = live.unwrap_or_else(|| panic!("{at}: the other one stays"));
+            assert!(Arc::ptr_eq(&live, &rig.silent_conn), "{at}");
+            assert!(rig.silent.closes.lock().unwrap().is_empty(), "{at}: open");
         }
     }
 
@@ -17938,6 +18242,7 @@ mod tests {
         let (registered, registration) = oneshot::channel();
         core.on_event(Event::SshOutbound {
             conn: core.dialed(Arc::new(conn.clone())),
+            peer_device_uuid: DEV_D.into(),
             stale: None,
             registered,
         });
@@ -18020,7 +18325,9 @@ mod tests {
         let open_a = {
             let conn = core.dialed(conn_a.clone());
             let tx = loop_tx.clone();
-            tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
+            tokio::spawn(
+                async move { crate::ssh::open_registered_stream(conn, None, DEV_D, &tx).await },
+            )
         };
         let event_a = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
             .await
@@ -18029,7 +18336,9 @@ mod tests {
         let open_b = {
             let conn = core.dialed(conn_b.clone());
             let tx = loop_tx.clone();
-            tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
+            tokio::spawn(
+                async move { crate::ssh::open_registered_stream(conn, None, DEV_D, &tx).await },
+            )
         };
         let event_b = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
             .await
@@ -18122,6 +18431,7 @@ mod tests {
         let (registered, registration) = oneshot::channel();
         core.on_event(Event::AgentOutbound {
             conn: core.dialed(Arc::new(conn.clone())),
+            peer_device_uuid: DEV_D.into(),
             stale: None,
             registered,
         });
@@ -18208,9 +18518,9 @@ mod tests {
         let open_a = {
             let conn = core.dialed(conn_a.clone());
             let tx = loop_tx.clone();
-            tokio::spawn(
-                async move { crate::ssh_agent::open_registered_stream(conn, None, &tx).await },
-            )
+            tokio::spawn(async move {
+                crate::ssh_agent::open_registered_stream(conn, None, DEV_D, &tx).await
+            })
         };
         let event_a = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
             .await
@@ -18219,9 +18529,9 @@ mod tests {
         let open_b = {
             let conn = core.dialed(conn_b.clone());
             let tx = loop_tx.clone();
-            tokio::spawn(
-                async move { crate::ssh_agent::open_registered_stream(conn, None, &tx).await },
-            )
+            tokio::spawn(async move {
+                crate::ssh_agent::open_registered_stream(conn, None, DEV_D, &tx).await
+            })
         };
         let event_b = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
             .await
@@ -18449,7 +18759,9 @@ mod tests {
         let open = {
             let conn = core.dialed(candidate_conn.clone());
             let tx = loop_tx.clone();
-            tokio::spawn(async move { crate::ssh::open_registered_stream(conn, None, &tx).await })
+            tokio::spawn(
+                async move { crate::ssh::open_registered_stream(conn, None, DEV_D, &tx).await },
+            )
         };
 
         let first = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
@@ -18512,9 +18824,9 @@ mod tests {
             let conn = core.dialed(late_conn.clone());
             let stale = stale_conn.clone();
             let tx = loop_tx.clone();
-            tokio::spawn(
-                async move { crate::ssh::open_registered_stream(conn, Some(stale), &tx).await },
-            )
+            tokio::spawn(async move {
+                crate::ssh::open_registered_stream(conn, Some(stale), DEV_D, &tx).await
+            })
         };
         let late_retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
             .await
@@ -18621,9 +18933,9 @@ mod tests {
         let open = {
             let conn = core.dialed(candidate_conn.clone());
             let tx = loop_tx.clone();
-            tokio::spawn(
-                async move { crate::ssh_agent::open_registered_stream(conn, None, &tx).await },
-            )
+            tokio::spawn(async move {
+                crate::ssh_agent::open_registered_stream(conn, None, DEV_D, &tx).await
+            })
         };
 
         let first = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
@@ -18688,7 +19000,7 @@ mod tests {
             let stale = stale_conn.clone();
             let tx = loop_tx.clone();
             tokio::spawn(async move {
-                crate::ssh_agent::open_registered_stream(conn, Some(stale), &tx).await
+                crate::ssh_agent::open_registered_stream(conn, Some(stale), DEV_D, &tx).await
             })
         };
         let late_retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
@@ -23077,8 +23389,18 @@ mod tests {
                 Leg::Ssh => tokio::spawn(async move {
                     let (reply, answer) = oneshot::channel();
                     let service = "ssh".to_string();
-                    crate::ssh::dial(transport, target, None, hints, None, service, tx, reply)
-                        .await;
+                    crate::ssh::dial(
+                        transport,
+                        target,
+                        None,
+                        hints,
+                        None,
+                        TARGET_UUID.into(),
+                        service,
+                        tx,
+                        reply,
+                    )
+                    .await;
                     answer.await.expect("the leg answers").map(|_| ())
                 }),
                 Leg::Agent => tokio::spawn(async move {
@@ -23087,8 +23409,18 @@ mod tests {
                         correlation_id: "a-test".into(),
                         principal: None,
                     };
-                    crate::ssh_agent::dial(transport, target, None, hints, None, open, tx, reply)
-                        .await;
+                    crate::ssh_agent::dial(
+                        transport,
+                        target,
+                        None,
+                        hints,
+                        None,
+                        TARGET_UUID.into(),
+                        open,
+                        tx,
+                        reply,
+                    )
+                    .await;
                     answer.await.expect("the leg answers").map(|_| ())
                 }),
             })
@@ -23878,12 +24210,14 @@ mod tests {
                 rig.core.on_event(if alpn == SSH_ALPN {
                     Event::SshOutbound {
                         conn,
+                        peer_device_uuid: TARGET_UUID.into(),
                         stale: None,
                         registered,
                     }
                 } else {
                     Event::AgentOutbound {
                         conn,
+                        peer_device_uuid: TARGET_UUID.into(),
                         stale: None,
                         registered,
                     }

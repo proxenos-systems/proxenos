@@ -11,6 +11,8 @@ repository.workspace = true
 proxenos-types.workspace = true
 proxenos-proto.workspace = true
 sqlx.workspace = true
+# A page is read row by row and stops when it is full (`query_page`).
+futures-util.workspace = true
 tokio.workspace = true
 time.workspace = true
 uuid.workspace = true

@@ -63,25 +63,29 @@ log() { echo "[$(now)] $*" >&2; }
 
 # The chain's tail sequence. query-audit returns oldest first and caps a
 # page at 10 000, so page forward from the newest bookmark this script has
-# seen (seeded from the ceremony's positive control).
+# seen (seeded from the ceremony's positive control). Exit status 3 is a page
+# that the daemon ended early, by size: a short one, but not the last.
 TAIL_FILE="$SSHD_DIR/.demo-tail"
 tail_seq() {
   local s; s="$(cat "$TAIL_FILE" 2>/dev/null || echo 242646)"
   while :; do
-    local page n
-    page="$(tc query-audit --since "$s" --limit 10000)"
+    local page n rc=0
+    page="$(tc query-audit --since "$s" --limit 10000)" || rc=$?
+    [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || return "$rc"
     n="$(jq length <<<"$page")"
     [ "$n" -gt 0 ] && s="$(jq '.[-1].sequence' <<<"$page")"
-    [ "$n" -lt 10000 ] && break
+    [ "$rc" -eq 0 ] && [ "$n" -lt 10000 ] && break
   done
   echo "$s" >"$TAIL_FILE"; echo "$s"
 }
 
 # Rows in (since, until] that name one of the sandboxes, plus every grant.*.
 harvest() { # since until sandbox-ids-json
-  local until="$2" sids="$3" s="$1" page n
+  local until="$2" sids="$3" s="$1" page n rc
   while :; do
-    page="$(tc query-audit --since "$s" --limit 10000)"
+    rc=0
+    page="$(tc query-audit --since "$s" --limit 10000)" || rc=$?
+    [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || return "$rc"
     jq -c --argjson u "$until" --argjson sids "$sids" '.[]
       | select(.sequence <= $u)
       | select((.actor_sandbox as $a | $sids | index($a))
@@ -89,7 +93,8 @@ harvest() { # since until sandbox-ids-json
           or (.event_kind | startswith("grant.")))' <<<"$page"
     n="$(jq length <<<"$page")"
     [ "$n" -gt 0 ] && s="$(jq '.[-1].sequence' <<<"$page")"
-    { [ "$n" -lt 10000 ] || [ "$s" -ge "$until" ]; } && break
+    [ "$s" -ge "$until" ] && break
+    [ "$rc" -eq 0 ] && [ "$n" -lt 10000 ] && break
   done
 }
 
