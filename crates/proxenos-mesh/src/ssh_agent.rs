@@ -2204,6 +2204,7 @@ pub(crate) async fn dial(
     relay_url: Option<String>,
     hints: Vec<std::net::SocketAddr>,
     stale: Option<Arc<dyn MeshConn>>,
+    peer_device_uuid: String,
     open: AgentOpen,
     loop_tx: mpsc::Sender<Event>,
     reply: oneshot::Sender<AgentDialReply>,
@@ -2230,7 +2231,7 @@ pub(crate) async fn dial(
         }
     };
     let conn = Arc::new(conn);
-    match open_registered_stream(conn, stale, &loop_tx).await {
+    match open_registered_stream(conn, stale, &peer_device_uuid, &loop_tx).await {
         Ok((registered_conn, stream)) => {
             let _ = reply.send(handshake(&*registered_conn, stream, &open, false).await);
         }
@@ -2250,6 +2251,7 @@ pub(crate) async fn dial(
 pub(crate) async fn open_registered_stream(
     candidate: Arc<Candidate>,
     mut stale: Option<Arc<dyn MeshConn>>,
+    peer_device_uuid: &str,
     loop_tx: &mpsc::Sender<Event>,
 ) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), MeshCallError> {
     loop {
@@ -2257,6 +2259,7 @@ pub(crate) async fn open_registered_stream(
         if loop_tx
             .send(Event::AgentOutbound {
                 conn: candidate.clone(),
+                peer_device_uuid: peer_device_uuid.to_owned(),
                 stale: stale.take(),
                 registered: registration_complete,
             })
@@ -2284,9 +2287,10 @@ pub(crate) async fn open_registered_stream(
             }
         };
         let Some(selected) = selected else {
-            // `register()` already removed and closed the candidate.
+            // The loop has dealt with the candidate, as on the ssh leg.
             return Err(MeshCallError::Unreachable(
-                "the installed authorized set stopped admitting this connection during agent dial"
+                "the installed authorized set stopped admitting this connection for this device \
+                 during agent dial"
                     .into(),
             ));
         };
@@ -7427,7 +7431,13 @@ mod tests {
         let open = {
             let candidate = candidate.clone();
             tokio::spawn(async move {
-                open_registered_stream(crate::outbound::dialed(candidate), None, &loop_tx).await
+                open_registered_stream(
+                    crate::outbound::dialed(candidate),
+                    None,
+                    "the-peer",
+                    &loop_tx,
+                )
+                .await
             })
         };
         let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
@@ -7711,7 +7721,13 @@ mod tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let open = tokio::spawn(async move {
-            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+            open_registered_stream(
+                crate::outbound::dialed(conn_for_open),
+                None,
+                "the-peer",
+                &loop_tx,
+            )
+            .await
         });
         let queued = loop_rx.recv().await.unwrap();
         let Event::AgentOutbound { registered, .. } = queued else {
@@ -7768,7 +7784,13 @@ mod tests {
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let acknowledged = conn_for_open.clone();
         let open = tokio::spawn(async move {
-            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+            open_registered_stream(
+                crate::outbound::dialed(conn_for_open),
+                None,
+                "the-peer",
+                &loop_tx,
+            )
+            .await
         });
 
         let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
@@ -7814,7 +7836,13 @@ mod tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let open = tokio::spawn(async move {
-            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+            open_registered_stream(
+                crate::outbound::dialed(conn_for_open),
+                None,
+                "the-peer",
+                &loop_tx,
+            )
+            .await
         });
         let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
             panic!("expected AgentOutbound");
@@ -7957,6 +7985,7 @@ mod tests {
             None,
             hints,
             stale,
+            "the-peer".into(),
             open,
             loop_tx,
             reply,
@@ -7970,6 +7999,7 @@ mod tests {
                 conn,
                 stale,
                 registered,
+                ..
             }) => {
                 assert_eq!(conn.peer_id(), id_target);
                 assert_eq!(conn.alpn(), SSH_AGENT_ALPN.to_vec());
