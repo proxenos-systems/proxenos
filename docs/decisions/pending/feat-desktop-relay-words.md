@@ -3,6 +3,7 @@
 | rr-operator-3148 | 2026-12-27 | Operator: the desktop app tells a mesh that a Proxenos relay refuses that it has no access, and nothing of a subscription; when customers get the offer, the Fleet pane says again where to subscribe. [§](#rr-operator-3148--the-desktop-app-speaks-of-access-not-of-a-subscription) |
 | rr-operator-3190 | 2026-12-27 | Operator: the Fleet pane's banner says "these relays", without "Proxenos", because it can name a relay of somebody else. [§](#rr-operator-3190--the-banner-does-not-say-whose-relays-they-are) |
 | rr-operator-3202 | 2026-12-27 | Operator: the Fleet pane's banner and the label's hover text say that the relays refused the mesh, not that it has no access, because a mesh with access is refused too while it holds no valid voucher. [§](#rr-operator-3202--the-banner-says-that-the-relays-refused-the-mesh) |
+| rr-operator-3203 | 2026-12-27 | Spent. Operator: approved two dated notes in the byzantion phase 10 plan, at contract resolution 3 and at the close of 10.5a, on the banner's new words. |
 
 ### rr-operator-3148 — the desktop app speaks of access, not of a subscription
 

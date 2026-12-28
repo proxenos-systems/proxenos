@@ -14,6 +14,8 @@ In the desktop app's Fleet pane, a relay's Health column reads "subscribed" when
 - A mesh that was given access without a purchase reads "subscribed".
 - A mesh on the free relays would read it too, once those give out vouchers of their own tier (BASIC).
 
+The label "no access" has a similar gap. A mesh that has access reads it too while its machine holds no valid voucher: none yet, or an expired one.
+
 ## Bounds
 
 Display only. The relay decides on admission from the voucher itself, and the label changes nothing there.
@@ -24,7 +26,9 @@ A voucher names its tier, PREMIUM or BASIC, and the pane already receives that n
 
 A label that is true for each tier, "has access" for example, with a hover text that names the tier and the end date. The words are the operator's. A test pins the label for each tier and for a number that the app does not know.
 
-To mend in the same change: twelve places outside the app still call the pane's banner the "subscribe banner", or say that an `entitlement:` refusal "may suggest subscribing". Since t14/06 the banner names missing access and suggests no purchase. The behaviour they describe is right; only the name is old. The phase records keep it.
+The same change decides whether a missing or expired voucher gets a label of its own.
+
+To mend in the same change: twelve places outside the app still call the pane's banner the "subscribe banner", or say that an `entitlement:` refusal "may suggest subscribing". Since t14/06 the banner says that the relays refused the mesh, and suggests no purchase. The behaviour they describe is right; only the name is old. The phase records keep it.
 
 - `crates/proxenos-mesh/src/supervisor.rs`: six comments (lines 1304, 2690, 4860, 9260, 9378 and 20029 at the filing; two of them break the line inside the name).
 - `crates/proxenos-agora/tests/coord/local_twin.rs`: two comments (39, 987) and the text of one assertion (382).
