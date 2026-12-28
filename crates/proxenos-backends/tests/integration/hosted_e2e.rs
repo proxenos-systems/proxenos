@@ -573,6 +573,44 @@ async fn a_list_without_has_more_or_with_null_is_whole() {
     }
 }
 
+/// A `has_more` that is no boolean leaves open whether the list is whole, so it
+/// is a fault as well, and every pool stays.
+#[tokio::test]
+async fn a_has_more_that_is_no_boolean_removes_no_pool() {
+    for second in [
+        r#"{"data":[{"id":"vendor/a"}],"has_more":0}"#,
+        r#"{"data":[{"id":"vendor/a"}],"has_more":"false"}"#,
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(json_200(
+                r#"{"data":[{"id":"vendor/a"},{"id":"vendor/b"}]}"#,
+            ))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(json_200(second))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+
+        let passes = hosted_reconcile_passes(
+            &server.uri(),
+            BackendKind::OpenAiCompatible,
+            "openrouter",
+            2,
+        )
+        .await;
+        assert_eq!(passes[0].1, 2);
+        assert_eq!(passes[1].0.backends_unreachable, 1, "{second}");
+        assert_eq!(passes[1].1, 2, "{second}");
+    }
+}
+
 // =============================================================================
 // Redirect policy (repo-correctness hardening, R4)
 // =============================================================================

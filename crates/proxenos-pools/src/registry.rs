@@ -300,8 +300,8 @@ mod tests {
         }
     }
 
-    /// Only Anthropic's own address counts. Everything else, however close it
-    /// looks, is another provider and gets no header of Anthropic's.
+    /// Only Anthropic's own address counts. Anywhere else, however close it looks,
+    /// the OpenAI form adds no version header.
     #[test]
     fn anthropic_api_table() {
         for (endpoint, expect) in [

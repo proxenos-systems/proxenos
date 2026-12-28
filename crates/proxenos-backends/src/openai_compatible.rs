@@ -30,7 +30,7 @@
 //! ## One request, no pages
 //!
 //! The adapter follows no pages, so `has_more: true` is a fault. Anthropic's own
-//! API answers this form too: at that address alone
+//! API can be registered in this form too: at that address alone
 //! ([`proxenos_pools::is_anthropic_api`]) the request also carries
 //! `anthropic-version` and the largest page size.
 //!
