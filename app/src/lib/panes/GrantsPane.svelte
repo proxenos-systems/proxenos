@@ -1112,9 +1112,28 @@
     overflow-wrap: anywhere;
   }
 
-  /* proxd's reason words are long; whole, they push the table past a narrow window. */
+  /* proxd's reason words are long; whole, the longest push the table past a narrow
+     window. So a word may break, but the two answers' columns keep a width: for every
+     word in a wide window, for the usual ones ("not_confirmed") in a narrow one. */
   .machines td .muted {
+    font-size: 12px;
     overflow-wrap: anywhere;
+  }
+
+  .machines td:nth-child(3),
+  .machines td:nth-child(4) {
+    min-width: 100px;
+  }
+
+  @media (min-width: 1000px) {
+    .machines td:nth-child(3),
+    .machines td:nth-child(4) {
+      min-width: 200px;
+    }
+
+    .machines td:last-child {
+      min-width: 110px;
+    }
   }
 
   /* Always mounted above the whole set, hidden until a frame lands, so
