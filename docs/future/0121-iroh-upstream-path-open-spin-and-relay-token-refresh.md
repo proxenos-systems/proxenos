@@ -3,7 +3,7 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** medium
-> **Blocking:** Nothing now. Part A was a gate on the first externally-operated seat until 0.27.2 vendored the dedup (`third_party/iroh`, pinned `=1.2.0`; operator ruling 2026-09-28 after the second incident reversed the 2026-09-18 wait-for-upstream ruling). Part A is CLOSED as of 2026-11-05: upstream released the same dedup in iroh 1.4.0/1.4.1, and the workspace now builds on registry 1.4.1 (§"As built: upstream's fix", record T13n). The note stays Open for Part B, which already ships with a working cure (the endpoint rebind) and gates nothing, and for Part C (2026-11-17), which gates nothing here: its effect on hosted relays is owed `release-readiness/t9/66`, Gate RELEASE.
+> **Blocking:** Nothing now. Part A was a gate on the first externally-operated seat until 0.27.2 vendored the dedup (`third_party/iroh`, pinned `=1.2.0`; operator ruling 2026-09-28 after the second incident reversed the 2026-09-18 wait-for-upstream ruling). Part A is CLOSED as of 2026-11-05: upstream released the same dedup in iroh 1.4.0/1.4.1, and the workspace now builds on registry 1.4.1 (§"As built: upstream's fix", record T13n). The note stays Open for Part B, which already ships with a working cure (the endpoint rebind) and gates nothing, and for Part C (2026-11-17), which gates nothing here: its effect on a hosted relay's coordinator is bounded (owed `release-readiness/t9/66`, Fixed), and what stays open is owed `release-readiness/t9/182`, where the size of the relay's process is Gate RELEASE.
 > **First flagged:** Part A — the mac-dev selfhost incident of 2026-09-18 (proxd at 340 % CPU and a 135 GB footprint). Part B — byzantion/10.5a (the voucher-refresh rebind), measured by `proxenos-agora`'s `local_twin` pair. Part C — the relay door build (join-ceremony R2b), 2026-11-17, measured by its heap instruments.
 > **Owner:** founder — all three parts (A, B and C) are an upstream follow-up with n0.
 
@@ -510,9 +510,10 @@ follows distinct keys, not ports: one key re-dialed from fresh ports left
 6 B per handshake. The map above is far smaller than 2.2 KB per id, so most of
 the bytes are held somewhere not yet located.
 
-The Proxenos side, every endpoint that completes handshakes it then refuses
-(the coordinator, the door, each seat's endpoint in proxd), and the relay's
-bound, is owed `release-readiness/t9/66`.
+The Proxenos side is every endpoint that completes handshakes it then refuses.
+The hosted relay's coordinator is bounded: its endpoint is replaced after a
+count of arrivals (owed `release-readiness/t9/66`). The door, a seat's endpoint
+in proxd and the size of the relay's process are owed `release-readiness/t9/182`.
 
 ### For the conversation with n0
 
@@ -533,7 +534,7 @@ attributed, the report is the measurement and the source reading above.
   and the first 1.4.1 seat's ride is still owed.
 - Part C closes when an upstream iroh release releases a refused or inactive
   remote's state, and the coordinator measurement above, repeated on that release, shows the
-  live heap returning after the idle. Owed t9/66 closes on its own terms.
+  live heap returning after the idle. Owed t9/66 closed on its own terms.
 - Part B closes when a live token swap re-authenticates without a rebind
   (`a_live_relay_auth_swap_never_re_authenticates` starts failing — its own
   doc says to re-evaluate the rebind then), or is Declined if upstream rules

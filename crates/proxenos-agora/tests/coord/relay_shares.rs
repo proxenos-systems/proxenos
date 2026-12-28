@@ -45,7 +45,7 @@ const OTHER_SEED: u8 = 0x33;
 
 /// `count` first flights of dials to the rig's coordinator, each of a dial of
 /// its own.
-async fn first_flights(count: usize) -> Vec<Vec<Vec<u8>>> {
+pub(crate) async fn first_flights(count: usize) -> Vec<Vec<Vec<u8>>> {
     let coordinator = secret(COORD_SEED).public();
     let mut dials = JoinSet::new();
     for _ in 0..count {
@@ -81,15 +81,15 @@ async fn first_flights(count: usize) -> Vec<Vec<Vec<u8>>> {
 
 /// A member's login on the relay, from which a test sends its own datagrams to the
 /// coordinator. It lasts until dropped.
-struct Login {
+pub(crate) struct Login {
     to_relay: iroh_relay::client::ClientSink,
     /// Bytes that the coordinator has sent back.
-    answered: Arc<AtomicUsize>,
+    pub(crate) answered: Arc<AtomicUsize>,
     _reading: JoinSet<()>,
 }
 
 impl Login {
-    async fn open(url: &str, seed: u8, token: &str) -> Self {
+    pub(crate) async fn open(url: &str, seed: u8, token: &str) -> Self {
         let tls = CaTlsConfig::default()
             .client_config(Arc::new(rustls::crypto::ring::default_provider()))
             .expect("client TLS config");
@@ -121,7 +121,7 @@ impl Login {
         }
     }
 
-    async fn send(&mut self, datagram: &[u8]) {
+    pub(crate) async fn send(&mut self, datagram: &[u8]) {
         self.to_relay
             .send(ClientToRelayMsg::Datagrams {
                 dst_endpoint_id: secret(COORD_SEED).public(),
@@ -132,7 +132,7 @@ impl Login {
     }
 
     /// The bytes that come back within a second and a half of now.
-    async fn answers(&self) -> usize {
+    pub(crate) async fn answers(&self) -> usize {
         let before = self.answered.load(Ordering::Relaxed);
         tokio::time::sleep(Duration::from_millis(1500)).await;
         self.answered.load(Ordering::Relaxed) - before
@@ -140,7 +140,7 @@ impl Login {
 }
 
 /// Waits until `done` says so, for as long as [`PATIENCE`].
-async fn until(what: &str, done: impl Fn() -> bool) {
+pub(crate) async fn until(what: &str, done: impl Fn() -> bool) {
     tokio::time::timeout(PATIENCE, async {
         while !done() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -151,7 +151,7 @@ async fn until(what: &str, done: impl Fn() -> bool) {
 }
 
 /// The lines of the relay box's journal that hold `what`.
-fn journal_lines(captured: &crate::Captured, what: &str) -> Vec<String> {
+pub(crate) fn journal_lines(captured: &crate::Captured, what: &str) -> Vec<String> {
     let mut lines = crate::relay_journal(captured);
     lines.retain(|line| line.contains(what));
     lines
@@ -168,7 +168,7 @@ async fn stall(url: &str, seed: u8, token: &str, flights: Vec<Vec<Vec<u8>>>) -> 
 }
 
 /// A seat of another mesh than the rig's, on the rig's relay.
-async fn seat_of(rig: &Rig, seed: u8, token: &str) -> IrohTransport {
+pub(crate) async fn seat_of(rig: &Rig, seed: u8, token: &str) -> IrohTransport {
     let seat = IrohTransport::bind(
         secret(seed),
         vec![proxenos_mesh::PRESENCE_ALPN.to_vec()],
@@ -185,7 +185,11 @@ async fn seat_of(rig: &Rig, seed: u8, token: &str) -> IrohTransport {
 }
 
 /// One coordinator fetch for `root`'s mesh by relay only: the epoch served.
-async fn fetch_by_relay(rig: &Rig, seat: &IrohTransport, root: &MeshRoot) -> Result<u64, String> {
+pub(crate) async fn fetch_by_relay(
+    rig: &Rig,
+    seat: &IrohTransport,
+    root: &MeshRoot,
+) -> Result<u64, String> {
     let conn = seat
         .dial_coordination(id(COORD_SEED), Some(&rig.url), &[])
         .await
