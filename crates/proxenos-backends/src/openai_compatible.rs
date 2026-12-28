@@ -25,7 +25,11 @@
 //! Text modality — correct, not a failure. Free-tier OpenRouter models arrive
 //! with genuine zero cost vectors (the first probe-derived cost-aware routing
 //! input). `free_tier_quota_tok` stays `None` (OpenRouter free tiers are
-//! request-rate-limited, not token-quota'd). The list is not paginated.
+//! request-rate-limited, not token-quota'd).
+//!
+//! ## One request, no pages
+//!
+//! The adapter follows no pages, so `has_more: true` is a fault.
 //!
 //! An EMPTY `data[]` is a fault, not "zero pools" — the destructive-empty rule
 //! (`reconcile_one_backend` removes every pool the probe did not name).
@@ -114,6 +118,15 @@ impl BackendAdapter for OpenAiCompatibleAdapter {
                 "reachable but listed no models; refusing to report an empty pool set".to_string(),
             ));
         }
+        // A cut list is the same fault: the reconcile would remove every pool
+        // that stands on the pages this adapter does not read.
+        if list.has_more == Some(true) {
+            return Err(malformed(
+                "`has_more` is true and this adapter reads one page; refusing to report a \
+                 partial catalog"
+                    .to_string(),
+            ));
+        }
 
         Ok(ProbeResult {
             reachable: true,
@@ -132,6 +145,10 @@ impl BackendAdapter for OpenAiCompatibleAdapter {
 struct ModelsList {
     #[serde(default)]
     data: Vec<OaiModel>,
+    /// Absent at most providers. An `Option`, so that `null` reads as "no more"
+    /// and does not fail the parse.
+    #[serde(default)]
+    has_more: Option<bool>,
 }
 
 #[derive(serde::Deserialize)]

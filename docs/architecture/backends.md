@@ -423,6 +423,10 @@ genuine zero cost vectors — the first probe-derived cost-aware routing input
 (phase-6's consumer). An **empty** `data[]` is an `Err`, not zero pools
 (repo-correctness hardening, N2 — the same destructive-empty rule).
 
+The adapter follows no pages, so `has_more: true` is an `Err`: a cut list would
+make the reconcile remove every pool it does not name. Absent or `null` reads as
+`false`; most providers don't send the field.
+
 ### Hosted pool semantics
 
 - **`PagingPolicy::Hosted`** (proto tag 4, discriminant `"hosted"`,
