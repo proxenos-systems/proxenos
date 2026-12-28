@@ -234,6 +234,62 @@ door_per_source_live_conns = 4   # the door's; absent means 4
 - Wiring `systemctl reload` to SIGUSR1 is the box's own unit file's choice;
   agora does not set it.
 
+## The hosted coordinator's endpoint is replaced
+
+A hosted relay closes its coordinator's endpoint and binds a new one under the
+same key after 450,000 arrivals, and at most once in 2 minutes. An arrival is a
+relay connection that the gate lets in, a direct dial to the coordinator whose
+handshake finishes, is refused or fails, or a dial by relay whose handshake is
+refused, fails or finishes under another key than its relay connection's; one
+that the handshake deadline cuts off does not count. The relay connections that
+are open at a replacement count again for the next one. A single-mesh relay does
+not do this.
+
+**What machines see.** Their relay connections, the slots and the revocations
+stay. A machine's connection to the coordinator ends, and its next dial reaches
+the new endpoint. Until the new endpoint is on the relay, a dial by relay goes
+unanswered and the machine tries again.
+
+**The old endpoint leaves the relay first.** agora waits up to 5 s for the
+relay to let go of the old endpoint's connection, asks the relay to drop it,
+and waits up to 5 s more, until the relay has held none for one second. Then it
+binds the new endpoint in any case.
+
+**The lines it writes,** all under `agora` but the last:
+- `warn` "the coordinator's endpoint is due for replacement before the gap has
+  passed; it waits for the gap's end", with a `count`: 450,000 arrivals came
+  less than 2 minutes after the last replacement, or after the start. Once for
+  each endpoint.
+- `warn` "the relay still holds a connection of the coordinator's old endpoint;
+  binding the new one", with a `count`: it was still there when both waits had
+  passed.
+- `warn` "the coordinator's new endpoint did not bind; trying again", with the
+  bind's `error` and the `count` of failed tries in a row. The next try comes
+  after 1, 2, 4 and so on up to 30 s. While this line repeats, the relay has no
+  coordinator.
+- `info` "the coordinator's endpoint was replaced".
+- `error` "the coordinator's endpoint has not reached this box's relay: check
+  that `[coordinator] relay_urls` names this box's own relay and that the relay
+  answers there": 30 s after an endpoint's bind the gate has let in no
+  connection of the coordinator, and again every 5 minutes while that holds.
+  agora goes on serving. If `relay_urls` names another relay, the connections to
+  that relay do not count as arrivals, so the endpoint may not be replaced in
+  time. With no `relay_urls` nothing is checked.
+- `info` "the coordinator's endpoint has reached this box's relay": once, for an
+  endpoint that got the line before.
+- `error` "Endpoint dropped without calling `Endpoint::close`. Aborting
+  ungracefully.", from the network library, under `iroh::socket`: the close of
+  the old endpoint took longer than 3 s. That endpoint ends by itself, within
+  about a minute.
+
+Alert on agora's own `error` line, and on "did not bind" when it repeats.
+
+**A hosted relay names one relay address, its own.** With more than one entry
+in `[coordinator] relay_urls`, agora does not start. A relay that is running
+when its file gets a second entry goes on serving; a SIGUSR1 then re-reads
+neither per-source cap and logs the warning `SIGUSR1: config re-read failed;
+the per-source caps are unchanged (0 = off)`.
+
 ## The snapshot door (`[relay.entitlement.door]`)
 
 A hosted relay may run the snapshot door (ADR 0028's door amendment): a

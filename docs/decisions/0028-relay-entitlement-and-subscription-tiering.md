@@ -1038,10 +1038,12 @@ rule does not change.
    instead, on the screen only (rr-door-watch-port-1, 2026-12-22).
    This is not a claim about transport state: per-endpoint
    state remains in RAM for a time after a refusal, further state per handshake
-   accumulates beyond it, and a live-connection bound bounds neither. The door's is to
-   be bounded by a rebuild of its endpoint, which will drain the submissions in flight,
-   each getting the one refusal; the rebuild is not built. [OPEN, rule 8: the rebuild,
-   its trigger and its size; owed/release-readiness/t9/66.] Installs also
+   accumulates beyond it, and a live-connection bound bounds neither. The coordinator's
+   is bounded by replacing its endpoint after a count of arrivals (invariants.md). The
+   door's is to be bounded by a rebuild of its endpoint, which will drain the
+   submissions in flight, each getting the one refusal; that rebuild is not built and is
+   owed before a door is switched on. [OPEN, rule 8: the door's rebuild, its trigger and
+   its size; owed/release-readiness/t9/182.] Installs also
    advance the existing root-keyed epoch floor, which survives pruning until restart or
    SIGHUP. No new durable state is introduced, except debug lines while debug is on,
    and the door's events in the JSONL file while that sink is on.

@@ -366,7 +366,7 @@
 
 **[181](./181-the-release-workflow-does-not-check-the-locks-for-advisories.md)** The release workflow does not check the locks for advisories — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/182: unfiled -->
+**[182](./182-the-snapshot-door-s-endpoint-is-not-rebuilt-and-t9-66-leaves-three-points-open.md)** the snapshot door's endpoint is not rebuilt, and t9/66 leaves three points open — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/183: unfiled -->
 

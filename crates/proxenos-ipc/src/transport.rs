@@ -1776,7 +1776,7 @@ impl IrohTransport {
     /// at a [`BindAddr::Exactly`] address it fails while the predecessor holds
     /// the port, because the successor is built before the predecessor
     /// closes. A rebuild there must close first (owed
-    /// release-readiness/t9/66).
+    /// release-readiness/t9/182).
     #[allow(clippy::too_many_arguments)]
     pub async fn bind_exempt(
         exemption: RegistrationExemption,
