@@ -480,7 +480,7 @@ const PI_NPM_PACKAGE: &str = "@earendil-works/pi-coding-agent@1.10.0";
 const PI_NPM_BEFORE: &str = "2026-12-12";
 
 /// The `node -e` program Pi's `setup_command` runs to write
-/// `$HOME/.pi/agent/models.json`.
+/// `$HOME/.pi/agent/models.json`, and `settings.json` beside it if there is none.
 ///
 /// It **enumerates** what the broker actually routes — `GET
 /// $OPENAI_BASE_URL/models`, which the endpoint answers aliases-first, then
@@ -493,11 +493,12 @@ const PI_NPM_BEFORE: &str = "2026-12-12";
 /// is written to stderr, which the launch's `setup_report` captures — a
 /// one-entry config is otherwise indistinguishable from a fleet of one.
 ///
-/// `$OPENAI_MODEL` is placed **first** and de-duplicated out of the rest. Pi's
-/// entrypoint is a bare `pi` with no `--model`, so list order decides the
-/// out-of-box default; without the reorder the default would silently become
-/// whichever id the endpoint happened to return first (an alias, alphabetically)
-/// instead of the `model_override` the recipe declares.
+/// `$OPENAI_MODEL` is placed **first** and de-duplicated out of the rest, so it
+/// leads Pi's picker. List order does NOT make it the default: a bare `pi`
+/// takes a built-in provider's model first when that provider counts as signed
+/// in, and the placeholder in `OPENAI_API_KEY` signs OpenAI in. So the program
+/// also writes `settings.json` with our provider and model as the default, but
+/// only where there is none (`wx`): Pi keeps the user's own settings in it.
 ///
 /// The fetch is bounded by a 10s `AbortSignal.timeout`. Unbounded, a broker that
 /// accepts the connection but never answers would stall every launch for
@@ -522,6 +523,9 @@ const PI_MODELS_JS: &str = concat!(
     "const w=(ids)=>fs.writeFileSync(process.env.HOME+\"/.pi/agent/models.json\",",
     "JSON.stringify({providers:{proxenos:{baseUrl:base,api:\"openai-completions\",",
     "apiKey:key,models:ids.map(id=>({id}))}}}));",
+    "try{fs.writeFileSync(process.env.HOME+\"/.pi/agent/settings.json\",",
+    "JSON.stringify({defaultProvider:\"proxenos\",defaultModel:fb}),{flag:\"wx\"});",
+    "}catch(e){if(e.code!==\"EEXIST\")throw e;}",
     "fetch(base+\"/models\",{signal:AbortSignal.timeout(10000)})",
     ".then(r=>r.json()).then(j=>{",
     "const ids=(j.data||[]).map(m=>m.id).filter(Boolean);",
@@ -808,11 +812,13 @@ pub fn opencode_broker_recipe() -> HarnessRecipe {
     // `{env:OPENAI_API_KEY}` is OpenCode's own env-ref (no `$` — survives the
     // heredoc verbatim). The provider key `proxenos` + the model map key
     // `$OPENAI_MODEL` (= `proxenos/default`) are referenced as
-    // `-m proxenos/proxenos/default`.
+    // `-m proxenos/proxenos/default`. The top-level `model` is the same
+    // reference: without it OpenCode picks an OpenAI model, because the
+    // placeholder in `OPENAI_API_KEY` signs that provider in.
     let setup = config_write_then_install(
         "$HOME/.config/opencode",
         "$HOME/.config/opencode/opencode.json",
-        "{\"provider\":{\"proxenos\":{\"npm\":\"@ai-sdk/openai-compatible\",\
+        "{\"model\":\"proxenos/$OPENAI_MODEL\",\"provider\":{\"proxenos\":{\"npm\":\"@ai-sdk/openai-compatible\",\
          \"options\":{\"baseURL\":\"$OPENAI_BASE_URL\",\"apiKey\":\"{env:OPENAI_API_KEY}\"},\
          \"models\":{\"$OPENAI_MODEL\":{}}}}}",
         &install_unless_at_least(
@@ -1226,6 +1232,54 @@ mod tests {
             };
             assert_eq!(calls, wanted, "{harness:?}");
         }
+    }
+
+    /// A bare `pi` and a bare `opencode` start on our model: the default that the
+    /// setup writes is one that the same setup declares for our provider.
+    #[cfg(unix)]
+    #[test]
+    fn the_default_model_is_one_the_setup_declares() {
+        let read =
+            |home: &std::path::Path, file: &str| std::fs::read_to_string(home.join(file)).unwrap();
+        let home = tempfile::TempDir::new().unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert_eq!(
+            read(home.path(), ".pi/agent/settings.json"),
+            r#"{"defaultProvider":"proxenos","defaultModel":"proxenos/default"}"#
+        );
+        assert_eq!(
+            read(home.path(), ".pi/agent/models.json"),
+            r#"{"providers":{"proxenos":{"baseUrl":"http://127.0.0.1:1/v1","api":"openai-completions","apiKey":"placeholder","models":[{"id":"proxenos/default"}]}}}"#
+        );
+
+        run_setup(opencode_broker_recipe(), "opencode", None, home.path()).unwrap();
+        assert_eq!(
+            read(home.path(), ".config/opencode/opencode.json"),
+            concat!(
+                r#"{"model":"proxenos/proxenos/default","provider":{"proxenos":{"npm":"@ai-sdk/openai-compatible","#,
+                r#""options":{"baseURL":"http://127.0.0.1:1/v1","apiKey":"{env:OPENAI_API_KEY}"},"#,
+                r#""models":{"proxenos/default":{}}}}}"#,
+                "\n"
+            )
+        );
+    }
+
+    /// Pi keeps the user's own settings in the file that holds the default, so
+    /// a file that is there stays as it is, byte for byte.
+    #[cfg(unix)]
+    #[test]
+    fn pi_settings_that_exist_are_never_edited() {
+        let home = tempfile::TempDir::new().unwrap();
+        let settings = home.path().join(".pi/agent/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let theirs = "{ \"theme\": \"light\" }\n";
+        std::fs::write(&settings, theirs).unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), theirs);
     }
 
     /// Q9 for the UNPINNED Claude Code: "latest" is the pin, asked of the
@@ -1801,9 +1855,8 @@ mod tests {
             script.contains("w([fb]);})") && script.contains("console.error"),
             "a failed fetch must fall back to the pinned model AND report it: {script}"
         );
-        // The declared default must be FIRST: the entrypoint is a bare `pi`, so
-        // list order picks the out-of-box model. Without the reorder the default
-        // silently becomes whichever id the endpoint returned first.
+        // The declared default leads Pi's picker, whatever the endpoint
+        // returned first.
         assert!(
             script.contains("w([fb].concat(ids.filter(id=>id!==fb)))"),
             "the $OPENAI_MODEL default must lead the list, de-duplicated: {script}"

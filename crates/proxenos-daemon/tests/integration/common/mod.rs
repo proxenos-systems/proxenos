@@ -3796,7 +3796,8 @@ async fn drive_live_harness_broker_local_engine(
 /// The v1.0/phase-11 **Pi** brokered in-sandbox flagship against a local oMLX.
 /// Launches the daemon-SEEDED `pi` recipe; the setup heredoc writes
 /// `~/.pi/agent/models.json` from `$OPENAI_BASE_URL` and installs Pi; `pi -p`
-/// reads a planted magic word via a tool and replies through the broker.
+/// reads a planted magic word via a tool and replies through the broker. No
+/// provider or model flag: Pi must choose ours by itself, as in a terminal.
 pub async fn drive_live_pi_broker_flagship(expected_kind: &str, test_name: &str) -> Result<()> {
     drive_live_harness_broker_local_engine(
         expected_kind,
@@ -3813,9 +3814,9 @@ pub async fn drive_live_pi_broker_flagship(expected_kind: &str, test_name: &str)
         HarnessBrokerLive {
             name: "pi",
             config_guest_path: "/harness/.pi/agent/models.json",
-            tool_task_script: "cd /workspace && pi --provider proxenos --model proxenos/default \
-                 -p 'Read the file README.md in the current directory and reply with ONLY the \
-                 single magic word it contains, nothing else.'",
+            tool_task_script: "cd /workspace && pi -p 'Read the file README.md in the \
+                 current directory and reply with ONLY the single magic word it contains, \
+                 nothing else.'",
         },
     )
     .await
@@ -3853,9 +3854,9 @@ pub async fn drive_live_pi_broker_vllm(expected_kind: &str, test_name: &str) -> 
 /// The v1.0/phase-11 **OpenCode** brokered in-sandbox flagship against a local
 /// oMLX. Launches the daemon-SEEDED `opencode` recipe; the setup heredoc writes
 /// `~/.config/opencode/opencode.json` from `$OPENAI_BASE_URL` and installs the
-/// `opencode-ai` native binary; `opencode run` reads a planted magic word via a
-/// tool and replies through the broker (the load-bearing AI-SDK tool-calling
-/// gate, in-sandbox).
+/// `@opencode/cli` native binary; `opencode run` reads a planted magic word via
+/// a tool and replies through the broker (the load-bearing AI-SDK tool-calling
+/// gate, in-sandbox). No model flag: OpenCode must choose ours by itself.
 pub async fn drive_live_opencode_broker_flagship(
     expected_kind: &str,
     test_name: &str,
@@ -3875,9 +3876,8 @@ pub async fn drive_live_opencode_broker_flagship(
         HarnessBrokerLive {
             name: "opencode",
             config_guest_path: "/harness/.config/opencode/opencode.json",
-            tool_task_script: "cd /workspace && opencode run --dangerously-skip-permissions \
-                 -m proxenos/proxenos/default 'Read README.md in this directory and reply with \
-                 ONLY the single magic word it contains, nothing else.'",
+            tool_task_script: "cd /workspace && opencode run 'Read README.md in this directory \
+                 and reply with ONLY the single magic word it contains, nothing else.'",
         },
     )
     .await

@@ -169,7 +169,7 @@ async fn live_macos_recipe_launch_pi_broker_flagship() -> Result<()> {
 /// The v1.0/phase-11 **OpenCode** brokered in-sandbox flagship (AVF half):
 /// launch the daemon-seeded `opencode` recipe; the setup heredoc
 /// writes `~/.config/opencode/opencode.json` from `$OPENAI_BASE_URL` + installs
-/// the `opencode-ai` native binary, then `opencode run` reads a planted magic
+/// the `@opencode/cli` native binary, then `opencode run` reads a planted magic
 /// word via a tool and replies through the broker — the in-sandbox AI-SDK
 /// tool-calling gate. Gated identically to the Pi flagship.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
