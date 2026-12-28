@@ -125,9 +125,10 @@ cross-node attribution shape and the audit-aggregation rule land as one spec.
 >
 > **Later (2026-12-27, #1120):** LLM Root now also warns when the re-add
 > comes in a later request, and names the last holder of every new or
-> changed endpoint and capability key. It can't name one that a member gave
-> up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
+> changed endpoint and capability key. It can't name one that a member
+> gave up before the phone's key history starts; where it names nobody,
+> the review says from which epoch on it holds earlier keys, or that it
+> has no member list. Recorded in the rulings ledger as
 > rr-operator-readd-later-3.
 
 ## Non-goals (each with its recorded trigger)
@@ -222,9 +223,10 @@ path is spent).
 >
 > **Later (2026-12-27, #1120):** LLM Root now also warns when the re-add
 > comes in a later request, and names the last holder of every new or
-> changed endpoint and capability key. It can't name one that a member gave
-> up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
+> changed endpoint and capability key. It can't name one that a member
+> gave up before the phone's key history starts; where it names nobody,
+> the review says from which epoch on it holds earlier keys, or that it
+> has no member list. Recorded in the rulings ledger as
 > rr-operator-readd-later-3.
 
 **3 — Envelope shape: domain-separated wrapper, device-UUID identities, no
@@ -736,9 +738,10 @@ composes v2 requests.
 >
 > **Later (2026-12-27, #1120):** LLM Root now also warns when the re-add
 > comes in a later request, and names the last holder of every new or
-> changed endpoint and capability key. It can't name one that a member gave
-> up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
+> changed endpoint and capability key. It can't name one that a member
+> gave up before the phone's key history starts; where it names nobody,
+> the review says from which epoch on it holds earlier keys, or that it
+> has no member list. Recorded in the rulings ledger as
 > rr-operator-readd-later-3.
 
 *Resolved shapes:* the v2 schema is
@@ -767,9 +770,10 @@ stays MANDATORY.
 >
 > **Later (2026-12-27, #1120):** LLM Root now also warns when the re-add
 > comes in a later request, and names the last holder of every new or
-> changed endpoint and capability key. It can't name one that a member gave
-> up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
+> changed endpoint and capability key. It can't name one that a member
+> gave up before the phone's key history starts; where it names nobody,
+> the review says from which epoch on it holds earlier keys, or that it
+> has no member list. Recorded in the rulings ledger as
 > rr-operator-readd-later-3.
 
 *Test matrix:* Swift suite — v2 decode/validate table (v1 refused, unversioned
@@ -792,9 +796,10 @@ epoch-4-shaped snapshot vector case.
 >
 > **Later (2026-12-27, #1120):** LLM Root now also warns when the re-add
 > comes in a later request, and names the last holder of every new or
-> changed endpoint and capability key. It can't name one that a member gave
-> up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
+> changed endpoint and capability key. It can't name one that a member
+> gave up before the phone's key history starts; where it names nobody,
+> the review says from which epoch on it holds earlier keys, or that it
+> has no member list. Recorded in the rulings ledger as
 > rr-operator-readd-later-3.
 
 *Milestone non-goals:* no revocation ceremony (trigger unchanged); no app UX
@@ -984,9 +989,10 @@ ADDs:*
 >
 > **Later (2026-12-27, #1120):** LLM Root now also warns when the re-add
 > comes in a later request, and names the last holder of every new or
-> changed endpoint and capability key. It can't name one that a member gave
-> up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys. Recorded in the rulings ledger as
+> changed endpoint and capability key. It can't name one that a member
+> gave up before the phone's key history starts; where it names nobody,
+> the review says from which epoch on it holds earlier keys, or that it
+> has no member list. Recorded in the rulings ledger as
 > rr-operator-readd-later-3.
 
 *At byzantion/3.4 close (= the phase close):* CLAUDE.md — the phase-3 status

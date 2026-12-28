@@ -109,6 +109,10 @@ only cross-cutting rules.
   `installed_epoch` AND `grants` (a closed `op`; signer-owned fields refuse
   by presence; the grant-seq floor refuse-never-skip-ahead); Proxenos Root
   accepts v5 ONLY.
+- The phone's request decoder refuses one member's endpoint as another's
+  capability key. Its key history (`keyHistory`: what members gave up) warns and
+  refuses nothing, is never signed or exported, and its stored names never
+  change.
 - The phone signs only from the records its review showed, with the stored root,
   and never an epoch at or below one whose files its export list holds from this
   root; a signing's files reach that list in one step, after its record is saved.

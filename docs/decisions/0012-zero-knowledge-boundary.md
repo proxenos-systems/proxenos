@@ -174,7 +174,8 @@ revocation alone.
 > - **No device marks in the test period.** Free registration calls neither
 >   Apple nor Google (decision 17). If decision 17's release ruling adds a
 >   device gate, its marks at Apple and Google, and the timing-join residual
->   (`future/0190` §7), join this list first.
+>   (`future/0190` §7), join this list first. *(2026-12-27: that ruling was no
+>   gate. This holds for any device gate added later; ADR 0028 decision 21.)*
 > - **A tier oracle.** The paid voucher route, `/v1/voucher`, answers a
 >   BASIC-only root exactly as an unknown root. The BASIC route reveals whether
 >   a root is registered free to anyone holding its public key. Members,

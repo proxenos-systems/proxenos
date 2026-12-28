@@ -17,6 +17,17 @@ Nothing in CI notices when the guest stops being reproducible. The
 never compared. T9 measured the archive stable across six hosted runs
 (`d869c867…`, 2026-10-16) by reading job logs by hand.
 
+**Shipped so far, with t9/163's second change.** `scripts/rebuild-guest-image.sh` builds a guest, compares its hash and
+fails on another one. Two workflows run it on a second machine:
+- `release.yml`, at each tag, for the macOS and the Firecracker guest: no draft unless both come out equal.
+- `guest-rebuild.yml`, each Monday, for the newest published release, and for the Windows guest of `main`.
+
+Tried on 2026-12-27 in run 52206888840: all three guests came out equal on the second machine (t9/03).
+
+**What it does not see.** An ordinary build on `main` is still not compared. If the Firecracker guest of `main` stops
+being reproducible, the next tag shows it, not the commit that caused it. A failure prints the two hashes, not the files
+that differ. **Left:** the close line, with the cited run of the script's test table.
+
 ## Bounds
 
 Actions minutes are tight through month end (#650), and a second guest build

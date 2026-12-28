@@ -38,8 +38,8 @@
 > listeners (byzantion/9.3), the guest mounts them from cmdline tokens
 > (byzantion/9.4), and `recipe_launch` picks the realization per launch
 > (byzantion/9.5) — so a seeded VM-floor recipe launched with `--workspace`
-> gets a live host-writable `/workspace`. Read-only shares remain a typed
-> refusal (the `p9` crate's server is rw-only; ADR 0026 decision 5), and the
+> gets a live host-writable `/workspace`. Read-only shares remained a typed
+> refusal until 2026-12-27 (`owed/release-readiness/t7/06`; ADR 0026 decision 5), and the
 > Windows tier's own share story is `docs/future/0037`, not this note.
 ## §1 — The symlink refusal → RESOLVED (ADR 0027)
 

@@ -1,4 +1,4 @@
-p9 0.3.2 — proxenos server hardening (two opt-in knobs, both default-off,
+p9 0.3.2 — proxenos server hardening (three opt-in knobs, all default-off,
 and seven rules that always hold)
 ========================================================================
 
@@ -12,7 +12,7 @@ exactly ONE sibling <name>-*.patch per vendored crate, and a file named
 "symlink-policy" carrying a resource bound is precisely the drift that
 check exists to prevent.
 
-Both knobs default to upstream behaviour byte-for-byte; only proxenos's
+All knobs default to upstream behaviour byte-for-byte; only proxenos's
 crates/proxenos-sandbox/src/backend/fc_shares.rs call site opts in.
 
 
@@ -100,6 +100,28 @@ A ceiling above the server process's own RLIMIT_NOFILE bounds nothing;
 the proxenos daemon raises its soft limit at startup to cover
 MAX_P9_SHARES * P9_MAX_FIDS_PER_CONNECTION. That half lives in the
 daemon, not here.
+
+
+KNOB 3 — `Config.read_only` (default false): a share that no request can
+change. ADR 0026 decision 5; owed release-readiness t7/06.
+------------------------------------------------------------------------
+
+Why the server, and not only the caller's landlock: landlock has no right
+for a change of mode, owner or times, and none for truncation before its
+ABI 3. A read-only mount in the guest is the guest's own, and root there
+can undo it.
+
+Fix: handle_message() asks changes_the_share() about each request before it
+acts on it, and answers EROFS for one that would change something. Refused:
+Twrite, Tlcreate, Tmkdir, Tsymlink, Tmknod, Tlink, Trename, Trenameat,
+Tremove, Tunlinkat, Tsetattr, Txattrcreate, and a Tlopen that asks for more
+than reading or for the file to be emptied. The match names every kind of
+request and has no catch-all: a kind that a later version adds does not
+compile until somebody decides it.
+
+Not covered: what a reader changes without a request to do so. Reading can
+move a file's access time, takes the bytes out of a named pipe, and has on a
+device node whatever effect the device gives it.
 
 
 THE RULES (no knob): what the server holds to for every caller.
@@ -426,7 +448,56 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      // Safe because this doesn't modify any memory and we check the return value. We need to
      // clear the O_NOFOLLOW flag because we want to follow the proc symlink.
      let fd = syscall!(unsafe {
-@@ -378,8 +563,37 @@
+@@ -369,6 +554,48 @@
+     Ok(unsafe { File::from_raw_fd(fd) })
+ }
+ 
++// PROXENOS PATCH (third_party/p9-server-hardening.patch): whether a request would change something
++// in the share, or asks for a handle that could: what `Config.read_only` refuses. Every kind is
++// named, without a catch-all, so that a new one does not compile until somebody decides it.
++//
++// An open is judged by what it asks for: reading alone, and not that the file is emptied. Its
++// P9_CREATE makes nothing, since open_fid opens what the fid holds already.
++fn changes_the_share(msg: &Tmessage) -> bool {
++    match msg {
++        Tmessage::Lopen(lopen) => {
++            lopen.flags & P9_NOACCESS != P9_RDONLY || lopen.flags & P9_TRUNC != 0
++        }
++        Tmessage::Write(_)
++        | Tmessage::Remove(_)
++        | Tmessage::Lcreate(_)
++        | Tmessage::Symlink(_)
++        | Tmessage::Mknod(_)
++        | Tmessage::Rename(_)
++        | Tmessage::SetAttr(_)
++        | Tmessage::XattrCreate(_)
++        | Tmessage::Link(_)
++        | Tmessage::Mkdir(_)
++        | Tmessage::RenameAt(_)
++        | Tmessage::UnlinkAt(_) => true,
++        // Fsync writes out what others have changed. Lock and GetLock only look at the handle.
++        Tmessage::Version(_)
++        | Tmessage::Flush(_)
++        | Tmessage::Walk(_)
++        | Tmessage::Read(_)
++        | Tmessage::Clunk(_)
++        | Tmessage::Attach(_)
++        | Tmessage::Auth(_)
++        | Tmessage::Statfs(_)
++        | Tmessage::Readlink(_)
++        | Tmessage::GetAttr(_)
++        | Tmessage::XattrWalk(_)
++        | Tmessage::Readdir(_)
++        | Tmessage::Fsync(_)
++        | Tmessage::Lock(_)
++        | Tmessage::GetLock(_) => false,
++    }
++}
++
+ #[derive(Clone, Serialize, Deserialize)]
+ pub struct Config {
+     pub root: Box<Path>,
+@@ -378,8 +605,43 @@
      pub gid_map: ServerGidMap,
  
      pub ascii_casefold: bool,
@@ -453,6 +524,12 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
 +    // channels).
 +    #[serde(default = "max_fids_unbounded")]
 +    pub max_fids: usize,
++
++    // PROXENOS PATCH (third_party/p9-server-hardening.patch): refuse EROFS, before it is acted on,
++    // every request that would change something in the share (`changes_the_share`). Default false:
++    // upstream.
++    #[serde(default)]
++    pub read_only: bool,
  }
  
 +// PROXENOS PATCH (third_party/p9-server-hardening.patch): the serde default
@@ -464,7 +541,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  impl FromStr for Config {
      type Err = &'static str;
  
-@@ -401,6 +615,17 @@
+@@ -401,6 +663,22 @@
                          .map_err(|_| "`ascii_casefold` must be a boolean")?;
                      cfg.ascii_casefold = ascii_casefold;
                  }
@@ -479,20 +556,26 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
 +                    let max_fids = value.parse().map_err(|_| "`max_fids` must be an integer")?;
 +                    cfg.max_fids = max_fids;
 +                }
++                // PROXENOS PATCH (third_party/p9-server-hardening.patch)
++                "read_only" => {
++                    let read_only = value.parse().map_err(|_| "`read_only` must be a boolean")?;
++                    cfg.read_only = read_only;
++                }
                  _ => return Err("unrecognized option for p9 config"),
              }
          }
-@@ -416,6 +641,9 @@
+@@ -416,6 +694,10 @@
              uid_map: Default::default(),
              gid_map: Default::default(),
              ascii_casefold: false,
 +            allow_symlinks: false,
 +            // PROXENOS PATCH (third_party/p9-server-hardening.patch)
 +            max_fids: max_fids_unbounded(),
++            read_only: false,
          }
      }
  }
-@@ -423,6 +651,13 @@
+@@ -423,6 +705,13 @@
      fids: BTreeMap<u32, Fid>,
      proc: File,
      cfg: Config,
@@ -506,17 +589,18 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
  }
  
  impl Server {
-@@ -437,6 +672,9 @@
+@@ -437,6 +726,10 @@
              uid_map,
              gid_map,
              ascii_casefold: false,
 +            allow_symlinks: false,
 +            // PROXENOS PATCH (third_party/p9-server-hardening.patch)
 +            max_fids: max_fids_unbounded(),
++            read_only: false,
          })
      }
  
-@@ -459,9 +697,25 @@
+@@ -459,9 +752,25 @@
              fids: BTreeMap::new(),
              proc,
              cfg,
@@ -542,7 +626,18 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      pub fn keep_fds(&self) -> Vec<RawFd> {
          vec![self.proc.as_raw_fd()]
      }
-@@ -538,21 +792,34 @@
+@@ -474,6 +783,10 @@
+         let Tframe { tag, msg } = WireFormat::decode(&mut reader.take(self.cfg.msize as u64))?;
+ 
+         let rmsg = match msg {
++            // PROXENOS PATCH (third_party/p9-server-hardening.patch): see `Config.read_only`.
++            Ok(ref msg) if self.cfg.read_only && changes_the_share(msg) => {
++                Err(io::Error::from_raw_os_error(libc::EROFS))
++            }
+             Ok(Tmessage::Version(ref version)) => self.version(version).map(Rmessage::Version),
+             Ok(Tmessage::Flush(ref flush)) => self.flush(flush).and(Ok(Rmessage::Flush)),
+             Ok(Tmessage::Walk(walk)) => self.walk(walk).map(Rmessage::Walk),
+@@ -538,21 +851,34 @@
  
      fn attach(&mut self, attach: &Tattach) -> io::Result<Rattach> {
          // TODO: Check attach parameters
@@ -588,7 +683,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                  let st = stat(&root_path)?;
  
                  let fid = Fid {
-@@ -616,6 +883,14 @@
+@@ -616,6 +942,14 @@
              Ok(end) => {
                  // Store the new fid if the full walk succeeded.
                  if mds.len() == expected_len {
@@ -603,7 +698,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
                      let st = mds.last().copied().map(Ok).unwrap_or_else(|| stat(&end))?;
                      self.fids.insert(
                          walk.newfid,
-@@ -734,6 +1009,11 @@
+@@ -734,6 +1068,11 @@
      }
  
      fn lcreate(&mut self, lcreate: Tlcreate) -> io::Result<Rlcreate> {
@@ -615,7 +710,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let fid = self.fids.get_mut(&lcreate.fid).ok_or_else(ebadf)?;
  
          if fid.filetype != FileType::Directory {
-@@ -777,11 +1057,95 @@
+@@ -777,11 +1116,95 @@
          })
      }
  
@@ -714,7 +809,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      fn mknod(&mut self, _mknod: &Tmknod) -> io::Result<Rmknod> {
          // No nodes either.
          Err(io::Error::from_raw_os_error(libc::EACCES))
-@@ -845,6 +1209,9 @@
+@@ -845,6 +1268,9 @@
  
      fn set_attr(&mut self, set_attr: &Tsetattr) -> io::Result<()> {
          let fid = self.fids.get(&set_attr.fid).ok_or_else(ebadf)?;
@@ -724,7 +819,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let path = string_to_cstring(format!("self/fd/{}", fid.path.as_raw_fd()))?;
  
          if set_attr.valid & P9_SETATTR_MODE != 0 {
-@@ -967,33 +1334,14 @@
+@@ -967,33 +1393,14 @@
          }
          .byte_size();
          let count = min(self.cfg.msize - header_size, readdir.count);
@@ -762,7 +857,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
      }
  
      fn fsync(&mut self, fsync: &Tfsync) -> io::Result<()> {
-@@ -1073,11 +1421,30 @@
+@@ -1073,11 +1480,30 @@
      }
  
      fn link(&mut self, link: Tlink) -> io::Result<()> {
@@ -793,7 +888,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          // Safe because this doesn't modify any memory and we check the return value.
          syscall!(unsafe {
              libc::linkat(
-@@ -1092,6 +1459,7 @@
+@@ -1092,6 +1518,7 @@
      }
  
      fn mkdir(&mut self, mkdir: Tmkdir) -> io::Result<Rmkdir> {
@@ -801,7 +896,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          let fid = self.fids.get(&mkdir.dfid).ok_or_else(ebadf)?;
  
          // Safe because this doesn't modify any memory and we check the return value.
-@@ -1102,9 +1470,30 @@
+@@ -1102,9 +1529,30 @@
      }
  
      fn rename_at(&mut self, rename_at: Trenameat) -> io::Result<()> {
@@ -832,7 +927,7 @@ Upstream: https://github.com/google/rust-p9 (opt-in knob proposals pending).
          // Safe because this doesn't modify any memory and we check the return value.
          syscall!(unsafe {
              libc::renameat(
-@@ -1119,6 +1508,7 @@
+@@ -1119,6 +1567,7 @@
      }
  
      fn unlink_at(&mut self, unlink_at: Tunlinkat) -> io::Result<()> {

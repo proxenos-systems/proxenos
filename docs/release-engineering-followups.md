@@ -1016,6 +1016,10 @@ links here rather than carrying the detail inline.
        made here. The operator ruled on 2026-10-18 (paraphrased) that
        release images get the recipe fix (the machine-id and the initrd;
        `owed/release-readiness/t9/02`), not an arm64 runner.
+       2026-12-27: a release builds the macOS guest on an arm64 runner after
+       all, approved by the operator with the plan for rebuildable guests
+       (`rr-253-answer-1`, `owed/release-readiness/t9/163`). The recipe fix
+       stays.
      Consequence: the per-merge dev-bundle lane may trust emulated images —
      each bundle's image is self-consistent, proxd unpacks it again when its
      SHA-256 changes, and the functional proof above covers boot + exec — but **for a
@@ -1033,7 +1037,11 @@ links here rather than carrying the detail inline.
      arm64 runner would not remove the difference by itself: with no `rust-src`
      on either side, a Mac and an arm64 Linux container give different bytes.
   Until (3)'s byte-honesty half is closed, treat a tagged release as
-  unproven. (The DMG-skip observation below predates the fix: the `release`
+  unproven. *(2026-12-27: `release.yml` now builds both guests with Debian's packages
+  of one committed day and a compiler container of ours, the macOS one on an arm64
+  runner, and makes no draft unless a rebuild on fresh machines gave the same bytes.
+  The half stays open until a tag has run so: `owed/release-readiness/t9/163`.)*
+  (The DMG-skip observation below predates the fix: the `release`
   job `needs: guest-image`, and while guest-image failed, a dispatch skipped
   the macOS build outright — which is what the first dry-run showed
   (`release: skipped`). With guest-image green, a branch dispatch now RUNS
@@ -1421,7 +1429,14 @@ links here rather than carrying the detail inline.
   due at the App Store release (release-readiness T12), not at go-public.
 
 - **A refund BEFORE the first bind still creates an `active` subscription —
-  FIXED IN CODE 2026-08-07; the LIVE arm is still a go-live gate.** Found by
+  FIXED IN CODE 2026-08-07; the LIVE arm is still a go-live gate.**
+  *(2026-12-27: the gate is the first sale of relay access, not an App Store
+  release before it. Two proofs come before customers get the offer: the
+  sandbox rehearsal below (release-readiness BETA-3 says what counts if the
+  sandbox cannot refund), and one real purchase (T12). ADR 0028 decision 21 has
+  the order. Accepted risk for a release that ships before customers get the
+  offer (REL-1): this entry may stay open, because without a product on sale no
+  customer has a real purchase to refund.)* Found by
   the automated review on PR #168 (`54bd3fc`), confirmed link-by-link against
   the tree. Fixed as decided below (option 1, failing closed); the as-built,
   and what has NOT been proven live, are at the end of this entry. Left in
@@ -1719,9 +1734,9 @@ links here rather than carrying the detail inline.
      the 2026-10-07 CI build and a 2026-10-17 Odin build, a cross-host
      pair). A change in the hosted runner's own tools (`tar`, `zstd`,
      podman) is unmeasured (`owed/release-readiness/t9/03`). What a release publishes for
-     rebuilding the Firecracker guest names podman and a toolchain without the
-     `rust-src` component (the condition of rr-owed-t9-03-1), in the draft's
-     text since PR #1060.
+     rebuilding the Firecracker guest names Docker and
+     `scripts/rebuild-guest-image.sh` since #1136; until then the draft's text
+     named podman (PR #1060).
      This is the Firecracker half of the
      open byte-honesty question in the `release.yml` item above.
   3. **Size.** The guest adds ~115 MB to the Linux bundle, because the

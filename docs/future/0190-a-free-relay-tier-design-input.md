@@ -73,8 +73,9 @@ describe the offer.
 
 **What doesn't apply in the test period.** There is no device or purchase
 gate in the test period (decision 17), and the public release's gate is
-still to be ruled. Until that ruling, these parts are a candidate design for
-the release, not the test-period design:
+still to be ruled. *(Settled 2026-12-27: ADR 0028 decision 21.)* Until that
+ruling, these parts are a candidate design for the release, not the
+test-period design:
 - §1's platform records;
 - the device half of §4;
 - the Apple and Google lines of §7 and §10;
@@ -302,7 +303,8 @@ operator's TENTATIVE direction (2026-10-15) is invite codes for the private
 beta and a one-time purchase for the public beta and the release. Nothing is
 decided: the T8 PRD's D3
 ([`t8-free-relay-tier.md`](../prds/release-readiness/t8-free-relay-tier.md))
-carries the options for the ruling.*
+carries the options for the ruling.* *(Settled 2026-12-27: ADR 0028 decision
+21.)*
 
 **Registration.**
 1. Root asks entitlementd for a nonce.

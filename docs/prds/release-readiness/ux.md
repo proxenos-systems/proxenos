@@ -150,8 +150,9 @@ the operator beside its cheapest alternative and the cheapest won
 ### The framing set (Q1–Q12, "Looks good.")
 
 - Q1 this file, linked from README §Tracks (T3, T4) and `docs/prds/README.md`.
-- Q2 nothing hidden on the desktop (its only subscription line is the Fleet
-  relay label, `app/src-tauri/src/fleet.rs` `classify_gate`); the phone's
+- Q2 nothing hidden on the desktop *(2026-12-27: except an offer that is not on
+  sale; `owed/release-readiness/t14/06`.)* (its only subscription line is the
+  Fleet relay label, `app/src-tauri/src/fleet.rs` `classify_gate`); the phone's
   subscription page is a T3/T8 question (§T3 pass 2), R1's compile-time
   ring named as the cheapest vehicle if hidden.
 - Q7 `rotation_pending` is derived in the app core from the mesh status
@@ -205,7 +206,8 @@ the frame and the operator ruled the flow:
   live counts only if the builder finds the sandbox read cheap).
 - **One Status column** replaces the `selected`/`effective` pair; the
   running-health badges keep their byzantion/10.5a words in a Health
-  column. Columns: Use · Relay · Status · Health.
+  column *(2026-12-27: except "not subscribed" while relay access is not on
+  sale; `owed/release-readiness/t14/06`.)* Columns: Use · Relay · Status · Health.
 - **Pending states render in the relay's own row**, as `Pending addition`
   and `Pending removal`; BOTH use the warn colour, never the error colour
   (red means a fault in `app.css`; a pending-removal row may carry a real
@@ -616,7 +618,8 @@ app behavior checks; 0045's live reload remains deferred.
   without a covering record. The last column describes posture policy,
   not this key's readiness or this seat's authorization; preserve the
   record's seat/subject match and window qualifications.
-- **D12.** Nothing hidden on the desktop. **D13.** 0045 stays Open.
+- **D12.** Nothing hidden on the desktop *(2026-12-27: except an offer that is
+  not on sale; `owed/release-readiness/t14/06`.)* **D13.** 0045 stays Open.
 - **Resize.** Every restyled pane is checked at a narrow and a wide window:
   no horizontal overflow, headers reflow as designed (a build proof).
 
@@ -809,6 +812,8 @@ and the alert-body pass over the ~2,000 words of `LocalizedError` copy that
 pass 1 left alone. 0068's ceremony half moves with the seat half to the
 later branding pass. Rulings it needs: the baseline copy's claims, the
 recovery path's wording, whether the subscription page is hidden at BETA.
+*(2026-12-27: the beta app keeps it; a release without a sale hides it,
+`owed/release-readiness/t14/06`.)*
 *2026-12-23: 0062 and 0173 are after 1.0 (rr-recheck-gates-2).*
 
 ## Alternatives considered

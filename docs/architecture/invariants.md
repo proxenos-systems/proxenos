@@ -2995,11 +2995,11 @@ See also `docs/architecture/sandboxing.md`,
   guest }` at its declared guest path (the image path from the recipe id, never the caller), and a
   read-only harness role mount is `bad_request` as under `GuestTmpfs`. Under `HostBind` a role's path is REQUIRED (a missing one
   refuses), so off-tier the supply stays all-or-nothing. The tier's own rules then apply at
-  create — Firecracker serves writable Binds over 9p and refuses READ-ONLY ones typed (its
-  `p9` server is rw-only; ADR 0026 D5). The two enforcement points are therefore the pure
-  layer's guards and the backend's own; the pre-9.3 formulation ("the recipe path can never
-  present a Bind to the FC backend", whose companion was a blanket raw-Bind refusal) is
-  RETIRED — the backend's refusal narrowed to read-only when the share plane landed.
+  create — Firecracker serves Binds of either mode over 9p, a read-only one with every change
+  refused on proxd's side (ADR 0026 D5), and refuses them on a host without a working Landlock.
+  The two enforcement points are therefore the pure layer's guards and the backend's own; the
+  pre-9.3 formulation ("the recipe path can never present a Bind to the FC backend", whose
+  companion was a blanket raw-Bind refusal) is RETIRED.
 - **A harness image is proxd's alone (release-readiness harness image, 2026-10-20).** On the VM
   tiers that realize the harness role as `GuestImage`, the role is ONE file per recipe,
   `<collection>/<recipe id>/harness_image` (Firecracker; macOS AVF with its own build) or
@@ -4048,7 +4048,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   per-dir fsutil attribute needed). A read-only `Bind` is ADMITTED here, enforced
   HOST-side by vp9fs (A2: root in the guest can remount the share read-write —
   the tier arms no in-guest seccomp — and the post-remount write still refuses,
-  `layer=host-vp9fs`) — unlike FC's rw-only typed refusal. More than
+  `layer=host-vp9fs`), as proxd's own server does on Firecracker. More than
   `MAX_PLAN9_SHARES = 4` Binds is a typed refusal before any HCS call. Guest
   realization is the SAME `proxenos.mount9p.<i>` entrypoint branch as FC (dial CID
   2:564 over hv_sock, `trans=fd`, `version=9p2000.L`, msize 1 MiB, `cache=mmap`;
@@ -4351,8 +4351,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   its tests; live `a_firecracker_clients_end_reaches_its_destination`;
   `owed/release-readiness/t13/218`.)
 
-- **Writable host `Bind`s ride a 9p share plane (52003–52006; byzantion/9.3,
-  ADR 0026).** Firecracker has no virtio-fs, so each writable `Bind` is served
+- **Host `Bind`s ride a 9p share plane (52003–52006; byzantion/9.3,
+  ADR 0026).** Firecracker has no virtio-fs, so each `Bind` is served
   in-daemon as a 9P2000.L share (the `p9` crate — google/rust-p9, crosvm's
   server) over one more per-VM mux listener: `P9_SHARE_PORT_BASE = 52003`,
   `MAX_P9_SHARES = 4`, so `_52003`.._52006`, one per share, bound BEFORE
@@ -4367,9 +4367,23 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   landlock rule and the server are built from that handle, and the path is not
   resolved again. Audit coverage is the
   create-time mount record (`realization = "9p"`, byzantion/9.1), never
-  per-IO. A read-only `Bind` is a typed refusal naming the phase-9 PRD (the
-  crate's server is rw-only); more than `MAX_P9_SHARES` is a typed create-time
-  error. **Confinement is the daemon's, not the crate's.** The `p9` server is
+  per-IO. More than `MAX_P9_SHARES` is a typed create-time error.
+  **A read-only `Bind` is refused every change on proxd's side**, in two layers
+  that do not rest on each other. The server answers `EROFS` to a request that
+  would change something, before it acts on it (`Config.read_only`; every kind
+  of request is judged by name, so a new one does not compile until it is). And
+  the serving thread's landlock rule grants reading files and folders alone.
+  Landlock has no right for a change of mode, owner or times, nor, before its
+  ABI 3, for an open that empties the file: there the server's check stands by
+  itself. How the guest mounts the share is no part of the protection. Read-only
+  holds for the share, not for the folder: another writable share that reaches
+  the same files still changes them. Pinned by
+  `p9_read_only_share_refuses_every_change`,
+  `landlock_alone_refuses_a_change_in_a_read_only_share`,
+  `a_share_is_served_with_the_landlock_rights_of_its_mode`,
+  `create_serves_a_bind_in_either_mode` and live
+  `live_fc_read_only_bind_is_refused_by_proxd`.
+  **Confinement is the daemon's, not the crate's.** The `p9` server is
   written to run inside a minijail and follows in-share symlinks out through
   `/proc/self/fd` on open; so each accepted connection runs on a dedicated
   `std::thread` that **landlock-self-restricts to its share root before reading
@@ -4426,7 +4440,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   limit determines the semaphore capacity. A create atomically reserves all
   requested shares or returns the existing wire `unavailable` code — a ceiling
   above the process's fd limit bounds nothing. **Fail-closed, on the LSM's own
-  answer.** A writable `Bind` is refused at create on a host where Landlock
+  answer.** A `Bind` is refused at create on a host where Landlock
   cannot be armed, rather than served unconfined. The gate is `probe_landlock_support`
   (`backend/kernel_features.rs`) — a `CompatLevel::HardRequirement` ruleset
   build stopping at `create()`, i.e. the two real `landlock_create_ruleset(2)`
@@ -4440,7 +4454,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   enough (`Refer`'s absence denies ALL cross-directory rename/link — more
   restrictive, not less; `Truncate` is reachable only through an open the v1
   bits already gate, since the server refuses the access mode that asks for
-  neither read nor write; the server issues no `ioctl`). The probe is taken ONCE
+  neither read nor write, and on a read-only share the server itself refuses an
+  open that empties the file; the server issues no `ioctl`). The probe is taken ONCE
   at `FirecrackerBackend::new` and held on the backend; `new_with_landlock` is
   the `#[doc(hidden)]` injection seam that makes the refusal testable, and it
   is a constructor rather than an env var ON PURPOSE — an env override on this
@@ -4449,7 +4464,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   operator's files as root-owned — git's dubious-ownership; `getattr` display
   only, no `chown` authority). The recorded hardening revisit (ADR 0026) is an
   out-of-process landlocked sidecar per share root; the shipped serving half
-  is a function of `(stream, share_root)` and of one thing that all shares of the
+  is a function of `(stream, share_root, readonly)` and of one thing that all shares of the
   process have in common, the lock of names (two shares may serve one folder), so
   a future flip moves *who* calls it and puts something in that lock's place. Guest realization: the `proxenos.mount9p.<i>` entrypoint
   branch (byzantion/9.4). Pinned by
@@ -4503,8 +4518,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   guest tmpfs when the lifecycle lacks `allow_writable_binds`. A supplied
   harness path and an ro role mount are both
   `bad_request`, checked BEFORE tier availability; under the share arm an ro
-  `Bind` is the backend's own typed refusal (full text in the sandboxing
-  section above).
+  `Bind` is served, and proxd refuses every change to it (full text in the
+  sandboxing section above).
 
 - **VM-OOM is classified; host kills are engineered away.** The VMM runs in
   a per-VM cgroup scope (the systemd user transient
@@ -4658,7 +4673,12 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   guests carry it the same way)) and `builder` (rootfs as the build-time tool image for
   `mkfs.ext4 -d`). Pinning by index digest is load-bearing for reproducibility — bumps to a
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
-  lockstep.
+  lockstep. A release build of a guest image (`PROXENOS_GUEST_RELEASE=1`; macOS,
+  Firecracker, Windows) takes every Debian package it installs from the one date in
+  `assets/guest-snapshot` and compiles the guest agent in `assets/guest-tools`; it
+  stops rather than fall back to the live mirror or the host's compiler. `release.yml`
+  makes no draft unless jobs on fresh machines have rebuilt the macOS and the
+  Firecracker guest with the same hashes.
 
 - **Every checked-in `Cargo.lock` is already what cargo would write.**
   Enforced by `scripts/check-lockfiles.sh` (`gate.sh` fast and full, and CI's
@@ -5169,9 +5189,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   is load-bearing, not incidental. The relay-subscription pane adds
   **exactly two origins**: the entitlement service (the app's own egress)
   and StoreKit (OS-mediated, no app-level socket); these are the app's own
-  network origins. Since 2026-11-04 the purchase screen also lets the user
-  open a third host, `www.proxenos.systems`, in Safari: the two pinned
-  policy URLs below. The app opens no socket to it. The rules:
+  network origins. Since 2026-11-04 the pane also lets the user open a third
+  host, `www.proxenos.systems`, in Safari: the two pinned policy URLs below.
+  In a build without a sale it is "Relay options": those two links, and
+  neither origin. The app opens no socket to it. The rules:
   - **ONE network-bearing source file** in the app target
     (`EntitlementClient.swift`), with the origin a build CONSTANT — never a
     field, a discovered value, or anything a ceremony request can
@@ -5191,8 +5212,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   - **System URL hand-offs are pinned (2026-11-04, the operator's ruling,
     #813).** The pane hands exactly two fixed URLs to the system browser:
     the Terms of Service (`https://www.proxenos.systems/terms/`) and the
-    Privacy Policy (`https://www.proxenos.systems/privacy/`), which App
-    Review 3.1.2 requires in the purchase flow. They are handed off from
+    Privacy Policy (`https://www.proxenos.systems/privacy/`). App Review
+    3.1.2 requires both in the purchase flow, and 5.1.1(i) a privacy link
+    inside every app. They are handed off from
     `SubscriptionView.swift` alone. A hand-off opens no app-level socket and
     sends no app bytes; the system opens the page. No other file hands a URL
     to the system (`Link`, `openURL`, `UIApplication.shared.open`, an
@@ -6527,7 +6549,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   warns and refuses nothing, is never signed or exported, and its stored
   names never change. Where the history starts late, the review says that
   earlier keys are not on record whenever a new or changed endpoint or key
-  has no known holder. The first signing after a lost record adds nothing.
+  has no known holder. If such a value has a known holder in one role only,
+  the review names that one and does not say that an older holder in the
+  other role may be missing. The first signing after a lost record adds
+  nothing.
   The signer still owns epoch monotonicity against its own baseline
   (`installed_epoch` only FLOORS it); the replay-ledger
   mechanism is unchanged, and the store gains the decision-16 monotonic

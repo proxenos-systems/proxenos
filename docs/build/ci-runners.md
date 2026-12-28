@@ -264,7 +264,7 @@ a runner is added or relabelled (2026-12-11: none of the 7 does).
     does) libcgroups' systemd driver looks for the bus under that directory,
     so every create fails. The hosted runner HAS a user session bus. The
     fixture now passes the real bus address through (#563).
-  - `create_ro_bind_refused_writable_bind_accepted`: hosted caps the hard
+  - `create_serves_a_bind_in_either_mode`: hosted caps the hard
     RLIMIT_NOFILE at 65536, which leaves the Firecracker 9p share budget,
     (soft − 65536) / 8196 shares, at 0. The nextest step raises it to 262144,
     the daemon's `NOFILE_TARGET`, on hosted (#563); the guests run at 524288.
