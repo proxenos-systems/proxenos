@@ -10,7 +10,7 @@
   import Icon, { type IconName } from "./lib/icons/Icon.svelte";
   import { initAttachEvents } from "./lib/attach.svelte";
   import { daemon, initDaemonEvents, refresh } from "./lib/daemon.svelte";
-  import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
+  import { initJobEvents, jobsForSession } from "./lib/jobs.svelte";
   import CredentialsPane from "./lib/panes/CredentialsPane.svelte";
   import FleetPane from "./lib/panes/FleetPane.svelte";
   import GrantsPane from "./lib/panes/GrantsPane.svelte";
@@ -25,6 +25,7 @@
   import RelayCloseDialog from "./lib/RelayCloseDialog.svelte";
   import { initRelays } from "./lib/relays.svelte";
   import { initProxdRefresh } from "./lib/proxdRefresh.svelte";
+  import { settings } from "./lib/settings.svelte";
 
   // Each nav entry's icon (D2). The Critic is dev-only and has none.
   const NAV_ICONS: Partial<Record<PaneName, IconName>> = {
@@ -56,7 +57,10 @@
   // job died with it — mirror that here. (Terminal sessions ride their
   // own connections; their pumps report their own deaths.)
   $effect(() => {
-    if (!daemon.status.connected) clearJobs();
+    jobsForSession(
+      daemon.status.connected ? daemon.status.session_id : null,
+      settings.stateDir,
+    );
   });
 
   // The Critic pane is dev-only: loaded lazily and ONLY in a dev build,
