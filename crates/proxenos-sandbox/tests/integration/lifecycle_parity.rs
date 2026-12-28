@@ -193,7 +193,10 @@ impl TaskBaseline {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capture_settles_past_a_pool_return_task() {
     let tmp = tempfile::TempDir::new().unwrap();
-    let store = proxenos_store::Store::open(tmp.path()).await.unwrap();
+    // A new folder: on Windows the TempDir itself can be refused (owed t9/79).
+    let store = proxenos_store::Store::open(tmp.path().join("state"))
+        .await
+        .unwrap();
     // Let the open-time return tasks drain across a 200 ms quiet window: what
     // stays is the pool's maintenance task. The reference is the minimum of
     // samples taken every 25 ms across that window, not one read.
