@@ -7,9 +7,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The first screen of LLM Root: create the Secure-Enclave root, import
-/// a ceremony request, open its review (`ReviewView`, where the diff against
-/// this phone's OWN baseline is read and the next epoch signed), export the
-/// artifacts, and display the root public key as a QR code. A signing
+/// a ceremony request or prepare a renewal, open its review (`ReviewView`,
+/// where the diff against this phone's OWN baseline is read and the next
+/// epoch signed), export the artifacts, and display the root public key as a QR code. A signing
 /// ceremony tool and nothing else — not the fleet UI, never a harness.
 ///
 /// Signed artifacts PERSIST (byzantion/5.2, the `future/0044` fix): every
@@ -94,11 +94,17 @@ struct ContentView: View {
                     }
                     .disabled(model.busy)
 
+                    RenewRows {
+                        model.renew()
+                        showReview = model.request != nil
+                    }
+                    .disabled(model.busy)
+
                     if model.request != nil {
                         Button {
                             showReview = true
                         } label: {
-                            Text(verbatim: ApprovalShortCopy.reopen)
+                            Text(verbatim: ApprovalShortCopy.reopen(model.origin))
                         }
                     }
                 }
@@ -188,8 +194,30 @@ struct ContentView: View {
     }
 }
 
-/// The review of an imported request, on its own screen: where it came
-/// from, this phone's records, every change, and signing last. Closing it
+/// The way to a renewal without a computer, and what it signs.
+struct RenewRows: View {
+    let renew: () -> Void
+
+    var body: some View {
+        Group {
+            Button(action: renew) {
+                Label {
+                    Text(verbatim: ApprovalShortCopy.renew)
+                } icon: {
+                    ApprovalGlyph.renew.image
+                }
+            }
+            Text(verbatim: ApprovalShortCopy.renewExplanation)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .typesettingLanguage(
+            Locale.Language(identifier: ApprovalRows.typesettingLanguageIdentifier))
+    }
+}
+
+/// The review of a request, on its own screen: where it came from, this
+/// phone's records, every change, and signing last. Closing it
 /// signs nothing and keeps the request loaded.
 struct ReviewView: View {
     @Bindable var model: CeremonyModel
@@ -205,7 +233,7 @@ struct ReviewView: View {
             // button (future/0066).
             if model.request != nil {
                 Section {
-                    ReviewHeader(pendingEpoch: model.pendingEpoch)
+                    ReviewHeader(origin: model.origin, pendingEpoch: model.pendingEpoch)
                     baselineStatus
                     ApprovalRows(
                         model: model,
@@ -417,6 +445,8 @@ final class CeremonyModel {
     /// signs. `nil` beside a root: its key could not be read.
     var rootPublicKeyHex: String?
     var request: CeremonyRequest?
+    /// Where `request` came from.
+    private(set) var origin = RequestOrigin.file
     var baseline: Baseline?
     var baselineCorrupt = false
     /// The anchor-seeded rebuild standing in when the baseline blob is
@@ -602,30 +632,50 @@ final class CeremonyModel {
         }
     }
 
+    /// Only ever raises `rootExists`: a read that fails is not a missing root.
+    private func lookForRoot() {
+        if SecureEnclaveSigner.rootExists { rootExists = true }
+        if rootPublicKeyHex == nil { readRootKey() }
+    }
+
     func importRequest(_ result: Result<URL, Error>) {
         do {
-            // Only ever raised here: a read that fails is not a missing root.
-            if SecureEnclaveSigner.rootExists { rootExists = true }
-            if rootPublicKeyHex == nil { readRootKey() }
-
+            lookForRoot()
             let url = try result.get()
             guard url.startAccessingSecurityScopedResource() else {
                 throw CeremonyRequestError.unreadable
             }
             defer { url.stopAccessingSecurityScopedResource() }
-            try review(CeremonyRequest.load(from: url))
+            try review(CeremonyRequest.load(from: url), from: .file)
         } catch {
-            request = nil
-            reviewed = nil
-            diff = nil
-            recoveredBaseline = nil
-            lastError = PresentedError(error)
+            refuse(error)
         }
+    }
+
+    /// Prepares a renewal from this phone's records and opens its review, in
+    /// the place of a request that is open.
+    func renew() {
+        do {
+            lookForRoot()
+            let records = try CeremonyEngine.StoredRecords(in: store)
+            try review(Renewal.request(from: records, rootExists: rootExists), from: .thisPhone)
+        } catch {
+            refuse(error)
+        }
+    }
+
+    /// After a refused request none is open, not even an earlier one.
+    private func refuse(_ error: Error) {
+        request = nil
+        reviewed = nil
+        diff = nil
+        recoveredBaseline = nil
+        lastError = PresentedError(error)
     }
 
     /// Opens the review of a decoded request: this phone's records, the
     /// diffs against them and the new members' identities.
-    func review(_ loaded: CeremonyRequest) throws {
+    func review(_ loaded: CeremonyRequest, from origin: RequestOrigin) throws {
         // One read for everything the review shows. A REGRESSED baseline
         // propagates to the caller — it is present-but-backwards, an identity
         // event that blocks the import entirely, never a loss path.
@@ -645,6 +695,7 @@ final class CeremonyModel {
             : nil
         let effective = baseline ?? recoveredBaseline
         request = loaded
+        self.origin = origin
         diff = MembershipDiff.compute(
             baseline: effective?.members ?? [],
             baselinePetnames: effective?.petnames,

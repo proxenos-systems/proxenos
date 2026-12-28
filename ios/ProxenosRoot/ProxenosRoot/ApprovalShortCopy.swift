@@ -3,6 +3,18 @@
 
 import SwiftUI
 
+/// Where the request under review came from.
+enum RequestOrigin {
+    case file, thisPhone
+
+    var words: String {
+        switch self {
+        case .file: return "From a file"
+        case .thisPhone: return "Prepared here"
+        }
+    }
+}
+
 /// The review's short lines (owed/release-readiness/t9/50; the operator's
 /// wording of 2026-12-16). Each still states the fact a person approves;
 /// the full explanation it shortens is in the change's detail
@@ -10,8 +22,6 @@ import SwiftUI
 enum ApprovalShortCopy {
     static let oneApproval = "One approval covers the whole request."
     static let close = "Close without signing"
-    static let reopen = "Review this request · From a file"
-    static let fromAFile = "From a file"
     static let checkWithSender = "If you only expected a renewal, check with the sender first."
     static let nothingChanged =
         "Renew member certificates · members and relays stay the same"
@@ -25,11 +35,20 @@ enum ApprovalShortCopy {
     static let relayAuthorized = "Relay authorized"
     static let relayRemoved = "Relay removed"
 
+    static let renew = "Renew certificates"
+    static let renewExplanation =
+        "Signs this phone's last list again, with the same machines and relays. "
+        + "Grants keep their own end dates."
+
+    static func reopen(_ origin: RequestOrigin) -> String {
+        "Review this request · \(origin.words)"
+    }
+
     /// "From a file · epoch 4 → 5", or without the epochs on the loss path
     /// before one is typed.
-    static func header(pendingEpoch: UInt64?) -> String {
-        guard let next = pendingEpoch else { return fromAFile }
-        return "\(fromAFile) · epoch \(next - 1) → \(next)"
+    static func header(_ origin: RequestOrigin, pendingEpoch: UInt64?) -> String {
+        guard let next = pendingEpoch else { return origin.words }
+        return "\(origin.words) · epoch \(next - 1) → \(next)"
     }
 
     /// The line for a request that changes no member and no relay. One that
@@ -140,8 +159,8 @@ enum ApprovalShortCopy {
 
 /// The warning beside a change a renewal would not carry: a relay, a
 /// removed member, a new one with a key that a member gave up earlier, an
-/// endpoint or a capability key. A file request only,
-/// which is every request today.
+/// endpoint or a capability key. Only a request from a file can have one:
+/// a renewal prepared here changes none of them.
 struct CheckWithSender: View {
     var body: some View {
         Label {

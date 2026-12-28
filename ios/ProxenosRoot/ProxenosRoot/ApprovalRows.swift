@@ -417,10 +417,11 @@ struct ApprovalRows: View {
 /// The review's first line: where the request came from, and the epoch it
 /// takes the mesh from and to.
 struct ReviewHeader: View {
+    let origin: RequestOrigin
     let pendingEpoch: UInt64?
 
     var body: some View {
-        Text(verbatim: ApprovalShortCopy.header(pendingEpoch: pendingEpoch))
+        Text(verbatim: ApprovalShortCopy.header(origin, pendingEpoch: pendingEpoch))
             .font(.callout.bold())
             .typesettingLanguage(
                 Locale.Language(identifier: ApprovalRows.typesettingLanguageIdentifier))
