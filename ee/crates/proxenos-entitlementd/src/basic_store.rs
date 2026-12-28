@@ -12,6 +12,7 @@ use std::sync::Arc;
 use sqlx::{QueryBuilder, Row as _, Sqlite};
 
 use crate::basic_routes::BasicRelays;
+use crate::signer::VoucherSigner;
 use crate::store::{RedemptionPolicy, SqliteSubscriptionRepo, StoreError, paid_at};
 
 /// How long a registration lasts at least: 90 days, the longest device
@@ -224,24 +225,30 @@ impl SqliteSubscriptionRepo {
     }
 }
 
-/// Clean up before this returns, then every `every` in a task that lives as long
-/// as the process (`serve` calls this once, before it takes a request). It runs
-/// whether or not the free routes are configured, so that switching them off
-/// leaves no row behind its end; `basic` is what they keep in memory when they
-/// are.
-pub async fn start_basic_housekeeping(
+/// Make what the free routes keep in memory, if `signer` configures them, and
+/// start its clean-up and the table's: once before this returns, then every
+/// `every` in a task that lives as long as the process. `serve` calls this once,
+/// before it takes a request. The table is cleaned without a `signer` too, so
+/// that switching the routes off leaves no row behind its end.
+///
+/// One function for both, so that `serve` cannot mount the routes and forget to
+/// clean their memory.
+pub async fn start_basic_relays(
     repo: SqliteSubscriptionRepo,
-    basic: Option<Arc<BasicRelays>>,
+    signer: Option<Arc<dyn VoucherSigner>>,
     every: std::time::Duration,
-) -> tokio::task::JoinHandle<()> {
+) -> (Option<Arc<BasicRelays>>, tokio::task::JoinHandle<()>) {
+    let basic = signer.map(|signer| Arc::new(BasicRelays::new(signer)));
     clean_up(&repo, basic.as_deref()).await;
-    tokio::spawn(async move {
+    let cleaned = basic.clone();
+    let cleaning = tokio::spawn(async move {
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         loop {
             tick.tick().await;
-            clean_up(&repo, basic.as_deref()).await;
+            clean_up(&repo, cleaned.as_deref()).await;
         }
-    })
+    });
+    (basic, cleaning)
 }
 
 /// How many rows went is not logged: with an hourly line, a small number would

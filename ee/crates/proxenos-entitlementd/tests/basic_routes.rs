@@ -14,13 +14,21 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
-use proxenos_entitlementd::basic::{ACTIONS_PER_SOURCE, REQUESTS_PER_ACTION};
+use proxenos_entitlementd::appstore::AppStorePolicy;
+use proxenos_entitlementd::appstore::anchors::TrustAnchors;
+use proxenos_entitlementd::appstore::liveness::{LivenessCheck, RailStatusSource, RailUnavailable};
+use proxenos_entitlementd::appstore::model::{Environment, TransactionPayload};
+use proxenos_entitlementd::basic::{
+    ACTIONS_PER_SOURCE, REQUESTS_PER_ACTION, VOUCHER_FETCHES_PER_SOURCE,
+};
 use proxenos_entitlementd::basic_routes::MAX_BODY_BYTES;
-use proxenos_entitlementd::basic_store::{MAX_REGISTRATIONS, registration_end};
+use proxenos_entitlementd::basic_store::registration_end;
 use proxenos_entitlementd::basic_totals::metrics_router;
-use proxenos_entitlementd::routes::{AppState, RateLimitConfig, VOUCHER_VALIDITY_SECS, router};
+use proxenos_entitlementd::routes::{
+    AppState, AppStoreConfig, RateLimitConfig, VOUCHER_VALIDITY_SECS, router,
+};
 use proxenos_entitlementd::signer::SoftwareVoucherSigner;
-use proxenos_entitlementd::store::{self, SqliteSubscriptionRepo};
+use proxenos_entitlementd::store::{self, FirstBindLiveness, SqliteSubscriptionRepo};
 use proxenos_mesh_cert::{
     RelayRegistrationAction, VoucherError, VoucherIssuerKey, decode_token, verify_basic_voucher,
     verify_voucher,
@@ -234,24 +242,39 @@ async fn a_limited_caller_spends_no_nonce() {
 }
 
 /// Behind the front proxy every request has the proxy's address: the limits
-/// must count the client that it names.
+/// must count the client that it names, on each of the five routes.
 #[tokio::test]
 async fn the_limits_count_the_forwarded_client() {
     let service = Service::with(|state| state.trusting_forwarded_for(true)).await;
     let proxy = service.fresh_peer();
-    let ask = async |client: &str| {
-        let request = Request::post("/v1/basic/nonce")
+    // The limit stands before the body is decoded, so a body that is no request
+    // counts too.
+    let refused = async |path: &str, client: &str| {
+        let request = Request::post(path)
             .header("x-forwarded-for", client)
             .extension(ConnectInfo(SocketAddr::new(proxy, 40_000)))
-            .body(Body::empty())
+            .body(Body::from("junk"))
             .expect("request");
-        service.send(request).await.status
+        service.send(request).await.status == StatusCode::TOO_MANY_REQUESTS
     };
-    for _ in 0..ACTIONS_PER_SOURCE * REQUESTS_PER_ACTION {
-        assert_eq!(ask("192.0.2.1").await, StatusCode::OK);
+    let actions = ACTIONS_PER_SOURCE * REQUESTS_PER_ACTION;
+    for (site, (path, allowance)) in [
+        ("/v1/basic/nonce", actions),
+        (REGISTER.0, actions),
+        (RENEW.0, actions),
+        (DELETE.0, actions),
+        ("/v1/basic/voucher", VOUCHER_FETCHES_PER_SOURCE),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (client, other) = (format!("192.0.2.{site}"), format!("198.51.100.{site}"));
+        for n in 0..allowance {
+            assert!(!refused(path, &client).await, "{path}, request {n}");
+        }
+        assert!(refused(path, &client).await, "{path} has no limit");
+        assert!(!refused(path, &other).await, "{path} counts the proxy");
     }
-    assert_eq!(ask("192.0.2.1").await, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(ask("192.0.2.2").await, StatusCode::OK);
 }
 
 /// A renewal creates nothing, and its refusal does not say whether there ever
@@ -328,6 +351,65 @@ async fn a_paid_mesh_is_not_registered_but_keeps_what_it_has() {
     assert!(held(&service, &before).await > Some(end));
 }
 
+/// The free routes ask for no purchase, so nothing asks Apple.
+struct NoRail;
+
+#[async_trait::async_trait]
+impl RailStatusSource for NoRail {
+    async fn current_transactions(
+        &self,
+        _: &str,
+        _: u64,
+    ) -> Result<Vec<TransactionPayload>, RailUnavailable> {
+        panic!("a free route asked the App Store")
+    }
+}
+
+/// "Paid" is what this service would mint a paid voucher for: a purchase in its
+/// own App Store environment, not one from Apple's sandbox.
+#[tokio::test]
+async fn an_app_store_subscriber_is_paid_in_the_services_own_environment_only() {
+    let service = Service::with(|state| {
+        state.with_app_store(AppStoreConfig {
+            policy: AppStorePolicy {
+                bundle_id: "systems.proxenos.Root".into(),
+                product_ids: vec!["systems.proxenos.relay.yearly".into()],
+                environment: Environment::Production,
+            },
+            anchors: TrustAnchors {
+                root_der: Vec::new(),
+                intermediate_der: Vec::new(),
+            },
+            liveness: LivenessCheck::Rail(Arc::new(NoRail)),
+        })
+    })
+    .await;
+    for (seed, environment, outcome) in [
+        (0x21, "Production", "already_paid"),
+        (0x22, "Sandbox", "registered"),
+    ] {
+        let root = Root::new(seed);
+        service
+            .repo
+            .bind_app_store_transaction(
+                &root.hash(),
+                &format!("txn-{seed}"),
+                "systems.proxenos.relay.yearly",
+                environment,
+                Some(now() + 1_000),
+                now() * 1_000,
+                now(),
+                FirstBindLiveness::Confirmed,
+            )
+            .await
+            .expect("bind");
+        let answer = service.act(&root, REGISTER).await;
+        assert_eq!(answer.json()["outcome"], outcome, "{environment}");
+        let stored = held(&service, &root).await.is_some();
+        assert_eq!(stored, outcome == "registered", "{environment}");
+    }
+}
+
 /// A voucher does not outlive the registration, and there is no grace.
 #[tokio::test]
 async fn a_voucher_ends_with_the_registration() {
@@ -347,19 +429,11 @@ async fn a_voucher_ends_with_the_registration() {
 
 #[tokio::test]
 async fn a_full_table_refuses_new_meshes_and_still_renews() {
-    let service = Service::start().await;
+    let service = running_for_days().await;
     let (inside, outside) = (Root::new(0x21), Root::new(0x22));
     let end = now() + 1_000;
     stored(&service, &inside, end).await;
-    sqlx::query(
-        "WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) \
-         INSERT INTO basic_registrations SELECT printf('%064x', i), ?2 FROM n",
-    )
-    .bind(MAX_REGISTRATIONS)
-    .bind(end)
-    .execute(service.repo.pool())
-    .await
-    .expect("fill");
+    service.fill_table(end).await;
 
     let refused = service.act(&outside, REGISTER).await;
     assert_eq!(
@@ -430,6 +504,15 @@ async fn malformed_requests_are_refused_by_name() {
     assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
 }
 
+/// A service whose count of today is a whole day's: the registrations of the day
+/// it started on are never shown.
+async fn running_for_days() -> Service {
+    let service = Service::start().await;
+    let earlier = u64::try_from(now()).expect("positive") - 3 * 86_400;
+    service.basic.daily_totals(earlier);
+    service
+}
+
 /// Both totals as they will read once today has finished.
 fn totals(service: &Service) -> (u64, u64) {
     let tomorrow = u64::try_from(now()).expect("positive") + 86_400;
@@ -447,7 +530,7 @@ fn totals(service: &Service) -> (u64, u64) {
 
 #[tokio::test]
 async fn new_registrations_are_counted_and_nothing_else_is() {
-    let service = Service::start().await;
+    let service = running_for_days().await;
     let (root, expired, paid) = (Root::new(0x21), Root::new(0x22), Root::new(0x23));
     stored(&service, &expired, now() - 10).await;
     let comp = service.repo.insert_comp(&paid.hash(), None, now()).await;
@@ -460,7 +543,7 @@ async fn new_registrations_are_counted_and_nothing_else_is() {
 
 #[tokio::test]
 async fn a_repeat_a_renewal_and_a_paid_mesh_are_no_new_registration() {
-    let service = Service::start().await;
+    let service = running_for_days().await;
     let (root, paid) = (Root::new(0x21), Root::new(0x23));
     stored(&service, &root, now() + 1_000).await;
     let comp = service.repo.insert_comp(&paid.hash(), None, now()).await;
@@ -478,7 +561,7 @@ async fn a_repeat_a_renewal_and_a_paid_mesh_are_no_new_registration() {
 /// The routes log nothing, so this number is the only trace of a fault.
 #[tokio::test]
 async fn every_internal_error_is_counted() {
-    let service = Service::start().await;
+    let service = running_for_days().await;
     let root = Root::new(0x21);
     sqlx::query("DROP TABLE basic_registrations")
         .execute(service.repo.pool())

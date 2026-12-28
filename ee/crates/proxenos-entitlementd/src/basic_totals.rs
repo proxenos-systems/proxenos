@@ -14,8 +14,10 @@
 //! refused for load (`busy`, `nonce_capacity`) is in neither total, and a
 //! registration or a failure whose caller left before the answer may be missing.
 //!
-//! In memory only. A restart loses the running day's count, and the day it
-//! falls on is then counted from the restart.
+//! In memory only. A restart loses the counts of the running day and of the last
+//! finished one. The day it falls on is then counted from the restart, and only
+//! its failures are shown: that day may last minutes, and its registrations
+//! would get a time.
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -36,12 +38,22 @@ struct Day {
     failures: u64,
 }
 
+/// What is shown of a finished day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Finished {
+    /// `None` if the count did not begin with the day.
+    registrations: Option<u64>,
+    failures: u64,
+}
+
 struct Days {
     /// The UTC day `running` counts, in days since 1970.
     number: u64,
     running: Day,
+    /// Whether `running` began in the middle of its day.
+    partial: bool,
     /// The day before it, once there was one.
-    finished: Option<Day>,
+    finished: Option<Finished>,
 }
 
 impl Days {
@@ -54,14 +66,24 @@ impl Days {
             return;
         }
         self.finished = if today == self.number + 1 {
-            Some(self.running)
+            Some(Finished {
+                registrations: (!self.partial).then_some(self.running.registrations),
+                failures: self.running.failures,
+            })
         } else if today > self.number {
             // Whole days passed without a request, yesterday among them.
-            Some(Day::default())
+            Some(Finished {
+                registrations: Some(0),
+                failures: 0,
+            })
         } else {
             // The clock was far ahead. Neither count belongs to a day we know.
             None
         };
+        // Nothing came before the first request of a new day, so its count is
+        // whole. A clock set back begins a day in its middle, as a start does.
+        // So does one set forward, but nothing here can tell.
+        self.partial = today < self.number;
         self.running = Day::default();
         self.number = today;
     }
@@ -75,6 +97,7 @@ impl DailyTotals {
         Self(Mutex::new(Days {
             number: now_unix / DAY_SECS,
             running: Day::default(),
+            partial: true,
             finished: None,
         }))
     }
@@ -95,8 +118,8 @@ impl DailyTotals {
         self.at(now_unix, |days| days.running.failures += 1);
     }
 
-    /// The Prometheus text form. Until a day has finished there is no sample:
-    /// a zero would claim a quiet day.
+    /// The Prometheus text form. A count that is not known or not shown has no
+    /// sample: a zero would claim a quiet day.
     pub(crate) fn render(&self, now_unix: u64) -> String {
         let finished = self.at(now_unix, |days| days.finished);
         let mut page = String::new();
@@ -104,7 +127,7 @@ impl DailyTotals {
             (
                 "proxenos_basic_registrations_last_day",
                 "New free relay registrations on the last finished UTC day.",
-                finished.map(|day| day.registrations),
+                finished.and_then(|day| day.registrations),
             ),
             (
                 "proxenos_basic_failures_last_day",
@@ -142,7 +165,7 @@ mod tests {
 
     const START: u64 = 20_000 * DAY_SECS + 100;
 
-    fn finished(totals: &DailyTotals, now: u64) -> Option<(u64, u64)> {
+    fn finished(totals: &DailyTotals, now: u64) -> Option<(Option<u64>, u64)> {
         totals.at(now, |days| {
             days.finished.map(|day| (day.registrations, day.failures))
         })
@@ -152,16 +175,44 @@ mod tests {
     fn a_count_shows_on_the_next_day_and_only_then() {
         let totals = DailyTotals::new(START);
         let midnight = 20_001 * DAY_SECS;
-        totals.count_registration(START);
-        totals.count_registration(midnight - 1);
-        totals.count_failure(midnight - 1);
-        assert_eq!(finished(&totals, midnight - 1), None, "it still runs");
-        assert_eq!(finished(&totals, midnight), Some((2, 1)));
+        let next = midnight + DAY_SECS;
+        totals.count_registration(midnight);
+        totals.count_registration(next - 1);
+        totals.count_failure(next - 1);
+        assert_eq!(
+            finished(&totals, next - 1),
+            Some((None, 0)),
+            "it still runs"
+        );
+        assert_eq!(finished(&totals, next), Some((Some(2), 1)));
 
-        totals.count_registration(midnight + 5);
-        assert_eq!(finished(&totals, midnight + DAY_SECS - 1), Some((2, 1)));
-        assert_eq!(finished(&totals, midnight + DAY_SECS), Some((1, 0)));
-        assert_eq!(finished(&totals, midnight + 2 * DAY_SECS), Some((0, 0)));
+        totals.count_registration(next + 5);
+        assert_eq!(finished(&totals, next + DAY_SECS - 1), Some((Some(2), 1)));
+        assert_eq!(finished(&totals, next + DAY_SECS), Some((Some(1), 0)));
+        assert_eq!(finished(&totals, next + 2 * DAY_SECS), Some((Some(0), 0)));
+    }
+
+    /// A start five minutes before midnight, and one registration: shown, it
+    /// would have a time.
+    #[test]
+    fn a_day_begun_in_its_middle_shows_its_failures_and_no_registration() {
+        let midnight = 20_001 * DAY_SECS;
+        let started = DailyTotals::new(midnight - 300);
+        // The same after a clock that was far ahead has been set right.
+        let corrected = DailyTotals::new(midnight + 400 * DAY_SECS);
+        assert_eq!(finished(&corrected, midnight - 300), None);
+        for totals in [started, corrected] {
+            totals.count_registration(midnight - 200);
+            totals.count_failure(midnight - 100);
+            assert_eq!(finished(&totals, midnight), Some((None, 1)));
+            let page = totals.render(midnight);
+            assert!(!page.contains("\nproxenos_basic_registrations_last_day "));
+            assert!(page.contains("\nproxenos_basic_failures_last_day 1\n"));
+
+            totals.count_registration(midnight);
+            let whole = finished(&totals, midnight + DAY_SECS);
+            assert_eq!(whole, Some((Some(1), 0)), "the first whole day");
+        }
     }
 
     /// The first request after quiet days must not show an old day's count as
@@ -171,37 +222,38 @@ mod tests {
         let totals = DailyTotals::new(START);
         totals.count_registration(START);
         totals.count_registration(START + 3 * DAY_SECS);
-        assert_eq!(finished(&totals, START + 3 * DAY_SECS), Some((0, 0)));
-        assert_eq!(finished(&totals, START + 4 * DAY_SECS), Some((1, 0)));
+        assert_eq!(finished(&totals, START + 3 * DAY_SECS), Some((Some(0), 0)));
+        assert_eq!(finished(&totals, START + 4 * DAY_SECS), Some((Some(1), 0)));
     }
 
     #[test]
     fn a_clock_set_back_does_not_close_a_day_twice() {
-        let totals = DailyTotals::new(START);
+        let totals = DailyTotals::new(START - DAY_SECS);
         let midnight = 20_001 * DAY_SECS;
         totals.count_registration(START);
-        assert_eq!(finished(&totals, midnight + 1), Some((1, 0)));
+        assert_eq!(finished(&totals, midnight + 1), Some((Some(1), 0)));
         totals.count_registration(midnight - 1);
-        assert_eq!(finished(&totals, midnight + 2), Some((1, 0)));
-        assert_eq!(finished(&totals, midnight + DAY_SECS), Some((1, 0)));
+        assert_eq!(finished(&totals, midnight + 2), Some((Some(1), 0)));
+        assert_eq!(finished(&totals, midnight + DAY_SECS), Some((Some(1), 0)));
 
         // Far ahead, then corrected: nothing is claimed until a day ends.
-        assert_eq!(finished(&totals, START + 400 * DAY_SECS), Some((0, 0)));
+        assert_eq!(
+            finished(&totals, START + 400 * DAY_SECS),
+            Some((Some(0), 0))
+        );
         assert_eq!(finished(&totals, START), None);
-        totals.count_failure(START);
-        assert_eq!(finished(&totals, midnight), Some((0, 1)));
     }
 
     #[test]
     fn the_page_has_two_samples_without_a_label() {
-        let totals = DailyTotals::new(START);
-        totals.count_registration(START);
+        let totals = DailyTotals::new(START - DAY_SECS);
         let samples = |now| -> Vec<String> {
             let page = totals.render(now);
             let lines = page.lines().filter(|line| !line.starts_with('#'));
             lines.map(str::to_owned).collect()
         };
-        assert_eq!(samples(START), Vec::<String>::new());
+        assert_eq!(samples(START - DAY_SECS), Vec::<String>::new());
+        totals.count_registration(START);
         assert_eq!(
             samples(START + DAY_SECS),
             [

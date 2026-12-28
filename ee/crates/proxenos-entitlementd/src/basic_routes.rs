@@ -411,9 +411,13 @@ mod tests {
     use crate::signer::SoftwareVoucherSigner;
     use crate::store::SqliteSubscriptionRepo;
 
-    fn relays() -> BasicRelays {
+    fn signer() -> Arc<dyn VoucherSigner> {
         let key = proxenos_mesh_cert::VoucherIssuerKey::from_seed(&[0x42; 32]).unwrap();
-        BasicRelays::new(Arc::new(SoftwareVoucherSigner::new(key)))
+        Arc::new(SoftwareVoucherSigner::new(key))
+    }
+
+    fn relays() -> BasicRelays {
+        BasicRelays::new(signer())
     }
 
     /// Paused time: the wait is passed by the clock, not by waiting.
@@ -482,14 +486,26 @@ mod tests {
     }
 
     /// Whoever holds the turn, no action gets to the store: they reach it one at
-    /// a time and so hold one connection. The clock is paused only once the
-    /// store is open; the wait for the turn then passes at once.
+    /// a time and so hold one connection. Nor does the refusal reach a log (ADR
+    /// 0028 rule 10): `tests/basic_no_log.rs` cannot make a route wait. The clock
+    /// is paused only once the store is open; the wait for the turn then passes at
+    /// once.
     #[tokio::test]
     async fn every_action_waits_for_the_turn() {
         use p256::ecdsa::signature::Signer as _;
         use tower::ServiceExt as _;
 
-        let (_dir, repo) = repo().await;
+        let (dir, repo) = repo().await;
+        let log = dir.path().join("log");
+        let _logging = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(std::fs::File::create(&log).unwrap())
+                .finish(),
+        );
+        tracing::trace!("instrument");
+        let logged = || std::fs::read_to_string(&log).unwrap().lines().count();
+        assert_eq!(logged(), 1);
         let basic = Arc::new(relays());
         let router = crate::routes::router(
             AppState::new(
@@ -535,31 +551,25 @@ mod tests {
                 .unwrap();
             assert!(answer.windows(6).any(|w| w == b"\"busy\""), "{path}");
         }
+        assert_eq!(logged(), 1, "a refusal logged a line");
     }
 
-    /// The clean-up reaches the memory, not only the table, at start and in its
-    /// loop: no nonce and no caller's address stays because nobody asked again.
+    /// The clean-up reaches the memory that the routes use, not only the table: no
+    /// nonce and no caller's address stays because nobody asked again.
     #[tokio::test]
     async fn the_clean_up_loop_empties_the_memory() {
         let (_dir, repo) = repo().await;
-        let basic = Arc::new(relays());
-        let fill = || {
-            basic.nonces.issue_silently(0).expect("room");
-            let caller = std::net::IpAddr::from([192, 0, 2, 1]);
-            assert!(basic.limiter.admit_action(caller, 0));
-            assert!(basic.limiter.admit_voucher(caller, 0));
-        };
+        let (basic, cleaning) =
+            crate::basic_store::start_basic_relays(repo, Some(signer()), Duration::from_millis(20))
+                .await;
+        let basic = basic.expect("configured");
+        // No await up to the count, so no clean-up comes between.
+        basic.nonces.issue_silently(0).expect("room");
+        let caller = std::net::IpAddr::from([192, 0, 2, 1]);
+        assert!(basic.limiter.admit_action(caller, 0));
+        assert!(basic.limiter.admit_voucher(caller, 0));
         let held = || basic.nonces.held() + basic.limiter.tracked_sources();
-        fill();
         assert_eq!(held(), 3);
-        let cleaning = crate::basic_store::start_basic_housekeeping(
-            repo,
-            Some(basic.clone()),
-            Duration::from_millis(20),
-        )
-        .await;
-        assert_eq!(held(), 0);
-        fill();
         let gone = tokio::time::timeout(Duration::from_secs(10), async {
             while held() > 0 {
                 tokio::time::sleep(Duration::from_millis(5)).await;

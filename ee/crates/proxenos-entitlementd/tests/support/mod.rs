@@ -18,6 +18,7 @@ use axum::http::{Request, StatusCode};
 use p256::ecdsa::SigningKey;
 use p256::ecdsa::signature::Signer as _;
 use proxenos_entitlementd::basic_routes::BasicRelays;
+use proxenos_entitlementd::basic_store::MAX_REGISTRATIONS;
 use proxenos_entitlementd::encode_hex;
 use proxenos_entitlementd::routes::{AppState, RateLimitConfig, router};
 use proxenos_entitlementd::signer::SoftwareVoucherSigner;
@@ -131,6 +132,20 @@ impl Service {
         let answer = self.post("/v1/basic/nonce", Body::empty()).await;
         assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
         answer.json()["nonce"].as_str().expect("a nonce").to_owned()
+    }
+
+    /// Fill what is left of the table with registrations that end at `end`.
+    pub async fn fill_table(&self, end: i64) {
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT COUNT(*) + 1 FROM basic_registrations \
+             UNION ALL SELECT i + 1 FROM n WHERE i < ?1) \
+             INSERT INTO basic_registrations SELECT printf('%064x', i), ?2 FROM n",
+        )
+        .bind(MAX_REGISTRATIONS)
+        .bind(end)
+        .execute(self.repo.pool())
+        .await
+        .expect("fill");
     }
 
     /// The whole action as a phone does it: a nonce, the proof, the request.

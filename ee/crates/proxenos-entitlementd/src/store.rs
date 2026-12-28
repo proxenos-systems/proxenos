@@ -578,7 +578,8 @@ pub enum RootDelete {
         this_root: u64,
         /// Rows under other roots that are still marked active.
         other_roots: u64,
-        /// Whether the requested root's free relay registration is live.
+        /// Whether the requested root's free relay registration is live and the
+        /// caller's [`LiveRows`] does not cover it.
         basic_registration: bool,
     },
 }

@@ -194,6 +194,17 @@ mod tests {
         (0..tries).filter(|_| limiter.admit_action(ip, 0)).count() as u32
     }
 
+    /// The approved numbers that no other test spells out: a change to a constant
+    /// is a change to this test too.
+    #[test]
+    fn the_limits_are_the_approved_ones() {
+        assert_eq!(NONCE_TTL_SECS, 120);
+        assert_eq!(RATE_WINDOW_SECS, 3_600);
+        assert_eq!(ACTIONS_PER_SOURCE, 10);
+        assert_eq!(ACTIONS_PER_NETWORK, 30);
+        assert_eq!(VOUCHER_FETCHES_PER_SOURCE, 60);
+    }
+
     #[test]
     fn sources_are_an_ipv4_address_or_an_ipv6_64() {
         for (address, source, network) in [

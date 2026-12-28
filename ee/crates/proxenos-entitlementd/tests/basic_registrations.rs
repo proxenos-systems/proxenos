@@ -598,8 +598,9 @@ async fn a_clean_up_that_does_not_finish_changes_nothing() {
 async fn the_clean_up_runs_at_start_and_then_again() {
     let (_dir, repo) = temp_repo().await;
     register(&repo, &root('a'), 0).await; // long expired by the real clock
-    let cleaning =
-        basic_store::start_basic_housekeeping(repo.clone(), None, Duration::from_millis(20)).await;
+    let (basic, cleaning) =
+        basic_store::start_basic_relays(repo.clone(), None, Duration::from_millis(20)).await;
+    assert!(basic.is_none(), "no key, no routes");
     assert_eq!(stored(&repo).await, 0, "the start did not wait for it");
     register(&repo, &root('b'), 0).await;
     let gone = tokio::time::timeout(Duration::from_secs(10), async {

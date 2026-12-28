@@ -120,7 +120,8 @@ services:
       # --- the free relay registration ----------------------------------
       # The key file is what MOUNTS /v1/basic/*; without it those routes do not
       # exist. Uncomment it together with its mount above. The second line
-      # serves the two daily totals, and `serve` refuses it without the first.
+      # serves the two daily totals. Never leave it in without the first:
+      # `serve` then does not start, and the paid routes are down too.
       # PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE: "/etc/proxenos/basic-issuer.key"
       # PROXENOS_ENTITLEMENT_METRICS_LISTEN: "0.0.0.0:8652"
 

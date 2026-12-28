@@ -21,10 +21,9 @@ use proxenos_entitlementd::appstore::anchors;
 use proxenos_entitlementd::appstore::client::{self, AppStoreServerApi, AscCredentials};
 use proxenos_entitlementd::appstore::liveness::LivenessCheck;
 use proxenos_entitlementd::appstore::model::{Environment, NotificationPayload};
-use proxenos_entitlementd::basic_routes::BasicRelays;
 use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, router};
 use proxenos_entitlementd::signer::{
-    SoftwareVoucherSigner, VoucherSigner as _, generate_key_file, write_public_key_file,
+    SoftwareVoucherSigner, VoucherSigner, generate_key_file, write_public_key_file,
 };
 use proxenos_entitlementd::store::{
     LiveRows, RootDelete, SqliteSubscriptionRepo, SubscriptionStatus,
@@ -437,12 +436,12 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         store::RETENTION_SWEEP_INTERVAL,
     ));
     let signer = SoftwareVoucherSigner::load(&issuer_key_file)?;
-    let basic = basic_issuer_key_file
-        .map(|path| load_basic_relays(&path, &signer))
+    let basic_signer = basic_issuer_key_file
+        .map(|path| load_basic_signer(&path, &signer))
         .transpose()?;
-    basic_store::start_basic_housekeeping(
+    let (basic, _) = basic_store::start_basic_relays(
         repo.clone(),
-        basic.clone(),
+        basic_signer,
         basic_store::HOUSEKEEPING_INTERVAL,
     )
     .await;
@@ -556,10 +555,10 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
 /// Load the BASIC issuer key and refuse it when it is the paid one. One key for
 /// both tiers would let whoever gets hold of the BASIC key sign paid vouchers
 /// too (ADR 0028 rule 13).
-fn load_basic_relays(
+fn load_basic_signer(
     path: &Path,
     paid: &SoftwareVoucherSigner,
-) -> anyhow::Result<Arc<BasicRelays>> {
+) -> anyhow::Result<Arc<dyn VoucherSigner>> {
     let signer = SoftwareVoucherSigner::load(path)?;
     anyhow::ensure!(
         signer.issuer_pub_sec1() != paid.issuer_pub_sec1(),
@@ -570,7 +569,7 @@ fn load_basic_relays(
         issuer_pub = %encode_hex(&signer.issuer_pub_sec1()),
         "basic relay registration enabled"
     );
-    Ok(Arc::new(BasicRelays::new(Arc::new(signer))))
+    Ok(Arc::new(signer))
 }
 
 /// Build the FIRST-bind liveness source for this deployment, and the client the

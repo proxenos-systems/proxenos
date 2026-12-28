@@ -80,6 +80,29 @@ async fn the_free_routes_log_nothing_at_any_level() {
         }
     }
 
+    // A paid mesh, a renewal without a row, a full table, then no table: the
+    // answers of a fault. `busy` is in the unit tests of `basic_routes`.
+    let (paid, absent) = (Root::new(0x22), Root::new(0x23));
+    secrets.extend([paid.pub_hex(), paid.hash(), absent.pub_hex(), absent.hash()]);
+    let comp = service.repo.insert_comp(&paid.hash(), None, 1_000).await;
+    comp.expect("comp");
+    let already = service.act(&paid, ACTIONS[0]).await;
+    assert_eq!(already.json()["outcome"], "already_paid");
+    let renewal = service.act(&absent, ACTIONS[1]).await;
+    assert_eq!(renewal.error(), "not_registered");
+    service.fill_table(4_000_000_000).await;
+    let refused = service.act(&absent, ACTIONS[0]).await;
+    assert_eq!(refused.error(), "registrations_full");
+    sqlx::query("DROP TABLE basic_registrations")
+        .execute(service.repo.pool())
+        .await
+        .expect("drop");
+    for action in ACTIONS {
+        assert_eq!(service.act(&root, action).await.error(), "internal");
+    }
+    let voucher = service.voucher("/v1/basic/voucher", &root).await;
+    assert_eq!(voucher.error(), "internal");
+
     // Both memories full. On the paid routes each of these refusals logs a line.
     let full = async |path: &str, body: &str, sources: u32, error: &str| {
         for n in 0..200_000 {

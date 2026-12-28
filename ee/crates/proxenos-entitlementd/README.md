@@ -315,9 +315,12 @@ meshes and everything paid go on; only new registrations are refused.
    hourly clean-up needs at least as much again for the write-ahead log (both
    estimated). With more rows it also holds the write lock for longer.
 3. Or wait: a row that nobody renews ends after 90 to 120 days.
-4. The last resort is to take the BASIC key out of the configuration. That
-   closes all five routes, and the registered meshes lose the free relays within
-   7 days, as their vouchers run out. The paid routes go on.
+4. The last resort is to take two settings out of the configuration together:
+   `PROXENOS_ENTITLEMENT_BASIC_ISSUER_KEY_FILE` and
+   `PROXENOS_ENTITLEMENT_METRICS_LISTEN`. With the second one alone `serve` does
+   not start, and the paid routes are down too. With both out, all five routes
+   are closed and the paid routes go on. The registered meshes lose the free
+   relays within 7 days, as their vouchers run out.
 
 Do not delete a flood's rows by their end date: real registrations of the same
 month carry the same one.
@@ -390,8 +393,16 @@ In neither: a request refused for load (`busy`, `nonce_capacity`), and possibly 
 registration or a failure whose caller left before the answer.
 
 Both are the last FINISHED UTC day, so no single registration gets a time. They
-are in memory only: after a restart there is no sample until a day has finished,
-and the day of the restart is counted from then on.
+are in memory only: a restart loses the counts of the running day and of the last
+finished one, and there is no sample until a day has finished.
+
+The day on which the service starts is not a whole one; after a start shortly
+before midnight it lasts minutes. Its new registrations are therefore never
+shown. Their first sample comes after the first whole UTC day, and a service that
+is restarted every day never shows one. Its failures are shown, counted from the
+start. The day on which a clock that ran days ahead is set right is treated the
+same way. If the clock is set forward, by hours or by days, the service does not
+notice: what is left of that day is then shown as if it were a whole one.
 
 **Deleting a root's rows on request.** `root delete <hash>` lists the rows the
 request reaches and deletes nothing: the root's rows on both rails, its free
