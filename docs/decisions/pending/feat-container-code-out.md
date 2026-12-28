@@ -3,6 +3,7 @@
 | rr-container-tier-removed-2 | 2026-12-27 | Operator: of eighteen tests that closed records cite and that ran the container's code, six go, eleven check the VM's way instead, and one keeps a smaller table; the CI switch that made the container's probe tests fail instead of skip goes too. [§](#rr-container-tier-removed-2--the-tests-and-the-ci-switch-that-go-with-the-containers-code) |
 | rr-container-tier-removed-3 | 2026-12-27 | Operator: a container sandbox that is open when proxd is updated gets no clean-up at startup, and the changelog calls the removal a breaking change without a further warning; `SandboxRegistry` loses `attribute_connection`. [§](#rr-container-tier-removed-3--no-clean-up-for-containers-open-at-the-update-and-the-lookup-by-process-id-goes) |
 | rr-failed-create-names-1 | 2026-12-27 | Operator: the audit entry of a failed create names the user, the session and the task before the first public release (owed `t11/18`). [§](#rr-failed-create-names-1--a-failed-create-names-who-asked-for-it) |
+| rr-release-old-image-text-1 | 2026-12-27 | Operator: the text of a release no longer says that the old container image cannot be rebuilt, because no release carries that image any more. [§](#rr-release-old-image-text-1--a-releases-text-no-longer-names-the-old-container-image) |
 
 ### rr-container-tier-removed-2 — the tests and the CI switch that go with the container's code
 
@@ -41,3 +42,13 @@
 - **Decision:** Before the first public release, on Linux, macOS and Windows, as a small change of its own. No new audit kind, and the hash format stays.
 - **Why:** The operator gave no reasons of their own. Shown beforehand: the harm is low, because the entry names the capability and the database shows its owner and the session that issued it; but audit entries are never changed, so each one written before the fix stays without the names.
 - **Supersedes:** rr-container-tier-1 (in part: this one finding of `t7/28`)
+
+### rr-release-old-image-text-1 — a release's text no longer names the old container image
+
+- **Date:** 2026-12-27
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The text of a release says that the old container image, which the AppImage and the Linux `proxd` bundle still carry, cannot be rebuilt the way the guests can. With the container's code gone, `proxd` no longer holds that image. Does the paragraph stay?
+- **Decision:** It goes, with nothing in its place. The release still builds that image until a later change takes the build out too.
+- **Why:** The operator gave no reasons of their own. Shown beforehand: on Linux, a `proxd` built with both archives named held none of the 39 sampled pieces that only the old image has, and one built without either image started and answered.
+- **Supersedes:** none
