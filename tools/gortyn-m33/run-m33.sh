@@ -18,8 +18,7 @@
 #     a BUILD-time embed, so the test binary relinks; never set it for a
 #     gate run: the embedded image's unpack is the ENOSPC trap); an absent
 #     embed is a self-skip, which this runner turns into a hard failure.
-#     PROXENOS_PREBUILT_BASE_IMAGE passes through if set (the base-image
-#     cache; the leg itself boots no container). Run under
+#     Run under
 #     tools/fleet/fleet-lock.sh on odin's rsynced tree, which has no .git —
 #     pass PROXENOS_BASELINE_HEAD=<sha> PROXENOS_BASELINE_TREE_CLEAN=true
 #     (the tree must equal that commit).

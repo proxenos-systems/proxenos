@@ -65,8 +65,8 @@
 #                it (tools/licences/guest-licences.sh; owed release-readiness
 #                t13/72). Shipped as licenses/GUEST-LICENSES.txt and
 #                licenses/guest-packages/. Every guest the --os embeds must be
-#                named: linux proxenos-base-image and proxenos-firecracker-guest,
-#                macos proxenos-macos-guest, windows proxenos-windows-guest.
+#                named: linux proxenos-firecracker-guest, macos
+#                proxenos-macos-guest, windows proxenos-windows-guest.
 #                Any other guest is refused.
 #
 # Environment: PROXENOS_REQUIRE_SPDX_SBOM=1 requires --sbom and refuses to
@@ -143,7 +143,7 @@ fi
 
 # And a bundle carries the licence texts of every guest image in its proxd.
 case "$OS" in
-    linux)   guests_needed=(proxenos-base-image proxenos-firecracker-guest) ;;
+    linux)   guests_needed=(proxenos-firecracker-guest) ;;
     macos)   guests_needed=(proxenos-macos-guest) ;;
     windows) guests_needed=(proxenos-windows-guest) ;;
     *)       guests_needed=() ;;

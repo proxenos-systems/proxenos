@@ -5,7 +5,7 @@
 # Record what a guest image carries: its Debian packages, and the licence texts
 # of its Debian packages and of the parts in components.json (owed
 # release-readiness t13/72). The npm packages that come with Node.js keep their
-# own files inside the image. The four guest build.sh scripts call this on the
+# own files inside the image. The three guest build.sh scripts call this on the
 # very image they export, after building it.
 #
 #   guest-licences.sh ENGINE CONTAINERFILE ROOTFS_TAG OUT_PREFIX COMPONENT...

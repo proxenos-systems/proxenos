@@ -45,7 +45,7 @@ row() {
 
 row linux-without-factor 'a linux bundle must carry --binary proxenos-factor' \
   --os linux --arch x86_64 --binary proxd
-linux_guests=(--guest g/proxenos-base-image.tar.zst --guest g/proxenos-firecracker-guest.tar.zst)
+linux_guests=(--guest g/proxenos-firecracker-guest.tar.zst)
 row linux-with-factor-reaches-from '--from is not a directory' \
   --os linux --arch x86_64 --binary proxd --binary proxenos-factor "${linux_guests[@]}"
 row macos-without-approval 'a macos bundle must carry --binary proxenos-approval' \
@@ -55,9 +55,11 @@ row macos-with-approval-reaches-from '--from is not a directory' \
   --guest g/proxenos-macos-guest.tar.zst
 
 row linux-without-firecracker-guest 'licence texts of proxenos-firecracker-guest' \
-  --os linux --arch x86_64 --binary proxd --binary proxenos-factor "${linux_guests[@]:0:2}"
-row linux-without-base-image 'licence texts of proxenos-base-image' \
-  --os linux --arch x86_64 --binary proxd --binary proxenos-factor "${linux_guests[@]:2:2}"
+  --os linux --arch x86_64 --binary proxd --binary proxenos-factor
+# proxd holds no container image since ADR 0039.
+row linux-with-the-former-container-image 'does not carry proxenos-base-image' \
+  --os linux --arch x86_64 --binary proxd --binary proxenos-factor "${linux_guests[@]}" \
+  --guest g/proxenos-base-image.tar.zst
 row macos-with-another-guest 'licence texts of proxenos-macos-guest' \
   --os macos --arch aarch64 --binary proxd --binary proxenos-approval "${linux_guests[@]}"
 row linux-with-a-guest-it-does-not-carry 'does not carry proxenos-macos-guest' \

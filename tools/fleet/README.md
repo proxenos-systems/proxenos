@@ -118,9 +118,6 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   isolated. remote-gate sets **no `CARGO_TARGET_DIR` override**: it is not needed, and
   a test that looks for a build under the in-tree `target/` would not find it. rsync excludes
   `target/`, so `--delete` never wipes it and rebuilds stay warm.
-- **`FLEET_BASE_IMAGE` only saves a build.** On Linux `build.rs` still builds the former
-  container's image (`assets/base-image/build.sh`, needs podman). The variable (passed
-  through as `PROXENOS_PREBUILT_BASE_IMAGE`) names a file to take instead; no test reads it.
 - **A Firecracker build embeds whatever guest image you name.**
   `crates/proxenos-sandbox/build.rs` copies
   `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` into proxd as is. It reruns when
@@ -133,7 +130,7 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   `docs/prds/release-readiness/owed/t13/151-attach-stalls-on-a-1-mib-echo-in-the-daemon-s-control-channel.md`).
   - **The reliable way:** an image built from the exact commit you build
     proxd at, with `assets/firecracker-guest/build.sh`. CI uploads one
-    (in the artifact `linux-guest-images`, beside the base image; kept for one day)
+    (in the artifact `linux-guest-images`; kept for one day)
     only in a run that builds the Linux bundle: a dispatched run, or a release
     tag's. Put it on its own path: never overwrite an image another run may be
     using. Then point the variable at it and rebuild proxd.
@@ -143,8 +140,7 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
     at the commit you build is stale. A newer mtime proves nothing: a copy
     can reset it, and a build can come from an older checkout.
 - **Where each gate class runs:** the full gate runs on the **host shell**
-  (rootless, no sudo). fmt/clippy/doc can run in a distrobox; the base-image rebuild
-  needs the host + podman.
+  (rootless, no sudo). fmt/clippy/doc can run in a distrobox.
 - **The app tier on an atomic box.** The full gate's `app (…)` steps build
   `proxenos-app --features desktop`, which needs the GTK/webkit `-devel`
   packages. An atomic Fedora image ships the runtime and not the `-devel` half,
@@ -176,7 +172,7 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
 ## fleet-lock.sh — serialize heavy work on a shared box
 
 On 2026-08-19 a `cargo mutants` sweep was started on odin beside two running
-gates. Its build script runs a podman image build in **every** mutant tree; the
+gates. Its build script then ran a podman image build in **every** mutant tree; the
 box reached load 109, `sshd` could not fork, and it was unreachable for ~35
 minutes. The README said "don't run two full gates at once". Prose is not a
 mechanism.

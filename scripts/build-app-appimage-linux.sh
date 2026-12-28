@@ -31,8 +31,9 @@
 # Env:
 #   UPDATER_ENDPOINT             override the committed updater endpoint (a local
 #                                test manifest; sets dangerousInsecureTransportProtocol)
-#   PROXENOS_PREBUILT_BASE_IMAGE passed through to proxd's build.rs (skip the
-#                                podman rootfs rebuild; must be an ABSOLUTE path)
+#   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE  the guest's archive, which
+#                                proxd's build.rs embeds; its licence texts and
+#                                package list lie beside it (an ABSOLUTE path)
 #   APPIMAGE_OUT                 also copy the final .AppImage into this dir (one
 #                                host-visible path wherever CARGO_TARGET_DIR
 #                                points); nothing in CI sets it now
@@ -143,9 +144,7 @@ if [[ "${PROXENOS_APPIMAGE_UNOPTIMIZED:-0}" == "1" ]]; then
          "A check build, NOT a release build."
 fi
 
-# 1. Build proxd (release). build.rs still builds the former container's base
-#    image, which proxd does not hold, or copies PROXENOS_PREBUILT_BASE_IMAGE
-#    when set (skipping the podman rootfs rebuild).
+# 1. Build proxd (release).
 #    Then proxenos-factor, the YubiKey approval helper (gortyn/phase-7), which
 #    links pcsc-lite (libpcsclite-dev); the repack below adds it beside proxd.
 #    Its own invocation: cargo unifies dependency features across the
@@ -352,17 +351,17 @@ else
     exit 1
 fi
 
-# The guest images' licence texts and package lists (owed release-readiness
-# t13/72), from beside the two archives embedded in proxd. The same opt-out as
+# The guest image's licence texts and package list (owed release-readiness
+# t13/72), from beside the archive embedded in proxd. The same opt-out as
 # above.
 if [[ "${PROXENOS_ALLOW_NO_LICENCES:-}" == "1" && "${PROXENOS_REQUIRE_LICENCES:-}" != "1" ]]; then
-    echo "build-app-appimage-linux.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no guest images' licence texts; this AppImage must not leave the PBC (t13/72)" >&2
-elif [[ -n "${PROXENOS_PREBUILT_BASE_IMAGE:-}" && -n "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:-}" ]]; then
-    echo "==> adding the guest images' licence texts"
+    echo "build-app-appimage-linux.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no guest image's licence texts; this AppImage must not leave the PBC (t13/72)" >&2
+elif [[ -n "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:-}" ]]; then
+    echo "==> adding the guest image's licence texts"
     "${REPO_ROOT}/tools/licences/stage-guest-licences.sh" "${APPDIR}/usr/share/licenses/proxenos" \
-        "${PROXENOS_PREBUILT_BASE_IMAGE}" "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE}"
+        "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE}"
 else
-    echo "build-app-appimage-linux.sh: an AppImage ships its guest images' licence texts: build both guests first (assets/base-image/build.sh, assets/firecracker-guest/build.sh) and set PROXENOS_PREBUILT_BASE_IMAGE and PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE to their archives (PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
+    echo "build-app-appimage-linux.sh: an AppImage ships its guest image's licence texts: build the guest first (assets/firecracker-guest/build.sh) and set PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE to its archive (PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
     exit 1
 fi
 
