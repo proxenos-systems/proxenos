@@ -934,11 +934,11 @@ async fn a_session_close_revokes_every_root_past_a_failed_walk() {
             );
         }
         let (refused, other) = (roots[refuse], roots[1 - refuse]);
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TRIGGER refuse_one_revoke BEFORE UPDATE OF revoked_at ON capabilities \
              WHEN OLD.id = '{}' BEGIN SELECT RAISE(ABORT, 'refused'); END",
             refused.0
-        ))
+        )))
         .execute(store.pool())
         .await
         .unwrap();
@@ -1943,7 +1943,10 @@ async fn damage(store: &Store, id: CapabilityId, column: &str, stored: &str) {
         ),
         "PRAGMA foreign_keys = ON".to_string(),
     ] {
-        sqlx::query(&sql).execute(&mut *conn).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&mut *conn)
+            .await
+            .unwrap();
     }
 }
 
@@ -2078,11 +2081,11 @@ async fn a_session_close_stops_past_the_roots_when_the_database_fails() {
             damage_parent(&store, id, id).await;
             ids.push(id);
         }
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TRIGGER refuse_one_revoke BEFORE UPDATE OF revoked_at ON capabilities \
              WHEN OLD.id = '{}' BEGIN SELECT RAISE(ABORT, 'refused'); END",
             ids[refused].0
-        ))
+        )))
         .execute(store.pool())
         .await
         .unwrap();

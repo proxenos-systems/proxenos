@@ -33,6 +33,8 @@ which of the others the ceremony tools can reach; the lock also serves the spike
 - *(Note, 2026-12-27: the lock took `serde_json` 1.0.157, which clears its three, so 10 of the 13
   vulnerability findings are left. The five committed request fixtures came out the same with
   the new lock. All five say `"op":"none"` for grants, so a request with grants was not compared.)*
+- *(Note, 2026-12-28: with `sqlx` 0.9.1 the lock holds `libsqlite3-sys` 0.40.0, which clears its finding. The root no longer
+  accepts RUSTSEC-2026-0459, so the `deny.toml` below needs two entries, not three.)*
 
 ## Candidate fix
 

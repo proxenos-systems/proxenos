@@ -99,8 +99,8 @@ impl CredentialStore {
         &self,
         id: CredentialId,
     ) -> Result<Option<(Credential, BackendRef)>, CredentialError> {
-        let row: Option<CredentialRow> = sqlx::query_as::<_, CredentialRow>(&format!(
-            "SELECT {CRED_COLUMNS} FROM credentials WHERE id = ?"
+        let row: Option<CredentialRow> = sqlx::query_as::<_, CredentialRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {CRED_COLUMNS} FROM credentials WHERE id = ?"),
         ))
         .bind(id.0.to_string())
         .fetch_optional(&self.pool)
@@ -113,12 +113,13 @@ impl CredentialStore {
         &self,
         user: UserId,
     ) -> Result<Vec<Credential>, CredentialError> {
-        let rows: Vec<CredentialRow> = sqlx::query_as::<_, CredentialRow>(&format!(
-            "SELECT {CRED_COLUMNS} FROM credentials WHERE owner_user = ? AND revoked_at IS NULL"
-        ))
-        .bind(user.0.to_string())
-        .fetch_all(&self.pool)
-        .await?;
+        let rows: Vec<CredentialRow> =
+            sqlx::query_as::<_, CredentialRow>(sqlx::AssertSqlSafe(format!(
+                "SELECT {CRED_COLUMNS} FROM credentials WHERE owner_user = ? AND revoked_at IS NULL"
+            )))
+            .bind(user.0.to_string())
+            .fetch_all(&self.pool)
+            .await?;
         rows.into_iter()
             .map(|r| r.into_credential().map(|(c, _)| c))
             .collect()
@@ -131,8 +132,8 @@ impl CredentialStore {
         &self,
         user: UserId,
     ) -> Result<Vec<Credential>, CredentialError> {
-        let rows: Vec<CredentialRow> = sqlx::query_as::<_, CredentialRow>(&format!(
-            "SELECT {CRED_COLUMNS} FROM credentials WHERE owner_user = ?"
+        let rows: Vec<CredentialRow> = sqlx::query_as::<_, CredentialRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {CRED_COLUMNS} FROM credentials WHERE owner_user = ?"),
         ))
         .bind(user.0.to_string())
         .fetch_all(&self.pool)
@@ -148,8 +149,8 @@ impl CredentialStore {
     pub async fn list_all_active_credentials(
         &self,
     ) -> Result<Vec<(Credential, BackendRef)>, CredentialError> {
-        let rows: Vec<CredentialRow> = sqlx::query_as::<_, CredentialRow>(&format!(
-            "SELECT {CRED_COLUMNS} FROM credentials WHERE revoked_at IS NULL"
+        let rows: Vec<CredentialRow> = sqlx::query_as::<_, CredentialRow>(sqlx::AssertSqlSafe(
+            format!("SELECT {CRED_COLUMNS} FROM credentials WHERE revoked_at IS NULL"),
         ))
         .fetch_all(&self.pool)
         .await?;
@@ -243,9 +244,9 @@ impl CredentialStore {
         &self,
         id: HandleId,
     ) -> Result<Option<CredentialHandle>, CredentialError> {
-        let row: Option<HandleRow> = sqlx::query_as::<_, HandleRow>(&format!(
+        let row: Option<HandleRow> = sqlx::query_as::<_, HandleRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {HANDLE_COLUMNS} FROM credential_handles WHERE id = ?"
-        ))
+        )))
         .bind(id.0.to_string())
         .fetch_optional(&self.pool)
         .await?;
@@ -285,7 +286,7 @@ impl CredentialStore {
         now: OffsetDateTime,
     ) -> Result<bool, CredentialError> {
         let now_str = format_ts(now)?;
-        let result = sqlx::query(&format!(
+        let result = sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE credential_handles \
              SET use_count = use_count + 1 \
              WHERE id = ? \
@@ -294,7 +295,7 @@ impl CredentialStore {
                AND (use_count_limit IS NULL OR use_count < use_count_limit)",
             proxenos_store::time_sort_key("expires_at"),
             proxenos_store::time_sort_key("?"),
-        ))
+        )))
         .bind(id.0.to_string())
         .bind(now_str)
         .execute(&self.pool)
@@ -307,9 +308,9 @@ impl CredentialStore {
         &self,
         task: TaskId,
     ) -> Result<Vec<CredentialHandle>, CredentialError> {
-        let rows: Vec<HandleRow> = sqlx::query_as::<_, HandleRow>(&format!(
+        let rows: Vec<HandleRow> = sqlx::query_as::<_, HandleRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {HANDLE_COLUMNS} FROM credential_handles WHERE granted_to_task = ?"
-        ))
+        )))
         .bind(task.0.to_string())
         .fetch_all(&self.pool)
         .await?;
@@ -321,9 +322,9 @@ impl CredentialStore {
         &self,
         session: SessionId,
     ) -> Result<Vec<CredentialHandle>, CredentialError> {
-        let rows: Vec<HandleRow> = sqlx::query_as::<_, HandleRow>(&format!(
+        let rows: Vec<HandleRow> = sqlx::query_as::<_, HandleRow>(sqlx::AssertSqlSafe(format!(
             "SELECT {HANDLE_COLUMNS} FROM credential_handles WHERE granted_to_session = ?"
-        ))
+        )))
         .bind(session.0.to_string())
         .fetch_all(&self.pool)
         .await?;

@@ -801,8 +801,8 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
 
 ## How it's built
 
-- **Rust 2024**, MSRV `1.92` (raised from the edition-2024 floor of 1.85 by
-  `time` ≥0.3.47 / RUSTSEC-2026-0009, by iroh, and by Tauri 2.13); the toolchain itself
+- **Rust 2024**, MSRV `1.98` (on macOS 27, a library linked by an older compiler can
+  fail to load, rust-lang/rust#157750); the toolchain itself
   is pinned in `rust-toolchain.toml`; async on `tokio`; SQLite via `sqlx` (runtime API, no
   compile-time query macros); `time` (never `chrono`). No workspace crate is published
   to crates.io — the product ships as the app bundles.
