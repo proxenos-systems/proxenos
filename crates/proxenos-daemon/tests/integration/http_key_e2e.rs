@@ -18,13 +18,13 @@ const REQUIRE: &str = "PROXENOS_HTTP_LISTEN_REQUIRE_KEY";
 const BOUND: &str = "inference endpoint host listener bound";
 
 /// A state directory in custody, and a folder for what the daemon writes.
-struct Rig {
+pub struct Rig {
     state_dir: PathBuf,
     root: tempfile::TempDir,
 }
 
 /// A running daemon with the port on.
-struct Daemon {
+pub struct Daemon {
     process: ReapOnDrop,
     log: PathBuf,
     port: u16,
@@ -36,7 +36,7 @@ fn free_port() -> Result<u16> {
 }
 
 impl Rig {
-    fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         let root = tempfile::TempDir::new()?;
         fs::create_dir(root.path().join("scratch"))?;
         Ok(Self {
@@ -71,7 +71,7 @@ impl Rig {
     }
 
     /// Start the daemon with the port on, and wait for its "ready" line.
-    async fn start(&self, set: impl FnOnce(&mut std::process::Command)) -> Result<Daemon> {
+    pub async fn start(&self, set: impl FnOnce(&mut std::process::Command)) -> Result<Daemon> {
         let log = self.root.path().join("log");
         let port = free_port()?;
         let mut command = self.daemon()?;
@@ -91,7 +91,7 @@ impl Rig {
 }
 
 impl Daemon {
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         fs::read_to_string(&self.log).unwrap_or_default()
     }
 

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use proxenos_audit::AuditLog;
 use proxenos_backends::BackendAdapter;
 use proxenos_credentials::CredentialResolver;
-use proxenos_pools::PoolRegistry;
+use proxenos_pools::{BackendInstance, PoolRegistry, is_local_backend, is_loopback_url};
 use proxenos_routing::{PolicyPreset, RouteAliasRegistry, RouterState};
 
 /// The shared state every endpoint handler reads (an `axum` `State`).
@@ -16,8 +16,8 @@ use proxenos_routing::{PolicyPreset, RouteAliasRegistry, RouterState};
 /// 7.1 held only the two registries `/v1/models` needs; 7.2 adds the live
 /// dispatch dependencies (the router state it feeds, the credential resolver for
 /// backend auth, the audit log for `route.decided`, the default preset, and the
-/// forwarding HTTP client). Cheap to [`Clone`] — `Arc` handles + a cloneable
-/// `reqwest::Client` — as `axum` `State` requires.
+/// forwarding HTTP clients). Cheap to [`Clone`] — `Arc` handles + the cloneable
+/// [`DispatchClients`] — as `axum` `State` requires.
 #[derive(Clone)]
 pub struct EndpointState {
     /// Routable pools — `/v1/models`' routable ids + the dispatch snapshot.
@@ -33,8 +33,8 @@ pub struct EndpointState {
     pub audit: Arc<dyn AuditLog>,
     /// The daemon's default routing preset (the `decide()` fallback).
     pub default_preset: PolicyPreset,
-    /// The HTTP client used to forward requests to backends.
-    pub http: reqwest::Client,
+    /// The HTTP clients used to forward requests to backends.
+    pub http: DispatchClients,
     /// The backend adapters (by kind), shared with the kernel/reconcile. Used by
     /// dispatch to `ensure_loaded` a `PagedOut` target before forwarding
     /// (v1.0/0.10.5 Item 3); a no-op for backends without a load API.
@@ -69,7 +69,7 @@ pub struct EndpointState {
     pub host_access: crate::HostAccess,
 }
 
-/// Build the HTTP client dispatch forwards with: a short connect timeout so a
+/// Build the HTTP clients dispatch forwards with: a short connect timeout so a
 /// dead backend fails over quickly, no overall timeout (a long generation is
 /// normal), and — the load-bearing part — **no redirect following**.
 ///
@@ -90,11 +90,39 @@ pub struct EndpointState {
 ///
 /// This is the ONE constructor; the daemon and both test rigs call it so the
 /// tests exercise the production policy rather than their own.
-pub fn dispatch_client() -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
+pub fn dispatch_clients() -> Result<DispatchClients, reqwest::Error> {
+    let builder = || {
+        reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+    };
+    Ok(DispatchClients {
+        direct: builder().no_proxy().build()?,
+        hosted: builder().build()?,
+    })
+}
+
+/// What [`dispatch_clients`] builds.
+#[derive(Clone)]
+pub struct DispatchClients {
+    /// Never uses a proxy: for a model server on this computer.
+    pub direct: reqwest::Client,
+    /// Uses the proxy that proxd's environment names, if any: for a hosted provider.
+    pub hosted: reqwest::Client,
+}
+
+impl DispatchClients {
+    /// The client for a request to `backend`. One that is local by its kind, its
+    /// sovereignty or its address is never reached through a proxy.
+    pub(crate) fn for_backend(&self, backend: &BackendInstance) -> &reqwest::Client {
+        if is_local_backend(backend.kind, backend.sovereignty_default)
+            || is_loopback_url(&backend.endpoint_url)
+        {
+            &self.direct
+        } else {
+            &self.hosted
+        }
+    }
 }
 
 impl EndpointState {
@@ -108,7 +136,7 @@ impl EndpointState {
         credential_resolver: Arc<CredentialResolver>,
         audit: Arc<dyn AuditLog>,
         default_preset: PolicyPreset,
-        http: reqwest::Client,
+        http: DispatchClients,
         adapters: Arc<[Box<dyn BackendAdapter>]>,
         fleet_view: Option<Arc<proxenos_pools::FleetView>>,
     ) -> Self {

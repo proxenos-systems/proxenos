@@ -67,21 +67,32 @@ impl BackendConfig {
     /// host-less URLs return false: insert-time normalization already refuses
     /// those with the right message.
     pub fn violates_loopback_rule(&self) -> bool {
-        let local =
-            self.kind.is_local_engine() || self.sovereignty_default == SovereigntyClass::Local;
-        if !local {
-            return false;
-        }
-        let Ok(parsed) = url::Url::parse(&self.endpoint_url) else {
-            return false;
-        };
-        match parsed.host() {
-            Some(url::Host::Domain(d)) => !d.eq_ignore_ascii_case("localhost"),
-            Some(url::Host::Ipv4(ip)) => !ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => !ip.is_loopback(),
-            None => false,
-        }
+        is_local_backend(self.kind, self.sovereignty_default)
+            && names_loopback(&self.endpoint_url) == Some(false)
     }
+}
+
+/// Whether a backend is local by EITHER signal: a local-engine [`BackendKind`], or
+/// `Local` sovereignty. The loopback rule and the choice of the dispatch client
+/// both ask here.
+pub fn is_local_backend(kind: BackendKind, sovereignty: SovereigntyClass) -> bool {
+    kind.is_local_engine() || sovereignty == SovereigntyClass::Local
+}
+
+/// Whether `endpoint_url` names this computer: `localhost`, 127.0.0.0/8 or `::1`.
+/// One that cannot be read or has no host does not.
+pub fn is_loopback_url(endpoint_url: &str) -> bool {
+    names_loopback(endpoint_url) == Some(true)
+}
+
+/// `None`: the address cannot be read, or has no host.
+fn names_loopback(endpoint_url: &str) -> Option<bool> {
+    let parsed = url::Url::parse(endpoint_url).ok()?;
+    Some(match parsed.host()? {
+        url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+    })
 }
 
 /// Whether `endpoint_url` is Anthropic's own API: `https`, the host exactly
@@ -297,6 +308,37 @@ mod tests {
                 *expect,
                 "{kind:?} / {sovereignty:?} / {endpoint}"
             );
+        }
+    }
+
+    #[test]
+    fn local_backend_and_loopback_url_tables() {
+        use BackendKind::*;
+        use SovereigntyClass::*;
+        for (kind, sovereignty, expect) in [
+            (Mlx, Local, true),
+            (Mlx, HostedTrusted, true),
+            (OpenAiCompatible, Local, true),
+            (OpenAiCompatible, HostedTrusted, false),
+            (Anthropic, HostedAggregator, false),
+        ] {
+            let local = is_local_backend(kind, sovereignty);
+            assert_eq!(local, expect, "{kind:?} / {sovereignty:?}");
+        }
+        for (endpoint, expect) in [
+            ("http://127.0.0.1:8000/v1", true),
+            ("http://127.1.2.3:8000/v1", true),
+            ("HTTP://LocalHost:1234/v1", true),
+            ("https://localhost/v1", true),
+            ("http://[::1]:8000/v1", true),
+            ("http://192.0.2.107:8000/v1", false),
+            ("http://localhost.example/v1", false),
+            ("http://localhost@models.example/v1", false),
+            ("https://api.anthropic.com", false),
+            ("not a url", false),
+            ("unix:/tmp/backend.sock", false),
+        ] {
+            assert_eq!(is_loopback_url(endpoint), expect, "{endpoint}");
         }
     }
 

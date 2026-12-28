@@ -77,6 +77,7 @@ mod log_file;
 #[cfg(feature = "mesh")]
 mod mesh;
 mod node;
+mod proxy_env;
 // gortyn/1.1 (ADR 0029): the fleet-SSH enforcement points. Mesh-gated — the
 // `SshHandler` seam lives in proxenos-mesh, which is an optional dep.
 #[cfg(feature = "mesh")]
@@ -811,12 +812,15 @@ async fn daemon_main() -> anyhow::Result<()> {
     // tokens of it at sandbox-create time.
     let shutdown = CancellationToken::new();
 
-    // The dispatch client, built by the endpoint's ONE constructor (short
+    // The dispatch clients, built by the endpoint's ONE constructor (short
     // connect timeout, no overall timeout, no redirect following — see
-    // `proxenos_endpoint::dispatch_client`). Shared between the host listener
+    // `proxenos_endpoint::dispatch_clients`). Shared between the host listener
     // and every per-sandbox channel server.
-    let dispatch_http =
-        proxenos_endpoint::dispatch_client().context("build the inference-dispatch HTTP client")?;
+    let dispatch_http = proxenos_endpoint::dispatch_clients()
+        .context("build the inference-dispatch HTTP clients")?;
+    if let Some(line) = proxy_env::notice(|name| std::env::var_os(name)) {
+        tracing::info!("{line}");
+    }
     // The backend adapters, built once and shared (the same `Arc`) between the
     // kernel's `calibrate_pool` handler (v1.0/6.4, kind-dispatched), the periodic
     // reconcile task, AND the inference endpoint's `ensure_loaded` (v1.0/0.10.5
