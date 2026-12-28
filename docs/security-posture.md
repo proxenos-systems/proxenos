@@ -134,7 +134,7 @@ missing reason. `owed/release-readiness/t13/183` needs no fault either, and
 
 Most rows are limits the design states. Several have a change planned or proposed; among them,
 `future/0131`, `future/0209` and `owed/release-readiness/t13/49` are defects,
-`owed/release-readiness/t9/51` is fixed, and its row names a limit that stays;
+`owed/release-readiness/t9/51` is fixed, and its row names two limits that stay;
 `owed/release-readiness/t10/02` is a hardening item, and
 `future/0261` recommends a change not yet decided.
 
@@ -144,7 +144,7 @@ Most rows are limits the design states. Several have a change planned or propose
 | `future/0170` | A touch approves an ssh login, not the commands that follow | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0208` | A touch approves any repository the key can reach | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0261` | Back-to-back approval asks invite a reflex approval: nothing slows a stream of approved asks, and a repeat of the same action reads the same | Not a release gate; the recommended pause between asks waits on a measurement of its length and the operator's words. | rr-sweep-picks-1 |
-| `owed/release-readiness/t9/51` | The phone's review cannot name the last holder of an endpoint or key that a member gave up before the phone's key history starts (before the fix, or up to the last request that an older app signed, or before the record was rebuilt after a loss) | Where it names nobody, the review says from which epoch on it holds earlier keys, or that it has no member list. Nothing takes effect without the signature, and a new machine gets none of another member's grants (one that stays keeps its own); beta meshes are test meshes. | rr-sweep-picks-1, rr-operator-readd-later-3 |
+| `owed/release-readiness/t9/51` | The phone's review cannot name the last holder of an endpoint or key that a member gave up before the phone's key history starts (before the fix, or up to and including the last request that an older app signed, or up to and including the first one signed after a loss of the record). If a value was held both as an endpoint and as a key and only one of the two holders is on record, the review names that one and does not say that an older holder in the other role may be missing | Where it names nobody, the review says from which epoch on it holds earlier keys, or that it has no member list. Nothing takes effect without the signature, and a new machine gets none of another member's grants (one that stays keeps its own); beta meshes are test meshes. | rr-sweep-picks-1, rr-operator-readd-later-3 |
 | `future/0015` | In the `claude-code-subscription` dev sandbox, a per-launch install runs beside a live subscription token | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0145` | A tool credential an operator types into a sandbox sits in plaintext in its harness folder on the host and outlives the sandbox | A stated limit of the design. | rr-sweep-picks-1 |
 | `future/0256` | The same tool-credential custody gap, seen from its proposed fix | A stated limit of the design. | rr-sweep-picks-1 |
