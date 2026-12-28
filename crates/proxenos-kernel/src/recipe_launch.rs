@@ -79,7 +79,7 @@ use proxenos_recipes::{
 };
 use proxenos_sandbox::{
     EnvEntry, EnvValue, ExecCommand, ExecStop, ExecutionReport, Mount, Sandbox, SandboxError,
-    SandboxRegistry, codec as sandbox_codec,
+    SandboxRegistry, TerminationReason, codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
 use std::path::{Path, PathBuf};
@@ -223,13 +223,14 @@ pub enum RecipeLaunchError {
     /// running — the caller holds the lifecycle capability to inspect or
     /// destroy it — and so keeps the recipe's managed harness folder when it
     /// took one: a relaunch is then refused until it is destroyed, which the
-    /// message says.
+    /// message says. The app puts `<recipe> did not start:` before it.
     /// No `recipe.launched` is emitted.
     #[error(
-        "setup command failed in sandbox {sandbox_id} (exit {exit_code:?}, \
-         termination {termination:?}); the sandbox keeps running for inspection — if it \
-         uses the recipe's managed harness folder, destroy it before relaunching; stderr \
-         tail: {stderr_tail}"
+        "the setup step {}. If it was downloading, check your internet connection. \
+         Sandbox {sandbox_id} is still running: destroy it before you launch this recipe \
+         again.{}",
+        setup_end(*exit_code, termination.as_deref()),
+        last_error_output(stderr_tail)
     )]
     SetupCommandFailed {
         /// The created (and still-running) sandbox.
@@ -1270,6 +1271,31 @@ async fn revoke_after_failed_create(
                  session closes"
             );
         }
+    }
+}
+
+/// How a setup command that did not succeed ended, for
+/// [`RecipeLaunchError::SetupCommandFailed`].
+fn setup_end(exit_code: Option<i32>, termination: Option<&str>) -> String {
+    let limit = sandbox_codec::termination_reason_str(&TerminationReason::WallClockExceeded);
+    match (exit_code, termination) {
+        (Some(code), _) => format!("failed (exit code {code})"),
+        (None, Some(reason)) if reason == limit => format!(
+            "was stopped (it took longer than {} minutes)",
+            SETUP_COMMAND_WALL_TIME.as_secs() / 60
+        ),
+        (None, Some(reason)) => format!("was stopped ({reason})"),
+        (None, None) => "failed".to_owned(),
+    }
+}
+
+/// The last sentence of [`RecipeLaunchError::SetupCommandFailed`], with the
+/// space before it, or nothing when the command wrote no error output.
+fn last_error_output(stderr_tail: &str) -> String {
+    if stderr_tail.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" Last error output: {stderr_tail}")
     }
 }
 
