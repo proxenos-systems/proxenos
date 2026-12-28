@@ -583,6 +583,9 @@ token/listener seam, ro refused; the fc-fake-vmm hermetic idiom); Odin —
 none yet (9.4 delivers the guest half). *Milestone non-goals:* guest
 kernel/entrypoint; the realization seam. *Exit:* hermetic lanes green
 incl. the escape tests; ADR/invariants text staged.
+*Note, 2026-12-27:* `create_ro_bind_refused_writable_bind_accepted` is now
+`create_serves_a_bind_in_either_mode`: a read-only Bind is served too
+(`owed/release-readiness/t7/06`).
 
 **9.3 close (Odin `tools/fleet/remote-gate` full PASS; hermetic — 9.4
 delivers the live guest half).** `backend/fc_shares.rs` serves each

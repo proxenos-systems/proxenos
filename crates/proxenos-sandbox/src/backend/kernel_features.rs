@@ -15,7 +15,7 @@
 //! ## Why Landlock is probed, not version-parsed
 //!
 //! [`probe_landlock_support`] answers a security question: may the
-//! Firecracker tier serve a writable host `Bind`, whose opens, creates,
+//! Firecracker tier serve a host `Bind`, whose opens, creates,
 //! removes, renames and links only the 9p serving thread's per-thread Landlock
 //! ruleset confines (`backend::fc_shares`)? So it must observe the LSM itself
 //! rather than infer it. A `landlock_v2: bool` field, probed by parsing

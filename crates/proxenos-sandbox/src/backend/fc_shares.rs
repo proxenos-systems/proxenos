@@ -4,9 +4,9 @@
 //! In-daemon 9P2000.L file-share server for the Firecracker micro-VM
 //! backend (byzantion/9.3, ADR 0026 decisions 1–4).
 //!
-//! Firecracker has no virtio-fs, so a writable host `Bind` on this tier
+//! Firecracker has no virtio-fs, so a host `Bind` on this tier
 //! is served as a 9P2000.L share over the guest's hybrid-vsock mux: one
-//! extra per-VM UDS listener per rw `Bind`
+//! extra per-VM UDS listener per `Bind`
 //! (`v.sock_5200{3+i}`, [`P9_SHARE_PORT_BASE`]..; [`MAX_P9_SHARES`] max),
 //! bound before `InstanceStart` beside the control/egress/inference
 //! trio. The guest PID 1 dials `AF_VSOCK` CID 2 on the port and mounts
@@ -51,7 +51,7 @@
 //! The daemon process is not namespaced, so a serving thread that fails to
 //! arm landlock would have full daemon-euid filesystem reach from a
 //! hostile guest. The backend therefore **fails closed**: it refuses a
-//! writable `Bind` at create-time on a host where Landlock cannot be
+//! `Bind` at create-time on a host where Landlock cannot be
 //! armed
 //! ([`probe_landlock_support`](crate::backend::kernel_features::probe_landlock_support)
 //! — the LSM's own answer via `landlock_create_ruleset(2)`, NOT a
@@ -290,14 +290,14 @@ pub fn raise_nofile_soft_limit() -> Option<u64> {
             reservation = P9_FD_RESERVATION_PER_SHARE,
             headroom = NOFILE_DAEMON_HEADROOM,
             "RLIMIT_NOFILE cannot admit one 9p share without consuming daemon \
-             headroom; writable Bind sandboxes will be refused. Raise \
+             headroom; sandboxes with a Bind will be refused. Raise \
              LimitNOFILE on the service unit."
         );
     }
     after
 }
 
-/// Open the directory a writable `Bind` shares. Called once, at create: the
+/// Open the directory a `Bind` shares. Called once, at create: the
 /// handle, not the path, is what the landlock rule and the 9p server are built
 /// from, so the share stays the directory the caller named then.
 ///
@@ -485,7 +485,7 @@ fn share_server_config(uid: u32, gid: u32, readonly: bool) -> p9::Config {
 /// that used to `warn!` and fall through to the serve loop
 /// (`RulesetStatus::NotEnforced`, and a build error). Reaching one at all
 /// means the create-time gate was bypassed — in production
-/// `probe_landlock_support` refuses the writable `Bind` before a listener
+/// `probe_landlock_support` refuses the `Bind` before a listener
 /// is ever bound.
 fn restrict_thread_to_share_root(
     share_root: &File,

@@ -20,7 +20,7 @@ use proxenos_types::SandboxId;
 use std::path::PathBuf;
 
 /// The first per-VM 9p share mux port on the Firecracker tier — one after
-/// the inference port (52002). Each writable `Bind` binds `v.sock_5200{3+i}`.
+/// the inference port (52002). Each `Bind` binds `v.sock_5200{3+i}`.
 /// The 52003–52006 range is a documented data-plane decision (invariants.md:
 /// bulk file I/O would head-of-line-block control frames — the same
 /// justification as egress/inference, and the same no-nonce attribution: the
@@ -28,7 +28,7 @@ use std::path::PathBuf;
 /// the token that names it, so the command line builds on every host.
 pub(crate) const P9_SHARE_PORT_BASE: u32 = 52003;
 
-/// The maximum number of writable `Bind` shares per Firecracker sandbox
+/// The maximum number of `Bind` shares per Firecracker sandbox
 /// (ports 52003–52006). Each listener takes one connection for the life of
 /// the VM: the `trans=fd` client opens exactly one per mount, and the guest
 /// mounts a share once. More than this at create is a typed refusal
@@ -276,9 +276,9 @@ pub(crate) fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
             Mount::Tmpfs { guest, .. } => Some(guest.clone()),
             // byzantion/9.3: a writable Bind mounts a 9p share at `guest`;
             // its mountpoint joins the RW set so the in-guest landlock pass
-            // admits writes. A read-only Bind is refused at create on this
-            // tier and never reaches here. DaemonSocket / InferenceSocket /
-            // AgentSocket are vsock channels, not filesystem mounts.
+            // admits writes. A read-only Bind stays under the RO `/`.
+            // DaemonSocket / InferenceSocket / AgentSocket are vsock
+            // channels, not filesystem mounts.
             Mount::Bind {
                 guest,
                 readonly: false,
@@ -346,21 +346,23 @@ pub(crate) fn mounts_at_or_under_guest_tmp(mounts: &[Mount]) -> bool {
     })
 }
 
-/// A writable `Bind` the Firecracker tier serves as a 9p share: its share
-/// index (the port offset and the `proxenos_share_<i>` aname) and host root.
-pub(crate) type P9Share = (usize, PathBuf);
+/// A `Bind` the Firecracker tier serves as a 9p share: its share index (the
+/// port offset and the `proxenos_share_<i>` aname), its host root, and whether
+/// it is read-only.
+pub(crate) type P9Share = (usize, PathBuf, bool);
 
-/// The Firecracker mount tokens, in `spec.mounts` order, and the writable
-/// `Bind`s to serve as 9p shares (`(share index, host root)`).
+/// The Firecracker mount tokens, in `spec.mounts` order, and the `Bind`s to
+/// serve as 9p shares.
 ///
-/// A writable Bind is `proxenos.mount9p.<i>=<port>:proxenos_share_<i>:<guest>:rw`,
-/// a tmpfs `proxenos.tmpfs.<n>=<guest>:<size>`; the channel directives emit
+/// A Bind is `proxenos.mount9p.<i>=<port>:proxenos_share_<i>:<guest>:<ro|rw>`
+/// (what keeps a read-only one from being changed is the server's side,
+/// `fc_shares`), a tmpfs `proxenos.tmpfs.<n>=<guest>:<size>`; the channel directives emit
 /// nothing. The guest run dir's tmpfs token comes after the spec's (gortyn/3.3:
 /// platform plumbing, never recipe content), then the guest `/tmp` tmpfs
 /// ([`GUEST_TMP_DIR`]) unless a spec mount is at or under `/tmp`
-/// ([`mounts_at_or_under_guest_tmp`]). Refuses, typed, a read-only Bind, more
-/// than [`MAX_P9_SHARES`] shares, and any writable share when
-/// `landlock_for_shares` is false — the per-thread landlock restriction
+/// ([`mounts_at_or_under_guest_tmp`]). Refuses, typed, more than
+/// [`MAX_P9_SHARES`] shares, and any share when `landlock_for_shares` is
+/// false — the per-thread landlock restriction
 /// confines every open the share server makes, so a host that cannot arm it
 /// is refused rather than served unconfined.
 ///
@@ -386,23 +388,16 @@ pub(crate) fn firecracker_mount_tokens(
                 guest,
                 readonly,
             } => {
-                if *readonly {
-                    return Err(SandboxError::FeatureUnsupported(format!(
-                        "a sandbox on Linux cannot be given a read-only folder yet: {}. Share \
-                         a copy of it as writable, or leave it out.",
-                        host.display()
-                    )));
-                }
                 let index = p9_shares.len();
                 if index >= MAX_P9_SHARES as usize {
                     return Err(SandboxError::FeatureUnsupported(format!(
-                        "too many writable Bind shares for the Linux micro-VM 9p tier: the \
+                        "too many Bind shares for the Linux micro-VM 9p tier: the \
                          maximum is {MAX_P9_SHARES} per sandbox (ports 52003–52006)"
                     )));
                 }
                 if !landlock_for_shares {
                     return Err(SandboxError::FeatureUnsupported(
-                        "writable host Bind shares require a working Landlock LSM on the \
+                        "host Bind shares require a working Landlock LSM on the \
                          Linux micro-VM tier: the daemon's 9p share server relies on a \
                          per-thread landlock restriction for filesystem confinement, so a \
                          host without it is refused rather than served unconfined. \
@@ -415,10 +410,11 @@ pub(crate) fn firecracker_mount_tokens(
                 }
                 let port = P9_SHARE_PORT_BASE + index as u32;
                 mount_tokens.push(format!(
-                    "proxenos.mount9p.{index}={port}:proxenos_share_{index}:{}:rw",
+                    "proxenos.mount9p.{index}={port}:proxenos_share_{index}:{}:{}",
                     guest.display(),
+                    if *readonly { "ro" } else { "rw" },
                 ));
-                p9_shares.push((index, host.clone()));
+                p9_shares.push((index, host.clone(), *readonly));
             }
             Mount::Tmpfs { guest, size_bytes } => {
                 mount_tokens.push(format!(
@@ -1637,8 +1633,81 @@ mod tests {
         );
     }
 
+    /// A Bind's token names its mode, and the share that goes with it carries the
+    /// same: each its own, in mount order, whatever stands beside it.
+    #[test]
+    fn a_firecracker_share_carries_its_binds_mode() {
+        let bind = |name: &str, readonly| Mount::Bind {
+            host: PathBuf::from(format!("/srv/{name}")),
+            guest: PathBuf::from(format!("/{name}")),
+            readonly,
+        };
+        let mounts = [
+            bind("a", true),
+            bind("b", false),
+            Mount::Tmpfs {
+                guest: PathBuf::from("/scratch"),
+                size_bytes: 1 << 20,
+            },
+            bind("c", true),
+        ];
+        let (tokens, shares) = firecracker_mount_tokens(&mounts, 1 << 30, true, None).unwrap();
+        let tokens: Vec<&str> = tokens
+            .iter()
+            .filter(|token| token.starts_with("proxenos.mount9p."))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            tokens,
+            [
+                "proxenos.mount9p.0=52003:proxenos_share_0:/a:ro",
+                "proxenos.mount9p.1=52004:proxenos_share_1:/b:rw",
+                "proxenos.mount9p.2=52005:proxenos_share_2:/c:ro",
+            ]
+        );
+        assert_eq!(
+            shares,
+            [
+                (0, PathBuf::from("/srv/a"), true),
+                (1, PathBuf::from("/srv/b"), false),
+                (2, PathBuf::from("/srv/c"), true),
+            ]
+        );
+    }
+
+    /// A share of either mode needs landlock on this side, and counts towards the
+    /// most that a sandbox can have.
+    #[test]
+    fn a_firecracker_share_is_refused_alike_in_either_mode() {
+        for readonly in [true, false] {
+            let binds = |n: u32| -> Vec<Mount> {
+                (0..n)
+                    .map(|i| Mount::Bind {
+                        host: PathBuf::from(format!("/srv/{i}")),
+                        guest: PathBuf::from(format!("/g{i}")),
+                        readonly,
+                    })
+                    .collect()
+            };
+            let tokens = |n, landlock| firecracker_mount_tokens(&binds(n), 1 << 30, landlock, None);
+            assert!(tokens(MAX_P9_SHARES, true).is_ok(), "readonly {readonly}");
+            for (refused, why) in [
+                (tokens(MAX_P9_SHARES + 1, true), "too many Bind shares"),
+                (
+                    tokens(1, false),
+                    "host Bind shares require a working Landlock",
+                ),
+            ] {
+                assert!(
+                    matches!(&refused, Err(SandboxError::FeatureUnsupported(m)) if m.contains(why)),
+                    "readonly {readonly}: {refused:?}"
+                );
+            }
+        }
+    }
+
     /// The Firecracker guest's `/tmp` tmpfs: added after the run dir unless
-    /// a spec mount is at or under `/tmp` (a tmpfs or a writable Bind, any of
+    /// a spec mount is at or under `/tmp` (a tmpfs or a Bind, any of
     /// which the platform tmpfs would hide), sized at half the guest's RAM
     /// with a floor so it is never `size=0` (unlimited).
     #[test]
