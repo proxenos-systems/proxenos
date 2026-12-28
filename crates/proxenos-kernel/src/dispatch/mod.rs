@@ -71,7 +71,7 @@ use proxenos_proto::ipc as proto;
 use proxenos_recipes::{LaunchParams, RecipeError, codec as recipe_codec};
 use proxenos_routing::{
     DefaultScorer, RegistrySnapshot, RouteAlias, RouteRequest, RouteScorer, RoutingError,
-    codec as routing_codec, decide,
+    TARGET_MAX_BYTES, TARGET_TOO_LONG, codec as routing_codec, decide,
 };
 use proxenos_sandbox::{
     ExecStop, ExecStopCause, NetworkConnectionRow, Sandbox, SandboxError, SandboxRegistry, Signal,

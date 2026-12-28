@@ -110,6 +110,10 @@ pub(crate) async fn handle_route_dry_run(
         Ok(m) => m,
         Err(e) => return map_route_error_to_wire(conn, request_id, e).await,
     };
+    if req.target.len() > TARGET_MAX_BYTES {
+        let err = RoutingError::InvalidEncoding(TARGET_TOO_LONG);
+        return map_route_error_to_wire(conn, request_id, err).await;
+    }
     let route_request = RouteRequest {
         target: req.target.clone(),
         allow_hosted: req.allow_hosted,
