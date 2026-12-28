@@ -701,7 +701,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0334](./0334-a-quick-retry-after-a-decline-can-raise-a-sheet-that-closes-before-anyone-can-answer.md)** A quick retry after a decline can raise a sheet that closes before anyone can answer — Open · defect · minor. Not blocking.
 
-<!-- future/0335: unfiled -->
+**[0335](./0335-the-openai-compatible-adapter-reads-one-page-of-a-model-list.md)** The OpenAI-compatible adapter reads one page of a model list and knows one sign of a cut one — Open · defect · low. None.
 
 <!-- future/0336: unfiled -->
 

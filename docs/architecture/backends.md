@@ -429,11 +429,12 @@ make the reconcile remove every pool it does not name. Absent or `null` reads as
 which is an `Err` too. No other sign of more pages is read, so a list that is cut
 under another sign still counts as whole.
 
-**Anthropic's address gets two more things.** Where the endpoint is
-`https://api.anthropic.com` (that exact host, default port), the probe also sends
+**Anthropic's address gets two more things.** Where the endpoint's host is
+exactly `api.anthropic.com` (`https`, default port), the probe also sends
 `anthropic-version: 2023-06-01` and `limit=1000`, and an inference request sends
 the version if the client sent none. Every other provider gets the same requests
-as before.
+as before. Register it as `https://api.anthropic.com/v1`, since the adapter asks
+for `/models` under the address it is given.
 
 ### Hosted pool semantics
 
