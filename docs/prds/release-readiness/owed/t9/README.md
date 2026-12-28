@@ -288,7 +288,7 @@
 
 **[142](./142-ed25519-dalek-2-keeps-a-curve25519-dalek-with-an-open-advisory.md)** ed25519-dalek 2 keeps a curve25519-dalek with an open advisory — Owed · limitation · later-phase.
 
-**[143](./143-the-bundled-sqlite-waits-on-rust-1-94-and-sqlx-0-9.md)** The bundled SQLite waits on Rust 1.94 and sqlx 0.9 — Owed · limitation · later-phase.
+**[143](./143-the-bundled-sqlite-waits-on-rust-1-94-and-sqlx-0-9.md)** The bundled SQLite waits on Rust 1.94 and sqlx 0.9 — Fixed · limitation · later-phase. Fixed: PR #1147 (2026-12-28) — shipped deny.toml::libsqlite3-sys; deviation no test reads the version of the bundled SQLite, cargo-deny refuses an older one instead, and the pin covers the port, that the checksums of existing migrations still match; pin proxenos-store::the_checksum_does_not_depend_on_line_endings; run 20261228-190336Z-66122-000000 MET 0/1; applies when always
 
 **[144](./144-daemon-tests-on-a-mac-sometimes-time-out-waiting-for-proxd-to-start.md)** Daemon tests on a Mac sometimes time out waiting for proxd to start — Owed · defect · low · later-phase.
 
