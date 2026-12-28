@@ -4435,6 +4435,8 @@ accepted: push → every lane green → collect → commit the record → push.
 - **Tier statement.** Dialing legs: a Linux-container sandbox (odin-dev) and
   an AVF sandbox (mac-dev). Firecracker: not exercised for forwarding.
   Windows/HCS: no tier; refusals proved on the Windows lane and on mjolnir.
+  *Note (2026-12-27, ADR 0039): the container tier is gone, so the Linux tier
+  that is left has no forwarding leg (`owed/release-readiness/t7/36`).*
 - **Posture note.** Because the tenant enforces at every posture, odin-dev
   (`off`, a stock non-prompting `ssh-agent`) can be G5's key-holding seat
   without an arming window — and because a fail-open there would make G5

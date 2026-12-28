@@ -388,12 +388,8 @@ pub(crate) fn firecracker_mount_tokens(
             } => {
                 if *readonly {
                     return Err(SandboxError::FeatureUnsupported(format!(
-                        "read-only host Bind mounts are not supported under the Linux \
-                         micro-VM 9p tier (byzantion/phase-9 PRD): the request binds {} \
-                         read-only. Writable Binds are served as 9p shares: make the Bind \
-                         read-write, or run it on the container tier, which is opt-in \
-                         (`allow_container = true` under `[sandbox]` in the daemon's \
-                         config.toml, then `--tier container`).",
+                        "a sandbox on Linux cannot be given a read-only folder yet: {}. Share \
+                         a copy of it as writable, or leave it out.",
                         host.display()
                     )));
                 }
@@ -413,9 +409,7 @@ pub(crate) fn firecracker_mount_tokens(
                          landlock_create_ruleset(2) failed on this host — the LSM is \
                          compiled out, absent from the boot `lsm=` list, or blocked by an \
                          outer sandbox's seccomp filter. Run `proxenos-doctor` for the \
-                         specific cause; until it is resolved, writable-Bind recipes need the \
-                         container tier, which is opt-in (`allow_container = true` under \
-                         `[sandbox]` in the daemon's config.toml)"
+                         specific cause."
                             .to_string(),
                     ));
                 }
@@ -1005,14 +999,16 @@ mod tests {
             // by the egress refusal notice's two page-rounded copies
             // (`future/0214`: 16,793,600 + 2 × 36,864 B), and by a page for
             // each of them with the 17th refusal reason (`future/0165`: 2 ×
-            // 40,960 B). Spelled as a LITERAL, never the constant, so a wrong
-            // constant still fails here. A live AVF guest has booted with the
-            // first of the two sizes — the AVF leg's live egress-file test
-            // (`gate.sh avf`, 2026-11-04, the batch of panoptest run
-            // 20261104-235117Z-7283-000000) — but no full line has been
-            // re-captured from it; that re-capture is owed
+            // 40,960 B), and then by the SSH refusal notice's largest file in
+            // place of one page, twice (`future/0214`: 2 × 270,336 B for 2 ×
+            // 4,096 B). Spelled as a LITERAL, never the constant, so a wrong
+            // constant still fails here. Live AVF guests have booted with the
+            // first of these sizes (`gate.sh avf`, 2026-11-04, the batch of
+            // panoptest run 20261104-235117Z-7283-000000) and with this last
+            // one (`gate.sh avf`, 2026-12-27), but no full line has been
+            // re-captured from a boot; that re-capture is owed
             // (owed/release-readiness/t13/55).
-            .replace("/run/proxenos:16793600", "/run/proxenos:16875520");
+            .replace("/run/proxenos:16793600", "/run/proxenos:17408000");
         let built = guest_kernel_cmdline(
             GuestCmdlineShape::MacOsVm,
             &brokered_claude_code_spec(),
@@ -1067,7 +1063,7 @@ mod tests {
         assert!(fc.ends_with(&format!(
             "proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw \
              proxenos.mount9p.1=52004:proxenos_share_1:/harness:rw \
-             proxenos.tmpfs.0=/run/proxenos:16875520 \
+             proxenos.tmpfs.0=/run/proxenos:17408000 \
              proxenos.tmpfs.1=/tmp:{}",
             guest_tmp_tmpfs_bytes(spec.limits.memory_bytes)
         )));

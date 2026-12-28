@@ -4,6 +4,10 @@
 #
 # gortyn/3.4 S9b — the M3.4 collection runner, one leg per invocation.
 #
+# 2026-12-27 (ADR 0039): the `g3` leg can no longer run. Its test needed the
+# Linux container tier and went with it, so nextest selects nothing. The
+# recorded evidence and its validator stand.
+#
 #   tools/gortyn-m34/run-m34.sh g3 [out-dir]
 #       The G3 rig leg on the Linux collection seat (odin's rsynced tree,
 #       under tools/fleet/fleet-lock.sh): runs

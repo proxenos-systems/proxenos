@@ -2,14 +2,13 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! Backend-neutral harness for the live daemon-tier e2e tests. Shared by
-//! both `sandbox_live_e2e.rs` (Linux libcontainer) and
+//! both `sandbox_live_e2e.rs` (Linux, Firecracker) and
 //! `sandbox_live_e2e_macos.rs` (macOS AVF) via `mod common;` + `use common::*`.
 //!
 //! Everything here drives a real `proxd` subprocess over its IPC and is
 //! identical regardless of which sandbox backend the daemon composes
-//! (`cfg`-selected: native-Linux libcontainer vs macOS AVF). The
-//! platform-specific bits — kernel/feature gating, the seccomp-probe
-//! fixture, `/proc` liveness checks — stay in each test file.
+//! (`cfg`-selected: Firecracker on Linux, AVF on macOS). The
+//! platform-specific bits stay in each test file.
 //!
 //! `#![allow(dead_code)]`: not every consumer uses every helper (e.g. the
 //! macOS suite ports a subset), and an unused `pub` item in one test binary
@@ -51,7 +50,7 @@ pub const SECRET_ENV: &str = "SECRET";
 /// The ceiling is a semaphore, not a single mutex, because the constraint
 /// differs by platform:
 ///
-/// - **Linux: 1.** The live-sandbox tests create real rootless containers, and
+/// - **Linux: 1.** The live-sandbox tests place real VMMs in systemd scopes, and
 ///   concurrent transient-scope creation over the systemd-user dbus wedges
 ///   ~1-in-6 runs; only fully-serial creation is wedge-free (`docs/future/0009`).
 ///   A hard correctness lock. The memory-backend e2e binaries don't create
@@ -94,8 +93,8 @@ pub async fn serial_guard() -> tokio::sync::SemaphorePermit<'static> {
 // =============================================================================
 
 /// The session-bus address to hand a spawned `proxd`, when the caller's own
-/// would be lost to the per-test `XDG_RUNTIME_DIR` (see `spawn_on`). The
-/// rootless cgroup driver (libcgroups' systemd manager) reads
+/// would be lost to the per-test `XDG_RUNTIME_DIR` (see `spawn_on`). proxd asks
+/// the user's systemd over this bus for each micro-VM's scope. It reads
 /// `DBUS_SESSION_BUS_ADDRESS` when it is set and otherwise looks for
 /// `$XDG_RUNTIME_DIR/bus`, which the override moves into the tempdir. A host
 /// that exports the variable (the CI guests' runner unit) needs nothing; a
@@ -440,12 +439,8 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
 /// unpacks its own copy (`proxenos_sandbox::unpack_if_needed`). A dangling
 /// link (its unpack evicted by a run with another image) makes proxd refuse
 /// to start; only this fixture makes such a link. Sharing is safe because
-/// no sandbox writes the tree: it is the rootfs every native sandbox mounts
-/// read-only, already shared by all of one daemon's sandboxes. Only youki's
-/// mount-point creation, before that read-only mount, adds empty directories
-/// and files there, as it does in a daemon's own copy. Here those leftovers
-/// persist across tests, and across runs until the image hash changes, so a
-/// guest mount path must keep one kind (file or directory) in every test.
+/// no sandbox writes the tree: it is the rootfs of the container
+/// tier, which this proxd no longer starts sandboxes in.
 ///
 /// A no-op when the embedded archive is empty: every non-Linux build.
 pub fn link_shared_base_image(state_dir: &Path) -> Result<()> {
@@ -641,22 +636,6 @@ pub fn clone_shared_macos_guest_from(base: PathBuf, state_dir: &Path) -> Result<
     Ok(())
 }
 
-/// Opt `state_dir` into the Linux container tier (release-readiness T7f) by
-/// APPENDING `[sandbox] allow_container = true` to its `config.toml`: a
-/// trailing table is valid after anything a `spawn_prepared` caller already
-/// wrote, provided it wrote no `[sandbox]` table itself.
-pub fn write_container_opt_in(state_dir: &Path) -> Result<()> {
-    use std::io::Write as _;
-    let path = state_dir.join("config.toml");
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .with_context(|| format!("open {}", path.display()))?;
-    file.write_all(b"\n[sandbox]\nallow_container = true\n")
-        .with_context(|| format!("append the container opt-in to {}", path.display()))
-}
-
 use crate::isolated::ReapOnDrop;
 pub use crate::isolated::state_tempdir;
 
@@ -727,28 +706,6 @@ impl LiveDaemon {
         Self::spawn_on(state_dir, parent, 86_400, extra_env).await
     }
 
-    /// Spawn with the Linux container tier opted in (release-readiness T7f):
-    /// `[sandbox] allow_container = true` in the state dir's `config.toml`.
-    /// For the tests that need the container tier; every other spawn runs the
-    /// shipped default, where a container create refuses.
-    /// The probe interval is [`spawn_with_probe_interval`](Self::spawn_with_probe_interval)'s.
-    pub async fn spawn_with_container_opt_in(probe_interval_secs: u64) -> Result<Self> {
-        let (parent, state_dir) = state_tempdir()?;
-        write_container_opt_in(state_dir.path())?;
-        Self::spawn_on(state_dir, parent, probe_interval_secs, &[]).await
-    }
-
-    /// Spawn for a live drive that expects sandboxes of `expected_kind`: the
-    /// container opt-in iff that kind is `native_linux` (the youki lane), so a
-    /// VM-lane drive that strays onto the container tier still refuses.
-    pub async fn spawn_for_kind(expected_kind: &str, probe_interval_secs: u64) -> Result<Self> {
-        if expected_kind == "native_linux" {
-            Self::spawn_with_container_opt_in(probe_interval_secs).await
-        } else {
-            Self::spawn_with_probe_interval(probe_interval_secs).await
-        }
-    }
-
     async fn spawn_inner(probe_interval_secs: u64, extra_env: &[(&str, &str)]) -> Result<Self> {
         let (parent, state_dir) = state_tempdir()?;
         Self::spawn_on(state_dir, parent, probe_interval_secs, extra_env).await
@@ -798,7 +755,7 @@ impl LiveDaemon {
             // any host where XDG_RUNTIME_DIR is set (this devbox + the GitHub
             // ubuntu-latest runner — the original incomplete fix isolated only
             // TMPDIR and flaked hard under nextest's concurrent daemon spawns).
-            // The rootless systemd-user bus stays reachable for container
+            // The rootless systemd-user bus stays reachable for VMM
             // creates: an inherited DBUS_SESSION_BUS_ADDRESS passes through, and
             // without one the caller's `$XDG_RUNTIME_DIR/bus` is spelled out
             // (`session_bus_address`). The discovery file keeps client wiring
@@ -953,7 +910,7 @@ impl LiveDaemon {
 /// binary in `target/<profile>/`. `cargo test --workspace` (the project gate)
 /// builds every workspace bin before any test runs, so it is present there;
 /// under a narrow `cargo test -p proxenos-daemon` it may be absent, in which
-/// case the CLI e2e self-skips (the AVF/youki-skip idiom). `Cargo` only sets
+/// case the CLI e2e self-skips (the AVF-skip idiom). `Cargo` only sets
 /// `CARGO_BIN_EXE_*` for the package's own bins, so the test-client path can't
 /// be an `env!` — it is derived from `proxd`'s.
 pub fn locate_test_client_bin() -> Option<PathBuf> {
@@ -1451,73 +1408,29 @@ pub fn real_internet_skip_reason() -> Option<&'static str> {
 }
 
 /// `Some(reason)` unless `PROXENOS_LIVE_PTY_TESTS` is set non-empty — the opt-in
-/// gate for the live interactive-PTY attach drive ([`drive_live_pty_attach`]),
-/// mirroring [`real_internet_skip_reason`].
+/// gate for the live interactive-PTY drives, mirroring
+/// [`real_internet_skip_reason`].
 ///
-/// Unlike the other live drives, this one self-skips on a host where the sandbox
-/// *creates* fine but the in-container PTY substrate cannot stand up. The
-/// hosted `ubuntu-latest` rootless runner is exactly that host: the create
-/// succeeds (the unprivileged-userns container boots), but the in-guest PTY
-/// allocation fails on that kernel's rootless devpts/landlock substrate — the
-/// agent dies during PTY setup ("peer closed"). It is NOT reproducible on the
-/// kernel-7.0 / landlock-ABI-5 devbox, where the same drive PASSES even with no
-/// controlling terminal in the process tree, so it cannot be debugged or fixed
-/// blind. Left opt-in, hosted CI skips cleanly and the devbox (which exports the
-/// var) exercises the full attach. See `docs/future/0052` for the gap and the
-/// rootless-operationalization follow-up it belongs to.
+/// [`drive_live_pty_attach`] asks it on macOS only, as a Firecracker guest's
+/// drive has its tier's gate; [`drive_live_claude_code_interactive_broker`] asks
+/// it on every system.
 pub fn live_pty_skip_reason() -> Option<&'static str> {
     match std::env::var_os("PROXENOS_LIVE_PTY_TESTS") {
         Some(v) if !v.is_empty() => None,
-        _ => Some(
-            "PROXENOS_LIVE_PTY_TESTS not set (opt-in live PTY attach; \
-             hosted rootless CI cannot stand up the in-container PTY \
-             substrate — see docs/future/0052)",
-        ),
+        _ => Some("PROXENOS_LIVE_PTY_TESTS not set (opt-in live PTY attach)"),
     }
-}
-
-/// Cheap host pre-check for the youki path (mirrors
-/// `native_linux.rs::should_skip`): the first refusal the backend's `create`
-/// would return on this host (`host_posture::classify`, the ONE predicate:
-/// cgroup v2, the userns sysctls, Landlock, systemd, the session bus,
-/// `busctl`). The base-image availability is probed by the first live
-/// create instead (`create_live` / `recipe_launch_or_skip` self-skip on a
-/// failed create). Shared by the sandbox, recipe and gortyn/3.2 G1 live suites.
-///
-/// Not a pure predicate: under `PROXENOS_REQUIRE_LIVE_SANDBOX` a missing
-/// prerequisite fails the calling test (`require_live_sandbox`), and the
-/// panic points at the caller's line.
-#[cfg(target_os = "linux")]
-#[track_caller]
-pub fn kernel_skip_reason() -> Option<&'static str> {
-    use proxenos_sandbox::backend::host_posture::{classify, probe};
-    let root = rustix::process::getuid().is_root();
-    let reason = classify(&probe::host_facts(root))
-        .refusals
-        .first()
-        .map(|r| r.describe());
-    if let Some(why) = reason {
-        require_live_sandbox("a live-sandbox test", why);
-    }
-    reason
 }
 
 /// Fails the calling test where `PROXENOS_REQUIRE_LIVE_SANDBOX` is set
-/// (ci.yml's `linux` job, on the guests and hosted alike), so a host that
-/// cannot run the live sandbox suites never passes them by skipping. Every
-/// container-tier give-up runs through here: the kernel prerequisites above,
-/// and through [`defer_live_sandbox`] a failed `SandboxCreate` or a
-/// `LaunchRecipe` refused for missing live prerequisites. The Firecracker
-/// tier has its own gate, [`defer_firecracker_tier`], whose variable CI sets
-/// only on the self-hosted guests, which have KVM and embed this commit's
-/// guest (a hosted runner has neither, so there a tier-less answer skips).
-/// Only that `unavailable` answer, and a guest without tmux, go there. A
-/// Firecracker launch answered `internal`, or a Firecracker create in the
-/// attach drives failing any other way, is a fault on any host and is gated
-/// here, through [`defer_live_sandbox`]; other launch codes fail the test
-/// directly. On GitHub's hosted runner the daemon once could not reach the
-/// session bus, so creates failed across these suites, and only the two
-/// tests behind `PROXENOS_REQUIRE_SECCOMP_PROBE` went red.
+/// (ci.yml's `linux` job, on the guests and hosted alike), so a live sandbox
+/// suite never passes there by skipping over a fault. A host without the
+/// Firecracker tier is no fault: its answer is `unavailable`, which has its own
+/// gate, [`defer_firecracker_tier`], whose variable CI sets only on the
+/// self-hosted guests (they have KVM and embed this commit's guest; a hosted
+/// runner's proxd is built without a guest and its `/dev/kvm` is closed until
+/// a `chmod`). Any other failed create, and a launch answered `internal`, is a
+/// fault on any host and is gated here, through [`defer_live_sandbox`]; other
+/// launch codes fail the test directly.
 #[track_caller]
 pub fn require_live_sandbox(test_name: &str, why: &str) {
     assert!(
@@ -1526,25 +1439,7 @@ pub fn require_live_sandbox(test_name: &str, why: &str) {
     );
 }
 
-/// The head of the daemon's container opt-in refusal (release-readiness T7f,
-/// `registry_impl::container_gate`).
-pub const CONTAINER_OPT_IN_REFUSAL: &str = "the container tier is off on this daemon";
-
-/// The opt-in refusal is never a missing host prerequisite: it means the test
-/// asked for the container tier from a daemon spawned without
-/// `spawn_with_container_opt_in`. Failing here on every lane, whatever the
-/// `PROXENOS_REQUIRE_*` gates say, keeps a container test from skipping
-/// forever on a lane that does not set them.
-#[track_caller]
-pub fn refuse_opt_in_skip(test_name: &str, why: &str) {
-    assert!(
-        !why.contains(CONTAINER_OPT_IN_REFUSAL),
-        "{test_name} asked for the container tier from a daemon without the opt-in \
-         (spawn it with `LiveDaemon::spawn_with_container_opt_in`): {why}"
-    );
-}
-
-/// A container-tier live test gives up here: a failure under
+/// A live test gives up here over anything but a missing tier: a failure under
 /// `PROXENOS_REQUIRE_LIVE_SANDBOX`, else a `skipping <test>:
 /// DEFERRED[live-sandbox]: <why>` line on stderr. The `skipping <test>` head
 /// is what the evidence runners match (`skipping <test>` in m85/m96,
@@ -1552,7 +1447,6 @@ pub fn refuse_opt_in_skip(test_name: &str, why: &str) {
 /// call, so a new give-up cannot print its skip line and miss the gate.
 #[track_caller]
 pub fn defer_live_sandbox(test_name: &str, why: &str) {
-    refuse_opt_in_skip(test_name, why);
     require_live_sandbox(test_name, why);
     eprintln!("skipping {test_name}: DEFERRED[live-sandbox]: {why}");
 }
@@ -1560,22 +1454,38 @@ pub fn defer_live_sandbox(test_name: &str, why: &str) {
 /// A Firecracker-tier live test gives up here: a failure where
 /// `PROXENOS_REQUIRE_FIRECRACKER_TIER` is set, else a skip line. ci.yml sets
 /// it only on the self-hosted guests, which have KVM and build proxd with
-/// this commit's guest embedded; a hosted runner has no KVM, so there the
-/// tier is absent by design and its tests skip. One call, so a new give-up
-/// cannot print its skip line and miss the gate.
+/// this commit's guest embedded; on a hosted runner proxd is built without
+/// a guest, so there the tier is absent by design and its tests skip. One
+/// call, so a new give-up cannot print its skip line and miss the gate.
 ///
 /// The line keeps the `skipping <test>:` head the evidence runners match
 /// (`tools/m85/run-odin.sh`, `tools/gortyn-evidence/g1-criteria.mjs`), with
 /// the `DEFERRED[...]` tag after it.
 #[track_caller]
 pub fn defer_firecracker_tier(test_name: &str, why: &str) {
-    refuse_opt_in_skip(test_name, why);
     assert!(
         std::env::var_os("PROXENOS_REQUIRE_FIRECRACKER_TIER").is_none(),
         "PROXENOS_REQUIRE_FIRECRACKER_TIER is set, but {test_name} could not run on the \
          Firecracker tier: {why}"
     );
     eprintln!("skipping {test_name}: DEFERRED[firecracker-tier]: {why}");
+}
+
+/// A live test's `SandboxCreate` failed: a missing Firecracker tier
+/// (`unavailable` on Linux) goes to [`defer_firecracker_tier`], anything else to
+/// [`defer_live_sandbox`].
+#[track_caller]
+pub fn defer_failed_create(test_name: &str, error: &anyhow::Error) {
+    let why = format!("SandboxCreate failed: {error}");
+    if cfg!(target_os = "linux")
+        && error
+            .to_string()
+            .starts_with("SandboxCreate error unavailable:")
+    {
+        defer_firecracker_tier(test_name, &why);
+    } else {
+        defer_live_sandbox(test_name, &why);
+    }
 }
 
 /// An HTTPS [`NetworkPolicy`] allowing `github.com` — both the apex (what git's
@@ -1785,9 +1695,8 @@ pub async fn sandbox_destroy(
 }
 
 /// Poll until `/proc/<pid>` disappears (or timeout). Used to confirm a
-/// reconcile's scoped kill actually reaped the sandbox process — the youki
-/// container init (cgroup-scoped SIGKILL) and, as of byzantion/8.5, the
-/// surviving Firecracker VMM (identity-checked `killpg`).
+/// reconcile's scoped kill actually reaped the surviving Firecracker VMM
+/// (identity-checked `killpg`).
 pub async fn wait_pid_gone(pid: i64, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     let proc = format!("/proc/{pid}");
@@ -1805,14 +1714,6 @@ pub async fn wait_pid_gone(pid: i64, timeout: Duration) -> bool {
 // =============================================================================
 // Spec builders
 // =============================================================================
-
-/// The kind that names this host's own live tier: the container on Linux,
-/// the VM on macOS and Windows, which have no container tier.
-const HOST_KIND: sbx::SandboxKindRequestProto = if cfg!(target_os = "linux") {
-    sbx::SandboxKindRequestProto::SandboxKindRequestNative
-} else {
-    sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm
-};
 
 pub fn minimal_limits() -> sbx::ResourceLimitsProto {
     sbx::ResourceLimitsProto {
@@ -1852,44 +1753,6 @@ pub fn tmpfs_mount(guest: &str, size_bytes: u64) -> sbx::MountProto {
     }
 }
 
-/// A long-lived native sandbox spec: a read-only workspace bind mount, the
-/// daemon-socket mount (so the entrypoint can park and serve exec), and a
-/// credential env var resolved post-handshake.
-pub fn live_spec_with_credential(workspace: &Path, handle_id: &str) -> Vec<u8> {
-    sbx::SandboxSpecProto {
-        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
-        limits: Some(minimal_limits()),
-        mounts: vec![
-            daemon_socket_mount(),
-            bind_mount(workspace, "/workspace", true),
-        ],
-        env: vec![sbx::EnvEntryProto {
-            name: SECRET_ENV.into(),
-            value: Some(sbx::EnvValueProto {
-                value: Some(sbx::env_value_proto::Value::Credential(
-                    sbx::EnvCredentialProto {
-                        handle_id: handle_id.into(),
-                        operation: Some(cap_proto::CredentialOperationProto {
-                            op: Some(cap_proto::credential_operation_proto::Op::EnvInject(
-                                SECRET_ENV.into(),
-                            )),
-                        }),
-                    },
-                )),
-            }),
-        }],
-        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
-        wasm_module_id: String::new(),
-        wasi_features: None,
-        label: "live-e2e happy path".into(),
-        recipe_content_hash: String::new(),
-        recipe_id: String::new(),
-        name_hint: "live-happy".into(),
-        policy: None,
-    }
-    .encode_to_vec()
-}
-
 /// SHA-256 of `bytes`, lowercase hex (matches `sha256sum`'s digest).
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
@@ -1910,9 +1773,9 @@ pub async fn open_owner_lifecycle(d: &mut LiveDaemon) -> Result<String> {
     find_cap(&caps, "sandbox_lifecycle")
 }
 
-/// Create a live native sandbox with the given mounts/env/limits and a
-/// `name_hint`, then mint a matching `SandboxExec` cap. Returns `None` if
-/// `SandboxCreate` self-skips (no embedded image / backend unavailable).
+/// Create a live sandbox with the given mounts/env/limits and a `name_hint`, and
+/// no network, then mint a matching `SandboxExec` cap. Returns `None` if the
+/// create gives up ([`defer_failed_create`]).
 pub async fn create_live(
     d: &mut LiveDaemon,
     lifecycle_cap: &str,
@@ -1922,67 +1785,50 @@ pub async fn create_live(
     name_hint: &str,
     test_name: &str,
 ) -> Result<Option<(String, String)>> {
-    create_live_of(
-        d,
-        HOST_KIND,
-        lifecycle_cap,
-        mounts,
-        env,
-        limits,
-        name_hint,
-        test_name,
-    )
-    .await
-}
-
-/// [`create_live`] on a named tier. A Linux host without the Firecracker tier
-/// gives up through [`defer_firecracker_tier`].
-#[allow(clippy::too_many_arguments)]
-async fn create_live_of(
-    d: &mut LiveDaemon,
-    kind_requested: sbx::SandboxKindRequestProto,
-    lifecycle_cap: &str,
-    mounts: Vec<sbx::MountProto>,
-    env: Vec<sbx::EnvEntryProto>,
-    limits: sbx::ResourceLimitsProto,
-    name_hint: &str,
-    test_name: &str,
-) -> Result<Option<(String, String)>> {
     let spec = sbx::SandboxSpecProto {
-        kind_requested: kind_requested as i32,
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
         limits: Some(limits),
         mounts,
         env,
         networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
-        wasm_module_id: String::new(),
-        wasi_features: None,
         label: format!("live-e2e {name_hint}"),
-        recipe_content_hash: String::new(),
-        recipe_id: String::new(),
         name_hint: name_hint.into(),
-        policy: None,
-    }
-    .encode_to_vec();
-    let created = match sandbox_create(d, &spec, lifecycle_cap, "").await {
+        ..Default::default()
+    };
+    create_live_spec(d, lifecycle_cap, "", &spec, test_name).await
+}
+
+/// [`create_live`] of a whole spec, with the capability its policy needs (empty
+/// for none).
+pub async fn create_live_spec(
+    d: &mut LiveDaemon,
+    lifecycle_cap: &str,
+    network_policy_cap: &str,
+    spec: &sbx::SandboxSpecProto,
+    test_name: &str,
+) -> Result<Option<(String, String)>> {
+    let spec = spec.encode_to_vec();
+    let created = match sandbox_create(d, &spec, lifecycle_cap, network_policy_cap).await {
         Ok(c) => c,
         Err(e) => {
-            let why = format!("SandboxCreate failed (no image / backend unavailable): {e}");
-            if kind_requested != HOST_KIND
-                && e.to_string()
-                    .starts_with("SandboxCreate error unavailable:")
-            {
-                defer_firecracker_tier(test_name, &why);
-            } else {
-                defer_live_sandbox(test_name, &why);
-            }
+            defer_failed_create(test_name, &e);
             return Ok(None);
         }
     };
-    let summary = sandbox_get(d, &created.sandbox_id).await?;
-    let exec_grant = CapabilityGrant::SandboxExec {
-        sandbox_patterns: vec![summary.name.clone()],
-    };
-    let exec_cap = issue_capability(d, &encode_grant(&exec_grant), "live-exec").await?;
+    let exec_cap = ending_vms_on_failure(d, async |d: &mut LiveDaemon| {
+        let own_kind = if cfg!(target_os = "macos") {
+            "native_macos_vm"
+        } else {
+            "native_linux_vm"
+        };
+        anyhow::ensure!(created.kind == own_kind, "not {own_kind}: {created:?}");
+        let summary = sandbox_get(d, &created.sandbox_id).await?;
+        let exec_grant = CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec![summary.name],
+        };
+        issue_capability(d, &encode_grant(&exec_grant), "live-exec").await
+    })
+    .await?;
     Ok(Some((created.sandbox_id, exec_cap)))
 }
 
@@ -2118,26 +1964,7 @@ pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessReci
     let mut r = proxenos_recipes::claude_code_variant(name, Some(NO_INTERNET_BASE_URL), None, None)
         .expect("the no-internet launch recipe must build");
     r.setup_command = Some(vec!["node".into(), "--version".into()]);
-    // On Linux the CONTAINER-tier launch recipe (its VM twin is below): pinned,
-    // since the builder requests the VM floor (release-readiness T7f), and a
-    // daemon launching it needs the opt-in (`spawn_with_container_opt_in`).
-    // Elsewhere the builder's VM floor stands.
-    if cfg!(target_os = "linux") {
-        r.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
-    }
     proxenos_recipes::codec::recipe_to_proto(&r)
-}
-
-/// The no-internet launch-validation variant at the VM FLOOR
-/// (byzantion/8.5): the same descriptor with `kind_requested` flipped to
-/// `NativeVm`, for the Firecracker twins of the coexistence + orphan
-/// drives — launched with no host paths (the roles realize as guest
-/// tmpfs). The `node --version` setup doubles as the in-micro-VM proof of
-/// the guest Node payload.
-pub fn no_internet_vm_launch_recipe_proto(name: &str) -> recipes_proto::HarnessRecipeProto {
-    let mut r = no_internet_launch_recipe_proto(name);
-    r.kind_requested = sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32;
-    r
 }
 
 /// Register a recipe through tag 80, returning the server-assigned id.
@@ -2163,17 +1990,38 @@ pub async fn recipe_register(
     Ok(resp.recipe_id)
 }
 
-/// Launch through tag 84 with one host dir per mount role. Returns `Ok(None)`
-/// when the launch errors: the live backends' prerequisites (signed proxd +
-/// entitlement / non-empty embedded image on macOS; youki-able kernel + base
-/// image on Linux) surface as the create failing inside the launch, and the
-/// caller self-skips — the `sandbox_create` skip contract, launch-shaped.
+/// Launch through tag 84 with a host dir per mount role that takes one: the
+/// workspace, and off Linux the harness too (a Linux launch refuses a harness
+/// path, its harness role is the recipe's image or guest scratch). Returns
+/// `Ok(None)` when the launch gives up ([`launch_body_or_skip`]).
 pub async fn recipe_launch_or_skip(
     d: &mut LiveDaemon,
     cap: &str,
     recipe_id: &str,
     project: &Path,
     work: &Path,
+    test_name: &str,
+) -> Result<Option<proto::LaunchRecipeResponse>> {
+    let role = |role: recipes_proto::MountRoleProto, host: &Path| proto::RecipeLaunchMount {
+        role: role as i32,
+        host_path: host.display().to_string(),
+    };
+    let mut mounts = vec![role(
+        recipes_proto::MountRoleProto::MountRoleWorkspace,
+        project,
+    )];
+    if !cfg!(target_os = "linux") {
+        mounts.push(role(recipes_proto::MountRoleProto::MountRoleHarness, work));
+    }
+    launch_mounts_or_skip(d, cap, recipe_id, mounts, test_name).await
+}
+
+/// The launch itself, for the two helpers above and below.
+async fn launch_mounts_or_skip(
+    d: &mut LiveDaemon,
+    cap: &str,
+    recipe_id: &str,
+    mounts: Vec<proto::RecipeLaunchMount>,
     test_name: &str,
 ) -> Result<Option<proto::LaunchRecipeResponse>> {
     let id = d.req_id();
@@ -2183,32 +2031,14 @@ pub async fn recipe_launch_or_skip(
         proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
             capability_id: cap.into(),
             recipe_id: recipe_id.into(),
-            mounts: vec![
-                proto::RecipeLaunchMount {
-                    role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
-                    host_path: project.display().to_string(),
-                },
-                proto::RecipeLaunchMount {
-                    role: recipes_proto::MountRoleProto::MountRoleHarness as i32,
-                    host_path: work.display().to_string(),
-                },
-            ],
+            mounts,
         }),
     )
     .await?;
-    launch_body_or_skip(body, test_name, LiveTier::Container)
-}
-
-/// The tier a launch-or-skip helper drives, which decides whether its
-/// give-up is gated (see [`launch_body_or_skip`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LiveTier {
-    /// The rootless container tier: every give-up is gated.
-    Container,
-    /// The Firecracker tier: an `unavailable` (a tier-less host) goes through
-    /// [`defer_firecracker_tier`]; an `internal` is gated as a fault, as on
-    /// the container tier.
-    Firecracker,
+    if matches!(body, proto::server_frame::Body::Error(_)) {
+        destroy_live_vms(d).await;
+    }
+    launch_body_or_skip(body, test_name)
 }
 
 /// The shared `LaunchRecipe` response tail for the launch-or-skip helpers
@@ -2222,29 +2052,27 @@ enum LiveTier {
 fn launch_body_or_skip(
     body: proto::server_frame::Body,
     test_name: &str,
-    tier: LiveTier,
 ) -> Result<Option<proto::LaunchRecipeResponse>> {
     match body {
         proto::server_frame::Body::LaunchRecipe(r) => Ok(Some(r)),
         // ONLY backend-trouble codes self-skip: missing live prerequisites
         // (unsigned proxd / no virtualization entitlement / empty embedded
-        // image / no youki-able kernel / a tier-less Firecracker host)
+        // image / a tier-less Firecracker host)
         // surface from the create as `internal` or `unavailable`. Anything
         // else (`not_found`, `bad_request`, `permission_denied`) is a
         // launch-path LOGIC error and must fail the test loudly — an
         // earlier broader skip masked a real exec-before-handshake bug.
-        // Of these two, only a Firecracker `unavailable` is a tier-less
-        // host: it goes through `defer_firecracker_tier`, a failure where
-        // the lane embeds a guest (the self-hosted guests) and a skip
-        // elsewhere. A Firecracker `internal` is a fault on any host and,
-        // like both codes on the container tier, goes through
-        // `defer_live_sandbox`.
+        // Of these two, only an `unavailable` on Linux is a tier-less host:
+        // it goes through `defer_firecracker_tier`, a failure where the lane
+        // embeds a guest (the self-hosted guests) and a skip elsewhere. An
+        // `internal` is a fault on any host and goes through
+        // `defer_live_sandbox`, as both codes do on macOS.
         proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
             let why = format!(
                 "LaunchRecipe failed (live-backend prerequisites missing): {} {}",
                 e.code, e.message
             );
-            if tier == LiveTier::Firecracker && e.code == "unavailable" {
+            if cfg!(target_os = "linux") && e.code == "unavailable" {
                 defer_firecracker_tier(test_name, &why);
             } else {
                 defer_live_sandbox(test_name, &why);
@@ -2311,6 +2139,32 @@ pub async fn destroy_live_vms(d: &mut LiveDaemon) {
     }
 }
 
+/// Runs `steps` against `d`. If they fail, by a panic too, the daemon's
+/// micro-VMs end first ([`destroy_live_vms`], which says why); then the test
+/// fails as it would have.
+pub async fn ending_vms_on_failure<T>(
+    d: &mut LiveDaemon,
+    steps: impl AsyncFnOnce(&mut LiveDaemon) -> Result<T>,
+) -> Result<T> {
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+    use std::task::Poll;
+    let outcome = {
+        let mut steps = std::pin::pin!(steps(d));
+        std::future::poll_fn(|cx| {
+            match catch_unwind(AssertUnwindSafe(|| steps.as_mut().poll(cx))) {
+                Ok(Poll::Pending) => Poll::Pending,
+                Ok(Poll::Ready(result)) => Poll::Ready(Ok(result)),
+                Err(panic) => Poll::Ready(Err(panic)),
+            }
+        })
+        .await
+    };
+    if !matches!(outcome, Ok(Ok(_))) {
+        destroy_live_vms(d).await;
+    }
+    outcome.unwrap_or_else(|panic| resume_unwind(panic))
+}
+
 /// Launch through tag 84 with NO mounts — the Linux × `NativeVm`
 /// (Firecracker) lane's zero-config scratch arm. Submitting an empty mount
 /// list is what SELECTS guest-tmpfs realization (byzantion/9.5 made that a
@@ -2319,7 +2173,7 @@ pub async fn destroy_live_vms(d: &mut LiveDaemon) {
 /// same shape the app pane submits when its pickers are left empty.
 /// A tier-less host (no firecracker binary / no KVM / empty embedded guest
 /// image) surfaces `unavailable` from the create and gives up through
-/// [`defer_firecracker_tier`]: a skip on the hosted no-KVM lanes, a failure
+/// [`defer_firecracker_tier`]: a skip on the hosted lanes, a failure
 /// on the self-hosted guests. `bad_request` here would mean a host path
 /// leaked into the request and stays a loud failure.
 pub async fn recipe_launch_no_host_paths_or_skip(
@@ -2328,76 +2182,7 @@ pub async fn recipe_launch_no_host_paths_or_skip(
     recipe_id: &str,
     test_name: &str,
 ) -> Result<Option<proto::LaunchRecipeResponse>> {
-    let id = d.req_id();
-    let body = round_trip(
-        &mut d.conn,
-        id,
-        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
-            capability_id: cap.into(),
-            recipe_id: recipe_id.into(),
-            mounts: vec![],
-        }),
-    )
-    .await?;
-    if matches!(body, proto::server_frame::Body::Error(_)) {
-        destroy_live_vms(d).await;
-    }
-    launch_body_or_skip(body, test_name, LiveTier::Firecracker)
-}
-
-/// Launch through tag 84 with ONLY a workspace host path — the byzantion/9.6
-/// FC-tier writable-workspace shape. On linux × `NativeVm` the 9.5 per-role
-/// seam realizes the workspace role as a 9p SHARE (a supplied path ⇒ HostBind)
-/// while the harness role stays guest tmpfs ALWAYS; submitting a harness path
-/// too would be a typed `bad_request` (the `fc_vm_floor_launch_refusals_*`
-/// hermetic pin), so the harness mount is deliberately omitted. Same
-/// give-up as [`recipe_launch_no_host_paths_or_skip`]: a tier-less host's
-/// `unavailable` goes through [`defer_firecracker_tier`].
-pub async fn recipe_launch_workspace_share_or_skip(
-    d: &mut LiveDaemon,
-    cap: &str,
-    recipe_id: &str,
-    workspace: &Path,
-    test_name: &str,
-) -> Result<Option<proto::LaunchRecipeResponse>> {
-    let id = d.req_id();
-    let body = round_trip(
-        &mut d.conn,
-        id,
-        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
-            capability_id: cap.into(),
-            recipe_id: recipe_id.into(),
-            mounts: vec![proto::RecipeLaunchMount {
-                role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
-                host_path: workspace.display().to_string(),
-            }],
-        }),
-    )
-    .await?;
-    if matches!(body, proto::server_frame::Body::Error(_)) {
-        destroy_live_vms(d).await;
-    }
-    launch_body_or_skip(body, test_name, LiveTier::Firecracker)
-}
-
-/// Kind-dispatched launch for the shared drivers (byzantion/8.5): the
-/// Firecracker lane (`native_linux_vm`) must launch with NO host paths
-/// (GuestTmpfs realization — see [`launchable_recipe_id`]); every other
-/// lane keeps the two-host-dir launch (Bind realization).
-pub async fn recipe_launch_for_kind_or_skip(
-    d: &mut LiveDaemon,
-    cap: &str,
-    recipe_id: &str,
-    expected_kind: &str,
-    project: &Path,
-    work: &Path,
-    test_name: &str,
-) -> Result<Option<proto::LaunchRecipeResponse>> {
-    if expected_kind == "native_linux_vm" {
-        recipe_launch_no_host_paths_or_skip(d, cap, recipe_id, test_name).await
-    } else {
-        recipe_launch_or_skip(d, cap, recipe_id, project, work, test_name).await
-    }
+    launch_mounts_or_skip(d, cap, recipe_id, vec![], test_name).await
 }
 
 /// A `/bin/sh -c <script>` exec capturing BOTH streams (the recipe drives
@@ -2427,7 +2212,7 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     let marker = b"proxenos recipe project marker\n";
     std::fs::write(project.path().join("marker.txt"), marker).context("write marker.txt")?;
 
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
+    let mut d = LiveDaemon::spawn().await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -2449,131 +2234,129 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     else {
         return Ok(());
     };
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        // ---- response shape: the sandbox + the three pre-issued capabilities ----
+        anyhow::ensure!(
+            launched.kind == expected_kind,
+            "kind should be {expected_kind}: {}",
+            launched.kind
+        );
+        anyhow::ensure!(!launched.sandbox_id.is_empty(), "sandbox_id empty");
+        let cap_ids = [
+            ("lifecycle", &launched.lifecycle_capability_id),
+            ("network-policy", &launched.network_policy_capability_id),
+            ("exec", &launched.exec_capability_id),
+        ];
+        for (label, id) in &cap_ids {
+            anyhow::ensure!(!id.is_empty(), "{label} capability id empty");
+        }
+        anyhow::ensure!(
+            cap_ids
+                .iter()
+                .map(|(_, id)| id)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == 3,
+            "the three issued capability ids must be distinct: {cap_ids:?}"
+        );
+        anyhow::ensure!(
+            launched.entrypoint == vec!["claude".to_string()],
+            "entrypoint: {:?}",
+            launched.entrypoint
+        );
 
-    // ---- response shape: the sandbox + the three pre-issued capabilities ----
-    anyhow::ensure!(
-        launched.kind == expected_kind,
-        "kind should be {expected_kind}: {}",
-        launched.kind
-    );
-    anyhow::ensure!(!launched.sandbox_id.is_empty(), "sandbox_id empty");
-    let cap_ids = [
-        ("lifecycle", &launched.lifecycle_capability_id),
-        ("network-policy", &launched.network_policy_capability_id),
-        ("exec", &launched.exec_capability_id),
-    ];
-    for (label, id) in &cap_ids {
-        anyhow::ensure!(!id.is_empty(), "{label} capability id empty");
-    }
-    anyhow::ensure!(
-        cap_ids
+        // ---- the setup report IS the in-VM Node proof (4.4's guest payload) ----
+        anyhow::ensure!(
+            !launched.setup_report_payload.is_empty(),
+            "setup_report_payload empty though the recipe declares a setup_command"
+        );
+        let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+            .context("decode setup ExecutionReportProto")?;
+        let setup_stderr = String::from_utf8_lossy(&setup.stderr).into_owned();
+        anyhow::ensure!(
+            setup.has_exit_code && setup.exit_code == 0,
+            "setup `node --version` failed (exit {}): {setup_stderr}",
+            setup.exit_code
+        );
+        let node_version = String::from_utf8_lossy(&setup.stdout).trim().to_string();
+        anyhow::ensure!(
+            node_version.starts_with('v'),
+            "unexpected `node --version` output: {node_version}"
+        );
+        eprintln!("{test_name}: in-guest node {node_version}");
+
+        // ---- in-guest: resolved mounts + injected env, via the RETURNED exec cap ----
+        // Assert against the SAME recipe the test launches: the DIRECT (non-broker)
+        // variant from `no_internet_launch_recipe_proto`, whose literal endpoint is
+        // injected verbatim — there is no `proxenos://broker` sentinel to translate.
+        // (Reading expectations from the broker seed was a latent bug after the
+        // 0.10.5 claude-code-local drop: it expected the rewritten in-guest pump
+        // address, never the direct endpoint the launch actually injects. Both read
+        // `NO_INTERNET_BASE_URL`.)
+        let expected_recipe = proxenos_recipes::claude_code_variant(
+            "claude-code-live",
+            Some(NO_INTERNET_BASE_URL),
+            None,
+            None,
+        )
+        .expect("the no-internet launch recipe must build");
+        let npm_prefix = expected_recipe
+            .extra_env
             .iter()
-            .map(|(_, id)| id)
-            .collect::<std::collections::HashSet<_>>()
-            .len()
-            == 3,
-        "the three issued capability ids must be distinct: {cap_ids:?}"
-    );
-    anyhow::ensure!(
-        launched.entrypoint == vec!["claude".to_string()],
-        "entrypoint: {:?}",
-        launched.entrypoint
-    );
+            .find(|e| e.name == "npm_config_prefix")
+            .map(|e| e.value.clone())
+            .expect("the launch recipe declares npm_config_prefix");
+        let script = format!(
+            "cat /workspace/marker.txt && \
+             echo rw-probe > /harness/probe.txt && \
+             test \"$ANTHROPIC_BASE_URL\" = \"{base}\" && \
+             test \"$npm_config_prefix\" = \"{npm_prefix}\"",
+            base = expected_recipe.endpoint_config.base_url,
+        );
+        let report = sandbox_exec_when_ready(
+            d,
+            &launched.sandbox_id,
+            &recipe_sh(&script, 15_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "in-guest assertions failed (exit {}): {stderr}",
+            report.exit_code
+        );
+        anyhow::ensure!(
+            report.stdout == marker,
+            "stdout should be the project marker bytes (Project mount resolved)"
+        );
 
-    // ---- the setup report IS the in-VM Node proof (4.4's guest payload) ----
-    anyhow::ensure!(
-        !launched.setup_report_payload.is_empty(),
-        "setup_report_payload empty though the recipe declares a setup_command"
-    );
-    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
-        .context("decode setup ExecutionReportProto")?;
-    let setup_stderr = String::from_utf8_lossy(&setup.stderr).into_owned();
-    anyhow::ensure!(
-        setup.has_exit_code && setup.exit_code == 0,
-        "setup `node --version` failed (exit {}): {setup_stderr}",
-        setup.exit_code
-    );
-    let node_version = String::from_utf8_lossy(&setup.stdout).trim().to_string();
-    anyhow::ensure!(
-        node_version.starts_with('v'),
-        "unexpected `node --version` output: {node_version}"
-    );
-    eprintln!("{test_name}: in-guest node {node_version}");
+        // ---- tag-60 returns the registered recipe's policy verbatim ----
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::GetNetworkPolicyForRecipe(
+                proto::GetNetworkPolicyForRecipeRequest {
+                    recipe_id: recipe_id.clone(),
+                    capability_id: cap.clone(),
+                },
+            ),
+        )
+        .await?;
+        let policy = expect_ok(body, |b| match b {
+            proto::server_frame::Body::GetNetworkPolicyForRecipe(r) => r.policy,
+            _ => None,
+        })?;
+        anyhow::ensure!(
+            Some(policy) == expected_policy,
+            "tag-60 should return the recipe's policy verbatim"
+        );
 
-    // ---- in-guest: resolved mounts + injected env, via the RETURNED exec cap ----
-    // Assert against the SAME recipe the test launches: the DIRECT (non-broker)
-    // variant from `no_internet_launch_recipe_proto`, whose literal endpoint is
-    // injected verbatim — there is no `proxenos://broker` sentinel to translate.
-    // (Reading expectations from the broker seed was a latent bug after the
-    // 0.10.5 claude-code-local drop: it expected the rewritten in-guest pump
-    // address, never the direct endpoint the launch actually injects. Both read
-    // `NO_INTERNET_BASE_URL`.)
-    let expected_recipe = proxenos_recipes::claude_code_variant(
-        "claude-code-live",
-        Some(NO_INTERNET_BASE_URL),
-        None,
-        None,
-    )
-    .expect("the no-internet launch recipe must build");
-    let npm_prefix = expected_recipe
-        .extra_env
-        .iter()
-        .find(|e| e.name == "npm_config_prefix")
-        .map(|e| e.value.clone())
-        .expect("the launch recipe declares npm_config_prefix");
-    let script = format!(
-        "cat /workspace/marker.txt && \
-         echo rw-probe > /harness/probe.txt && \
-         test \"$ANTHROPIC_BASE_URL\" = \"{base}\" && \
-         test \"$npm_config_prefix\" = \"{npm_prefix}\"",
-        base = expected_recipe.endpoint_config.base_url,
-    );
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &launched.sandbox_id,
-        &recipe_sh(&script, 15_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "in-guest assertions failed (exit {}): {stderr}",
-        report.exit_code
-    );
-    anyhow::ensure!(
-        report.stdout == marker,
-        "stdout should be the project marker bytes (Project mount resolved)"
-    );
-
-    // ---- tag-60 returns the registered recipe's policy verbatim ----
-    let id = d.req_id();
-    let body = round_trip(
-        &mut d.conn,
-        id,
-        proto::client_frame::Body::GetNetworkPolicyForRecipe(
-            proto::GetNetworkPolicyForRecipeRequest {
-                recipe_id: recipe_id.clone(),
-                capability_id: cap.clone(),
-            },
-        ),
-    )
-    .await?;
-    let policy = expect_ok(body, |b| match b {
-        proto::server_frame::Body::GetNetworkPolicyForRecipe(r) => r.policy,
-        _ => None,
-    })?;
-    anyhow::ensure!(
-        Some(policy) == expected_policy,
-        "tag-60 should return the recipe's policy verbatim"
-    );
-
-    // ---- destroy via the returned lifecycle capability ----
-    sandbox_destroy(
-        &mut d,
-        &launched.sandbox_id,
-        &launched.lifecycle_capability_id,
-    )
+        // ---- destroy via the returned lifecycle capability ----
+        sandbox_destroy(d, &launched.sandbox_id, &launched.lifecycle_capability_id).await?;
+        Ok(())
+    })
     .await?;
 
     // ---- audit: the trail links recipe → sandbox → the issued capabilities ----
@@ -2644,7 +2427,7 @@ pub async fn drive_live_seeded_claude_code_install(
     let project = TempDir::new().context("project tempdir")?;
     let work = TempDir::new().context("work tempdir")?;
 
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
+    let mut d = LiveDaemon::spawn().await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -2653,10 +2436,8 @@ pub async fn drive_live_seeded_claude_code_install(
     // The daemon seeded the brokered `claude-code` at first boot; launch THAT
     // one. (This is an install / `claude --version` smoke test — no inference —
     // so the brokered recipe exercises the same setup path; the direct
-    // `claude-code-local` is no longer seeded as of v1.0/0.10.5. On the youki
-    // lane the seed's VM floor means a container-tier copy is launched — see
-    // `launchable_recipe_id`.)
-    let recipe_id = launchable_recipe_id(&mut d, &cap, "claude-code", expected_kind).await?;
+    // `claude-code-local` is no longer seeded as of v1.0/0.10.5.)
+    let recipe_id = seeded_recipe_id(&mut d, &cap, "claude-code").await?;
 
     let Some(launched) = recipe_launch_or_skip(
         &mut d,
@@ -2670,63 +2451,67 @@ pub async fn drive_live_seeded_claude_code_install(
     else {
         return Ok(());
     };
-    anyhow::ensure!(
-        launched.kind == expected_kind,
-        "kind should be {expected_kind}: {}",
-        launched.kind
-    );
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        anyhow::ensure!(
+            launched.kind == expected_kind,
+            "kind should be {expected_kind}: {}",
+            launched.kind
+        );
 
-    // The setup report is the REAL `npm install -g` through the egress proxy.
-    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
-        .context("decode setup ExecutionReportProto")?;
-    let setup_stderr = String::from_utf8_lossy(&setup.stderr).into_owned();
-    anyhow::ensure!(
-        setup.has_exit_code && setup.exit_code == 0,
-        "seeded setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {setup_stderr}",
-        setup.exit_code
-    );
-    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+        // The setup report is the REAL `npm install -g` through the egress proxy.
+        let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+            .context("decode setup ExecutionReportProto")?;
+        let setup_stderr = String::from_utf8_lossy(&setup.stderr).into_owned();
+        anyhow::ensure!(
+            setup.has_exit_code && setup.exit_code == 0,
+            "seeded setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {setup_stderr}",
+            setup.exit_code
+        );
+        eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
 
-    // The installed harness answers --version via the returned exec capability
-    // (PATH carries the seeded npm prefix's bin dir). Generous wall clock: a
-    // first `claude` invocation cold-starts node against the Work mount.
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &launched.sandbox_id,
-        &recipe_sh("claude --version", 60_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "`claude --version` failed (exit {}): {stderr}",
-        report.exit_code
-    );
-    let version = String::from_utf8_lossy(&report.stdout).trim().to_string();
-    anyhow::ensure!(!version.is_empty(), "`claude --version` printed nothing");
-    eprintln!("{test_name}: in-guest claude {version}");
+        // The installed harness answers --version via the returned exec capability
+        // (PATH carries the seeded npm prefix's bin dir). Generous wall clock: a
+        // first `claude` invocation cold-starts node against the Work mount.
+        let report = sandbox_exec_when_ready(
+            d,
+            &launched.sandbox_id,
+            &recipe_sh("claude --version", 60_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "`claude --version` failed (exit {}): {stderr}",
+            report.exit_code
+        );
+        let version = String::from_utf8_lossy(&report.stdout).trim().to_string();
+        anyhow::ensure!(!version.is_empty(), "`claude --version` printed nothing");
+        eprintln!("{test_name}: in-guest claude {version}");
 
-    // The guest's kernel command line, printed whole: the source a VM
-    // backend's pinned seeded-shape line is refreshed from when the
-    // injected env changes (`the_macos_vm_line_is_the_one_a_live_guest_booted`).
-    let cmdline = sandbox_exec(
-        &mut d,
-        &launched.sandbox_id,
-        &recipe_sh("cat /proc/cmdline", 10_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    eprintln!(
-        "{test_name}: GUEST-CMDLINE {}",
-        String::from_utf8_lossy(&cmdline.stdout).trim_end()
-    );
+        // The guest's kernel command line, printed whole: the source a VM
+        // backend's pinned seeded-shape line is refreshed from when the
+        // injected env changes (`the_macos_vm_line_is_the_one_a_live_guest_booted`).
+        let cmdline = sandbox_exec(
+            d,
+            &launched.sandbox_id,
+            &recipe_sh("cat /proc/cmdline", 10_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        eprintln!(
+            "{test_name}: GUEST-CMDLINE {}",
+            String::from_utf8_lossy(&cmdline.stdout).trim_end()
+        );
 
-    sandbox_destroy(
-        &mut d,
-        &launched.sandbox_id,
-        &launched.lifecycle_capability_id,
-    )
+        sandbox_destroy(
+            d,
+            &launched.sandbox_id,
+            &launched.lifecycle_capability_id,
+        )
+        .await?;
+        Ok(())
+    })
     .await?;
     Ok(())
 }
@@ -2781,7 +2566,7 @@ pub async fn drive_live_claude_code_api_flagship(
     let project = TempDir::new().context("project tempdir")?;
     let work = TempDir::new().context("work tempdir")?;
 
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
+    let mut d = LiveDaemon::spawn().await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -2793,19 +2578,13 @@ pub async fn drive_live_claude_code_api_flagship(
     // handle REF — the recipe row carries the credential's UUID, never bytes.
     let credential_id = enroll_credential(&mut d, api_key.as_bytes(), &manage_cap).await?;
     let cred_uuid = Uuid::parse_str(&credential_id).context("credential_id is a UUID")?;
-    let mut recipe = proxenos_recipes::claude_code_variant(
+    let recipe = proxenos_recipes::claude_code_variant(
         "claude-code-api",
         Some("https://api.anthropic.com"),
         Some("claude-haiku-4-5"),
         Some(proxenos_recipes::CredentialId(cred_uuid)),
     )
     .context("build the claude-code-api variant")?;
-    // On Linux a container-tier drive: pinned, since the builder requests the
-    // VM floor (release-readiness T7f); the daemon above holds the opt-in.
-    // Elsewhere the builder's VM floor stands.
-    if cfg!(target_os = "linux") {
-        recipe.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
-    }
     let recipe_id = recipe_register(
         &mut d,
         &recipe_cap,
@@ -2825,118 +2604,122 @@ pub async fn drive_live_claude_code_api_flagship(
     else {
         return Ok(());
     };
-    anyhow::ensure!(
-        launched.kind == expected_kind,
-        "kind should be {expected_kind}: {}",
-        launched.kind
-    );
     let sandbox_id = launched.sandbox_id.clone();
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        anyhow::ensure!(
+            launched.kind == expected_kind,
+            "kind should be {expected_kind}: {}",
+            launched.kind
+        );
 
-    // The setup report is the REAL `npm install -g` through the egress proxy.
-    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
-        .context("decode setup ExecutionReportProto")?;
-    anyhow::ensure!(
-        setup.has_exit_code && setup.exit_code == 0,
-        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
-        setup.exit_code,
-        String::from_utf8_lossy(&setup.stderr)
-    );
-    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+        // The setup report is the REAL `npm install -g` through the egress proxy.
+        let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+            .context("decode setup ExecutionReportProto")?;
+        anyhow::ensure!(
+            setup.has_exit_code && setup.exit_code == 0,
+            "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+            setup.exit_code,
+            String::from_utf8_lossy(&setup.stderr)
+        );
+        eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
 
-    // ---- the 5.4 live assertion: exact-value injected env ------------------
-    // The launch-issued handle resolved post-handshake into the spec env: the
-    // key var carries the enrolled key's EXACT bytes (sha256 compare, never
-    // echoed) and the endpoint-controlled vars are untouched by the handle.
-    let env_script = format!(
-        "test \"$(printf %s \"$ANTHROPIC_API_KEY\" | sha256sum | cut -d' ' -f1)\" = \"{key_hash}\" \
-         && test \"$ANTHROPIC_BASE_URL\" = \"https://api.anthropic.com\" \
-         && test \"$ANTHROPIC_MODEL\" = \"claude-haiku-4-5\""
-    );
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(&env_script, 15_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "in-guest credential-env assertion failed (exit {}): stderr: {}",
-        report.exit_code,
-        String::from_utf8_lossy(&report.stderr)
-    );
-    eprintln!("{test_name}: in-guest $ANTHROPIC_API_KEY matches the enrolled key (sha256)");
-
-    // ---- the flagship round-trip --------------------------------------------
-    // A one-sentence prompt against the pinned haiku model. Claude swallows
-    // some failures into a silent zero-exit (4.7-proven), so the debug-log
-    // tail + the daemon-side egress decisions ride the failure message.
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(
-            "claude --debug -p 'Reply with exactly the single word: proxenos' \
-             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
-             cat /harness/claude-stderr.txt >&2; \
-             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
-             exit $rc",
-            180_000,
-        ),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-    let events = {
-        let id = d.req_id();
-        let body = round_trip(
-            &mut d.conn,
-            id,
-            proto::client_frame::Body::ListRecentNetworkEvents(
-                proto::ListRecentNetworkEventsRequest {
-                    sandbox_id: sandbox_id.clone(),
-                    limit: 16,
-                    after_event_id: String::new(),
-                },
-            ),
+        // ---- the 5.4 live assertion: exact-value injected env ------------------
+        // The launch-issued handle resolved post-handshake into the spec env: the
+        // key var carries the enrolled key's EXACT bytes (sha256 compare, never
+        // echoed) and the endpoint-controlled vars are untouched by the handle.
+        let env_script = format!(
+            "test \"$(printf %s \"$ANTHROPIC_API_KEY\" | sha256sum | cut -d' ' -f1)\" = \"{key_hash}\" \
+             && test \"$ANTHROPIC_BASE_URL\" = \"https://api.anthropic.com\" \
+             && test \"$ANTHROPIC_MODEL\" = \"claude-haiku-4-5\""
+        );
+        let report = sandbox_exec_when_ready(
+            d,
+            &sandbox_id,
+            &recipe_sh(&env_script, 15_000),
+            &launched.exec_capability_id,
         )
         .await?;
-        expect_ok(body, |b| match b {
-            proto::server_frame::Body::ListRecentNetworkEvents(r) => Some(r),
-            _ => None,
-        })?
-    };
-    let egress: Vec<String> = events
-        .events
-        .iter()
-        .map(|e| {
-            format!(
-                "{} {}:{} {}",
-                e.decision, e.destination_host, e.destination_port, e.reason
-            )
-        })
-        .collect();
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "claude -p against api.anthropic.com failed (exit {}): stderr: {stderr}; \
-         stdout: {stdout}; egress: {egress:?}",
-        report.exit_code
-    );
-    anyhow::ensure!(
-        !stdout.trim().is_empty(),
-        "claude -p printed nothing; stderr: {stderr}; egress: {egress:?}"
-    );
-    // The inference hop itself went through the CONNECT egress, authorized by
-    // the recipe-derived destination.
-    anyhow::ensure!(
-        events.events.iter().any(|e| e.decision == "allowed"
-            && e.destination_host == "api.anthropic.com"
-            && e.destination_port == 443),
-        "expected an allowed CONNECT to api.anthropic.com:443; egress: {egress:?}"
-    );
-    eprintln!("{test_name}: claude replied: {}", stdout.trim());
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "in-guest credential-env assertion failed (exit {}): stderr: {}",
+            report.exit_code,
+            String::from_utf8_lossy(&report.stderr)
+        );
+        eprintln!("{test_name}: in-guest $ANTHROPIC_API_KEY matches the enrolled key (sha256)");
 
-    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+        // ---- the flagship round-trip --------------------------------------------
+        // A one-sentence prompt against the pinned haiku model. Claude swallows
+        // some failures into a silent zero-exit (4.7-proven), so the debug-log
+        // tail + the daemon-side egress decisions ride the failure message.
+        let report = sandbox_exec_when_ready(
+            d,
+            &sandbox_id,
+            &recipe_sh(
+                "claude --debug -p 'Reply with exactly the single word: proxenos' \
+                 --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+                 cat /harness/claude-stderr.txt >&2; \
+                 tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+                 exit $rc",
+                180_000,
+            ),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+        let events = {
+            let id = d.req_id();
+            let body = round_trip(
+                &mut d.conn,
+                id,
+                proto::client_frame::Body::ListRecentNetworkEvents(
+                    proto::ListRecentNetworkEventsRequest {
+                        sandbox_id: sandbox_id.clone(),
+                        limit: 16,
+                        after_event_id: String::new(),
+                    },
+                ),
+            )
+            .await?;
+            expect_ok(body, |b| match b {
+                proto::server_frame::Body::ListRecentNetworkEvents(r) => Some(r),
+                _ => None,
+            })?
+        };
+        let egress: Vec<String> = events
+            .events
+            .iter()
+            .map(|e| {
+                format!(
+                    "{} {}:{} {}",
+                    e.decision, e.destination_host, e.destination_port, e.reason
+                )
+            })
+            .collect();
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "claude -p against api.anthropic.com failed (exit {}): stderr: {stderr}; \
+             stdout: {stdout}; egress: {egress:?}",
+            report.exit_code
+        );
+        anyhow::ensure!(
+            !stdout.trim().is_empty(),
+            "claude -p printed nothing; stderr: {stderr}; egress: {egress:?}"
+        );
+        // The inference hop itself went through the CONNECT egress, authorized by
+        // the recipe-derived destination.
+        anyhow::ensure!(
+            events.events.iter().any(|e| e.decision == "allowed"
+                && e.destination_host == "api.anthropic.com"
+                && e.destination_port == 443),
+            "expected an allowed CONNECT to api.anthropic.com:443; egress: {egress:?}"
+        );
+        eprintln!("{test_name}: claude replied: {}", stdout.trim());
+
+        sandbox_destroy(d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+        Ok(())
+    })
+    .await?;
 
     // ---- audit ---------------------------------------------------------------
     let (_store, audit) = d.shutdown_and_open_audit().await?;
@@ -3123,29 +2906,9 @@ pub async fn set_class_override(
     Ok(())
 }
 
-/// The recipe id a container-lane live driver should LAUNCH for a seeded
-/// harness (byzantion/8.3). The seeded brokered recipes request the VM
-/// floor (ledger 12), so on the youki lane (`expected_kind ==
-/// "native_linux"`) launching the seed would not reach youki: it refuses
-/// `unavailable` where there is no Firecracker tier, and boots a micro-VM
-/// where there is (the self-hosted guests). These drivers instead register a
-/// container-tier copy of the seed — ledger 12's recorded remedy
-/// (`recipe register --tier container`), exercised for real — and launch
-/// that. The macOS lane launches the seed unedited (`NativeVm` resolves to
-/// AVF; role mounts bind the drivers' host paths as virtio-fs shares).
-/// CAUTION for the FC lane: a Linux `native_linux_vm` driver ALSO gets the
-/// seed unedited from this helper, but it must NOT use
-/// `recipe_launch_or_skip` — that helper supplies BOTH role paths, and on
-/// this tier the harness role is always guest scratch (byzantion/9.5), so a
-/// supplied harness path is a `bad_request`. Use
-/// `recipe_launch_no_host_paths_or_skip` for the scratch launch; a
-/// workspace-sharing FC driver supplies the workspace path ALONE.
-pub async fn launchable_recipe_id(
-    d: &mut LiveDaemon,
-    recipe_cap: &str,
-    name: &str,
-    expected_kind: &str,
-) -> Result<String> {
+/// The id of a recipe the daemon seeded, by name. The seeds request the VM, which
+/// is the host's own tier on every system.
+async fn seeded_recipe_id(d: &mut LiveDaemon, recipe_cap: &str, name: &str) -> Result<String> {
     let id = d.req_id();
     let body = round_trip(
         &mut d.conn,
@@ -3165,21 +2928,7 @@ pub async fn launchable_recipe_id(
         .iter()
         .find(|r| r.name == name)
         .ok_or_else(|| anyhow!("the seeded {name:?} recipe is missing"))?;
-    let vm_floor =
-        seed.kind_requested == sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32;
-    if expected_kind != "native_linux" || !vm_floor {
-        return Ok(seed.id.clone());
-    }
-    let mut copy = seed.clone();
-    copy.id = String::new(); // server-assigned on register
-    copy.name = format!("{name}-container");
-    copy.kind_requested = sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32;
-    let copy_id = recipe_register(d, recipe_cap, copy).await?;
-    eprintln!(
-        "launchable_recipe_id: seeded {name:?} requests the VM floor; registered the \
-         container-tier copy {copy_id} (the `--tier container` remedy path) for the youki lane"
-    );
-    Ok(copy_id)
+    Ok(seed.id.clone())
 }
 
 /// The v1.0/phase-7 FLAGSHIP live validation (milestone 7.4, acceptance #8):
@@ -3196,11 +2945,8 @@ pub async fn launchable_recipe_id(
 ///    base URL, `model_override: "proxenos/default"` (the seeded
 ///    `AliasTarget::Any` alias: "my best available", no class floor — so
 ///    the unclassified pool routes; the 4.7 friction retired with zero
-///    setup). The real `npm install -g` rides the CONNECT egress. On the
-///    macOS lane the seed launches unedited; on the youki lane the seed's
-///    byzantion/8.3 VM floor means a container-tier copy is registered
-///    and launched instead (`launchable_recipe_id` — the `--tier
-///    container` remedy path, exercised for real).
+///    setup). The real `npm install -g` rides the CONNECT egress. The
+///    seed launches unedited on every system.
 /// 3. In-guest env assertion: `$ANTHROPIC_BASE_URL` is the TRANSLATED pump
 ///    address (`http://127.0.0.1:52002`, no `/v1` — the suffix convention)
 ///    and `$ANTHROPIC_MODEL` is the alias — the sentinel never reached the
@@ -3252,7 +2998,7 @@ async fn drive_live_claude_code_broker_local_engine(
 
     // A short probe interval so the just-registered backend's pools appear
     // promptly (the immediate first tick fires pre-registration, a no-op).
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 2).await?;
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -3268,21 +3014,15 @@ async fn drive_live_claude_code_broker_local_engine(
         engine.engine_label
     );
 
-    // ---- the daemon-seeded broker recipe (youki lane: its container-tier
-    // copy — byzantion/8.3; FC lane: the seed UNEDITED, launched with no
-    // host paths — byzantion/8.5; see launchable_recipe_id) --------------
-    let recipe_id = launchable_recipe_id(&mut d, &recipe_cap, "claude-code", expected_kind).await?;
-    let Some(launched) = recipe_launch_for_kind_or_skip(
-        &mut d,
-        &recipe_cap,
-        &recipe_id,
-        expected_kind,
-        project.path(),
-        work.path(),
-        test_name,
-    )
-    .await?
-    else {
+    // ---- the daemon-seeded broker recipe, UNEDITED ------------------------
+    let recipe_id = seeded_recipe_id(&mut d, &recipe_cap, "claude-code").await?;
+    let launched = if expected_kind == "native_linux_vm" && !engine.shares_workspace_on_linux {
+        recipe_launch_no_host_paths_or_skip(&mut d, &recipe_cap, &recipe_id, test_name).await?
+    } else {
+        let (project, work) = (project.path(), work.path());
+        recipe_launch_or_skip(&mut d, &recipe_cap, &recipe_id, project, work, test_name).await?
+    };
+    let Some(launched) = launched else {
         return Ok(());
     };
     let sandbox_id = launched.sandbox_id.clone();
@@ -3450,6 +3190,10 @@ struct LocalEngineLive {
     default_base_url: &'static str,
     /// The backend kind to register.
     kind: proxenos_pools::BackendKind,
+    /// Whether the brokered flagship shares a workspace folder on Linux. The other
+    /// engines launch with no host path there (byzantion/8.5's scratch launch), so
+    /// both shapes are driven. Off Linux it always shares its folders.
+    shares_workspace_on_linux: bool,
 }
 
 /// The v1.0/7.4 brokered flagship against a local **oMLX** backend (the founding
@@ -3470,6 +3214,7 @@ pub async fn drive_live_claude_code_broker_flagship(
             base_url_env: "PROXENOS_LIVE_OMLX_BASE_URL",
             default_base_url: "http://127.0.0.1:8000/v1",
             kind: proxenos_pools::BackendKind::Mlx,
+            shares_workspace_on_linux: true,
         },
     )
     .await
@@ -3479,9 +3224,7 @@ pub async fn drive_live_claude_code_broker_flagship(
 /// the same founding loop, proving LM Studio is a dual-flavor local peer Claude
 /// Code reaches with no translation (the macOS half of decision 9; the Linux
 /// half is the next phase's hard gate). The seeded `claude-code` recipe is
-/// launched via `launchable_recipe_id` (macOS: the seed unedited; youki
-/// lane: its container-tier copy — byzantion/8.3): the Anthropic
-/// `/v1/messages` flavor passes through to LM
+/// launched unedited: the Anthropic `/v1/messages` flavor passes through to LM
 /// Studio byte-for-byte. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
 /// `PROXENOS_LIVE_LMSTUDIO_TESTS` + `PROXENOS_LIVE_LMSTUDIO_MODEL`
 /// (`PROXENOS_LIVE_LMSTUDIO_BASE_URL` overrides the `http://127.0.0.1:1234/v1`
@@ -3500,6 +3243,7 @@ pub async fn drive_live_claude_code_broker_lmstudio(
             base_url_env: "PROXENOS_LIVE_LMSTUDIO_BASE_URL",
             default_base_url: "http://127.0.0.1:1234/v1",
             kind: proxenos_pools::BackendKind::LmStudio,
+            shares_workspace_on_linux: false,
         },
     )
     .await
@@ -3509,8 +3253,7 @@ pub async fn drive_live_claude_code_broker_lmstudio(
 /// local **vLLM** backend — the same founding loop, proving vLLM is a
 /// dual-flavor local peer Claude Code reaches with no translation (its native
 /// Anthropic `/v1/messages` ships on the default server since v0.11.1). The
-/// seeded `claude-code` recipe is launched via `launchable_recipe_id`
-/// (macOS: unedited; youki lane: its container-tier copy — byzantion/8.3).
+/// seeded `claude-code` recipe is launched unedited.
 /// The serving side needs the
 /// tool flags (`--enable-auto-tool-choice --tool-call-parser <parser>`) for
 /// Claude Code's tool calls — a launch-flag matter, not a Proxenos one. Gated on
@@ -3531,6 +3274,7 @@ pub async fn drive_live_claude_code_broker_vllm(
             base_url_env: "PROXENOS_LIVE_VLLM_BASE_URL",
             default_base_url: "http://127.0.0.1:8000/v1",
             kind: proxenos_pools::BackendKind::Vllm,
+            shares_workspace_on_linux: false,
         },
     )
     .await
@@ -3602,8 +3346,9 @@ async fn drive_live_claude_code_workspace_share(
     // guest's writes land here directly (the host reads the backing dir, not
     // through 9p).
     let workspace = TempDir::new().context("workspace share tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
 
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 2).await?;
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -3619,12 +3364,13 @@ async fn drive_live_claude_code_workspace_share(
 
     // The seeded broker recipe UNEDITED (VM floor), launched WORKSPACE-ONLY so
     // /workspace is a 9p share and /harness stays guest tmpfs.
-    let recipe_id = launchable_recipe_id(&mut d, &recipe_cap, "claude-code", expected_kind).await?;
-    let Some(launched) = recipe_launch_workspace_share_or_skip(
+    let recipe_id = seeded_recipe_id(&mut d, &recipe_cap, "claude-code").await?;
+    let Some(launched) = recipe_launch_or_skip(
         &mut d,
         &recipe_cap,
         &recipe_id,
         workspace.path(),
+        work.path(),
         test_name,
     )
     .await?
@@ -3855,6 +3601,7 @@ pub async fn drive_live_claude_code_workspace_share_vllm(
             base_url_env: "PROXENOS_LIVE_VLLM_BASE_URL",
             default_base_url: "http://127.0.0.1:8000/v1",
             kind: proxenos_pools::BackendKind::Vllm,
+            shares_workspace_on_linux: false,
         },
     )
     .await
@@ -3937,7 +3684,7 @@ async fn drive_live_harness_broker_local_engine(
     )
     .context("seed the project README")?;
 
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 2).await?;
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -3953,7 +3700,7 @@ async fn drive_live_harness_broker_local_engine(
 
     // Both phase-11 harnesses are seeded defaults — the daemon seeds claude-code
     // + pi + opencode on first boot, so launch the seeded recipe by name.
-    let recipe_id = launchable_recipe_id(&mut d, &recipe_cap, harness.name, expected_kind).await?;
+    let recipe_id = seeded_recipe_id(&mut d, &recipe_cap, harness.name).await?;
     let Some(launched) = recipe_launch_or_skip(
         &mut d,
         &recipe_cap,
@@ -3966,120 +3713,124 @@ async fn drive_live_harness_broker_local_engine(
     else {
         return Ok(());
     };
-    anyhow::ensure!(
-        launched.kind == expected_kind,
-        "kind should be {expected_kind}: {}",
-        launched.kind
-    );
     let sandbox_id = launched.sandbox_id.clone();
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        anyhow::ensure!(
+            launched.kind == expected_kind,
+            "kind should be {expected_kind}: {}",
+            launched.kind
+        );
 
-    // (1) The heredoc ran: write-config + npm-install the harness succeeded.
-    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
-        .context("decode setup ExecutionReportProto")?;
-    anyhow::ensure!(
-        setup.has_exit_code && setup.exit_code == 0,
-        "{} setup_command (write config + npm install) failed (exit {}): {}",
-        harness.name,
-        setup.exit_code,
-        String::from_utf8_lossy(&setup.stderr)
-    );
-    eprintln!("{test_name}: in-guest setup (config write + install) OK");
+        // (1) The heredoc ran: write-config + npm-install the harness succeeded.
+        let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+            .context("decode setup ExecutionReportProto")?;
+        anyhow::ensure!(
+            setup.has_exit_code && setup.exit_code == 0,
+            "{} setup_command (write config + npm install) failed (exit {}): {}",
+            harness.name,
+            setup.exit_code,
+            String::from_utf8_lossy(&setup.stderr)
+        );
+        eprintln!("{test_name}: in-guest setup (config write + install) OK");
 
-    // (2) The config was written FROM the injected env — it carries the
-    // translated in-guest pump address, never the `proxenos://broker` sentinel.
-    let cfg_script = format!(
-        "grep -q '127.0.0.1:52002' '{}' && ! grep -q 'proxenos://broker' '{}'",
-        harness.config_guest_path, harness.config_guest_path
-    );
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(&cfg_script, 15_000),
-        &launched.exec_capability_id,
-    )
+        // (2) The config was written FROM the injected env — it carries the
+        // translated in-guest pump address, never the `proxenos://broker` sentinel.
+        let cfg_script = format!(
+            "grep -q '127.0.0.1:52002' '{}' && ! grep -q 'proxenos://broker' '{}'",
+            harness.config_guest_path, harness.config_guest_path
+        );
+        let report = sandbox_exec_when_ready(
+            d,
+            &sandbox_id,
+            &recipe_sh(&cfg_script, 15_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "{}'s config at {} must contain the translated pump address (127.0.0.1:52002) \
+             and NOT the broker sentinel (exit {}): {}",
+            harness.name,
+            harness.config_guest_path,
+            report.exit_code,
+            String::from_utf8_lossy(&report.stderr)
+        );
+        eprintln!("{test_name}: in-guest config written from $OPENAI_BASE_URL (pump address) ✓");
+
+        // The OpenAI env trio carries the translated pump (/v1 base) + the alias.
+        let env_script = "test \"$OPENAI_BASE_URL\" = \"http://127.0.0.1:52002/v1\" \
+             && test \"$OPENAI_MODEL\" = \"proxenos/default\" \
+             && test \"$OPENAI_API_KEY\" = \"proxenos-keyless-local\"";
+        let report = sandbox_exec_when_ready(
+            d,
+            &sandbox_id,
+            &recipe_sh(env_script, 15_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "in-guest OpenAI env assertion failed (exit {}): {}",
+            report.exit_code,
+            String::from_utf8_lossy(&report.stderr)
+        );
+
+        // The flagship: harness reads the magic word via a TOOL + replies through
+        // the broker channel to the local pool.
+        let report = sandbox_exec_when_ready(
+            d,
+            &sandbox_id,
+            &recipe_sh(harness.tool_task_script, 300_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "{} brokered tool-task failed (exit {}): stderr: {stderr}; stdout: {stdout}",
+            harness.name,
+            report.exit_code
+        );
+        anyhow::ensure!(
+            stdout.contains(MAGIC),
+            "{} did not read + report the magic word {MAGIC} (the tool-call round-trip \
+             failed); stdout: {stdout}; stderr: {stderr}",
+            harness.name
+        );
+        eprintln!(
+            "{test_name}: {} (brokered, local {}) read the magic word via a tool ✓",
+            harness.name, engine.engine_label
+        );
+
+        // ---- egress containment: a cloud inference host is DENIED --------------
+        // The recipe's `harness_egress_policy` allows npm + github only — NO
+        // inference destination (brokered inference rides the per-sandbox channel,
+        // not egress). Prove that containment end-to-end, not just by composition:
+        // a CONNECT to a cloud endpoint (api.openai.com) through the in-guest egress
+        // proxy must be refused at the policy gate. The proxy denies on the CONNECT
+        // host:port BEFORE any DNS, so it is deterministic; the daemon-side
+        // `network.connection_denied` audit (below) is the unambiguous proof, not the
+        // in-guest tool's exit. (git inherits the platform-injected `https_proxy`.)
+        let denied = sandbox_exec_when_ready(
+            d,
+            &sandbox_id,
+            &git_clone_cmd(
+                "https://api.openai.com/proxenos-egress-deny-probe",
+                "/harness/egress-deny-probe",
+            ),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        eprintln!(
+            "{test_name}: cloud egress probe (api.openai.com) exit={} (expected non-zero — denied)",
+            denied.exit_code
+        );
+
+        sandbox_destroy(d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+        Ok(())
+    })
     .await?;
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "{}'s config at {} must contain the translated pump address (127.0.0.1:52002) \
-         and NOT the broker sentinel (exit {}): {}",
-        harness.name,
-        harness.config_guest_path,
-        report.exit_code,
-        String::from_utf8_lossy(&report.stderr)
-    );
-    eprintln!("{test_name}: in-guest config written from $OPENAI_BASE_URL (pump address) ✓");
-
-    // The OpenAI env trio carries the translated pump (/v1 base) + the alias.
-    let env_script = "test \"$OPENAI_BASE_URL\" = \"http://127.0.0.1:52002/v1\" \
-         && test \"$OPENAI_MODEL\" = \"proxenos/default\" \
-         && test \"$OPENAI_API_KEY\" = \"proxenos-keyless-local\"";
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(env_script, 15_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "in-guest OpenAI env assertion failed (exit {}): {}",
-        report.exit_code,
-        String::from_utf8_lossy(&report.stderr)
-    );
-
-    // The flagship: harness reads the magic word via a TOOL + replies through
-    // the broker channel to the local pool.
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(harness.tool_task_script, 300_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "{} brokered tool-task failed (exit {}): stderr: {stderr}; stdout: {stdout}",
-        harness.name,
-        report.exit_code
-    );
-    anyhow::ensure!(
-        stdout.contains(MAGIC),
-        "{} did not read + report the magic word {MAGIC} (the tool-call round-trip \
-         failed); stdout: {stdout}; stderr: {stderr}",
-        harness.name
-    );
-    eprintln!(
-        "{test_name}: {} (brokered, local {}) read the magic word via a tool ✓",
-        harness.name, engine.engine_label
-    );
-
-    // ---- egress containment: a cloud inference host is DENIED --------------
-    // The recipe's `harness_egress_policy` allows npm + github only — NO
-    // inference destination (brokered inference rides the per-sandbox channel,
-    // not egress). Prove that containment end-to-end, not just by composition:
-    // a CONNECT to a cloud endpoint (api.openai.com) through the in-guest egress
-    // proxy must be refused at the policy gate. The proxy denies on the CONNECT
-    // host:port BEFORE any DNS, so it is deterministic; the daemon-side
-    // `network.connection_denied` audit (below) is the unambiguous proof, not the
-    // in-guest tool's exit. (git inherits the platform-injected `https_proxy`.)
-    let denied = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &git_clone_cmd(
-            "https://api.openai.com/proxenos-egress-deny-probe",
-            "/harness/egress-deny-probe",
-        ),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    eprintln!(
-        "{test_name}: cloud egress probe (api.openai.com) exit={} (expected non-zero — denied)",
-        denied.exit_code
-    );
-
-    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
 
     // route.decided proves the inference went THROUGH the daemon to the pool.
     let (_store, audit) = d.shutdown_and_open_audit().await?;
@@ -4151,6 +3902,7 @@ pub async fn drive_live_pi_broker_flagship(expected_kind: &str, test_name: &str)
             base_url_env: "PROXENOS_LIVE_OMLX_BASE_URL",
             default_base_url: "http://127.0.0.1:8000/v1",
             kind: proxenos_pools::BackendKind::Mlx,
+            shares_workspace_on_linux: true,
         },
         HarnessBrokerLive {
             name: "pi",
@@ -4179,6 +3931,7 @@ pub async fn drive_live_pi_broker_vllm(expected_kind: &str, test_name: &str) -> 
             base_url_env: "PROXENOS_LIVE_VLLM_BASE_URL",
             default_base_url: "http://127.0.0.1:8000/v1",
             kind: proxenos_pools::BackendKind::Vllm,
+            shares_workspace_on_linux: false,
         },
         HarnessBrokerLive {
             name: "pi",
@@ -4211,6 +3964,7 @@ pub async fn drive_live_opencode_broker_flagship(
             base_url_env: "PROXENOS_LIVE_OMLX_BASE_URL",
             default_base_url: "http://127.0.0.1:8000/v1",
             kind: proxenos_pools::BackendKind::Mlx,
+            shares_workspace_on_linux: true,
         },
         HarnessBrokerLive {
             name: "opencode",
@@ -4266,7 +4020,7 @@ pub async fn drive_live_claude_code_broker_hosted(
     let project = TempDir::new().context("project tempdir")?;
     let work = TempDir::new().context("work tempdir")?;
 
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 2).await?;
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -4347,19 +4101,13 @@ pub async fn drive_live_claude_code_broker_hosted(
     eprintln!("{test_name}: hosted pool {pool_id} + allow_hosted alias {HOSTED_ALIAS} ready");
 
     // ---- a broker variant pinned to the hosted alias ------------------------
-    let mut recipe = proxenos_recipes::claude_code_variant(
+    let recipe = proxenos_recipes::claude_code_variant(
         "claude-code-broker-hosted",
         Some(proxenos_recipes::BROKER_BASE_URL),
         Some(HOSTED_ALIAS),
         None,
     )
     .context("build the brokered hosted variant")?;
-    // On Linux a container-tier drive: pinned, since the builder requests the
-    // VM floor (release-readiness T7f); the daemon above holds the opt-in.
-    // Elsewhere the builder's VM floor stands.
-    if cfg!(target_os = "linux") {
-        recipe.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
-    }
     let recipe_id = recipe_register(
         &mut d,
         &recipe_cap,
@@ -4379,52 +4127,56 @@ pub async fn drive_live_claude_code_broker_hosted(
     else {
         return Ok(());
     };
-    anyhow::ensure!(
-        launched.kind == expected_kind,
-        "kind should be {expected_kind}: {}",
-        launched.kind
-    );
     let sandbox_id = launched.sandbox_id.clone();
-    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
-        .context("decode setup ExecutionReportProto")?;
-    anyhow::ensure!(
-        setup.has_exit_code && setup.exit_code == 0,
-        "setup npm install failed (exit {}): {}",
-        setup.exit_code,
-        String::from_utf8_lossy(&setup.stderr)
-    );
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        anyhow::ensure!(
+            launched.kind == expected_kind,
+            "kind should be {expected_kind}: {}",
+            launched.kind
+        );
+        let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+            .context("decode setup ExecutionReportProto")?;
+        anyhow::ensure!(
+            setup.has_exit_code && setup.exit_code == 0,
+            "setup npm install failed (exit {}): {}",
+            setup.exit_code,
+            String::from_utf8_lossy(&setup.stderr)
+        );
 
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(
-            "claude --debug -p 'Reply with exactly the single word: proxenos' \
-             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
-             cat /harness/claude-stderr.txt >&2; \
-             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
-             exit $rc",
-            180_000,
-        ),
-        &launched.exec_capability_id,
-    )
+        let report = sandbox_exec_when_ready(
+            d,
+            &sandbox_id,
+            &recipe_sh(
+                "claude --debug -p 'Reply with exactly the single word: proxenos' \
+                 --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+                 cat /harness/claude-stderr.txt >&2; \
+                 tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+                 exit $rc",
+                180_000,
+            ),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "brokered hosted claude -p failed (exit {}): stderr: {stderr}; stdout: {stdout}",
+            report.exit_code
+        );
+        anyhow::ensure!(
+            !stdout.trim().is_empty(),
+            "claude -p printed nothing; stderr: {stderr}"
+        );
+        eprintln!(
+            "{test_name}: claude (brokered, hosted) replied: {}",
+            stdout.trim()
+        );
+
+        sandbox_destroy(d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+        Ok(())
+    })
     .await?;
-    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "brokered hosted claude -p failed (exit {}): stderr: {stderr}; stdout: {stdout}",
-        report.exit_code
-    );
-    anyhow::ensure!(
-        !stdout.trim().is_empty(),
-        "claude -p printed nothing; stderr: {stderr}"
-    );
-    eprintln!(
-        "{test_name}: claude (brokered, hosted) replied: {}",
-        stdout.trim()
-    );
-
-    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
 
     let (_store, audit) = d.shutdown_and_open_audit().await?;
     let chain = audit.verify_chain(false).await.context("verify chain")?;
@@ -4697,7 +4449,7 @@ pub fn tmux_attach_request(
 
 /// The `sandbox attach --tmux` reattach drive, backend-neutral like
 /// [`drive_live_pty_attach`]; each tier's file contributes its gate, the
-/// kind it requests and expects, and the tier's two socket arguments.
+/// kind it expects, and the tier's two socket arguments.
 ///
 /// Attach into a tmux session, set a variable in the pane's shell and print
 /// a UTF-8 needle, DROP the connection (the entrypoint hangs the tmux client
@@ -4713,48 +4465,26 @@ pub fn tmux_attach_request(
 /// reason; on the Firecracker tier both go through
 /// [`defer_firecracker_tier`].
 pub async fn drive_live_tmux_reattach(
-    kind_requested: sbx::SandboxKindRequestProto,
     expected_kind: &str,
     socket: [&str; 2],
     test_name: &str,
 ) -> Result<()> {
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
+    let mut d = LiveDaemon::spawn().await?;
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
     let mut limits = minimal_limits();
     limits.wall_time_ms = 180_000;
-    let spec = sbx::SandboxSpecProto {
-        kind_requested: kind_requested as i32,
-        limits: Some(limits),
-        mounts: vec![daemon_socket_mount()],
-        env: vec![],
-        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
-        wasm_module_id: String::new(),
-        wasi_features: None,
-        label: format!("live-e2e {test_name}"),
-        recipe_content_hash: String::new(),
-        recipe_id: String::new(),
-        name_hint: "tmux-reattach".into(),
-        policy: None,
-    }
-    .encode_to_vec();
-    let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
-        Ok(c) => c.sandbox_id,
-        Err(e) => {
-            // Only a Firecracker `unavailable` (`sandbox_create`'s
-            // "SandboxCreate error unavailable:") is a tier-less host, gated
-            // by PROXENOS_REQUIRE_FIRECRACKER_TIER (the self-hosted guests).
-            // Any other failure, on any tier, is gated as a fault.
-            let why = format!("sandbox create failed: {e}");
-            if expected_kind == "native_linux_vm"
-                && e.to_string()
-                    .starts_with("SandboxCreate error unavailable:")
-            {
-                defer_firecracker_tier(test_name, &why);
-            } else {
-                defer_live_sandbox(test_name, &why);
-            }
-            return Ok(());
-        }
+    let Some((sandbox_id, _exec_cap)) = create_live(
+        &mut d,
+        &lifecycle_cap,
+        vec![daemon_socket_mount()],
+        vec![],
+        limits,
+        "tmux-reattach",
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
     };
     // Destroy on EVERY exit after the create, a failed assertion included: a
     // Firecracker VM can outlive a killed daemon, so an early `?` could orphan it.
@@ -4921,57 +4651,28 @@ struct TtyHardening {
 ///   what ssh, git and less do for a prompt;
 /// - the guest's `/tmp` is `nosuid,nodev` and sized at half the sandbox's
 ///   memory (`minimal_limits`: 256 MiB, so 128 MiB);
-/// - the devpts instance is `nosuid,noexec`, and on the container tier
-///   capped (`max=`);
-/// - where `tty_ioctls_denied` (the Firecracker in-guest seccomp filter),
-///   `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` return EPERM. Elsewhere their
-///   outcome is printed, not asserted.
+/// - the devpts instance is `nosuid,noexec`;
+/// - `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` return EPERM (the Firecracker
+///   in-guest seccomp filter).
 ///
-/// A tier this host cannot create skips with the reason (on the Firecracker
-/// tier through [`defer_firecracker_tier`]).
-pub async fn drive_live_pty_tty_hardening(
-    kind_requested: sbx::SandboxKindRequestProto,
-    expected_kind: &str,
-    tty_ioctls_denied: bool,
-    test_name: &str,
-) -> Result<()> {
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
+/// A host without the tier skips with the reason ([`defer_firecracker_tier`]).
+pub async fn drive_live_pty_tty_hardening(expected_kind: &str, test_name: &str) -> Result<()> {
+    let mut d = LiveDaemon::spawn().await?;
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
     let mut limits = minimal_limits();
     limits.wall_time_ms = 180_000;
-    let spec = sbx::SandboxSpecProto {
-        kind_requested: kind_requested as i32,
-        limits: Some(limits),
-        mounts: vec![daemon_socket_mount()],
-        env: vec![],
-        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
-        wasm_module_id: String::new(),
-        wasi_features: None,
-        label: format!("live-e2e {test_name}"),
-        recipe_content_hash: String::new(),
-        recipe_id: String::new(),
-        name_hint: "tty-hardening".into(),
-        policy: None,
-    }
-    .encode_to_vec();
-    let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
-        Ok(c) => c.sandbox_id,
-        Err(e) => {
-            // Only a Firecracker `unavailable` (`sandbox_create`'s
-            // "SandboxCreate error unavailable:") is a tier-less host, gated
-            // by PROXENOS_REQUIRE_FIRECRACKER_TIER (the self-hosted guests).
-            // Any other failure, on any tier, is gated as a fault.
-            let why = format!("sandbox create failed: {e}");
-            if expected_kind == "native_linux_vm"
-                && e.to_string()
-                    .starts_with("SandboxCreate error unavailable:")
-            {
-                defer_firecracker_tier(test_name, &why);
-            } else {
-                defer_live_sandbox(test_name, &why);
-            }
-            return Ok(());
-        }
+    let Some((sandbox_id, _exec_cap)) = create_live(
+        &mut d,
+        &lifecycle_cap,
+        vec![daemon_socket_mount()],
+        vec![],
+        limits,
+        "tty-hardening",
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
     };
     // Destroy on EVERY exit after the create, as the tmux drive does: a
     // Firecracker VM can outlive a killed daemon.
@@ -5021,20 +4722,11 @@ pub async fn drive_live_pty_tty_hardening(
             seen.pts_options
         );
     }
-    if expected_kind == "native_linux" {
-        anyhow::ensure!(
-            pts.iter().any(|o| o.starts_with("max=")),
-            "the container devpts has no max=: {:?}",
-            seen.pts_options
-        );
-    }
-    if tty_ioctls_denied {
-        anyhow::ensure!(
-            seen.tty_ioctls == "1,1,1",
-            "TIOCSTI, TIOCCONS and TIOCLINUX must each return EPERM (1): {:?}",
-            seen.tty_ioctls
-        );
-    }
+    anyhow::ensure!(
+        seen.tty_ioctls == "1,1,1",
+        "TIOCSTI, TIOCCONS and TIOCLINUX must each return EPERM (1): {:?}",
+        seen.tty_ioctls
+    );
     eprintln!("{test_name}: PASS on {expected_kind}");
     Ok(())
 }
@@ -5099,18 +4791,14 @@ async fn tty_hardening_steps(
 /// (exec_started{tty=true} ×2, the exit_code=7 and signal=1 outcomes,
 /// chain verify).
 pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Result<()> {
-    // Opt-in: the live interactive-PTY attach needs a host whose rootless
-    // in-container PTY substrate stands up (the devbox; not hosted CI). The
-    // sandbox-create skip below only catches "no image / backend unavailable" —
-    // on the hosted rootless runner the create succeeds but the PTY setup dies,
-    // so this drive needs its own gate (mirrors `real_internet_skip_reason`).
-    // A micro-VM has its PTYs from its own kernel: only its tier's gate applies.
-    let micro_vm = expected_kind == "native_linux_vm";
-    if !micro_vm && let Some(reason) = live_pty_skip_reason() {
+    // Opt-in on macOS only: a Firecracker drive has its tier's gate.
+    if !cfg!(target_os = "linux")
+        && let Some(reason) = live_pty_skip_reason()
+    {
         eprintln!("skipping {test_name}: {reason}");
         return Ok(());
     }
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 86_400).await?;
+    let mut d = LiveDaemon::spawn().await?;
     // (open_owner_lifecycle opens the session itself.)
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
 
@@ -5118,14 +4806,8 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
     // under it, but a slow image boot must not eat the budget.
     let mut limits = minimal_limits();
     limits.wall_time_ms = 180_000;
-    let kind_requested = if micro_vm {
-        sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm
-    } else {
-        HOST_KIND
-    };
-    let created = create_live_of(
+    let created = create_live(
         &mut d,
-        kind_requested,
         &lifecycle_cap,
         vec![daemon_socket_mount()],
         vec![],
@@ -5133,15 +4815,12 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
         "pty-attach",
         test_name,
     )
-    .await;
-    // Destroy on EVERY exit after the create, a failed assertion included: a
-    // Firecracker VM can outlive a killed daemon.
-    if created.is_err() {
-        destroy_live_vms(&mut d).await;
-    }
-    let Some((sandbox_id, _exec_cap)) = created? else {
+    .await?;
+    let Some((sandbox_id, _exec_cap)) = created else {
         return Ok(());
     };
+    // Destroy on EVERY exit after the create, a failed assertion included: a
+    // Firecracker VM can outlive a killed daemon.
     let outcome = drive_pty_script(&mut d, &sandbox_id, expected_kind, test_name).await;
     let destroyed = sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await;
     outcome?;
@@ -5449,7 +5128,7 @@ pub async fn drive_live_claude_code_interactive_broker(
     let project = TempDir::new().context("project tempdir")?;
     let work = TempDir::new().context("work tempdir")?;
 
-    let mut d = LiveDaemon::spawn_for_kind(expected_kind, 2).await?;
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
@@ -5471,15 +5150,12 @@ pub async fn drive_live_claude_code_interactive_broker(
     // ---- the interactive-broker recipe (the Item-1 builder) ----------------
     let credential_id = enroll_credential(&mut d, api_key.as_bytes(), &manage_cap).await?;
     let cred_uuid = Uuid::parse_str(&credential_id).context("credential_id is a UUID")?;
-    let mut recipe = proxenos_recipes::claude_code_interactive_broker_variant(
+    let recipe = proxenos_recipes::claude_code_interactive_broker_variant(
         "claude-code-interactive",
         None,
         proxenos_recipes::CredentialId(cred_uuid),
     )
     .context("build the interactive-broker variant")?;
-    // A container-tier drive: pinned, since the builder now requests the VM
-    // floor (release-readiness T7f); the daemon above holds the opt-in.
-    recipe.kind_requested = proxenos_recipes::SandboxKindRequest::Native;
     let recipe_id = recipe_register(
         &mut d,
         &recipe_cap,
@@ -5499,146 +5175,150 @@ pub async fn drive_live_claude_code_interactive_broker(
     else {
         return Ok(());
     };
-    anyhow::ensure!(
-        launched.kind == expected_kind,
-        "kind should be {expected_kind}: {}",
-        launched.kind
-    );
     let sandbox_id = launched.sandbox_id.clone();
-    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    ending_vms_on_failure(&mut d, async |d: &mut LiveDaemon| {
+        anyhow::ensure!(
+            launched.kind == expected_kind,
+            "kind should be {expected_kind}: {}",
+            launched.kind
+        );
+        let summary = sandbox_get(d, &sandbox_id).await?;
 
-    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
-        .context("decode setup ExecutionReportProto")?;
-    anyhow::ensure!(
-        setup.has_exit_code && setup.exit_code == 0,
-        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
-        setup.exit_code,
-        String::from_utf8_lossy(&setup.stderr)
-    );
+        let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+            .context("decode setup ExecutionReportProto")?;
+        anyhow::ensure!(
+            setup.has_exit_code && setup.exit_code == 0,
+            "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+            setup.exit_code,
+            String::from_utf8_lossy(&setup.stderr)
+        );
 
-    // ---- the Item-1 exception, asserted in-guest ---------------------------
-    // The base var carries the BROKER pump (still brokered → local), the alias
-    // is the model, AND the credential handle injected the REAL key (sha256
-    // compare, never echoed) — a credential on a brokered recipe, the one
-    // scoped exception to `claude_code_variant`'s broker-no-credential rule.
-    let env_script = format!(
-        "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
-         && test \"$ANTHROPIC_MODEL\" = \"proxenos/default\" \
-         && test \"$(printf %s \"$ANTHROPIC_API_KEY\" | sha256sum | cut -d' ' -f1)\" = \"{key_hash}\""
-    );
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(&env_script, 15_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "in-guest env assertion failed (exit {}): stderr: {}",
-        report.exit_code,
-        String::from_utf8_lossy(&report.stderr)
-    );
-    eprintln!(
-        "{test_name}: in-guest env = broker pump + proxenos/default + the real key (sha256) ✓"
-    );
+        // ---- the Item-1 exception, asserted in-guest ---------------------------
+        // The base var carries the BROKER pump (still brokered → local), the alias
+        // is the model, AND the credential handle injected the REAL key (sha256
+        // compare, never echoed) — a credential on a brokered recipe, the one
+        // scoped exception to `claude_code_variant`'s broker-no-credential rule.
+        let env_script = format!(
+            "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
+             && test \"$ANTHROPIC_MODEL\" = \"proxenos/default\" \
+             && test \"$(printf %s \"$ANTHROPIC_API_KEY\" | sha256sum | cut -d' ' -f1)\" = \"{key_hash}\""
+        );
+        let report = sandbox_exec_when_ready(
+            d,
+            &sandbox_id,
+            &recipe_sh(&env_script, 15_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "in-guest env assertion failed (exit {}): stderr: {}",
+            report.exit_code,
+            String::from_utf8_lossy(&report.stderr)
+        );
+        eprintln!(
+            "{test_name}: in-guest env = broker pump + proxenos/default + the real key (sha256) ✓"
+        );
 
-    // ---- seed claude's config: onboarding + the API-key approval gate -------
-    // Claude Code gates an env-supplied key behind `customApiKeyResponses.approved`
-    // (the last-20-char key identifier); pre-seed it so the automated run clears
-    // the "use this API key?" approval a human would otherwise click. The suffix
-    // is key material → NEVER printed.
-    let approved = if api_key.len() >= 20 {
-        api_key[api_key.len() - 20..].to_string()
-    } else {
-        api_key.clone()
-    };
-    let cfg_json = format!(
-        "{{\"hasCompletedOnboarding\":true,\"theme\":\"dark\",\"hasTrustDialogAccepted\":true,\
-         \"bypassPermissionsModeAccepted\":true,\
-         \"customApiKeyResponses\":{{\"approved\":[\"{approved}\"],\"rejected\":[]}},\
-         \"projects\":{{}}}}"
-    );
-    let seed = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(
-            &format!(
-                "mkdir -p /harness && printf '%s' '{cfg_json}' > /harness/.claude.json && echo seeded"
+        // ---- seed claude's config: onboarding + the API-key approval gate -------
+        // Claude Code gates an env-supplied key behind `customApiKeyResponses.approved`
+        // (the last-20-char key identifier); pre-seed it so the automated run clears
+        // the "use this API key?" approval a human would otherwise click. The suffix
+        // is key material → NEVER printed.
+        let approved = if api_key.len() >= 20 {
+            api_key[api_key.len() - 20..].to_string()
+        } else {
+            api_key.clone()
+        };
+        let cfg_json = format!(
+            "{{\"hasCompletedOnboarding\":true,\"theme\":\"dark\",\"hasTrustDialogAccepted\":true,\
+             \"bypassPermissionsModeAccepted\":true,\
+             \"customApiKeyResponses\":{{\"approved\":[\"{approved}\"],\"rejected\":[]}},\
+             \"projects\":{{}}}}"
+        );
+        let seed = sandbox_exec_when_ready(
+            d,
+            &sandbox_id,
+            &recipe_sh(
+                &format!(
+                    "mkdir -p /harness && printf '%s' '{cfg_json}' > /harness/.claude.json && echo seeded"
+                ),
+                15_000,
             ),
-            15_000,
-        ),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    anyhow::ensure!(
-        seed.has_exit_code && seed.exit_code == 0,
-        "seed of /harness/.claude.json failed (exit {}): {}",
-        seed.exit_code,
-        String::from_utf8_lossy(&seed.stderr)
-    );
+            &launched.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            seed.has_exit_code && seed.exit_code == 0,
+            "seed of /harness/.claude.json failed (exit {}): {}",
+            seed.exit_code,
+            String::from_utf8_lossy(&seed.stderr)
+        );
 
-    // ---- PTY-attach interactive `claude` (the terminal-pane path) ----------
-    let socket_path = wait_for_discovery_file(
-        &d.state_dir.path().join("socket-path"),
-        Duration::from_secs(5),
-    )
-    .await?;
-    let exec_grant = CapabilityGrant::SandboxExec {
-        sandbox_patterns: vec![summary.name.clone()],
-    };
-    let (mut aconn, mut arid) = open_attach_session(&socket_path).await?;
-    let acap = issue_capability_on(
-        &mut aconn,
-        &mut arid,
-        &encode_grant(&exec_grant),
-        "pty-interactive",
-    )
-    .await?;
-    // No attach env overlay: the key is already on PID 1 (the credential handle),
-    // and the PTY exec inherits it — the whole point of the recipe.
-    attach_until_ready(
-        &mut aconn,
-        &mut arid,
-        &sandbox_id,
-        &acap,
-        &["claude"],
-        40,
-        120,
-    )
-    .await?;
-    eprintln!("{test_name}: attached interactive `claude`; letting startup settle (~15s)");
+        // ---- PTY-attach interactive `claude` (the terminal-pane path) ----------
+        let socket_path = wait_for_discovery_file(
+            &d.state_dir.path().join("socket-path"),
+            Duration::from_secs(5),
+        )
+        .await?;
+        let exec_grant = CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec![summary.name.clone()],
+        };
+        let (mut aconn, mut arid) = open_attach_session(&socket_path).await?;
+        let acap = issue_capability_on(
+            &mut aconn,
+            &mut arid,
+            &encode_grant(&exec_grant),
+            "pty-interactive",
+        )
+        .await?;
+        // No attach env overlay: the key is already on PID 1 (the credential handle),
+        // and the PTY exec inherits it — the whole point of the recipe.
+        attach_until_ready(
+            &mut aconn,
+            &mut arid,
+            &sandbox_id,
+            &acap,
+            &["claude"],
+            40,
+            120,
+        )
+        .await?;
+        eprintln!("{test_name}: attached interactive `claude`; letting startup settle (~15s)");
 
-    let mut transcript: Vec<u8> = Vec::new();
-    let exit_early = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(15)).await;
-    let after_startup = String::from_utf8_lossy(&transcript).into_owned();
-    let preflight_failed = after_startup.contains("Unable to connect to Anthropic")
-        || after_startup.contains("Failed to connect to api.anthropic.com");
-    anyhow::ensure!(
-        !preflight_failed && exit_early.is_none(),
-        "interactive claude failed at startup (preflight_failed={preflight_failed}, exit={exit_early:?}) \
-         — the preflight egress or the key approval did not clear"
-    );
+        let mut transcript: Vec<u8> = Vec::new();
+        let exit_early = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(15)).await;
+        let after_startup = String::from_utf8_lossy(&transcript).into_owned();
+        let preflight_failed = after_startup.contains("Unable to connect to Anthropic")
+            || after_startup.contains("Failed to connect to api.anthropic.com");
+        anyhow::ensure!(
+            !preflight_failed && exit_early.is_none(),
+            "interactive claude failed at startup (preflight_failed={preflight_failed}, exit={exit_early:?}) \
+             — the preflight egress or the key approval did not clear"
+        );
 
-    // Dismiss any residual prompt, submit a one-word prompt, drive inference.
-    for _ in 0..2 {
-        attach_stdin(&mut aconn, b"\r").await?;
+        // Dismiss any residual prompt, submit a one-word prompt, drive inference.
+        for _ in 0..2 {
+            attach_stdin(&mut aconn, b"\r").await?;
+            let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(2)).await;
+        }
+        attach_stdin(&mut aconn, b"Reply with exactly the single word: proxenos").await?;
         let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(2)).await;
-    }
-    attach_stdin(&mut aconn, b"Reply with exactly the single word: proxenos").await?;
-    let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(2)).await;
-    attach_stdin(&mut aconn, b"\r").await?;
-    let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(90)).await;
-    // Byte-slice first (char-boundary-safe via lossy), then redact any key suffix.
-    let tail_bytes = &transcript[transcript.len().saturating_sub(1600)..];
-    let tail = redact_sk_ant(&String::from_utf8_lossy(tail_bytes));
-    eprintln!(
-        "{test_name}: ---- transcript tail (last 1600 bytes, redacted) ----\n{tail}\n---- end ----"
-    );
-    attach_stdin(&mut aconn, &[0x03]).await.ok();
-    drop(aconn);
+        attach_stdin(&mut aconn, b"\r").await?;
+        let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(90)).await;
+        // Byte-slice first (char-boundary-safe via lossy), then redact any key suffix.
+        let tail_bytes = &transcript[transcript.len().saturating_sub(1600)..];
+        let tail = redact_sk_ant(&String::from_utf8_lossy(tail_bytes));
+        eprintln!(
+            "{test_name}: ---- transcript tail (last 1600 bytes, redacted) ----\n{tail}\n---- end ----"
+        );
+        attach_stdin(&mut aconn, &[0x03]).await.ok();
+        drop(aconn);
 
-    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+        sandbox_destroy(d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+        Ok(())
+    })
+    .await?;
 
     // ---- audit: the main inference provably brokered to the LOCAL pool ------
     let (store, audit) = d.shutdown_and_open_audit().await?;

@@ -101,6 +101,9 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   a scoped named pipe it owns (its own token user), which the daemon's
   `connect_pipe` owner check admits; HvSocket bind is SDDL-principal-gated.
   The helper refuses a VM document that lists a share or names a RAM disk.
+- The helper ends a VM by its id only if Windows lists it with the owner `proxenos`,
+  or without an owner while this helper process made it and holds it; any other is
+  left alone with an error, and "gone" is said only of a VM that Windows does not list.
 - The Windows programs (the helper, `proxd`, `proxenos-ssh`, `proxenos-test-client`,
   `proxenos-doctor`) start Windows' own programs by full path and take DLLs from the
   system folder only, never from beside themselves. The helper installs no helper
@@ -115,7 +118,7 @@ vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
   keeps failing is a bounded-retry DEGRADED START (rows stay active, one loud
   WARN, the daemon starts) — never a refusal to start.
 - The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (1 GiB floor).
-  Reached by `NativeVm` only (`Native` is refused): harness role = the
+  Reached by `NativeVm` only: harness role = the
   recipe's harness image on SCSI LUN 1 (per-VM write ACE set by proxd, never
   the helper; READ handle + `LockFileEx`); workspace = vp9fs share when
   supplied (the one 564 port; the helper adds it after the start with the

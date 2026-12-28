@@ -9,7 +9,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-vm-stop-by-id-1
 - **Question:** When both HCS stop calls fail, should the helper still report the VM stopped, and may the sentence in
   invariants.md that says so change?
 - **Decision:** It reports a stop only when a stop call succeeded, when HCS says the VM had already stopped, or when it
@@ -49,7 +49,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-operator-vm-stop-by-id-1
 - **Question:** The helper counts only measured HCS answers as a stop. What HCS answers for a VM whose worker process crashed, or
   after its own service restarted, is not measured. Must that be known before 1.0?
 - **Decision:** Yes, the measurement. Each run on a Windows box needs its own approval of the exact script.

@@ -45,6 +45,10 @@ owed/release-readiness/t9/79 records the cause as INFERRED, not tested: `native_
 its state directory from a plain `TempDir`
 (`crates/proxenos-sandbox/tests/integration/native_windows_vm.rs:115-140`). That is t9/79's close.
 
+**2026-12-26:** since PR #996 the live tests create their state directory in custody, and they pass
+with admin rights (owed/release-readiness/t9/79), so they no longer need this account to pass the
+custody check. This item's own run, without admin rights, is still owed.
+
 ## What closes it
 
 The account exists with its own ssh key, and one unelevated run as that account reaches the tests:

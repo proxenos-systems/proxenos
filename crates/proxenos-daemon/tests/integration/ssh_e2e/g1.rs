@@ -6,9 +6,9 @@
 //! over the platform-injected ssh_config stanza, through the CONNECT proxy
 //! under a recipe-declared `Ssh` destination, with every userauth signature
 //! served by the daemon's SSH-agent broker (ADR 0037; PRD decision 9). ONE
-//! body ([`run_g1`]) serves the three tiers; a [`Tier`] supplies the recipe,
-//! the launch shape, the expected backend kind and the held-connection
-//! instrument. The two Linux tests live here; the AVF twin is `g1_macos.rs`.
+//! body ([`run_g1`]) serves both tiers; a [`Tier`] supplies the recipe,
+//! the launch shape and the expected backend kind. The Firecracker tests live
+//! here; the AVF twin is `g1_macos.rs`.
 //!
 //! The rig is a REAL `proxd` driven over its IPC (the daemon tier): a real
 //! OpenSSH `sshd` on the host's non-loopback address (the egress proxy
@@ -19,9 +19,8 @@
 //! assert is causal. Self-detecting, never opt-in on Linux:
 //! `tools/fleet/remote-gate` forwards no env, so an opt-in knob would keep
 //! the odin gate from ever running it; it prints a `skip:` line where the
-//! kernel, the OpenSSH tools or the base image are missing, and the
-//! Firecracker twin skips through the launch's `unavailable` on a host
-//! without KVM or the embedded micro-VM guest, and fails instead under
+//! OpenSSH tools are missing, and skips through the launch's `unavailable` on a
+//! host without KVM or the embedded micro-VM guest, and fails instead under
 //! `PROXENOS_REQUIRE_FIRECRACKER_TIER` (`common::defer_firecracker_tier`,
 //! set on the self-hosted guests, which embed the guest).
 //!
@@ -34,12 +33,9 @@
 //!   "the upstream never saw the refused sign" is assertable at this tier.
 //! - The revocation criterion holds a raw agent-protocol connection open
 //!   across the IPC `RevokeCapability`, with positive controls on both
-//!   sides. On the container tier that connection is the rig's host-side
-//!   raw client on the sandbox's OWN `agent.sock` path (same uid; the
-//!   listener attributes by socket, never by peer credential — a documented
-//!   posture). On a VM tier the socket has no host-side path (the guest
-//!   relay bridges it to vsock 52007), so the connection is held from INSIDE
-//!   the guest by a detached `node` holder (`g1_holder.js`) that rendezvous
+//!   sides. The agent socket has no host-side path (the guest relay bridges
+//!   it to vsock 52007), so the connection is held from INSIDE the guest by a
+//!   detached `node` holder (`g1_holder.js`) that rendezvous
 //!   with the rig over the writable workspace share (`ready` / `go` /
 //!   `result.json`); `exec_in` has no stdin and returns at exit, which is why
 //!   the holder is a file handshake and not a driven stdin. The
@@ -49,12 +45,10 @@
 //!   revocation: hoisting the presence check to once-per-connection leaves
 //!   the fresh in-sandbox `ssh-add -l` step green and turns only this one
 //!   red. No in-image client can hold an agent connection across a pause
-//!   (OpenSSH closes it after userauth), hence the raw clients.
+//!   (OpenSSH closes it after userauth), hence the raw client.
 
 #![cfg(unix)]
 
-#[cfg(target_os = "linux")]
-use super::baselines::{knob, stats};
 use super::notice::print_last_rows;
 #[cfg(target_os = "linux")]
 use super::rig::G3_SIGNING_GRANT_ID;
@@ -63,16 +57,14 @@ use super::rig::{
     signing_grant_set_bytes, snapshot_bytes_for, spawn_live_sshd_on, sshd_path, wait_grant_seq,
     wait_installed, which, write_config,
 };
-#[cfg(target_os = "linux")]
-use crate::common::kernel_skip_reason;
 use crate::common::primary_dialable_ipv4;
 #[cfg(target_os = "linux")]
 use crate::common::serial_guard;
 use crate::common::{
     LiveDaemon, destroy_live_vms, find_cap, list_capabilities, network_connection_rows,
-    no_internet_launch_recipe_proto, no_internet_vm_launch_recipe_proto, open_session,
-    recipe_launch_or_skip, recipe_launch_workspace_share_or_skip, recipe_register, recipe_sh,
-    revoke_capability, sandbox_destroy, sandbox_exec_when_ready, sandbox_get, state_tempdir,
+    no_internet_launch_recipe_proto, open_session, recipe_launch_or_skip, recipe_register,
+    recipe_sh, revoke_capability, sandbox_destroy, sandbox_exec_when_ready, sandbox_get,
+    state_tempdir,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use base64::Engine as _;
@@ -83,12 +75,9 @@ use proxenos_capabilities::{
 };
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
-use proxenos_proto::recipes as recipes_proto;
 use proxenos_proto::sandbox as sbx;
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
-#[cfg(target_os = "linux")]
-use proxenos_ssh_agent_broker::framing::FrameDecoder;
-use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder as RelayFrameDecoder, encode_frame};
+use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder, encode_frame};
 use proxenos_ssh_agent_broker::generators::{SshsigSpec, encode_sign_request};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -116,69 +105,33 @@ const HOLDER_GUEST_DIR: &str = "/workspace/g1-holder";
 const HOLDER_HOST_SUBDIR: &str = "g1-holder";
 /// Extra timed SSHSIG round trips the in-guest holder records before
 /// `ready` — an OBSERVATION of the relay + vsock hop (µs per signature),
-/// never a criterion (G3 stays a container-tier proposal until 3.4).
+/// never a criterion.
 const HOLDER_G3_SAMPLES: usize = 10;
 
-/// The sandbox tier a G1 run boots. Decides the registered recipe's kind,
-/// the launch's mount shape, the backend kind the launch must answer, and
-/// which held-connection instrument step 4 uses. The vocabulary is shared
-/// and each platform constructs only its own tiers (Linux the container +
-/// Firecracker ones, macOS the AVF one), so one variant is always unbuilt.
+/// The sandbox tier a G1 run boots: the backend kind the launch must answer and
+/// the names of what the run writes. Each platform constructs only its own, so
+/// one variant is always unbuilt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
 pub(super) enum Tier {
-    /// youki (Linux): two host dirs; the host-side raw client on the
-    /// sandbox's own `agent.sock`.
-    Container,
-    /// Firecracker (Linux): `NativeVm` kind, the workspace role as a 9p
-    /// share and the harness role as guest tmpfs (the byzantion/9.6 launch
-    /// shape); the in-guest holder.
+    /// Firecracker (Linux): the workspace role is a 9p share.
     Firecracker,
-    /// AVF (macOS): two host dirs as virtio-fs shares; the in-guest holder.
+    /// AVF (macOS): both roles are virtio-fs shares.
     Avf,
 }
 
 impl Tier {
     pub(super) fn expected_kind(self) -> &'static str {
         match self {
-            Tier::Container => "native_linux",
             Tier::Firecracker => "native_linux_vm",
             Tier::Avf => "native_macos_vm",
         }
     }
 
-    fn recipe(self, name: &str) -> recipes_proto::HarnessRecipeProto {
-        match self {
-            Tier::Firecracker => no_internet_vm_launch_recipe_proto(name),
-            Tier::Container | Tier::Avf => no_internet_launch_recipe_proto(name),
-        }
-    }
-
-    async fn launch(
-        self,
-        d: &mut LiveDaemon,
-        cap: &str,
-        recipe_id: &str,
-        project: &Path,
-        work: &Path,
-        test_name: &str,
-    ) -> Result<Option<proto::LaunchRecipeResponse>> {
-        match self {
-            Tier::Firecracker => {
-                recipe_launch_workspace_share_or_skip(d, cap, recipe_id, project, test_name).await
-            }
-            Tier::Container | Tier::Avf => {
-                recipe_launch_or_skip(d, cap, recipe_id, project, work, test_name).await
-            }
-        }
-    }
-
     /// The evidence file the collection runners pick up
-    /// (`PROXENOS_SPIKE_EVIDENCE_DIR`); the container name is the M3.2
-    /// contract and stays.
+    /// (`PROXENOS_SPIKE_EVIDENCE_DIR`).
     fn evidence_file(self) -> &'static str {
         match self {
-            Tier::Container => "g1.json",
             Tier::Firecracker => "g1-firecracker.json",
             Tier::Avf => "g1-avf.json",
         }
@@ -186,7 +139,6 @@ impl Tier {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Tier::Container => "container",
             Tier::Firecracker => "firecracker",
             Tier::Avf => "avf",
         }
@@ -200,9 +152,7 @@ fn presence_label(recipe_name: &str) -> String {
 
 /// `Some(reason)` unless the OpenSSH tools + git resolve on the HOST and
 /// `ssh-keygen` can write here — the tier-independent half of the skip.
-/// The base image / the embedded guest is probed by the launch itself
-/// (`recipe_launch_or_skip` and its share-only twin), the `sandbox_create`
-/// skip contract.
+/// The embedded guest is probed by the launch itself (`recipe_launch_or_skip`).
 ///
 /// Where `PROXENOS_REQUIRE_SSH_TOOLS` is set (ci.yml's `linux` job, on both
 /// runner kinds) a host that cannot stand the rig up FAILS here instead:
@@ -249,16 +199,6 @@ fn host_tools_unavailable() -> Option<String> {
         Err(e) => return Some(format!("no tempdir for the rig: {e}")),
     }
     None
-}
-
-/// The container tier's skip: rootless youki's kernel features AND the
-/// host tools.
-#[cfg(target_os = "linux")]
-pub(super) fn g1_skip_reason() -> Option<String> {
-    if let Some(reason) = kernel_skip_reason() {
-        return Some(reason.to_owned());
-    }
-    host_tools_skip_reason()
 }
 
 /// One host-side `git` invocation with the config hygiene the agent door's
@@ -325,7 +265,7 @@ pub(super) async fn run_recording_relay(
             let (mut client_read, mut client_write) = client.into_split();
             let (mut upstream_read, mut upstream_write) = upstream.into_split();
             let to_upstream = async move {
-                let mut decoder = RelayFrameDecoder::new();
+                let mut decoder = FrameDecoder::new();
                 let mut decoding = true;
                 let mut buf = [0u8; 4096];
                 loop {
@@ -361,65 +301,6 @@ pub(super) async fn run_recording_relay(
             tokio::join!(to_upstream, to_client);
         });
     }
-}
-
-/// A raw ssh-agent-protocol client over one Unix connection — the
-/// container tier's "existing agent connection", and the G3 timing probe.
-#[cfg(target_os = "linux")]
-pub(super) struct AgentClient {
-    stream: UnixStream,
-    decoder: FrameDecoder,
-}
-
-#[cfg(target_os = "linux")]
-impl AgentClient {
-    pub(super) async fn connect(path: &Path) -> Result<Self> {
-        let stream = UnixStream::connect(path)
-            .await
-            .with_context(|| format!("connect {}", path.display()))?;
-        Ok(Self {
-            stream,
-            decoder: FrameDecoder::new(),
-        })
-    }
-
-    /// Write one request frame and read the one reply frame it earns.
-    pub(super) async fn exchange(&mut self, request: &[u8]) -> Result<Frame> {
-        tokio::time::timeout(PATIENCE, async {
-            self.stream.write_all(request).await?;
-            let mut buf = [0u8; 4096];
-            loop {
-                if let Some(frame) = self
-                    .decoder
-                    .next_frame()
-                    .map_err(|e| anyhow!("agent reply framing: {e:?}"))?
-                {
-                    return Ok(frame);
-                }
-                let n = self.stream.read(&mut buf).await?;
-                ensure!(n > 0, "the agent socket closed before a reply");
-                self.decoder
-                    .push(&buf[..n])
-                    .map_err(|e| anyhow!("agent reply framing: {e:?}"))?;
-            }
-        })
-        .await
-        .context("agent reply timeout")?
-    }
-
-    /// The peer closed (0 bytes) — the broker's post-refusal drop.
-    pub(super) async fn read_eof(&mut self) -> Result<bool> {
-        let mut buf = [0u8; 64];
-        let n = tokio::time::timeout(PATIENCE, self.stream.read(&mut buf))
-            .await
-            .context("waiting for the agent socket to close")??;
-        Ok(n == 0)
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub(super) fn identities_request() -> Vec<u8> {
-    vec![0, 0, 0, 1, SSH_AGENTC_REQUEST_IDENTITIES]
 }
 
 /// A `SIGN_REQUEST` frame over an SSHSIG blob in the `git` namespace — the
@@ -463,11 +344,9 @@ impl Exec {
 
 /// The booted rig: sshd + agent + relay + bare repo on the host, one real
 /// `proxd` with the operator-side fixtures in ITS env, and the launched
-/// sandbox with its plumbing written (container) or delivered (VM) by the
-/// backend.
+/// sandbox with its plumbing delivered by the backend.
 /// The daemon's grant-plane posture a G1 run boots (gortyn/3.4). `Off` is
-/// the M3.2/M3.3 shape: no `[mesh]` table, so no verdict (the container
-/// arm's `config.toml` carries only the T7f `[sandbox]` opt-in). `On`
+/// the M3.2/M3.3 shape: no `[mesh]` table, so no verdict. `On`
 /// arms the daemon as a one-seat dev-software mesh member (`[mesh]` +
 /// `[grants] enforce = "on"`) with a seq-1 set covering the
 /// rig key for `sshsig`/`git` only — the armed G3 leg, where every served
@@ -479,22 +358,7 @@ pub(super) enum Posture {
     On,
 }
 
-impl Posture {
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::On => "on",
-        }
-    }
-}
-
 pub(super) struct G1Rig {
-    pub(super) tier: Tier,
-    /// The posture the daemon booted at (`Posture::label` is the audit
-    /// row's `posture` field); read by the Linux-only G3 leg.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub(super) posture: Posture,
     pub(super) daemon: LiveDaemon,
     pub(super) launch: proto::LaunchRecipeResponse,
     pub(super) sshd: LiveSshd,
@@ -505,10 +369,6 @@ pub(super) struct G1Rig {
     /// unprivileged and authenticates only its own uid).
     pub(super) user: String,
     pub(super) bare_repo: PathBuf,
-    /// The rig's recording relay in front of the real `ssh-agent` — what
-    /// proxd's `SSH_AUTH_SOCK` names, and G3's direct leg (Linux only).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub(super) upstream_socket: PathBuf,
     /// Message kinds proxd forwarded upstream, in order.
     pub(super) seen: Arc<Mutex<Vec<u8>>>,
     pub(super) key_blob: Vec<u8>,
@@ -518,7 +378,7 @@ pub(super) struct G1Rig {
     pub(super) recipe_content_hash: String,
     pub(super) policy: serde_json::Value,
     /// The workspace role's host directory — `/workspace` in the guest on
-    /// every tier; the VM tiers' rendezvous rides it.
+    /// both tiers; the holder's rendezvous rides it.
     pub(super) project: TempDir,
     _dir: TempDir,
     _work: TempDir,
@@ -527,8 +387,8 @@ pub(super) struct G1Rig {
 }
 
 impl G1Rig {
-    /// `Ok(None)` = the launch self-skipped (no base image / no youki / no
-    /// embedded micro-VM guest here); the reason is printed by the launch
+    /// `Ok(None)` = the launch self-skipped (no embedded micro-VM guest
+    /// here); the reason is printed by the launch
     /// helper.
     pub(super) async fn boot(
         recipe_name: &str,
@@ -671,8 +531,7 @@ impl G1Rig {
 
         // The daemon, with the two operator-side facts in its env: HOME for
         // the known_hosts derivation, SSH_AUTH_SOCK for the broker's
-        // upstream. At `Off` there is no [mesh] table, so no verdict (the
-        // container arm's config.toml holds only the `[sandbox]` opt-in);
+        // upstream. At `Off` there is no [mesh] table, so no verdict;
         // at `On` the state dir is prepared the way the two-proxd rig
         // prepares a seat (transport key → one-member snapshot → [mesh])
         // plus `[grants] enforce = "on"`, and the seq-1 signing set lands
@@ -690,18 +549,9 @@ impl G1Rig {
             ),
         ];
         let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        // release-readiness T7f: the container tier is opt-in, so the
-        // container arm's daemon carries the key; the VM arms never do.
-        let opt_in = |dir: &Path| -> Result<()> {
-            if tier == Tier::Container {
-                crate::common::write_container_opt_in(dir)?;
-            }
-            Ok(())
-        };
         let (mut daemon, root) = match posture {
             Posture::Off => {
                 let (state_parent, state_dir) = state_tempdir().context("state dir")?;
-                opt_in(state_dir.path())?;
                 (
                     LiveDaemon::spawn_prepared((state_parent, state_dir), &env_refs).await?,
                     None,
@@ -728,7 +578,6 @@ impl G1Rig {
                          lan_discovery = false\n\n[grants]\nenforce = \"on\"\n"
                     ),
                 )?;
-                opt_in(state_dir.path())?;
                 (
                     LiveDaemon::spawn_prepared((state_parent, state_dir), &env_refs).await?,
                     Some(root),
@@ -757,23 +606,22 @@ impl G1Rig {
         // destination and agent_brokering. Registered, never a seed edit
         // (harness_egress_policy_is_a_closed_setup_only_allowlist).
         let (policy, policy_proto) = ssh_policy(&host, sshd.port);
-        let mut recipe = tier.recipe(recipe_name);
+        let mut recipe = no_internet_launch_recipe_proto(recipe_name);
         recipe.network_policy = Some(policy_proto);
         recipe.agent_brokering = true;
         recipe.setup_command = None;
         let recipe_id = recipe_register(&mut daemon, &recipe_cap, recipe).await?;
         let project = TempDir::new()?;
         let work = TempDir::new()?;
-        let Some(launch) = tier
-            .launch(
-                &mut daemon,
-                &recipe_cap,
-                &recipe_id,
-                project.path(),
-                work.path(),
-                test_name,
-            )
-            .await?
+        let Some(launch) = recipe_launch_or_skip(
+            &mut daemon,
+            &recipe_cap,
+            &recipe_id,
+            project.path(),
+            work.path(),
+            test_name,
+        )
+        .await?
         else {
             return Ok(None);
         };
@@ -828,15 +676,12 @@ impl G1Rig {
         });
 
         Ok(Some(Self {
-            tier,
-            posture,
             daemon,
             launch,
             sshd,
             host,
             user,
             bare_repo,
-            upstream_socket,
             seen,
             key_blob,
             key_fingerprint,
@@ -850,18 +695,6 @@ impl G1Rig {
             _agent: agent,
             _relay: relay,
         }))
-    }
-
-    /// The sandbox's own agent socket, on the host side of the bind — the
-    /// container tier only (a VM's socket lives on the guest tmpfs).
-    #[cfg(target_os = "linux")]
-    pub(super) fn sandbox_agent_socket(&self) -> PathBuf {
-        self.daemon
-            .state_dir
-            .path()
-            .join("sandbox-sockets")
-            .join(&self.launch.sandbox_id)
-            .join("agent.sock")
     }
 
     /// `/bin/sh -c <script>` inside the sandbox, as the harness would run it
@@ -979,27 +812,15 @@ pub(super) fn rows_of<'a>(
 }
 
 /// The held-connection instrument, opened BEFORE the revoke with its
-/// positive controls done, finished AFTER it. The two arms record the same
-/// four facts so the shared body asserts them once.
-enum Held {
-    /// The container tier: the rig's own raw client on the host side of
-    /// the sandbox's `agent.sock`.
-    #[cfg(target_os = "linux")]
-    HostSide {
-        client: AgentClient,
-        /// The same bytes the positive control sent, replayed after the
-        /// revoke (the in-guest holder keeps its own copy in `sign.bin`).
-        sign: Vec<u8>,
-        identities_kind: u8,
-        sign_kind_before: u8,
-    },
-    /// The VM tiers: the detached in-guest `node` holder, past `ready`.
-    InGuest { host_dir: PathBuf },
+/// positive controls done, finished AFTER it: the detached in-guest `node`
+/// holder, past `ready`.
+struct Held {
+    host_dir: PathBuf,
 }
 
 /// What the held connection saw: the kinds before the revoke, the kind
 /// after, whether the broker then dropped it, plus the instrument's own
-/// record (the holder's JSON on a VM tier) for the evidence file.
+/// record (the holder's JSON) for the evidence file.
 struct HeldOutcome {
     identities_kind: u8,
     sign_kind_before: u8,
@@ -1010,141 +831,97 @@ struct HeldOutcome {
 
 impl Held {
     async fn open(rig: &mut G1Rig, sign: &[u8]) -> Result<Self> {
-        match rig.tier {
-            #[cfg(target_os = "linux")]
-            Tier::Container => {
-                let socket = rig.sandbox_agent_socket();
-                ensure!(socket.exists(), "{} exists", socket.display());
-                let mut client = AgentClient::connect(&socket).await?;
-                let ids = client.exchange(&identities_request()).await?;
-                let served = client.exchange(sign).await?;
-                Ok(Held::HostSide {
-                    client,
-                    sign: sign.to_vec(),
-                    identities_kind: ids.kind(),
-                    sign_kind_before: served.kind(),
-                })
+        // The holder + the sign bytes cross INTO the guest over the
+        // share; `ready` / `result.json` come back the same way.
+        let host_dir = rig.project.path().join(HOLDER_HOST_SUBDIR);
+        std::fs::create_dir_all(&host_dir)?;
+        std::fs::write(host_dir.join("holder.js"), HOLDER_JS)?;
+        std::fs::write(host_dir.join("sign.bin"), sign)?;
+        // Detached: the exec returns once `sh` exits, which needs the
+        // holder's stdio off the exec's pipes (the entrypoint waits for
+        // pipe EOF); `setsid` keeps it clear of the exec's group.
+        let started = rig
+            .exec(
+                &format!(
+                    "cd {HOLDER_GUEST_DIR} && (setsid /usr/local/bin/node holder.js \
+                     {HOLDER_GUEST_DIR} {HOLDER_G3_SAMPLES} </dev/null >holder.log 2>&1 &) \
+                     && echo started"
+                ),
+                10_000,
+            )
+            .await?;
+        ensure!(
+            started.exit == 0 && started.stdout.contains("started"),
+            "starting the in-guest holder: exit {}: {}{}",
+            started.exit,
+            started.stdout,
+            started.stderr
+        );
+        // `ready` means the positive controls are done and the
+        // connection is being held; an early `result.json` means the
+        // holder died first — surface its record + log, not a timeout.
+        let ready = host_dir.join("ready");
+        let result = host_dir.join("result.json");
+        tokio::time::timeout(PATIENCE, async {
+            while !ready.exists() && !result.exists() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            #[cfg(not(target_os = "linux"))]
-            Tier::Container => bail!("the container tier is Linux-only"),
-            Tier::Firecracker | Tier::Avf => {
-                // The holder + the sign bytes cross INTO the guest over the
-                // share; `ready` / `result.json` come back the same way.
-                let host_dir = rig.project.path().join(HOLDER_HOST_SUBDIR);
-                std::fs::create_dir_all(&host_dir)?;
-                std::fs::write(host_dir.join("holder.js"), HOLDER_JS)?;
-                std::fs::write(host_dir.join("sign.bin"), sign)?;
-                // Detached: the exec returns once `sh` exits, which needs the
-                // holder's stdio off the exec's pipes (the entrypoint waits for
-                // pipe EOF); `setsid` keeps it clear of the exec's group.
-                let started = rig
-                    .exec(
-                        &format!(
-                            "cd {HOLDER_GUEST_DIR} && (setsid /usr/local/bin/node holder.js \
-                             {HOLDER_GUEST_DIR} {HOLDER_G3_SAMPLES} </dev/null >holder.log 2>&1 &) \
-                             && echo started"
-                        ),
-                        10_000,
-                    )
-                    .await?;
-                ensure!(
-                    started.exit == 0 && started.stdout.contains("started"),
-                    "starting the in-guest holder: exit {}: {}{}",
-                    started.exit,
-                    started.stdout,
-                    started.stderr
-                );
-                // `ready` means the positive controls are done and the
-                // connection is being held; an early `result.json` means the
-                // holder died first — surface its record + log, not a timeout.
-                let ready = host_dir.join("ready");
-                let result = host_dir.join("result.json");
-                tokio::time::timeout(PATIENCE, async {
-                    while !ready.exists() && !result.exists() {
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                    }
-                })
-                .await
-                .with_context(|| {
-                    format!(
-                        "the in-guest holder published neither ready nor result.json within \
-                         {PATIENCE:?}; holder.log: {}",
-                        std::fs::read_to_string(host_dir.join("holder.log")).unwrap_or_default()
-                    )
-                })?;
-                ensure!(
-                    ready.exists(),
-                    "the in-guest holder exited before ready: {}\nholder.log: {}",
-                    std::fs::read_to_string(&result).unwrap_or_default(),
-                    std::fs::read_to_string(host_dir.join("holder.log")).unwrap_or_default()
-                );
-                Ok(Held::InGuest { host_dir })
-            }
-        }
+        })
+        .await
+        .with_context(|| {
+            format!(
+                "the in-guest holder published neither ready nor result.json within \
+                 {PATIENCE:?}; holder.log: {}",
+                std::fs::read_to_string(host_dir.join("holder.log")).unwrap_or_default()
+            )
+        })?;
+        ensure!(
+            ready.exists(),
+            "the in-guest holder exited before ready: {}\nholder.log: {}",
+            std::fs::read_to_string(&result).unwrap_or_default(),
+            std::fs::read_to_string(host_dir.join("holder.log")).unwrap_or_default()
+        );
+        Ok(Held { host_dir })
     }
 
     async fn finish(self) -> Result<HeldOutcome> {
-        match self {
-            #[cfg(target_os = "linux")]
-            Held::HostSide {
-                mut client,
-                sign,
-                identities_kind,
-                sign_kind_before,
-            } => {
-                let refused = client.exchange(&sign).await?;
-                let eof = client.read_eof().await?;
-                drop(client);
-                Ok(HeldOutcome {
-                    identities_kind,
-                    sign_kind_before,
-                    sign_kind_after: refused.kind(),
-                    eof,
-                    instrument: serde_json::json!({
-                        "kind": "host-side raw client on the sandbox's agent.sock",
-                    }),
-                })
-            }
-            Held::InGuest { host_dir } => {
-                // `go` is published atomically too, so the holder never
-                // reads a half-created marker.
-                std::fs::write(host_dir.join(".go.tmp"), b"")?;
-                std::fs::rename(host_dir.join(".go.tmp"), host_dir.join("go"))?;
-                let result = host_dir.join("result.json");
-                wait_for_path(&result, PATIENCE).await.map_err(|e| {
-                    anyhow!(
-                        "the in-guest holder published no result.json after go: {e:#}; holder.log: {}",
-                        std::fs::read_to_string(host_dir.join("holder.log")).unwrap_or_default()
-                    )
-                })?;
-                let record: serde_json::Value =
-                    serde_json::from_str(&std::fs::read_to_string(&result)?)
-                        .context("the holder's result.json")?;
-                ensure!(
-                    record["error"].is_null(),
-                    "the in-guest holder failed: {record:#}\nholder.log: {}",
-                    std::fs::read_to_string(host_dir.join("holder.log")).unwrap_or_default()
-                );
-                let kind = |field: &str| -> Result<u8> {
-                    record[field]
-                        .as_u64()
-                        .and_then(|k| u8::try_from(k).ok())
-                        .ok_or_else(|| anyhow!("holder record: {field} is not a kind: {record:#}"))
-                };
-                Ok(HeldOutcome {
-                    identities_kind: kind("identities_kind")?,
-                    sign_kind_before: kind("sign_kind_before")?,
-                    sign_kind_after: kind("sign_kind_after")?,
-                    eof: record["eof"] == serde_json::Value::Bool(true),
-                    instrument: serde_json::json!({
-                        "kind": "in-guest node holder over the workspace share",
-                        "guest_dir": HOLDER_GUEST_DIR,
-                        "g3_observation": record["g3_observation"],
-                        "holder_log": std::fs::read_to_string(host_dir.join("holder.log")).unwrap_or_default(),
-                    }),
-                })
-            }
-        }
+        let Held { host_dir } = self;
+        // `go` is published atomically too, so the holder never
+        // reads a half-created marker.
+        std::fs::write(host_dir.join(".go.tmp"), b"")?;
+        std::fs::rename(host_dir.join(".go.tmp"), host_dir.join("go"))?;
+        let result = host_dir.join("result.json");
+        wait_for_path(&result, PATIENCE).await.map_err(|e| {
+            anyhow!(
+                "the in-guest holder published no result.json after go: {e:#}; holder.log: {}",
+                std::fs::read_to_string(host_dir.join("holder.log")).unwrap_or_default()
+            )
+        })?;
+        let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&result)?)
+            .context("the holder's result.json")?;
+        ensure!(
+            record["error"].is_null(),
+            "the in-guest holder failed: {record:#}\nholder.log: {}",
+            std::fs::read_to_string(host_dir.join("holder.log")).unwrap_or_default()
+        );
+        let kind = |field: &str| -> Result<u8> {
+            record[field]
+                .as_u64()
+                .and_then(|k| u8::try_from(k).ok())
+                .ok_or_else(|| anyhow!("holder record: {field} is not a kind: {record:#}"))
+        };
+        Ok(HeldOutcome {
+            identities_kind: kind("identities_kind")?,
+            sign_kind_before: kind("sign_kind_before")?,
+            sign_kind_after: kind("sign_kind_after")?,
+            eof: record["eof"] == serde_json::Value::Bool(true),
+            instrument: serde_json::json!({
+                "kind": "in-guest node holder over the workspace share",
+                "guest_dir": HOLDER_GUEST_DIR,
+                "g3_observation": record["g3_observation"],
+                "holder_log": std::fs::read_to_string(host_dir.join("holder.log")).unwrap_or_default(),
+            }),
+        })
     }
 }
 
@@ -1635,24 +1412,11 @@ async fn g1_steps(rig: &mut G1Rig, tier: Tier) -> Result<()> {
     Ok(())
 }
 
-/// G1, container tier (youki).
-#[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn g1_container_clone_push_refusal_and_revocation() -> Result<()> {
-    let _serial = serial_guard().await;
-    let test_name = "g1_container_clone_push_refusal_and_revocation";
-    if let Some(reason) = g1_skip_reason() {
-        eprintln!("skip: {test_name}: {reason}");
-        return Ok(());
-    }
-    run_g1(Tier::Container, "g1-door", test_name).await
-}
-
 /// G1, Firecracker tier: the same body inside a micro-VM whose agent
 /// socket is the guest relay over the `v.sock_52007` mux and whose stanza
-/// + known_hosts arrived by the SshClientFiles frame. No kernel-feature
+/// + known_hosts arrived by the SshClientFiles frame. No
 /// pre-gate (the tier needs KVM + the firecracker binary + the embedded
-/// guest, not cgroup-v2/userns). A tier-less host (hosted: no KVM) skips
+/// guest). A tier-less host (hosted: no embedded guest) skips
 /// through the launch's `unavailable`; under
 /// `PROXENOS_REQUIRE_FIRECRACKER_TIER` (the self-hosted guests) that fails.
 #[cfg(target_os = "linux")]
@@ -1667,228 +1431,103 @@ async fn g1_firecracker_clone_push_refusal_and_revocation() -> Result<()> {
     run_g1(Tier::Firecracker, "g1-door-fc", test_name).await
 }
 
-/// The rig's 13-count on the upstream side: every SIGN_REQUEST the real
-/// agent was asked for, whichever leg asked.
+/// A signature that a grant covers, asked for inside a micro-VM at posture `on`:
+/// each one reaches the real agent once, its `grant.allowed` row names the rig's
+/// one grant, and its `agent.request` row carries that grant and the posture. The
+/// asker is the in-guest holder, whose positive control and samples each want a
+/// signature back.
 #[cfg(target_os = "linux")]
-fn upstream_sign_requests(seen: &Arc<Mutex<Vec<u8>>>) -> usize {
-    seen.lock()
-        .unwrap()
-        .iter()
-        .filter(|k| **k == SSH_AGENTC_SIGN_REQUEST)
-        .count()
-}
-
-/// Time `n` SSHSIG sign round trips on one connection to `socket`; every
-/// reply must be a signature (kind 14) so a refusal cannot masquerade as
-/// a fast sample. Microseconds, request write → reply read.
-#[cfg(target_os = "linux")]
-async fn timed_sign_samples(socket: &Path, key_blob: &[u8], n: usize) -> Result<Vec<f64>> {
-    let mut client = AgentClient::connect(socket).await?;
-    let request = git_sshsig_sign_request(key_blob);
-    let mut samples = Vec::with_capacity(n);
-    for i in 0..n {
-        let started = std::time::Instant::now();
-        let reply = client.exchange(&request).await?;
-        let elapsed = started.elapsed();
-        ensure!(
-            reply.kind() == SSH_AGENT_SIGN_RESPONSE,
-            "sample {i} on {}: kind {} (a refusal is not a latency sample)",
-            socket.display(),
-            reply.kind()
-        );
-        samples.push(elapsed.as_secs_f64() * 1e6);
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signature_in_a_micro_vm_at_posture_on_is_allowed_by_its_grant() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "a_signature_in_a_micro_vm_at_posture_on_is_allowed_by_its_grant";
+    if let Some(reason) = host_tools_skip_reason() {
+        eprintln!("skip: {test_name}: {reason}");
+        return Ok(());
     }
-    Ok(samples)
-}
-
-/// One G3 series: boot a container-tier rig at `posture`, time N SSHSIG
-/// requests through the sandbox's brokered `agent.sock` and N straight at
-/// the rig's upstream relay, prove every sample reached the real agent
-/// exactly once and every brokered one is a served `sshsig`/`git` row, and
-/// return the series as the M3.2 `g3.json` object (`posture` inside it). At
-/// `On` the series additionally carries the verdict rows: exactly one
-/// `grant.posture_resolved{on}` for the boot, one `grant.allowed` per
-/// brokered signature naming the rig's grant, and every served row at
-/// posture `on` with that `grant_id` and `key_covered == Some(true)`.
-#[cfg(target_os = "linux")]
-async fn g3_series(
-    posture: Posture,
-    n: usize,
-    test_name: &str,
-) -> Result<Option<serde_json::Value>> {
-    let recipe_name = format!("g3-baseline-{}", posture.label());
-    let Some(mut rig) = G1Rig::boot(&recipe_name, Tier::Container, test_name, posture).await?
+    let Some(mut rig) =
+        G1Rig::boot("signing-on-fc", Tier::Firecracker, test_name, Posture::On).await?
     else {
-        return Ok(None);
+        return Ok(());
     };
-    ensure!(
-        rig.posture == posture,
-        "the rig booted at the requested posture"
-    );
     let sandbox_id = rig.launch.sandbox_id.clone();
-    let upstream_before = upstream_sign_requests(&rig.seen);
-
-    let brokered = timed_sign_samples(&rig.sandbox_agent_socket(), &rig.key_blob, n).await?;
-    let direct = timed_sign_samples(&rig.upstream_socket, &rig.key_blob, n).await?;
+    let sign = git_sshsig_sign_request(&rig.key_blob);
+    let steps: Result<()> = async {
+        Held::open(&mut rig, &sign).await?;
+        sandbox_destroy(
+            &mut rig.daemon,
+            &sandbox_id,
+            &rig.launch.lifecycle_capability_id,
+        )
+        .await
+    }
+    .await;
+    if steps.is_err() {
+        destroy_live_vms(&mut rig.daemon).await;
+    }
+    steps?;
+    let signatures = 1 + HOLDER_G3_SAMPLES;
+    let asked = rig.seen.lock().unwrap().clone();
     ensure!(
-        upstream_sign_requests(&rig.seen) == upstream_before + 2 * n,
-        "{}: every sample of both legs reached the real agent exactly once",
-        posture.label()
+        asked
+            .iter()
+            .filter(|k| **k == SSH_AGENTC_SIGN_REQUEST)
+            .count()
+            == signatures,
+        "each of the {signatures} signatures reached the real agent once: {asked:?}"
     );
 
-    sandbox_destroy(
-        &mut rig.daemon,
-        &sandbox_id,
-        &rig.launch.lifecycle_capability_id,
-    )
-    .await?;
     let (_store, audit) = rig.daemon.shutdown_and_open_audit().await?;
     ensure!(
         audit.verify_chain(false).await?.valid,
         "audit chain invalid"
     );
     let entries = audit.query(AuditQuery::default()).await?;
-    let served: Vec<audit_proto::AgentRequestPayload> =
-        rows_of(&entries, "agent.request", &sandbox_id)
-            .filter_map(|e| audit_proto::AgentRequestPayload::decode(&e.payload[..]).ok())
-            .filter(|r| {
-                r.message_type == u32::from(SSH_AGENTC_SIGN_REQUEST)
-                    && r.outcome == "served"
+    let posture: Vec<_> = entries
+        .iter()
+        .filter(|e| e.event_kind == "grant.posture_resolved")
+        .filter_map(|e| audit_proto::GrantPostureResolvedPayload::decode(&e.payload[..]).ok())
+        .collect();
+    ensure!(
+        posture.len() == 1 && posture[0].posture == "on",
+        "one grant.posture_resolved{{on}} for the boot: {posture:?}"
+    );
+    let served: Vec<_> = rows_of(&entries, "agent.request", &sandbox_id)
+        .filter_map(|e| audit_proto::AgentRequestPayload::decode(&e.payload[..]).ok())
+        .filter(|r| r.message_type == u32::from(SSH_AGENTC_SIGN_REQUEST))
+        .collect();
+    ensure!(
+        served.len() == signatures
+            && served.iter().all(|r| {
+                r.outcome == "served"
                     && r.sign_kind == "sshsig"
                     && r.namespace == "git"
                     && r.key_fingerprint == rig.key_fingerprint.as_str()
-            })
-            .collect();
+                    && r.posture == "on"
+                    && r.grant_id == G3_SIGNING_GRANT_ID
+                    && r.key_covered == Some(true)
+            }),
+        "{signatures} served rows at posture on, each with the rig's grant: {served:?}"
+    );
+    let allowed: Vec<_> = entries
+        .iter()
+        .filter(|e| e.event_kind == "grant.allowed")
+        .filter_map(|e| audit_proto::GrantAllowedPayload::decode(&e.payload[..]).ok())
+        .collect();
     ensure!(
-        served.len() == n,
-        "{}: the brokered leg's {n} signatures are {} served sshsig/git rows",
-        posture.label(),
-        served.len()
+        allowed.len() == signatures
+            && allowed.iter().all(|g| {
+                g.grant_id == G3_SIGNING_GRANT_ID
+                    && g.class == "ssh-signing"
+                    && g.enforcement_point == "ssh_signing"
+                    && !g.advisory
+                    && !g.counted
+            }),
+        "{signatures} grant.allowed rows that name the rig's grant: {allowed:?}"
     );
     ensure!(
-        served.iter().all(|r| r.posture == posture.label()),
-        "{}: every served row names the booted posture",
-        posture.label()
+        !entries.iter().any(|e| e.event_kind == "grant.denied"),
+        "no grant.denied row"
     );
-
-    let mut series = serde_json::json!({
-        "n": n,
-        "posture": posture.label(),
-        "sandbox_id": sandbox_id,
-        "recipe_content_hash": rig.recipe_content_hash,
-        "key_fingerprint": rig.key_fingerprint.as_str(),
-        "samples_us": { "brokered": brokered, "direct": direct },
-        "brokered": stats(&brokered),
-        "direct": stats(&direct),
-        "served_sshsig_rows": served.len(),
-    });
-    let p95 = |v: &serde_json::Value| v["p95"].as_f64().unwrap_or(f64::NAN);
-    series["delta_p95_us"] = (p95(&series["brokered"]) - p95(&series["direct"])).into();
-
-    if posture == Posture::On {
-        // The verdict rows: the plane resolved `on` at boot, and every
-        // brokered signature was allowed by the rig's one grant (the
-        // `grant.allowed` row precedes its `agent.request` row — the
-        // signing path awaits the append). `key_covered` is `Some(true)`
-        // because a coverage check ran (at `off` the field is absent).
-        let posture_rows: Vec<_> = entries
-            .iter()
-            .filter(|e| e.event_kind == "grant.posture_resolved")
-            .filter_map(|e| audit_proto::GrantPostureResolvedPayload::decode(&e.payload[..]).ok())
-            .collect();
-        ensure!(
-            posture_rows.len() == 1 && posture_rows[0].posture == "on",
-            "one grant.posture_resolved{{on}} for the boot: {posture_rows:?}"
-        );
-        let allowed: Vec<_> = entries
-            .iter()
-            .filter(|e| e.event_kind == "grant.allowed")
-            .filter_map(|e| audit_proto::GrantAllowedPayload::decode(&e.payload[..]).ok())
-            .collect();
-        ensure!(
-            allowed.len() == n,
-            "{n} brokered signatures are {} grant.allowed rows",
-            allowed.len()
-        );
-        ensure!(
-            allowed.iter().all(|g| g.grant_id == G3_SIGNING_GRANT_ID
-                && g.class == "ssh-signing"
-                && g.enforcement_point == "ssh_signing"
-                && !g.advisory
-                && !g.counted),
-            "every grant.allowed names the rig grant, ssh_signing, advisory false, uncounted: {allowed:?}"
-        );
-        ensure!(
-            served
-                .iter()
-                .all(|r| r.grant_id == G3_SIGNING_GRANT_ID && r.key_covered == Some(true)),
-            "every served row carries the grant id and a positive coverage check"
-        );
-        ensure!(
-            !entries.iter().any(|e| e.event_kind == "grant.denied"),
-            "no grant.denied row in the armed series"
-        );
-        series["grant_id"] = G3_SIGNING_GRANT_ID.into();
-        series["grant_seq"] = 1.into();
-        series["grant_allowed_rows"] = allowed.len().into();
-        series["posture_resolved_rows"] = posture_rows.len().into();
-    }
-    Ok(Some(series))
-}
-
-/// G3 (P3-18, a PROPOSAL): the broker's added latency per signature —
-/// the same raw client timing the same SSHSIG request N times through the
-/// sandbox's brokered `agent.sock` and N times straight at the rig's
-/// upstream relay. Both legs cross the relay and the real `ssh-agent`, so
-/// the delta is the door alone (presence check, TBS parse, verdict, the
-/// audit row). Two series in ONE run on ONE host (gortyn/3.4): posture
-/// `off` (no `[mesh]` table — the M3.2 comparability anchor) and posture
-/// `on` (the daemon armed as a one-seat dev-software mesh member with a
-/// seq-1 signing set covering the rig key), so `on − off` is the verdict's
-/// own cost. Nothing is asserted about the numbers: the record carries
-/// them and the `< 5 ms` bracket is ruled on at the 3.4 close (D5).
-/// Container tier only: the VM tiers' in-guest holder records the vsock
-/// hop as an observation instead.
-#[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn g3_brokered_sign_latency_vs_direct_upstream() -> Result<()> {
-    let _serial = serial_guard().await;
-    let test_name = "g3_brokered_sign_latency_vs_direct_upstream";
-    if let Some(reason) = g1_skip_reason() {
-        eprintln!("skip: {test_name}: {reason}");
-        return Ok(());
-    }
-    let n = knob("PROXENOS_BASELINE_SAMPLES", 30);
-    let Some(mut off) = g3_series(Posture::Off, n, test_name).await? else {
-        return Ok(());
-    };
-    let Some(on) = g3_series(Posture::On, n, test_name).await? else {
-        return Ok(());
-    };
-    let delta = |v: &serde_json::Value| v["delta_p95_us"].as_f64().unwrap_or(f64::NAN);
-    let verdict_cost_p95_us = delta(&on) - delta(&off);
-    eprintln!(
-        "evidence: G3 off: brokered p95 {:.0} µs / direct p95 {:.0} µs / delta {:.0} µs; \
-         on: brokered p95 {:.0} µs / direct p95 {:.0} µs / delta {:.0} µs; \
-         verdict cost (on − off) {verdict_cost_p95_us:.0} µs (N = {n} per leg)",
-        off["brokered"]["p95"].as_f64().unwrap_or(f64::NAN),
-        off["direct"]["p95"].as_f64().unwrap_or(f64::NAN),
-        delta(&off),
-        on["brokered"]["p95"].as_f64().unwrap_or(f64::NAN),
-        on["direct"]["p95"].as_f64().unwrap_or(f64::NAN),
-        delta(&on),
-    );
-    // The file keeps the M3.2 top-level shape for the `off` series (the
-    // closed m32 tooling still reads it) and adds the `on` series beside
-    // it; the m34 validator reads both.
-    off["on"] = on;
-    off["verdict_cost_p95_us"] = verdict_cost_p95_us.into();
-    off["notes"] = serde_json::json!([
-        "nearest-rank percentiles; no latency is asserted — the < 5 ms bracket is a PROPOSAL ruled on at the 3.4 close",
-        "both legs dial the rig's recording relay in front of the real ssh-agent, so the relay hop cancels and the delta is the broker alone",
-        "the brokered leg includes the presence-capability check, the TBS parse and verdict, and the hash-chained agent.request audit row",
-        "the top-level series is posture off (no [mesh] table); `on` is the same rig armed (one-seat dev-software mesh, a seq-1 signing set covering the rig key), same run and host, so verdict_cost_p95_us = on.delta_p95_us − delta_p95_us is the verdict's cost",
-    ]);
-    emit_evidence("g3.json", &off);
     Ok(())
 }

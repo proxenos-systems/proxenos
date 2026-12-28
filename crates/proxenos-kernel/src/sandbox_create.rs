@@ -41,16 +41,16 @@ use uuid::Uuid;
 
 /// Map a requested sandbox kind to the isolation tier a `SandboxLifecycle`
 /// grant must authorize for CREATE (byzantion/phase-8). `NativeVm` is the
-/// separate-kernel floor; `Native` maps to the container tier. `Wasm` maps
-/// to the container tier too and is refused at the registry immediately
-/// after the gate, so its tier is inert. Lives kernel-side because it
+/// separate-kernel floor. `Wasm` and a kind that does not exist map to the
+/// container tier and are refused at the registry immediately
+/// after the gate, so their tier is inert. Lives kernel-side because it
 /// bridges the wire `SandboxKindRequest` (proxenos-sandbox) and the
 /// capability-domain `IsolationTier` (proxenos-capabilities), which cannot
 /// depend on each other.
 pub(crate) fn tier_of(kind: SandboxKindRequest) -> IsolationTier {
     match kind {
         SandboxKindRequest::NativeVm => IsolationTier::SeparateKernel,
-        SandboxKindRequest::Native | SandboxKindRequest::Wasm => IsolationTier::Container,
+        SandboxKindRequest::Unknown(_) | SandboxKindRequest::Wasm => IsolationTier::Container,
         // `SandboxKindRequest` is #[non_exhaustive]; a future kind maps
         // conservatively to the container tier until it is classified.
         _ => IsolationTier::Container,
@@ -1054,7 +1054,7 @@ mod tests {
     }
 
     /// byzantion/8.3: the wire→tier bridge. `NativeVm` is the one
-    /// separate-kernel cell; everything else — `Native`, `Wasm`, and any
+    /// separate-kernel cell; everything else — `Unknown`, `Wasm`, and any
     /// future kind via the conservative wildcard — is the container tier.
     #[test]
     fn tier_of_maps_native_vm_to_separate_kernel() {
@@ -1063,7 +1063,7 @@ mod tests {
             IsolationTier::SeparateKernel
         );
         assert_eq!(
-            tier_of(SandboxKindRequest::Native),
+            tier_of(SandboxKindRequest::Unknown(1)),
             IsolationTier::Container
         );
         assert_eq!(tier_of(SandboxKindRequest::Wasm), IsolationTier::Container);

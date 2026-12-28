@@ -2078,6 +2078,8 @@ records'; this block re-derives none of them.*
 *The honest-close list:*
 - **Tiers:** AVF and the Linux container tier were exercised live;
   Firecracker was not; HCS is covered by its CI-pinned create refusal.
+  *Note (2026-12-27, ADR 0039): the container tier is gone, so the Linux tier
+  that is left has no live leg (`owed/release-readiness/t7/36`).*
 - **Residuals:** 25 or more declaring sandboxes can exhaust a target's
   ~100 QUIC streams, a dead seat holds a slot ~60 s, and `open_stream` and
   the loop enqueue have no timeout (`future/0165`).

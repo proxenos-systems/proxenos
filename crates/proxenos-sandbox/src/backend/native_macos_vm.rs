@@ -2419,7 +2419,7 @@ mod tests {
             std::fs::write(p, b"").unwrap();
         }
         let spec = SandboxSpec {
-            kind_requested: SandboxKindRequest::Native,
+            kind_requested: SandboxKindRequest::NativeVm,
             limits: ResourceLimits {
                 memory_bytes: 256 * 1024 * 1024,
                 cpu_millicores: 1500, // rounds up to 2 cores
@@ -3340,7 +3340,7 @@ mod tests {
         env: Vec<(&str, &str)>,
     ) -> SandboxSpec {
         SandboxSpec {
-            kind_requested: SandboxKindRequest::Native,
+            kind_requested: SandboxKindRequest::NativeVm,
             limits: ResourceLimits {
                 memory_bytes: 256 * 1024 * 1024,
                 cpu_millicores: 1000,

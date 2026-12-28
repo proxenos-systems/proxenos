@@ -76,6 +76,11 @@ export SOURCE_DATE_EPOCH
 
 log() { echo "build-windows-guest: $*" >&2; }
 
+# The release mode (PROXENOS_GUEST_RELEASE=1); an ordinary build is unchanged.
+# shellcheck source=assets/guest-release.sh
+. "$SCRIPT_DIR/../guest-release.sh"
+guest_release_check
+
 sha256() {
     if command -v sha256sum >/dev/null 2>&1; then
         sha256sum "$1" | cut -d' ' -f1
@@ -93,29 +98,33 @@ log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
 # cargo's rustc-wrapper vars keeps the bytes identical under build/test/clippy;
 # rust-lld (from the pinned toolchain) keeps the host's cc out of the layout.
 # +crt-static is belt-and-suspenders (musl defaults to static linking).
-ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
-_add_remap() {
-    ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
-    local real
-    real="$(realpath -m "$1" 2>/dev/null || echo "$1")"
-    if [[ "$real" != "$1" ]]; then
-        ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$real=$2"
-    fi
-}
-_add_remap "$WORKSPACE_DIR" /proxenos-src
-_add_remap "${CARGO_HOME:-$HOME/.cargo}" /cargo-home
-_add_remap "$HOME/.cargo" /cargo-home
-_add_remap "$(rustc --print sysroot)" /rustc-sysroot
-_add_remap "$ENTRYPOINT_TARGET_DIR" /build
-env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
-    RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" cargo build \
-    --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
-    -p proxenos-agent-entrypoint \
-    --target x86_64-unknown-linux-musl \
-    --release \
-    --target-dir "$ENTRYPOINT_TARGET_DIR" \
-    --quiet
+if [[ -n "$GUEST_RELEASE" ]]; then
+    guest_release_compile x86_64-unknown-linux-musl entrypoint-build/x86_64-unknown-linux-musl/release
+else
+    ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
+    _add_remap() {
+        ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
+        local real
+        real="$(realpath -m "$1" 2>/dev/null || echo "$1")"
+        if [[ "$real" != "$1" ]]; then
+            ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$real=$2"
+        fi
+    }
+    _add_remap "$WORKSPACE_DIR" /proxenos-src
+    _add_remap "${CARGO_HOME:-$HOME/.cargo}" /cargo-home
+    _add_remap "$HOME/.cargo" /cargo-home
+    _add_remap "$(rustc --print sysroot)" /rustc-sysroot
+    _add_remap "$ENTRYPOINT_TARGET_DIR" /build
+    env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+        RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" cargo build \
+        --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
+        -p proxenos-agent-entrypoint \
+        --target x86_64-unknown-linux-musl \
+        --release \
+        --target-dir "$ENTRYPOINT_TARGET_DIR" \
+        --quiet
+fi
 
 ENTRYPOINT_BIN="$ENTRYPOINT_TARGET_DIR/x86_64-unknown-linux-musl/release/proxenos-agent-entrypoint"
 if [[ ! -f "$ENTRYPOINT_BIN" ]]; then
@@ -125,7 +134,9 @@ fi
 log "  entrypoint: $(du -h "$ENTRYPOINT_BIN" | cut -f1)"
 
 # ---- 2. Build the rootfs + builder Containerfile stages ----
-if command -v podman >/dev/null 2>&1; then
+if [[ -n "$GUEST_RELEASE" ]]; then
+    :  # guest_release_check chose it
+elif command -v podman >/dev/null 2>&1; then
     ENGINE=podman
 elif command -v docker >/dev/null 2>&1; then
     ENGINE=docker
@@ -140,20 +151,24 @@ mkdir -p "$BUILD_CONTEXT"
 cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/proxenos-agent-entrypoint"
 cp "$SCRIPT_DIR/Containerfile" "$BUILD_CONTEXT/Containerfile"
 cp "$SCRIPT_DIR/../guest-trust-check.sh" "$BUILD_CONTEXT/guest-trust-check.sh"
+cp "$SCRIPT_DIR/../guest-apt-snapshot.sh" "$BUILD_CONTEXT/guest-apt-snapshot.sh"
 
 ROOTFS_TAG="proxenos-windows-guest-rootfs-$$"
 BUILDER_TAG="proxenos-windows-guest-builder-$$"
 cleanup() {
     "$ENGINE" rm -f "${ROOTFS_TAG}-tmp" >/dev/null 2>&1 || true
     "$ENGINE" rmi -f "$ROOTFS_TAG" "$BUILDER_TAG" >/dev/null 2>&1 || true
+    guest_release_cleanup
     rm -rf "$BUILD_CONTEXT" "$ENTRYPOINT_TARGET_DIR" \
-        "$OUT_DIR/rootfs-raw.tar" "$OUT_DIR/rootdisk.raw"
+        "$OUT_DIR/rootfs-raw.tar"
+    # A release build keeps the raw disk: a rebuild is compared by it.
+    [[ -n "$GUEST_RELEASE" ]] || rm -f "$OUT_DIR/rootdisk.raw"
 }
 trap cleanup EXIT
 
-"$ENGINE" build --platform linux/amd64 --target rootfs \
+"$ENGINE" build --platform linux/amd64 --target rootfs ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$ROOTFS_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
-"$ENGINE" build --platform linux/amd64 --target builder \
+"$ENGINE" build --platform linux/amd64 --target builder ${GUEST_BUILD_ARGS[@]+"${GUEST_BUILD_ARGS[@]}"} \
     --tag "$BUILDER_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
 
 # Its packages and licence texts, beside the archive.
@@ -163,22 +178,33 @@ PLATFORM=linux/amd64 KERNEL_VERSION="$KERNEL_VERSION" bash "$WORKSPACE_DIR/tools
 
 # ---- 3. Export the rootfs stage (root-owned) ----
 log "[3/6] exporting rootfs"
-"$ENGINE" create --platform linux/amd64 --name "${ROOTFS_TAG}-tmp" "$ROOTFS_TAG" >/dev/null
-"$ENGINE" export "${ROOTFS_TAG}-tmp" -o "$OUT_DIR/rootfs-raw.tar"
-"$ENGINE" rm "${ROOTFS_TAG}-tmp" >/dev/null
+if [[ -n "$GUEST_RELEASE" ]]; then
+    # The stage as it was built: `export` adds files of the engine's own.
+    "$ENGINE" build --platform linux/amd64 --target rootfs "${GUEST_BUILD_ARGS[@]}" \
+        --output "type=tar,dest=$OUT_DIR/rootfs-raw.tar" \
+        --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
+else
+    "$ENGINE" create --platform linux/amd64 --name "${ROOTFS_TAG}-tmp" "$ROOTFS_TAG" >/dev/null
+    "$ENGINE" export "${ROOTFS_TAG}-tmp" -o "$OUT_DIR/rootfs-raw.tar"
+    "$ENGINE" rm "${ROOTFS_TAG}-tmp" >/dev/null
+fi
 
 # ---- 4. Build rootdisk.ext4 -> rootdisk.vhdx in the builder ----
 log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d) + qemu-img -> dynamic VHDX"
 # `:z` relabels the bind mount for SELinux (Fedora/Bazzite rootless podman denies
 # the container read/write to a host volume otherwise -- WSAEACCES's Linux cousin).
-"$ENGINE" run --rm --platform linux/amd64 \
+"$ENGINE" run --rm -i --platform linux/amd64 \
     -e SOURCE_DATE_EPOCH \
+    -e "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
     -v "$OUT_DIR:/out:z" \
     "$BUILDER_TAG" \
     bash -c '
         set -euo pipefail
         rm -rf /stage && mkdir -p /stage
         tar -C /stage -xf /out/rootfs-raw.tar
+        # The script on stdin.
+        cat > /tmp/guest-apt-snapshot.sh
+        sh /tmp/guest-apt-snapshot.sh finish /stage sbin/proxenos-init init
         # Scrub volatile artifacts (apt/ldconfig) so the ext4 is stable, and
         # the empty /etc/hosts some container engines add on export.
         find /stage/var/log -type f -delete 2>/dev/null || true
@@ -219,7 +245,7 @@ log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d) + qemu-img -> dynamic 
         # sentinel is the runtime integrity net; the doc SHA pin is per-capture.
         qemu-img convert -f raw -O vhdx -o subformat=dynamic \
             /out/rootdisk.raw /out/rootdisk.vhdx
-    ' >&2
+    ' < "$SCRIPT_DIR/../guest-apt-snapshot.sh" >&2
 rm -f "$OUT_DIR/rootfs-raw.tar"
 
 # ---- 5. Build the pinned kernel (cached if already present) ----
@@ -237,18 +263,23 @@ ARTIFACT="$OUT_DIR/proxenos-windows-guest.tar.zst"
 # Deterministic tar (sorted, mtime 0, root-owned) over the two inputs, then zstd.
 # The two files sit at the archive root under the exact names
 # windows_guest_image.rs::guest_image_paths expects (bzImage + rootdisk.vhdx).
-tar -C "$OUT_DIR" \
-    --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
-    -cf - bzImage rootdisk.vhdx \
-    | zstd -19 -q -o "$ARTIFACT" -f
+if [[ -n "$GUEST_RELEASE" ]]; then
+    guest_tools 'tar -C /out --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+        -cf - bzImage rootdisk.vhdx | zstd -19 -T4 -q -f -o /out/proxenos-windows-guest.tar.zst'
+else
+    tar -C "$OUT_DIR" \
+        --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
+        -cf - bzImage rootdisk.vhdx \
+        | zstd -19 -q -o "$ARTIFACT" -f
+fi
 
 # The doc-pin trio: the raw ext4 is the byte-stable reproducibility anchor
 # (rebuild-verifiable; not shipped), the .vhdx is per-capture (GUIDs vary), and
 # the archive SHA is the runtime .hash net.
 RAW_SHA=$(sha256 "$OUT_DIR/rootdisk.raw")
 VHDX_SHA=$(sha256 "$OUT_DIR/rootdisk.vhdx")
-VHDX_SIZE=$(stat -c %s "$OUT_DIR/rootdisk.vhdx")
-SIZE=$(stat -c %s "$ARTIFACT")
+VHDX_SIZE=$(($(wc -c < "$OUT_DIR/rootdisk.vhdx")))
+SIZE=$(($(wc -c < "$ARTIFACT")))
 SHA=$(sha256 "$ARTIFACT")
 log "ok -> $ARTIFACT ($SIZE bytes)"
 log "  rootdisk.raw  sha256 = $RAW_SHA  (byte-stable ext4 anchor; not shipped)"

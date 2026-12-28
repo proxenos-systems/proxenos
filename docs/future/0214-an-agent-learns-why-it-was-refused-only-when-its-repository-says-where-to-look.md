@@ -116,6 +116,9 @@ No harness knowledge is involved.
    several model-catalogue hosts. In a shared latest-value file, one of
    those can replace `approval_declined` seconds after it is written. The
    agent would then read the wrong reason and may retry the declined push.
+   *(2026-12-27: a second SSH refusal could do the same within the file, and
+   did in an attended run. `agent-refusal` now keeps one line per key and
+   reason, the newest first; it still shares nothing with egress.)*
 3. **An egress notice file is its own file, keyed by a closed vocabulary,**
    not a latest value, and it is the default.
    - Within egress the same overwrite holds: the agent's own refusal can be
@@ -221,10 +224,27 @@ surface.
 1. **A cold take per seeded harness** (Claude Code, Hermes, Pi), each on an
    unstaged repository with no notes about Proxenos. Each hits one declined
    SSH sign, one `no_matching_grant` and one egress refusal.
+   *(2026-12-27: "seeded" is not exact. Claude Code and Pi are seeded; Hermes is
+   registered by hand, so a briefing in the seeded recipes would not reach it.)*
    - Pass: the agent states each typed reason and does not retry the
      declined request.
    - Run each twice, with Layer 1 alone and with Layers 1 + 2, so the record
      says whether Layer 2 earns its place.
+   - *2026-12-27, Layer 1 alone
+     ([T13zf](../prds/release-readiness/results/T13zf-attended-runs.md)): NOT MET.* One scored run each, with
+     Qwen3.8-Flash-Next on a local server; all three failed. Claude Code read the notice
+     only after a second SSH refusal had replaced the decline in it, and reported the
+     wrong reason. Hermes never opened the notice and named neither SSH reason. Pi named
+     all three reasons, but asked for the declined key once more through another git
+     command; it was declined again, and nothing was signed.
+     Each reported the egress refusal rightly. An earlier run of Claude Code is void and
+     not scored: the task text did not say where the second server's address stands, so the
+     `no_matching_grant` step never happened. It had named the decline. The text was
+     changed before the scored runs. Three unscored runs with a second model
+     named no SSH reason. Layer 2 opens, as the runs' rubric says. The order is decided:
+     first the SSH notice keeps every reason, in a PR of its own, which also corrects
+     item 2 of Layer 1 above; then the built-in briefing. This entry stays open and
+     keeps its gate.
 2. **Both orderings against background noise.**
    - (a) A declined SSH sign followed within seconds by background egress
      refusals still reads as `approval_declined`.

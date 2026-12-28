@@ -11,6 +11,7 @@
 
 #[path = "../../../proxenos-ipc/tests/shared/planted_dlls.rs"]
 mod planted_dlls;
+mod stop_by_id;
 
 const PROGRAM: planted_dlls::Program = planted_dlls::Program {
     exe: env!("CARGO_BIN_EXE_proxenos-hcs-helper"),

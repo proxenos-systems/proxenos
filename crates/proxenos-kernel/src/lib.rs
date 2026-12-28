@@ -257,13 +257,6 @@ pub struct Kernel {
     /// the system has answered it, so paths that never answer cannot take the
     /// threads that the rest of the daemon needs.
     pub shared_path_looks: Arc<tokio::sync::Semaphore>,
-    /// The container-tier opt-in (release-readiness T7f, ADR 0038), the same
-    /// value the sandbox registry gates on, so `recipe_launch` can refuse a
-    /// container-tier recipe before it mints anything: on Linux without the
-    /// key, on macOS and Windows always. Set once by
-    /// the daemon at startup; unset (kernel-level rigs) means the launch does
-    /// not check it, and the registry's create gate still refuses.
-    pub container_opt_in: std::sync::OnceLock<proxenos_sandbox::ContainerOptIn>,
     /// Who holds each managed harness folder on this daemon: one sandbox per
     /// folder per daemon (the operator's 2026-10-13 narrowing of CX-Q03).
     pub harness_folders: Arc<harness_folder::HarnessFolderHolds>,
@@ -326,7 +319,6 @@ impl Kernel {
             shared_path_looks: Arc::new(tokio::sync::Semaphore::new(
                 proxenos_ipc::SHARED_PATH_PLACES,
             )),
-            container_opt_in: std::sync::OnceLock::new(),
             harness_folders: Arc::default(),
         }
     }

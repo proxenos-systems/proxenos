@@ -579,15 +579,16 @@ pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
 /// and everything it does send must then fit in the guest — both
 /// `known_hosts` and `ssh_config`, each rounded up to a page (the
 /// temp+rename writes one file at a time, so the transient never doubles
-/// a file) — and, beside them, the refusal notice (gortyn/6.2, tag 18):
-/// `agent-refusal` holds a page, and every later notice stages a sibling
-/// page before its rename frees the old one, so the notice needs two — and
-/// the egress refusal notice (`future/0214`, tag 21) on the same terms at its
-/// own size: `egress-refusal` at its largest (a line for every group-or-
-/// `unlisted` × reason key, [`EGRESS_NOTICE_MAX_BYTES`], derived from the
-/// grammar, the registries and the gloss bound — never a literal) rounded up
-/// to pages, twice. The socket inodes hold no data blocks. So: the frame cap
-/// plus four pages plus twice the egress notice's pages (the guests' pages
+/// a file) — and, beside them, the refusal notice (gortyn/6.2, tag 18) and the
+/// egress refusal notice (`future/0214`, tag 21), each at its largest, rounded
+/// up to pages, twice: every later notice stages a sibling before its rename
+/// frees the old one. `agent-refusal` holds at most a line for every reason
+/// and each of the keys with lines of their own, and one more per reason for
+/// all others ([`AGENT_NOTICE_MAX_BYTES`]); `egress-refusal` a line for every
+/// group-or-`unlisted` × reason key ([`EGRESS_NOTICE_MAX_BYTES`]). Both bounds
+/// are derived from the grammar, the registries and the gloss bound, never a
+/// literal. The socket inodes hold no data blocks. So: the frame cap plus two
+/// pages plus twice each notice's pages (the guests' pages
 /// are 4 KiB: Firecracker's x86_64 and AVF's arm64 kernels). Sized for tag 17
 /// alone (plus two pages) until the code-complete security review's S8: near
 /// the frame cap a second notice failed `ENOSPC` and the first stayed for the
@@ -596,6 +597,7 @@ pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
 /// `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`
 /// (Linux).
 ///
+/// [`AGENT_NOTICE_MAX_BYTES`]: crate::agent::AGENT_NOTICE_MAX_BYTES
 /// [`EGRESS_NOTICE_MAX_BYTES`]: crate::egress::notice::EGRESS_NOTICE_MAX_BYTES
 ///
 /// Measured 2026-09-09 (release build, `derive_known_hosts` over honest
@@ -618,8 +620,15 @@ pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
 /// third limit below either. Realistic stores (ed25519, exact hosts)
 /// sit two to three orders of magnitude under the ceiling; a tmpfs
 /// `size=` costs nothing until written.
-pub(crate) const GUEST_RUN_DIR_TMPFS_BYTES: u64 =
-    proxenos_ipc::MAX_FRAME_BYTES as u64 + 4 * 4096 + 2 * EGRESS_NOTICE_PAGE_BYTES as u64;
+pub(crate) const GUEST_RUN_DIR_TMPFS_BYTES: u64 = proxenos_ipc::MAX_FRAME_BYTES as u64
+    + 2 * 4096
+    + 2 * AGENT_NOTICE_PAGE_BYTES as u64
+    + 2 * EGRESS_NOTICE_PAGE_BYTES as u64;
+
+/// The SSH refusal notice's largest file, rounded up to the guests' 4 KiB
+/// pages: one copy of `agent-refusal` in the guest run dir.
+pub(crate) const AGENT_NOTICE_PAGE_BYTES: usize =
+    crate::agent::AGENT_NOTICE_MAX_BYTES.div_ceil(4096) * 4096;
 
 /// The egress refusal notice's largest file, rounded up to the guests' 4 KiB
 /// pages: one copy of `egress-refusal` in the guest run dir.

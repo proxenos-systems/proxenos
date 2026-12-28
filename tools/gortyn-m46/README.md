@@ -29,6 +29,10 @@ unfinished until done), and trap SIGINT/SIGTERM/SIGHUP so a ^C or a dropped
 session is RECORDED, never lost. Run them inside tmux anyway: a hangup
 still ends the leg. (A demo take is recoverable by a retake, 4 uses each.)
 
+**2026-12-27 (ADR 0039):** the Checkpoint can no longer run: the Linux container
+tier is gone, and `recipe register` takes no `--tier`. The recorded evidence, its
+validator and the self-tests stand.
+
 | File | Role | Writes |
 |---|---|---|
 | `m46-common.mjs` | The shared layer: the fleet facts (`loadFleetFacts` re-reads the seat uuids, endpoint hexes, the seq-5 records and frigg's three host keys from the committed `M4-ops-*` files and refuses a drift from the constants); µs timestamps (`isoUs`, `nowIsoUs`); the mesh-log readers (`windowLines`, `connEvents`, `pathReports`, `streamOpens`, `attributedCloses`) and `fileTail`; the stream grouping (`streamsOf`, `streamShape`), the `(correlation_id, request_index)` join, the same-requester verdict pairing; `PATH_LOOKBACK_US` + `icmpCrossCheck` (shared by the G5 pilot and the validator); the paged chain-tail read; the sidecar/partition/content-root checks; `isMain` (symlink-safe — Fedora `/home` → `/var/home`). Import-only. | — |

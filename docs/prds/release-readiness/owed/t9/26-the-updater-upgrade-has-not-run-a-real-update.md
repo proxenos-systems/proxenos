@@ -45,6 +45,8 @@ bare `src/updater.rs` and `Cargo.toml` anchors below name:
 - Download → install on the 2.14.1 updater, and the relaunch on `tauri-plugin-process` 2.4.0, which #791 also
   moved (`app/src/lib/panes/SettingsPane.svelte:184`).
 - First launch on `tauri` 2.12, `wry` and `tao`, and `tauri-plugin-dialog` 2.8.3's file picker.
+  *(Note, 2026-12-27: #1114 moved the app to `tauri` 2.13.1, `wry` 0.58, `tao` 0.38 and tauri-cli 2.13.1. The run of
+  2026-12-26 below was on builds from before that, so it says nothing on their first launch.)*
 
 ## The test
 

@@ -332,12 +332,15 @@ jobs:
     # the hosted default whatever the lever says.
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
-    # default. Only the jobs that can land on hardware we own carry a timeout
-    # (this one, linux-app-check and linux-app-build). The guests get 45. Hosted
-    # gets 75, the linux-app-build budget: hosted was ~26 min warm (1585 s) and
-    # a cold run, after a toolchain bump, is longer. The queue's check timeout
-    # (120) bounds it from above.
-    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER != '' && 45 || 75 }}
+    # default. This job, linux-app-check and linux-app-build take their limit
+    # from the runner they land on. The guests get 45. Hosted gets 105. 75 of it is the linux-app-build budget: hosted was ~26 min warm
+    # (1585 s) and a cold run, after a toolchain bump, is longer. The other 30
+    # are for the hosted Firecracker steps at the end, whose own limits add up
+    # to that: `continue-on-error` does not cover this limit, so without them a
+    # step that hangs could cancel the job after every check had passed. The
+    # queue's check timeout (120) bounds it from above: a hosted queue run that
+    # uses all 105 leaves 15 for preflight, the wait for a runner and ci-gate.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.self_hosted_ok == 'true' && vars.LINUX_RUNNER != '' && 45 || 105 }}
     steps:
       - name: Mask this machine's addresses in the log (self-hosted)
         # First, so that the addresses `hostname -I` gives are masked in every later line.
@@ -491,7 +494,7 @@ jobs:
         # path it was saved from, and a hosted runner's differs.
         if: runner.environment == 'self-hosted'
         env:
-          # As in guest-image-firecracker, whose comment names every copy.
+          # docs/build/base-image.md, "A new kernel sum", says what moves with it.
           FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
           KERNEL_INPUTS: ${{ hashFiles('assets/firecracker-guest/build-kernel.sh') }}
           OUT_DIR: ${{ runner.temp }}/fc-guest
@@ -678,13 +681,13 @@ jobs:
         # landlock today — the confinement assertions pass here — so a deferral
         # is a regression in the lane, not a property of the host.
         # PROXENOS_REQUIRE_SECCOMP_PROBE does the same for the seccomp-probe
-        # tests (native_linux's and sandbox_live_e2e's `defer_probe`): every
+        # tests (native_linux's `defer_probe`): every
         # way they give up without running the probe (its build, the kernel
         # checks, create, exec) fails instead. They are what proves the
         # seccomp and landlock denials, and they run in full here today.
         # PROXENOS_REQUIRE_LIVE_SANDBOX widens that to every live-sandbox
-        # give-up in proxd's integration suites (`require_live_sandbox`: the
-        # kernel prerequisites, a failed create, a refused recipe launch), and
+        # give-up in proxd's integration suites that is no missing tier
+        # (`require_live_sandbox`: a failed create, a failed recipe launch), and
         # to a host-posture refusal in proxenos-sandbox's native_linux suite
         # (`should_skip`).
         # Their bare "skipping" exits let a hosted run whose creates all
@@ -822,7 +825,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         continue-on-error: true
         env:
-          # As in guest-image-firecracker, whose comment names every copy.
+          # docs/build/base-image.md, "A new kernel sum", says what moves with it.
           FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
         run: |
           echo "vmlinux=$FCGUEST_VMLINUX_SHA256" >>"$GITHUB_OUTPUT"
@@ -847,7 +850,7 @@ jobs:
         # Built here and not taken from guest-image-firecracker: that would need
         # an artifact, which anyone can download, with its sources beside it.
         # Only with main's kernel: compiling one makes the image step take 20
-        # minutes (1203 s in run 49951761422), too long beside this job's 75.
+        # minutes (1203 s in run 49951761422), more than this step's 15.
         # So a change of the kernel or of build.sh gets no live test here.
         id: hosted-guest
         if: steps.hosted-kernel.outputs.cache-hit == 'true'
@@ -942,6 +945,14 @@ jobs:
     # ~5m; 60 covers a cold self-hosted build, tighten after measurement.
     timeout-minutes: 60
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       # See the linux job's checkout comment: default `clean` runs
       # `git clean -ffdx`, and -x deletes the ignored warm target/ a
       # persistent runner exists to keep.
@@ -1218,6 +1229,14 @@ jobs:
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: "false"
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # See the macos job's checkout comment: default `clean` runs
@@ -1534,16 +1553,18 @@ jobs:
             '[[:space:]]hcs_smoke::'
           check_count 2 "hvsocket_async collected cases" \
             '[[:space:]]hvsocket_async::'
-          check_count 18 "live-gated collected cases" \
-            '[[:space:]](native_windows_vm|windows_daemon_e2e|hcs_smoke|hvsocket_async)::'
-          check_count 18 "live-gated PASS statuses" \
-            '^[[:space:]]+PASS[[:space:]]+\[.*[[:space:]](native_windows_vm|windows_daemon_e2e|hcs_smoke|hvsocket_async)::'
+          check_count 2 "stop_by_id collected cases" \
+            '[[:space:]]stop_by_id::'
+          check_count 20 "live-gated collected cases" \
+            '[[:space:]](native_windows_vm|windows_daemon_e2e|hcs_smoke|hvsocket_async|stop_by_id)::'
+          check_count 20 "live-gated PASS statuses" \
+            '^[[:space:]]+PASS[[:space:]]+\[.*[[:space:]](native_windows_vm|windows_daemon_e2e|hcs_smoke|hvsocket_async|stop_by_id)::'
 
           if [ "$failed" -ne 0 ]; then
             exit 1
           fi
           echo "windows_seam: 5/5 armed hermetic assertions passed"
-          echo "live-gated inventory: 18/18 cases collected with live opt-ins unset"
+          echo "live-gated inventory: 20/20 cases collected with live opt-ins unset"
           echo "note: nextest reports PASS for both assertions and in-test early returns; the live inventory does not claim those assertions ran"
       - name: Upload nextest's JUnit report
         # The log keeps no output of a try that failed and then passed on the
@@ -2342,9 +2363,8 @@ jobs:
     env:
       # The doc-baseline vmlinux sha-256 (docs/build/base-image.md, "Firecracker
       # guest kernel"). The kernel cache below is keyed on it, verifies every
-      # restore against it, and gates every save on it. A kernel repin updates
-      # this constant, the `linux` job's two copies, branch-bundles.yml's and
-      # release.yml's copies, and the doc baseline in the same commit.
+      # restore against it, and gates every save on it. That file's "A new
+      # kernel sum" says what a kernel repin moves in one commit.
       FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -3097,9 +3117,8 @@ jobs:
     env:
       # The doc-baseline bzImage sha-256 (docs/build/base-image.md, "Windows
       # HCS guest kernel"). The kernel cache below verifies every restore —
-      # and gates every save — against it. A kernel repin updates this
-      # constant, branch-bundles.yml's copy, and the doc baseline in the
-      # same commit.
+      # and gates every save — against it. That file's "A new kernel sum"
+      # says what a kernel repin moves in one commit.
       WINGUEST_BZIMAGE_SHA256: a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -4052,6 +4071,11 @@ jobs:
         # release. A real one is whole, so the refusals fire only here. Hermetic:
         # fakes for the servers and the download tools, no container.
         run: scripts/test-source-archive.sh
+      - name: guest release refusal table (scripts/test-guest-release.sh)
+        # No job builds a guest image in its release mode yet, and a real build
+        # is whole, so the refusals fire only here. Hermetic: fakes for the
+        # container engines, cargo and apt-get.
+        run: scripts/test-guest-release.sh
       - name: bun install refusal table (scripts/test-install-bun.sh)
         # The same for the bun this workflow and release.yml install. Hermetic: a
         # fake curl, unzip and uname, no network.
@@ -4381,6 +4405,14 @@ jobs:
     # runner, and every PR's `macos` job queues behind it.
     timeout-minutes: 45
     steps:
+      - name: Mask this machine's addresses in the log (self-hosted)
+        # First, so that they are masked in every later line.
+        if: runner.environment == 'self-hosted'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            for (const list of Object.values(require("os").networkInterfaces()))
+              for (const { internal, address } of list) if (!internal) core.setSecret(address);
       # See the macos job: `clean` would delete a persistent runner's ignored
       # target/; fetch-depth 2 gives the filter the PR merge's parents.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

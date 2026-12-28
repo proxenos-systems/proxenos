@@ -2587,7 +2587,9 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   one 14.5 s touch window and leaves a typed PIN a few seconds. The set
   {15, 30, 60, 90}, its default and other factors' guidance are
   unchanged. Alternative: no YubiKey-specific line — rejected (a PIN
-  entry does not fit 15 s).
+  entry does not fit 15 s). *(2026-12-27: a request that waits out the time
+  after a decline can leave its prompt only seconds, at any timeout:
+  `future/0334`.)*
 
 ## Risks
 

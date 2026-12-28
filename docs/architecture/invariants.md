@@ -168,8 +168,10 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   P2-13, appended field 9 — `dial_kind` on DIALED rows only (`warm` |
   `cold`, defined by the observable, never the cache mechanism: the
   stream rode a connection to the peer that already existed vs a
-  connection was dialed for this stream; a stale-cache fall-through and a
-  coalesced-loser dial both dialed, so `cold`; `""` on served rows; the
+  connection was dialed for this stream, alone or shared with others that
+  waited for the same dial; a stale-cache fall-through, a coalesced-loser
+  dial and a request that waited for the peer's one shared dial are all
+  `cold`; `""` on served rows; the
   two-string vocabulary is append-only; the dial's cost in µs is a
   tracing-line datum on the dialing seat, deliberately NOT an audit
   field) — NEVER content, the
@@ -468,8 +470,11 @@ See also `docs/architecture/capabilities.md`,
   Vec<IsolationTier>, allow_writable_binds: bool }` — `IsolationTier {
   Container, SeparateKernel }`, a
   self-contained capability-domain enum (the crate cannot see
-  `SandboxKindRequest`; the kernel's `tier_of` bridges: `Native`/`Wasm` ⇒
-  `Container`, `NativeVm` ⇒ `SeparateKernel`). Attenuation is set-subset; the
+  `SandboxKindRequest`; the kernel's `tier_of` bridges: `NativeVm` ⇒
+  `SeparateKernel`, everything else ⇒ `Container`). Since ADR 0039 nothing that needs
+  `Container` runs: a grant that allows only that tier allows nothing that starts. The
+  value stays in `IsolationTier::all()` and on the wire, because stored grants hold it,
+  and it is never reused. Attenuation is set-subset; the
   EMPTY set is the lattice bottom — it authorizes creating no tier, while
   destroy/signal build the empty *required* transient (tier-agnostic, ⊆ any held
   grant). Create's required grant names exactly the requested tier, so a grant
@@ -540,9 +545,9 @@ See also `docs/architecture/capabilities.md`,
   listeners live: the IPC socket (which ADR 0007 D1 says a sandbox never
   gets) and, beside it, the HOST AGENT DOOR (`proxenos-<uid>-agent.sock`,
   the ONE derivation `proxenos_ipc::agent_door_socket_path`). The door's only
-  gate is uid equality, and on the Linux container tier container-root IS the
-  daemon's uid, so a bind over this directory in EITHER mode hands a sandbox
-  the owner's forwarding authority under an honest host-side signature. That
+  gate is uid equality, and in the former Linux container tier container-root
+  WAS the daemon's uid, so a bind over this directory in EITHER mode handed a
+  sandbox the owner's forwarding authority under an honest host-side signature. That
   is exactly why configuring the door refuses a runtime directory lexically
   at or under the state dir, before the store opens (an
   owner-authority listener's reach is never wider than the IPC listener's —
@@ -1092,9 +1097,9 @@ See also `docs/architecture/credentials.md`,
   `exec_in` reads), so an `ExecRequest` can never be dispatched ahead of the
   credential frame and an exec never runs with an injected env var unset.
   Deliver-then-expose in both `native_linux.rs` and `native_macos_vm.rs`
-  (`accept_control_handshake`); runtime-proven by the live daemon-tier e2e on Linux
-  (`sandbox_live_e2e.rs`) and macOS (`sandbox_live_e2e_macos.rs`) via an exact-value
-  (sha256) credential check at the ready-gate. (The macOS ordering fix shipped in
+  (`accept_control_handshake`); runtime-proven by the live daemon-tier e2e on macOS
+  (`sandbox_live_e2e_macos.rs`) and Firecracker (`sandbox_live_e2e_firecracker.rs`) via
+  an exact-value (sha256) credential check. (The macOS ordering fix shipped in
   `eeb040c`; the Linux one in `4fda00e`.)
 - **The keyring OS store is per-user custody on all three platforms; the backend
   doctor is real everywhere; `PROXENOS_SKIP_BACKEND_DOCTOR` is a test/dev hatch,
@@ -1213,7 +1218,23 @@ See also `docs/architecture/sandboxing.md`,
   (`the_refusal_notice_has_one_file_name_on_every_tier`); the egress plane's is
   its own (the egress-notice bullet below), and neither ever replaces the other
   (`the_egress_notice_never_replaces_the_ssh_notice_in_either_order`). It holds the door's
-  LATEST refusal of ANY reason, per sandbox, as one line:
+  refusals of ANY reason, per sandbox: one line per (key, reason), each with its
+  latest time, the NEWEST FIRST, so a reader of the first line gets the latest
+  refusal, and for a key with lines of its own a later refusal of another key, or
+  for another reason, never hides that the operator declined. A second decline of
+  the same key does replace the first, and no line names its destination (`future/0214`;
+  `a_decline_stays_readable_after_later_refusals_on_both_targets`; the egress
+  file keeps a fixed order because no line there matters more for being new).
+  Only a key that a grant COVERS for the sandbox, standing or allowance (none at
+  `off`, where no coverage is read), gets lines of its own, and at most 16 such
+  keys (`AGENT_NOTICE_KEYS`); every other refusal goes to one shared line per
+  reason, which names the latest key. So no key the sandbox chooses grows the
+  file, and none pushes out a line of a key that has lines of its own. Covered
+  keys past the sixteenth share one line per reason, so their declines replace
+  each other (`a_key_past_the_limit_uses_the_shared_line_and_removes_nothing`,
+  `a_decline_stays_in_the_notice_through_a_flood_and_a_served_request`). A line
+  stays for the sandbox's life: a served request changes none, so a decline can
+  still stand there after a later approval. Each line is
   `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered> key=<SHA256
   fingerprint or -> timeout_secs=<n or -> meaning="<fixed gloss>"`. Every field
   is a registered string or a fixed per-reason gloss
@@ -1231,12 +1252,12 @@ See also `docs/architecture/sandboxing.md`,
   at 0644 and renames it into place, and logs and skips an empty line
   (`refusal_notice_frames_install_the_latest_line_and_ignore_an_empty_one`).
   The guest `/run/proxenos` tmpfs (AVF and Firecracker; HCS has none) is
-  `GUEST_RUN_DIR_TMPFS_BYTES` (`MAX_FRAME_BYTES + 4 * 4096 + 2 *
-  EGRESS_NOTICE_PAGE_BYTES`, the last the egress notice's largest file,
-  `EGRESS_NOTICE_MAX_BYTES`, rounded up to 4 KiB pages; that bound is derived
-  from the line grammar, the reason and group registries and the gloss bound,
-  never a literal), so tag 17's largest files AND a rewrite of EACH notice fit
-  and the frame cap stays the ONE limit an operator meets (P6-10 as amended, S8,
+  `GUEST_RUN_DIR_TMPFS_BYTES` (`MAX_FRAME_BYTES + 2 * 4096 + 2 *
+  AGENT_NOTICE_PAGE_BYTES + 2 * EGRESS_NOTICE_PAGE_BYTES`, the last two each
+  notice's largest file, `AGENT_NOTICE_MAX_BYTES` and `EGRESS_NOTICE_MAX_BYTES`,
+  rounded up to 4 KiB pages; both bounds are derived from the line grammar, the
+  registries, the key limit and the gloss bound, never a literal), so tag 17's
+  largest files AND a rewrite of EACH notice fit and the frame cap stays the ONE limit an operator meets (P6-10 as amended, S8,
   `future/0214`;
   `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`).
   A key a human-in-loop record covers names the file in its comment at `on`
@@ -1357,27 +1378,26 @@ See also `docs/architecture/sandboxing.md`,
   state so create AND delete/kill select the same manager. **Rootless is the
   shipped posture (ADR 0008); root mode is unsupported for this release**
   (operator, 2026-10-15). Mode selection stays automatic from `host_uid`, and a
-  root daemon WARNs at every start that root is unsupported. The daemon logs the
-  active mode and guarantee once per start (`host_posture::Posture::log`), and
-  `proxenos-doctor sandbox` prints the same report from the same source. A host
+  root daemon WARNs at every start that root is unsupported. A host
   where a probed prerequisite for its mode is missing refuses `create` with
   `unavailable` naming the fix, before anything is allocated
   (`host_posture::classify`); the AppArmor userns restriction is labelled after a
   failed create instead (`host_posture::apparmor_likely_cause`) unless proxd runs
   under the profile Proxenos ships (its label exactly `proxd (unconfined)`,
-  future/0278), and unprobed causes still fail late. **The Linux container tier is opt-in (release-readiness T7f,
-  ADR 0038).** Without `allow_container = true` under `[sandbox]` in
-  `<state_dir>/config.toml`, a `Native` (or UNSPECIFIED) create refuses `unavailable` at the
-  shared registry door, after the capability checks, naming the key, the file and
-  `--tier virtualized`. Only create is gated: exec, attach, destroy and list on an existing
-  container row are untouched, and the refusal is never a silent upgrade to the VM tier.
-  Off Linux there is no container tier: a `Native` create or recipe launch refuses
-  `unavailable` whatever the key says, and an UNSPECIFIED kind decodes to `NativeVm` (on
-  Linux, to `Native`).
-  With the key off the startup posture line is ONE line naming the opt-in (INFO; WARN when
-  the daemon runs as root, since root mode is unsupported whatever the tier), and the
-  container caveats move to `proxenos-doctor sandbox`, which prints the rule without
-  reading the file.
+  future/0278), and unprobed causes still fail late.
+- **On Linux every sandbox is a Firecracker micro-VM (ADR 0039).** A request that names no
+  kind decodes to `NativeVm`. A kind that does not exist is refused `bad_request` on every
+  platform and is never made a VM: at the shared registry door after the capability
+  checks, at a recipe's register and update, and at a launch before it mints anything. A
+  stored recipe with such a kind still decodes and keeps its number, so it is listed, can
+  be removed and hides no other recipe. A host without the tier (no `/dev/kvm`, not
+  x86-64, no pinned binary, an empty guest) refuses `unavailable` with the finding and,
+  where there is one, the fix, before anything is allocated: never a silent change of
+  kind, never an unconfined run. The start WARNs when the tier is absent, naming each missing
+  prerequisite, and WARNs when proxd runs as root, which is unsupported (ADR 0008). Pinned
+  by `a_container_create_is_refused_before_the_backend_runs`,
+  `a_recipe_whose_kind_does_not_exist_refuses_before_any_mint` and
+  `a_stored_recipe_whose_kind_does_not_exist_hides_no_other`.
 - **The sandbox rootfs is a read-only mount in both modes, with Landlock
   beneath it.** A root daemon sets OCI `root.readonly`
   (`oci_spec::build_root`). A rootless daemon does not: youki 0.6.0's root
@@ -1413,7 +1433,7 @@ See also `docs/architecture/sandboxing.md`,
   fails `ENXIO`. (Until #459's review the musl build's `landlock::PathFd` opened
   `O_RDONLY` — std's `O_ACCMODE` mask strips `O_PATH` on musl — and the `/dev/tty`
   grant was silently skipped on both landlocked tiers; covered by
-  `landlock_path_fd_is_o_path`, `live_linux_pty_tty_hardening` and
+  `landlock_path_fd_is_o_path` and
   `live_fc_pty_tty_hardening`.) An absent node is skipped; any other failure is
   skipped with a `WARN:` line on the entrypoint's stderr. The set is a fixed
   runtime constant, not spec-derived; the `/dev/pts` rule cascades over the
@@ -1744,21 +1764,34 @@ See also `docs/architecture/sandboxing.md`,
   (`ExitGate.destroy_signalled`), else `Graceful`.
   Accepted residuals:
   - HCS: the observation is only as truthful as the helper. It replies `Ok` only
-    when a stop call succeeded, when the terminate reports the VM already stopped
-    (`0x80370110`), or when it holds no such VM; any other failure is an `Err`, and
-    it keeps the VM's handle for the retry. A VM whose terminate keeps failing
-    another way may run until the helper restarts. Its sandbox stays ACTIVE and its
-    harness image locked, but that lock is proxd's own: a proxd restart drops it. A VM
-    left by a create that failed before its row was written has no sandbox to stay
-    ACTIVE: its stop is asked three times before the create's error returns, and
-    after that on the wall clock's schedule (10 s, doubling to 300 s) until the
-    helper confirms it or proxd ends.
-  - HCS: a crashed helper's handle close only starts the teardown, so a retry's
-    "unknown vm_id ⇒ `Ok`" may release the image while the teardown still runs.
+    when a stop call succeeded, when a terminate reports the VM already stopped
+    (`0x80370110`), or when it has no handle on the VM that works and Windows lists
+    no VM of that id (for a VM it still holds, in two lists 3 s apart); any other
+    failure is an `Err`, and it keeps the VM's handle for the retry. When it holds
+    no handle (it restarted), or when shutdown and terminate on the held one both
+    fail, whatever the codes (Windows' VM service restarted, for one), it stops the
+    VM by its id, and only one that is ours: Windows lists it with the owner
+    `proxenos`, or without an owner, as after a restart of its VM service, while
+    this helper process made the VM and still holds it. Any other VM is left alone
+    with an `Err`; so is every VM when the list cannot be read, and one whose entry
+    another stop has removed or replaced meanwhile. A VM that cannot be ended by its
+    id either may run until the helper restarts, and after a restart of Windows' VM
+    service until it ends or an administrator ends it. One without an owner that the
+    helper does not hold, because both restarted, runs until it ends or an
+    administrator ends it. Its sandbox stays ACTIVE and its harness image locked,
+    but that lock is proxd's own: a proxd restart drops it. A VM left by a create
+    that failed before its row was written has no sandbox to stay ACTIVE: its stop
+    is asked three times before the create's error returns, and after that on the
+    wall clock's schedule (10 s, doubling to 300 s) until the helper confirms it or
+    proxd ends.
+  - HCS: a crashed helper's handle close only starts the teardown. A retry that
+    finds the VM still listed with our owner ends it by its id; one that finds it no
+    longer listed answers `Ok`, which may release the image while the teardown still
+    runs.
     The window is about the retry delay plus the helper's restart; it is
     unmeasured.
   - HCS: a helper that accepts and never answers holds the supervisor, and any
-    `destroy()` behind it, under the gate until the stop request's 90 s deadline
+    `destroy()` behind it, under the gate until the stop request's 120 s deadline
     (`HelperClient::shutdown_uvm`, the connect included). That is an unconfirmed
     stop: the sandbox stays ACTIVE and the stop can be asked again. A create or
     a start request has no deadline (`future/0090`).
@@ -1981,8 +2014,8 @@ See also `docs/architecture/sandboxing.md`,
 - **Windows reconcile shuts helper-owned UVMs down before orphaning any row.**
   The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
   can survive a daemon restart. For every parseable `uvm_<guid>` handle,
-  reconcile asks the helper to shut the UVM down; an unknown id is an
-  idempotent success. If ANY request fails, the complete row set stays active
+  reconcile asks the helper to shut the UVM down; an id that Windows does not
+  know either is an idempotent success. If ANY request fails, the complete row set stays active
   for a later retry — reconcile never writes `Orphaned` metadata while a known
   UVM may still be running. Only after the whole shutdown pass succeeds does
   the shared orphan body mark rows. Missing or malformed handles name no
@@ -1992,7 +2025,7 @@ See also `docs/architecture/sandboxing.md`,
   **A failed pass is a DEGRADED START, not a refusal to start.** The helper is
   an AutoStart service and proxd starts at login, so "the helper is not
   reachable yet" is an ordinary startup race; `HelperClient::call` also
-  connects per call with no retry, and a stop request's own 90 s deadline is
+  connects per call with no retry, and a stop request's own 120 s deadline is
   longer than this pass may take. The pass therefore
   retries (`RECONCILE_SHUTDOWN_ATTEMPTS` attempts over the still-failing
   targets, `RECONCILE_SHUTDOWN_BACKOFF` doubling between them, the whole pass
@@ -2496,7 +2529,7 @@ See also `docs/architecture/sandboxing.md`,
   bind, including read-only, and N12 WARNS at create without refusing it. A
   sandbox using that bind sends the same absent slot (`docs/future/0125` is
   the deferred namespace check). Its only gate is uid equality, container-root
-  IS the daemon's uid on the Linux container tier, and so the door lives beside
+  WAS the daemon's uid in the former Linux container tier, and so the door lives beside
   the IPC socket in the runtime directory. Configuring the door refuses startup
   when that directory is lexically at or under state, removing the routinely
   shared state directory from the exposure (the comparison is lexical, so an
@@ -2935,7 +2968,7 @@ See also `docs/architecture/sandboxing.md`,
   unit-tests on every CI lane and `proxenos-recipes` stays cfg-free. The matrix:
   - **Linux × `NativeVm` × Workspace** ⇒ `HostBind` when a path is supplied (a 9p share,
     byzantion/9.3), `GuestTmpfs` when not — the byzantion/8.3 zero-config launch preserved.
-  - **Linux × `NativeVm` × Harness and Windows × (`Native` | `NativeVm`) × Harness** ⇒
+  - **Linux and Windows × `NativeVm` × Harness** ⇒
     `GuestImage` when the launch's lifecycle admits `allow_writable_binds`, `GuestTmpfs` when it
     does not; a supplied harness path is refused (`bad_request`) on both arms. The image is keyed
     per recipe, not per session or seat, so a launch without the axis never mounts it: it could
@@ -2949,9 +2982,8 @@ See also `docs/architecture/sandboxing.md`,
     byzantion/9.5 scratch-only rule and its ADR-0027 "policy, not necessity" note are
     RETIRED (`live_fc_share_link_semantics_and_installers` still pins the link matrix and the
     shared-workspace install).
-  - **Every other platform × tier** ⇒ `HostBind` throughout: the Linux container as an OCI bind
-    mount, macOS AVF as virtio-fs (ledger 12's "semantic no-op" holds), Windows `Native`'s
-    workspace as a vp9fs share; all of them carry symlinks.
+  - **Every other platform × tier** ⇒ `HostBind` throughout: macOS AVF as virtio-fs (ledger
+    12's "semantic no-op" holds). A launch whose kind does not exist is refused before this.
 
   Under `GuestTmpfs` a role becomes `Mount::Tmpfs` at its declared guest path (1 GiB cap,
   riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock RW set), and BOTH a
@@ -3036,19 +3068,11 @@ See also `docs/architecture/sandboxing.md`,
   - **The format decision:** a guest cannot widen the host's `new` on Firecracker or HCS. On AVF
     a full-device discard can return the file to zero allocated blocks, which reformats only that
     recipe's own image.
-- **Every builder requests the VM floor (byzantion/8.3 ledger 12; release-readiness T7f,
-  ADR 0038); a builder change never reaches a stored row.** The `claude-code`/`pi`/`opencode`
-  seeds, the interactive-broker variant and the `recipe register` shape all set
-  `kind_requested: NativeVm` (`every_builder_requests_the_vm_floor`), and the CLI's `--tier`
-  defaults to `virtualized`; `--tier container` is the explicit choice of the container tier,
-  which a Linux daemon refuses without `[sandbox] allow_container` and a macOS or Windows
-  daemon always refuses. (History: the two variants
-  pinned `Native` from byzantion/8.3 until T7f, 2026-10-19. The Bind-mount runbook was recorded
-  container-only and `--interactive --tier virtualized` refused until **2026-09-24**, when the
-  operator widened the subscription runbook to the VM tier as its own decision
-  (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the refusal had
-  been a normative choice, not a capability limit; the widening is pinned by
-  `register_tier_lands_on_every_branch_including_interactive`.) Seeding is
+- **Every builder requests the VM (byzantion/8.3 ledger 12; ADR 0039); a builder change
+  never reaches a stored row.** The `claude-code`/`pi`/`opencode` seeds, the
+  interactive-broker variant and the `recipe register` shape all set
+  `kind_requested: NativeVm` (`every_builder_requests_the_vm_floor`), and the CLI offers no
+  other tier. Seeding is
   insert-only and sentinel-gated (`seed_recipes`, by the seeds' stable UUIDs): a changed
   builder reaches fresh installs and new registrations only. The three reseed generations
   that flipped stock rows to the current builder (`default-recipes-vm-floor`,
@@ -3057,8 +3081,7 @@ See also `docs/architecture/sandboxing.md`,
   widening of the default would reach upgrading installs silently. An install that
   ran any build from 0.27.1 through 0.29.x already holds today's seeded rows. One that
   never did keeps its older rows: from before 0.20.0 the seeds stay at the container
-  tier (on Linux such a row refuses at launch until the key is set or the row
-  re-registered, T7f), from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
+  tier (such a row names a kind that does not exist and does not launch, ADR 0039), from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
   keep `*.github.com`; only the glob is named at startup (proxd's wildcard WARN). For
   any of them, upgrade through 0.29.x first, or remove and re-register the seeds.
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
@@ -3647,15 +3670,12 @@ Capabilities above; this section covers the app + the distribution build.)
   rollback removes it first), `ssh_agent_socket` (gortyn/3.4),
   `ssh_agent_forward_seat` (gortyn/4.4), `pool_probe_interval_secs`,
   `route_policy`, `log_level`, `backend`, `firecracker_binary` (byzantion/8.1,
-  file ▸ env, no flag); and four file-only tables, `[mesh]` (presence IS
-  enablement), `[grants]` (presence is not), `[approval]` (gortyn/phase-6:
+  file ▸ env, no flag); and three file-only tables, `[mesh]` (presence IS
+  enablement), `[grants]` (presence is not) and `[approval]` (gortyn/phase-6:
   `timeout_secs`, one of {15, 30, 60, 90}, default 30, any other value
   refusing with the set named; parsed on every platform; O7 dropped
   `steal_focus`; gortyn/phase-7: `prefer_factor`, one kind name, file-only,
-  unknown refuses startup, absent = native-first) and `[sandbox]` (release-readiness T7f, ADR 0038: `allow_container`, a
-  bool, absent ⇒ `false`; presence is not enablement; parsed on every platform and inert
-  off Linux; an older proxd refuses a file that contains it, so a rollback removes it
-  first). (This list read `http_listen …
+  unknown refuses startup, absent = native-first). (This list read `http_listen …
   backend` until gortyn/4.4 and had been stale since byzantion/8.1; it is
   the as-built `FileConfig`.) An absent file is ordinary, a malformed /
   unknown-key file fails startup — so a top-level key written AFTER a table
@@ -3844,9 +3864,9 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
 
 - **`proxd` never runs inside a sandbox-packaged app.** AppImage is unsandboxed
   by design (it bundles `proxd` + the webkit2gtk-4.1 runtime and runs on the
-  host). **Flatpak is a recorded non-goal**: its bubblewrap sandbox cannot host
-  `proxd`'s rootless youki containers (nested unprivileged userns is
-  restricted, worse on immutable/AppArmor hosts). Snap/AUR/`deb`-as-distribution
+  host). **Flatpak is a recorded non-goal**: proxd would need the host's folders,
+  `/dev/kvm` and the session bus, so little of Flatpak's sandbox would be left, and
+  proxd runs on without the app. Not tried since the container tier went. Snap/AUR/`deb`-as-distribution
   /Windows are out of scope; `deb` is a build convenience only.
 - **The cfg-flip adds no authority and does not regress macOS.** The Tauri half
   moved from a `cfg(target_os = "macos")` gate onto an OFF-by-default `desktop`
@@ -4171,14 +4191,12 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   unpack — so the tier's memory floor is **1 GiB** (the 9.9 dividend over the
   fat initramfs's 2 GiB). On the RO root the role mounts split per
   `launch_realization` (byzantion/9.10 — Windows HCS joins Firecracker's
-  per-role arm): the HARNESS role (both kinds) is the recipe's harness image,
+  per-role arm): the HARNESS role is the recipe's harness image,
   `harness_image.vhdx`, attached on SCSI controller 0 LUN 1 read-write (guest
   tmpfs when the lifecycle lacks `allow_writable_binds`), and the WORKSPACE role
   is a vp9fs share when a path is supplied (the Plan9 bullet above) and guest
-  tmpfs when not on `NativeVm` (required on `Native`); macOS AVF stays HostBind
-  throughout until its own harness-image build. Only a `NativeVm` create
-  reaches HCS or AVF: `Native` is refused there, so its cells describe
-  `launch_realization` alone. The pre-9.9 fat-initramfs boot
+  tmpfs when not; macOS AVF stays HostBind
+  throughout until its own harness-image build. The pre-9.9 fat-initramfs boot
   arm is REMOVED (9.10 — VHDX-only; `.initrd()` survives in `proxenos-hcs` as
   a general chainable builder for the control-only M12.2 smoke test, and the
   sandbox backend never calls it). The `.vhdx` artifact is per-capture
@@ -4279,12 +4297,10 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   `SandboxKindRequest::NativeVm` names a *minimum isolation strength*
   (separate kernel), not a VMM: each platform maps it to its cheapest
   primitive meeting the floor (Linux: Firecracker; macOS: AVF; Windows: HCS);
-  `Native` names the Linux container tier, never implies the floor, and is
-  refused on macOS and Windows. A `NativeVm` request on a
+  a `NativeVm` request on a
   host without the tier (no KVM / no pinned binary / empty embedded guest) is
-  the typed `unavailable` refusal naming the probe finding and the remedy —
-  never a container launch; a `Native` request never silently upgrades (the
-  VM tax is a choice, not a surprise). The tier's absence is a first-class
+  the typed `unavailable` refusal naming the probe finding and the remedy, and
+  a kind that does not exist is never silently turned into a VM. The tier's absence is a first-class
   tested state, not a skip.
 
 - **The tier is capability-gated.** The `SandboxLifecycle` allowed-tier bound
@@ -4296,10 +4312,9 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (byzantion/9.11) gates writable host binds with the same idiom — full text
   in the capability section above.
 
-- **Both tiers stay first-class.** The youki container is not legacy debt:
-  KVM-less hosts, Bind-mount recipes, and density workloads are its permanent
-  constituency. Retiring it is out of scope for any phase without its own
-  ADR.
+- **Linux has one tier (ADR 0039).** Every sandbox is a virtual machine on every
+  platform. The container tier was removed before the first release; a second tier on
+  the host's kernel needs an ADR of its own.
 
 - **Per-sandbox by construction, three ports, no more.** One hybrid-vsock mux
   UDS trio per sandbox (`<uds>_52000` control · `_52001` egress · `_52002`
@@ -6320,7 +6335,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   entirely, **keep-first with a WARN** (neither its endpoint nor its
   capability key admits — the mix-and-match state the signed snapshot
   exists to prevent), and at v3 a duplicate EndpointId or capability key
-  across DISTINCT device_uuids refuses the whole snapshot.
+  across DISTINCT device_uuids refuses the whole snapshot. The phone's
+  request decoder also refuses one member's endpoint as another member's
+  capability key; the verifier compares the two only within one certificate.
 - **A cert's key slots are validated structurally by the validator, not by
   their eventual consumers (gortyn/1.1).** A non-empty `capability_pubkey`
   MUST be exactly 32 bytes, a canonical Ed25519 encoding, and a point of
@@ -6503,8 +6520,16 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the first v3 diff shows every relay as an ADDITION), and the recorded
   EMPTY set stays distinguishable from `nil` — and the gortyn/1.1
   petname map + tombstone set follow the same Codable-OPTIONAL
-  precedent. The signer still owns epoch monotonicity against its own
-  baseline (`installed_epoch` only FLOORS it); the replay-ledger
+  precedent. So does the key history (owed t9/51): each signing records
+  the endpoint and capability key that a member held until that request
+  changed either one or left the member out, and the review names the last
+  known holder, in each of the two roles, of every new or changed one. It
+  warns and refuses nothing, is never signed or exported, and its stored
+  names never change. Where the history starts late, the review says that
+  earlier keys are not on record whenever a new or changed endpoint or key
+  has no known holder. The first signing after a lost record adds nothing.
+  The signer still owns epoch monotonicity against its own baseline
+  (`installed_epoch` only FLOORS it); the replay-ledger
   mechanism is unchanged, and the store gains the decision-16 monotonic
   guard: a SECOND keychain item (`ceremony-baseline-anchor`) records
   the high-water epoch + the FULL ledger-key and tombstone-uuid sets
@@ -6524,7 +6549,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (`recoveryBaseline`: epoch = max(anchor, confirmation) — the manual
   confirmation honored only upward; ledger keys under sentinel epoch
   0, so replay refusal survives the loss; tombstone uuids with nil
-  petnames) — a bare rebuild would regress against the union-advanced
+  petnames; no key history, and the review of a new machine says that the
+  phone has no member list to compare its keys with) — a bare rebuild
+  would regress against the union-advanced
   anchor forever (the session-G brick); membership is not recoverable,
   so recovery ceremonies remain the all-new identity-reset shape.
   **Signed artifacts persist**

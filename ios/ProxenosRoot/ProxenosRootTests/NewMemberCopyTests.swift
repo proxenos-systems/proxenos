@@ -79,6 +79,6 @@ struct NewMemberCopyTests {
     private static func diff(new: [CeremonyRequest.New]) -> MembershipDiff {
         MembershipDiff.compute(
             baseline: [], baselinePetnames: nil, baselineTombstones: nil,
-            baselineRelays: [], existing: [], new: new, requestedRelays: [])
+            baselineRelays: [], keys: .whole, existing: [], new: new, requestedRelays: [])
     }
 }

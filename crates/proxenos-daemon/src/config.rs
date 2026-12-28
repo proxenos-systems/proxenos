@@ -108,25 +108,6 @@ pub struct FileConfig {
     /// seats must not brick a Linux seat, review F12 — the `[mesh]` refusal on a
     /// mesh-less build is the contrast); inert where no factor exists.
     pub approval: Option<ApprovalFileConfig>,
-    /// The sandbox table (release-readiness T7f, ADR 0038). FILE-only, and
-    /// table presence is not enablement: only `allow_container = true` opts in.
-    /// Parsed on EVERY platform so one config can be shared across seats; the
-    /// key is inert off Linux, where there is no container tier to allow.
-    pub sandbox: Option<SandboxFileConfig>,
-}
-
-/// The `[sandbox]` table shape (release-readiness T7f). Every key optional.
-#[derive(Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxFileConfig {
-    /// Allow the Linux container tier (youki, the host's shared kernel).
-    /// **Absent = false**: a container create — `--tier container`, `--kind
-    /// native`, a stored container-tier recipe, or a request naming no tier —
-    /// refuses `unavailable` naming this key. The virtualized tier needs no key.
-    /// macOS and Windows refuse the first three whatever this says, and give a
-    /// request naming no tier their VM.
-    /// Only CREATE is gated; existing container sandboxes keep working.
-    pub allow_container: Option<bool>,
 }
 
 /// The `[approval]` table shape (gortyn/phase-6). Every key optional.
@@ -1038,10 +1019,6 @@ pub struct ResolvedLaunchDefaults {
     /// File-only: the `[approval]` table, passed through verbatim and resolved
     /// by `crate::approval::Settings::resolve`.
     pub approval: Option<ApprovalFileConfig>,
-    /// File-only: `[sandbox] allow_container`, absent ⇒ `false`. Read only in
-    /// the Linux sandbox wiring; inert (but still parsed) on other targets.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub allow_container: bool,
 }
 
 /// Unset seat ⇒ remove any door socket an earlier run left behind
@@ -1259,10 +1236,6 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
         mesh: file.mesh,
         grants: file.grants,
         approval: file.approval,
-        allow_container: file
-            .sandbox
-            .and_then(|s| s.allow_container)
-            .unwrap_or(false),
     }
 }
 
@@ -1359,44 +1332,6 @@ mod tests {
             mesh: None,
             grants: None,
             approval: None,
-            sandbox: None,
-        }
-    }
-
-    /// The container tier is opt-in (release-readiness T7f): every spelling
-    /// short of `allow_container = true` resolves to `false`, and the table
-    /// keeps `deny_unknown_fields` — the key name is a compatibility
-    /// commitment, so it is pinned from the TOML side.
-    #[test]
-    fn sandbox_table_resolves_allow_container_and_refuses_unknown_keys() {
-        let m = matches_from(&["proxd"]);
-        let a = args_from(&m);
-        let dir = state_dir();
-        let resolved = |body: Option<&str>| {
-            let path = dir.path().join("config.toml");
-            match body {
-                Some(b) => std::fs::write(&path, b).unwrap(),
-                None => {
-                    let _ = std::fs::remove_file(&path);
-                }
-            }
-            load(dir.path()).map(|f| resolve(&m, &a, f).allow_container)
-        };
-        for (body, want) in [
-            (None, false),
-            (Some("log_level = \"info\"\n"), false),
-            (Some("[sandbox]\n"), false),
-            (Some("[sandbox]\nallow_container = false\n"), false),
-            (Some("[sandbox]\nallow_container = true\n"), true),
-        ] {
-            assert_eq!(resolved(body).unwrap(), want, "{body:?}");
-        }
-        for body in [
-            "[sandbox]\nbogus = 1\n",
-            "[sandbox]\nallow_container = \"yes\"\n",
-            "allow_container = true\n",
-        ] {
-            assert!(resolved(Some(body)).is_err(), "{body:?} must fail startup");
         }
     }
 
@@ -1609,8 +1544,22 @@ mod tests {
     #[test]
     fn load_rejects_unknown_key() {
         let dir = state_dir();
-        std::fs::write(dir.path().join("config.toml"), "bogus_key = true\n").unwrap();
-        assert!(load(dir.path()).is_err());
+        let path = dir.path().join("config.toml");
+        // A key and a whole table: each stops the start, and the error names it
+        // and the file.
+        for (body, name) in [
+            ("bogus_key = true\n", "`bogus_key`"),
+            (
+                "log_level = \"info\"\n[sandbox]\nallow_container = true\n",
+                "`sandbox`",
+            ),
+        ] {
+            std::fs::write(&path, body).unwrap();
+            let err = format!("{:#}", load(dir.path()).expect_err(body));
+            for needle in [name, &path.display().to_string()] {
+                assert!(err.contains(needle), "{body:?}: {needle:?} missing: {err}");
+            }
+        }
     }
 
     /// Test 22 of `future/0102`, commit 6: only a bool is a value of the setting.

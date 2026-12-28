@@ -97,7 +97,7 @@ struct ApprovalRows: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(diff.newMembers) { row in
-                detailed(.newMember(row), of: changes) { newMemberRow(row, removed: diff.removed) }
+                detailed(.newMember(row), of: changes) { newMemberRow(row) }
             }
             ForEach(diff.removed) { member in
                 detailed(.removedMember(member), of: changes) {
@@ -117,14 +117,21 @@ struct ApprovalRows: View {
                         detail: NewMemberCopy.endpointChangeLine(
                             old: change.oldEndpointIDHex, new: change.newEndpointIDHex),
                         color: .orange)
+                    holderRows(change.holders, in: .endpoint, of: change.uuid)
                     keyBindingWordsRows(uuid: change.uuid)
                 }
             }
             ForEach(diff.capabilityKeyChanged, id: \.uuid) { change in
                 detailed(.capabilityKey(change), of: changes) {
                     capabilityRow(change)
+                    holderRows(change.holders, in: .capabilityKey, of: change.uuid)
                     keyBindingWordsRows(uuid: change.uuid)
                 }
+            }
+            if let gap = diff.recordGap {
+                Text(verbatim: ApprovalShortCopy.gapLine(gap))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             if !diff.unchanged.isEmpty {
                 Text(verbatim: "\(diff.unchanged.count.formatted()) unchanged")
@@ -268,6 +275,23 @@ struct ApprovalRows: View {
             : "\(addressAndRegion(change.old)) → \(addressAndRegion(change.new))"
     }
 
+    /// Who last held the endpoint or key a member changes to.
+    private func holderRows(
+        _ holders: [MembershipDiff.Holder], in slot: MembershipDiff.KeySlot, of uuid: String
+    ) -> some View {
+        ForEach(holders, id: \.slot) { holder in
+            if holder.uuid == uuid {
+                HolderLine(
+                    text: ApprovalShortCopy.ownLine(holder, in: slot),
+                    warns: HolderLine.warnsOfOwn(holder, in: slot))
+            } else {
+                HolderLine(
+                    text: ApprovalShortCopy.holderLine(
+                        model.displayName(holder), holder, in: slot))
+            }
+        }
+    }
+
     /// The 8-word key-binding words on a key-change row (Chunk E): the
     /// old pair above the new — the operator compares the seat-side
     /// rendering against what this ceremony signs.
@@ -291,18 +315,24 @@ struct ApprovalRows: View {
     /// read as a LOUD genuine addition), the editable petname proposal
     /// (the composer's untrusted suggestion), and the collision flag
     /// naming a prior bearer when the proposal is already taken.
-    private func newMemberRow(
-        _ row: MembershipDiff.NewRow, removed: [CeremonyRequest.Member]
-    ) -> some View {
+    private func newMemberRow(_ row: MembershipDiff.NewRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             NewMemberSummary(
-                reenrollmentOf: row.continuityOfUUID.map(model.displayName),
+                reenrollmentOf: row.continuityOfUUID.map { model.distinctName($0) },
                 enrollsAs: row.index < model.allocatedNewUUIDs.count
                     ? MemberRow.identityDetail(model.allocatedNewUUIDs[row.index]) : nil,
                 endpointIDHex: row.endpointIDHex,
                 capabilityPubkeyHex: row.capabilityPubkeyHex,
-                readd: Self.endpointReadd(row, removed: removed)
-                    .map { (model.displayName($0.member.name), $0.change) })
+                readdOf: row.readd.map { model.displayName($0) },
+                holderLines: row.endpointHolders.map {
+                    ApprovalShortCopy.holderLine(
+                        model.displayName($0), $0, in: .endpoint,
+                        key: $0.slot == .endpoint ? row.keyChange : nil)
+                }
+                    + row.capabilityKeyHolders.map {
+                        ApprovalShortCopy.holderLine(
+                            model.displayName($0), $0, in: .capabilityKey)
+                    })
             if row.index < model.editedPetnames.count {
                 TextField(
                     "Petname (your local name — optional)" as String,
@@ -326,30 +356,6 @@ struct ApprovalRows: View {
                         .foregroundStyle(.orange)
                 }
             }
-        }
-    }
-
-    /// The removed member whose endpoint this new entry re-adds with a
-    /// different capability key, and how the key changes. The engine refuses
-    /// a key dropped from a member the request carries, not this path, and
-    /// the continuity marker, which matches endpoint and key together, stays
-    /// silent; the same key, or none on both sides, it shows as a
-    /// re-enrollment.
-    static func endpointReadd(
-        _ row: MembershipDiff.NewRow, removed: [CeremonyRequest.Member]
-    ) -> (member: CeremonyRequest.Member, change: ReaddKeyChange)? {
-        let endpoint = row.endpointIDHex.lowercased()
-        guard let prior = removed.first(where: { $0.endpointIDHex.lowercased() == endpoint })
-        else { return nil }
-        // "" is no key, as everywhere else. A removed member is a
-        // CeremonyRequest.Member, whose initializers fold it to nil; a row
-        // can be built from plain values, so its key folds here.
-        let rowKey = row.capabilityPubkeyHex.flatMap { $0.isEmpty ? nil : $0.lowercased() }
-        switch (prior.capabilityPubkeyHex?.lowercased(), rowKey) {
-        case let (old?, new?) where old != new: return (prior, .replaced)
-        case (.some, nil): return (prior, .dropped)
-        case (nil, .some): return (prior, .added)
-        default: return nil
         }
     }
 
@@ -428,6 +434,28 @@ extension CeremonyModel {
     /// THIS side, never the wire.
     func displayName(_ uuid: String) -> String {
         baseline?.petnames?[uuid] ?? "…\(uuid.suffix(12))"
+    }
+
+    /// The same for the last holder of a key, whose name is in its tombstone
+    /// when it was removed earlier.
+    func displayName(_ holder: MembershipDiff.Holder, withID: Bool = false) -> String {
+        distinctName(holder.uuid, lastPetname: holder.lastPetname, withID: withID)
+    }
+
+    /// The name of the member that an entry comes from. Two members can bear
+    /// one name: then, or when `withID` asks for it, the end of the id is there
+    /// too.
+    func distinctName(
+        _ uuid: String, lastPetname: String? = nil, withID: Bool = false
+    ) -> String {
+        guard let name = lastPetname ?? baseline?.petnames?[uuid], name != uuid else {
+            // A name from before the ids is its own id, and stands whole.
+            return DeviceIdentity.isCanonicalDeviceUUID(uuid) ? displayName(uuid) : uuid
+        }
+        let bearers =
+            (baseline?.petnames ?? [:]).values.filter { $0 == name }.count
+            + (baseline?.tombstones ?? []).filter { $0.lastPetname == name }.count
+        return withID || bearers > 1 ? "\(name) (…\(uuid.suffix(12)))" : name
     }
 
     /// A member's key-binding words as this phone recorded them and as the

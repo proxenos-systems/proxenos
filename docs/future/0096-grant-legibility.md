@@ -138,6 +138,7 @@ container's control dir, the VM tiers' latest-value slot). The gortyn/6.5 flagsh
 guest after every refused arm (P6-26's predicate, `results/M6.5-real-fleet.md`). The egress 403
 and the rest of this entry are unchanged. The day also found `query-audit` printing two kinds as
 a length: [`0207`](0207-query-audit-shows-route-decided-and-capability-checked-as-a-length.md).
+(2026-12-27, `future/0214`: the file now holds one such line per key and reason, the newest first.)
 
 ## 0214 (2026-10-08): piece 1 for egress, discovery, and the tie to piece 2
 

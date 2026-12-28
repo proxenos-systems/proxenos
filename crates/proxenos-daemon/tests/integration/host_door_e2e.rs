@@ -5,10 +5,8 @@
 //! F-70): hermetic, and on every Unix lane.
 //!
 //! The door's unit pins drive `bind_door_socket` and the driver in-process.
-//! Nothing started a real daemon with `ssh_agent_forward_seat` configured on
-//! macOS, and on Linux the one leg that does (`sandbox_live_e2e::host_door`)
-//! skips its host-side positive control along with the kernel pre-check. This
-//! suite needs no kernel feature, no sandbox, no network and no fleet: a
+//! This suite starts a real daemon with `ssh_agent_forward_seat` configured. It
+//! needs no kernel feature, no sandbox, no network and no fleet: a
 //! memory-backend `proxd` with a relay-less, discovery-less `[mesh]` table and
 //! no snapshot (a deny-all boot, so the LOCAL seat is unresolvable and the
 //! door starts), a separate private 0700 runtime directory as every real seat

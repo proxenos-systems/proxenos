@@ -158,7 +158,7 @@ private let threeFiles = ["grant-set-7.bin", "root-pub.sec1", "snapshot-4.bin"]
 @MainActor
 struct ReviewedRecords {
     enum Change: CaseIterable {
-        case anotherSigning, memberAdded, grantRevoked, anchorAlone, witnessAlone, recordGone
+        case anotherSigning, memberAdded, historyAlone, grantRevoked, anchorAlone, witnessAlone, recordGone
     }
 
     @Test func anUnchangedStoreSigns() throws {
@@ -189,6 +189,16 @@ struct ReviewedRecords {
         case .memberAdded:
             // The request does not name it: signing would retire it unseen.
             stored.members.append(.init(name: fixtureUUID("seat-c"), endpointIDHex: hex("44")))
+            try rig.store.save(stored)
+        case .historyAlone:
+            // The review would name a holder that it did not.
+            stored.keyHistory = .init(
+                sinceEpoch: 1,
+                entries: [
+                    .init(
+                        epoch: 2, uuid: fixtureUUID("seat-d"), endpointIDHex: hex("55"),
+                        capabilityPubkeyHex: nil)
+                ])
             try rig.store.save(stored)
         case .grantRevoked:
             stored.grants?.records = []

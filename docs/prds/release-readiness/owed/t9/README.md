@@ -160,7 +160,7 @@
 
 **[78](./78-the-firecracker-share-test-checks-bun-s-bin-with-x-only.md)** the Firecracker share test checks bun's `.bin` with `-x` only — Fixed · defect · minor · cost. Fixed: PR #997 (2026-12-21) — shipped crates/proxenos-sandbox/tests/integration/firecracker.rs::live_fc_share_link_semantics_and_installers; deviation none; pin crates/proxenos-sandbox::live_fc_share_link_semantics_and_installers; run 20261222-045408Z-679155-000000 MET 0/1; applies when PROXENOS_LIVE_FIRECRACKER_TESTS is set on a Linux host with KVM
 
-**[79](./79-the-1-4-4-windows-guest-has-not-booted-on-hcs.md)** the Bun 1.4.4 Windows guest has not booted on HCS — Owed · defect · medium · cost.
+**[79](./79-the-1-4-4-windows-guest-has-not-booted-on-hcs.md)** the release head's Windows guest has not booted on HCS — Owed · defect · medium · cost.
 
 **[80](./80-a-non-administrator-account-on-mjolnir-for-unelevated-hcs-runs.md)** a non-administrator account on mjolnir for unelevated HCS runs — Owed · hardening · cost.
 
@@ -352,7 +352,7 @@
 
 **[174](./174-a-vm-guest-can-grow-proxd-s-memory-through-its-console-and-one-bad-byte-ends-that-console-s-log.md)** a VM guest can grow proxd's memory through its console, and one bad byte ends that console's log — Fixed · defect · moderate · cost. Fixed: PR #1064 (2026-12-24) — shipped crates/proxenos-sandbox/src/backend/console.rs::ConsoleLines; deviation the tests feed each backend's reader a made-up console, no real guest was made to write a line without an end, lines per second are not bounded, and a line that is not UTF-8 is left out whole, so its readable rest is lost; pin crates/proxenos-sandbox/src/backend/console.rs::a_console_without_a_newline_costs_a_bounded_buffer; run 20261224-110754Z-64043-000000 MET 0/1; applies when a sandbox runs on a VM tier (Firecracker, AVF or HCS)
 
-**[175](./175-the-advisory-scan-does-not-report-every-unsound-advisory-in-the-root-and-ee-locks.md)** The advisory scan does not report every unsound advisory in the root and ee/ locks — Owed · hardening · low · cost.
+**[175](./175-the-advisory-scan-does-not-report-every-unsound-advisory-in-the-root-and-ee-locks.md)** The advisory scan does not report every unsound advisory in the root and ee/ locks — Fixed · hardening · low · cost. Fixed: fad2410ad8a91711a055cbbf52bd5fb86b668ced (2026-12-27) — shipped deny.toml::unsound; deviation `glib` needed no accepted risk, and all four `deny.toml` files also set `unmaintained` to "all"; pin none a test is possible, with made-up advisories in a local database as `future/0240` shows, but none is built, so a later edit could take a setting out unseen (rr-operator-advisory-close-1); run none; applies when always
 
 **[176](./176-the-advisory-scan-does-not-read-spikes-iroh-mesh-whose-ceremony-tools-are-in-use.md)** The advisory scan does not read spikes/iroh-mesh, whose ceremony tools are in use — Owed · hardening · low · cost.
 
@@ -360,11 +360,11 @@
 
 **[178](./178-a-daemon-started-at-a-linux-login-can-lose-its-first-start-to-the-password-store.md)** A daemon started at a Linux login can lose its first start to the password store — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/179: unfiled -->
+**[179](./179-the-shipped-windows-pair-has-not-run-a-sandbox-with-a-shared-folder.md)** The shipped Windows pair has not run a sandbox with a shared folder — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/180: unfiled -->
+**[180](./180-the-daily-advisory-check-does-not-report-an-advisory-that-has-no-number-yet.md)** The daily advisory check does not report an advisory that has no number yet — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/181: unfiled -->
+**[181](./181-the-release-workflow-does-not-check-the-locks-for-advisories.md)** The release workflow does not check the locks for advisories — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/182: unfiled -->
 
@@ -383,5 +383,25 @@
 <!-- owed/release-readiness/t9/189: unfiled -->
 
 <!-- owed/release-readiness/t9/190: unfiled -->
+
+<!-- owed/release-readiness/t9/191: unfiled -->
+
+<!-- owed/release-readiness/t9/192: unfiled -->
+
+<!-- owed/release-readiness/t9/193: unfiled -->
+
+<!-- owed/release-readiness/t9/194: unfiled -->
+
+<!-- owed/release-readiness/t9/195: unfiled -->
+
+<!-- owed/release-readiness/t9/196: unfiled -->
+
+<!-- owed/release-readiness/t9/197: unfiled -->
+
+<!-- owed/release-readiness/t9/198: unfiled -->
+
+<!-- owed/release-readiness/t9/199: unfiled -->
+
+<!-- owed/release-readiness/t9/200: unfiled -->
 
 <!-- tracker:index:end -->

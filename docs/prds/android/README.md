@@ -356,6 +356,13 @@ explanation behind a disclosure. The crate was not changed for it, so once that 
 `main`, S3 re-ports the rows and the full explanations, and repeats the search behind the
 "Screen text no iOS test states" list below.
 
+**Port the key history and the lookup that reads it.** Since #1120 the iOS record keeps
+`keyHistory`, and `MembershipDiff.compute` names the last holder of every new or changed
+endpoint and capability key. The crate drops the history on a write. S3 adds the field under
+the same stored names, ports that one lookup in place of `endpoint_readd`, with its words and
+its caution, adds the refusal of one member's endpoint as another's capability key, and adds a
+record written by Swift that holds a history.
+
 **Refusals no iOS test reaches** (read from the test sources at `f69999aa`). Each is a
 candidate for a Swift-emitted vector:
 

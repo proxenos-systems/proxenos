@@ -10,8 +10,8 @@
 <script lang="ts">
   import Icon from "./icons/Icon.svelte";
 
-  // `glyph`: the (i) by default; `warning` for a cautionary note (the
-  // Linux container sandbox row), painted in --warn.
+  // `glyph`: the (i) by default; `warning` for a cautionary note (a recipe
+  // destination that may reach private addresses), painted in --warn.
   let { text, glyph = "info" }: { text: string; glyph?: "info" | "warning" } = $props();
 </script>
 

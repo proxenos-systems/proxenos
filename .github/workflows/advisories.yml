@@ -57,29 +57,34 @@ jobs:
           tool: cargo-deny
       - name: cargo-deny advisories (root workspace)
         id: root
-        run: cargo deny check advisories
+        # -D index-failure, here and below: without it, a crate whose index entry
+        # cannot be read is only a warning, and the yanked check passes unread.
+        run: cargo deny --locked check -D index-failure advisories
       - name: cargo-deny advisories (ee/)
         id: ee
         # Report ee even when the root check is red — one run answers for both
         # workspaces.
         if: ${{ !cancelled() }}
-        run: cargo deny --manifest-path ee/Cargo.toml check advisories
+        # `test -f` and `--config`, here and below: without --config, a missing
+        # deny.toml silently falls back to the root's and its ignores; with it,
+        # cargo-deny only warns.
+        run: |
+          test -f ee/deny.toml || { echo "::error::ee/deny.toml is missing, so this lock was not checked"; exit 1; }
+          cargo deny --manifest-path ee/Cargo.toml --locked --config ee/deny.toml check -D index-failure advisories
       # The two libraries we ship from a workspace of their own (future/0240).
-      # `test -f` and `--config`: without --config, a missing deny.toml silently
-      # falls back to the root's and its ignores; with it, cargo-deny only warns.
       # Which other locks are not scanned, and why: .github/dependabot.yml.
       - name: cargo-deny advisories (ios/mesh-cert-ffi)
         id: ios_ffi
         if: ${{ !cancelled() }}
         run: |
           test -f ios/mesh-cert-ffi/deny.toml || { echo "::error::ios/mesh-cert-ffi/deny.toml is missing, so this lock was not checked"; exit 1; }
-          cargo deny --manifest-path ios/mesh-cert-ffi/Cargo.toml --locked --config ios/mesh-cert-ffi/deny.toml check advisories
+          cargo deny --manifest-path ios/mesh-cert-ffi/Cargo.toml --locked --config ios/mesh-cert-ffi/deny.toml check -D index-failure advisories
       - name: cargo-deny advisories (macos/proxenos-factor-ffi)
         id: macos_ffi
         if: ${{ !cancelled() }}
         run: |
           test -f macos/proxenos-factor-ffi/deny.toml || { echo "::error::macos/proxenos-factor-ffi/deny.toml is missing, so this lock was not checked"; exit 1; }
-          cargo deny --manifest-path macos/proxenos-factor-ffi/Cargo.toml --locked --config macos/proxenos-factor-ffi/deny.toml check advisories
+          cargo deny --manifest-path macos/proxenos-factor-ffi/Cargo.toml --locked --config macos/proxenos-factor-ffi/deny.toml check -D index-failure advisories
       - name: Remediation probe (is the fix a plain `cargo update`?)
         # Zero-authority triage aid: many advisories are fixed by a released
         # semver-compatible version, in which case the whole remediation is a
@@ -98,15 +103,17 @@ jobs:
               summary "### Root workspace: no mechanical fix"
               summary "A conservative \`cargo update\` does NOT clear the failure — it needs a version-req bump (watch the MSRV 1.92 ceiling) or a \`deny.toml\` ignore with a written reason + revisit trigger."
             fi
+            summary "If the step's log shows \`index-failure\`, or no finding at all, the check was not complete: read that log first, the lock may need no change."
           fi
           if [ "${{ steps.ee.outcome }}" = "failure" ]; then
-            if cargo update --manifest-path ee/Cargo.toml && cargo deny --manifest-path ee/Cargo.toml check advisories; then
+            if test -f ee/deny.toml && cargo update --manifest-path ee/Cargo.toml && cargo deny --manifest-path ee/Cargo.toml --config ee/deny.toml check advisories; then
               summary "### ee/: mechanical fix AVAILABLE"
               summary "A conservative \`cargo update --manifest-path ee/Cargo.toml\` clears the advisory failure."
             else
               summary "### ee/: no mechanical fix"
               summary "Needs a version-req bump or a reasoned \`ee/deny.toml\` ignore."
             fi
+            summary "If the step's log shows \`index-failure\`, or no finding at all, the check was not complete: read that log first, the lock may need no change."
           fi
           if [ "${{ steps.ios_ffi.outcome }}" = "failure" ]; then
             if test -f ios/mesh-cert-ffi/deny.toml && cargo update --manifest-path ios/mesh-cert-ffi/Cargo.toml && cargo deny --manifest-path ios/mesh-cert-ffi/Cargo.toml --config ios/mesh-cert-ffi/deny.toml check advisories; then
@@ -116,7 +123,7 @@ jobs:
               summary "### ios/mesh-cert-ffi: no mechanical fix"
               summary "Needs a version-req bump or a reasoned \`ios/mesh-cert-ffi/deny.toml\` ignore."
             fi
-            summary "If the step reported no finding, the check did not run: read its log first, the lock may need no change."
+            summary "If the step's log shows \`index-failure\`, or no finding at all, the check was not complete: read that log first, the lock may need no change."
           fi
           if [ "${{ steps.macos_ffi.outcome }}" = "failure" ]; then
             if test -f macos/proxenos-factor-ffi/deny.toml && cargo update --manifest-path macos/proxenos-factor-ffi/Cargo.toml && cargo deny --manifest-path macos/proxenos-factor-ffi/Cargo.toml --config macos/proxenos-factor-ffi/deny.toml check advisories; then
@@ -126,7 +133,7 @@ jobs:
               summary "### macos/proxenos-factor-ffi: no mechanical fix"
               summary "Needs a version-req bump or a reasoned \`macos/proxenos-factor-ffi/deny.toml\` ignore."
             fi
-            summary "If the step reported no finding, the check did not run: read its log first, the lock may need no change."
+            summary "If the step's log shows \`index-failure\`, or no finding at all, the check was not complete: read that log first, the lock may need no change."
           fi
 
   frontend:

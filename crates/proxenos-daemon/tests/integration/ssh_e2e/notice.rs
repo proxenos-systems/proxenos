@@ -525,27 +525,12 @@ fn sign_requests_seen(rig: &G1Rig) -> usize {
         .count()
 }
 
-/// The container tier: the daemon renames the notice into the sandbox's
-/// control directory BEFORE it answers (P6-9), so its lag is expected to be
-/// zero by construction (S-a's F8). This measures that.
-#[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn notice_container_refusal_is_read_in_the_guest_and_its_lag_measured() -> Result<()> {
-    let _serial = crate::common::serial_guard().await;
-    let test_name = "notice_container_refusal_is_read_in_the_guest_and_its_lag_measured";
-    if let Some(reason) = super::g1::g1_skip_reason() {
-        eprintln!("skip: {test_name}: {reason}");
-        return Ok(());
-    }
-    run_notice(Tier::Container, "notice-door", test_name).await
-}
-
 /// The Firecracker tier: the notice crosses the control channel as tag 18
 /// and the guest entrypoint writes it. The self-hosted guests embed this
 /// commit's guest and set `PROXENOS_REQUIRE_FIRECRACKER_TIER`, so it runs
 /// there; `PROXENOS_REQUIRE_SSH_TOOLS` fails it rather than letting
-/// `host_tools_skip_reason` skip it on either runner kind; a hosted runner
-/// has no KVM, and the test skips through the launch's `unavailable`.
+/// `host_tools_skip_reason` skip it on either runner kind; a hosted runner's
+/// proxd embeds no guest, and the test skips through the launch's `unavailable`.
 /// By hand: a KVM
 /// host with `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` and
 /// `PROXENOS_FIRECRACKER_BINARY` set (the M6.2 record names the run). The

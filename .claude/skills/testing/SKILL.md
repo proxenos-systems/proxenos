@@ -582,7 +582,7 @@ ios/tools/simulator-tests.sh --check-prereqs     # only judge the box: SDK, the 
   into a hard failure — CI's Linux job sets it, and so should any lane whose
   job is to prove the confinement. Grep the token to see what a run actually
   skipped. **`PROXENOS_REQUIRE_SECCOMP_PROBE=1`** is its twin for the
-  seccomp-probe tests (`native_linux`, `sandbox_live_e2e`): a probe test that
+  seccomp-probe tests (`native_linux`): a probe test that
   gives up without running the probe (its build, kernel checks, create, exec)
   prints `DEFERRED[seccomp-probe-not-run]: <why>`, or fails with it set. CI's
   Linux job sets both.

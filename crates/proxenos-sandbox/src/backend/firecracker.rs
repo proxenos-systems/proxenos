@@ -114,8 +114,13 @@ pub const FIRECRACKER_BINARY_REMEDY: &str = "a Linux proxd bundle ships the pinn
 /// lives in `proxenos-doctor` beside [`FIRECRACKER_BINARY_REMEDY`]'s.
 pub const KVM_MISSING_REASON: &str = "/dev/kvm does not exist on this host (the kernel \
      exposes no hardware virtualization: the kvm module is not loaded, virtualization is \
-     off in firmware, or this is a VM without nested virtualization); the container tier \
-     is unaffected";
+     off in firmware, or this is a VM without nested virtualization); on Linux every \
+     sandbox needs it. proxd itself starts and runs without it";
+
+/// Why there is no tier on a processor that is not x86-64, whatever else the
+/// host has. A LOCKSTEP COPY lives in `proxenos-doctor` beside the others.
+pub const ARCH_REASON: &str = "Proxenos has no sandbox for Linux on ARM yet: its virtual machine \
+     is built for x86-64.";
 
 /// Why the tier is absent when the embedded guest image is empty. A bundle
 /// always embeds the guest, so only a source-built proxd lacks one.
@@ -200,15 +205,19 @@ const KEY_IN_A_PATH_REASON: &str = "the path of firecracker or of the state dire
 /// combination is table-tested without `/dev/kvm`. The tier is OFFERED iff
 /// `/dev/kvm` opens read-write AND the pinned binary answers AND the host
 /// supports pidfds AND the state directory leaves room for a sandbox's
-/// sockets AND the embedded guest unpacked. Absence is never a
-/// silent container downgrade (ADR 0008: degraded hosts are observable).
+/// sockets AND the embedded guest unpacked. On a processor that is not
+/// `x86_64` none of these can help, so that is the only reason given.
 pub fn tier_decision(
+    x86_64: bool,
     kvm: Result<(), FirecrackerProbeError>,
     binary: Result<(), FirecrackerProbeError>,
     pidfd: Result<(), FirecrackerProbeError>,
     socket_path: Result<(), FirecrackerProbeError>,
     image_ready: bool,
 ) -> TierDecision {
+    if !x86_64 {
+        return TierDecision::Absent(ARCH_REASON.into());
+    }
     let mut reasons: Vec<String> = [kvm.err(), binary.err(), pidfd.err(), socket_path.err()]
         .into_iter()
         .flatten()
@@ -2581,7 +2590,7 @@ mod tests {
             let pidfd_r = if pidfd_ok { Ok(()) } else { Err(pidfd_err()) };
             let sock_r = if sock_ok { Ok(()) } else { Err(sock_err()) };
             assert_eq!(
-                tier_decision(kvm_r, bin_r, pidfd_r, sock_r, image_ready),
+                tier_decision(true, kvm_r, bin_r, pidfd_r, sock_r, image_ready),
                 expected,
                 "kvm_ok={kvm_ok} bin_ok={bin_ok} pidfd_ok={pidfd_ok} sock_ok={sock_ok} \
                  image_ready={image_ready}"
@@ -2594,12 +2603,19 @@ mod tests {
             detail: "No such file or directory (os error 2)".into(),
         });
         assert_eq!(
-            tier_decision(Err(kvm_err()), with_a_key, Ok(()), Ok(()), true),
+            tier_decision(true, Err(kvm_err()), with_a_key, Ok(()), Ok(()), true),
             absent(format!(
                 "2 prerequisites missing: (1) {kvm} | (2) {KEY_IN_A_PATH_REASON}"
             ))
         );
         assert!(!KEY_IN_A_PATH_REASON.contains("pxk_"));
+        // Another processor: the one reason, whatever the host has or lacks.
+        for kvm_r in [Ok(()), Err(kvm_err())] {
+            assert_eq!(
+                tier_decision(false, kvm_r, Ok(()), Ok(()), Ok(()), true),
+                absent(ARCH_REASON.to_string())
+            );
+        }
     }
 
     /// owed/release-readiness/t7/07: a state directory of 54 bytes leaves room

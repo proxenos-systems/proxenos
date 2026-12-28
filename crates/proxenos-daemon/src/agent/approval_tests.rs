@@ -622,6 +622,11 @@ impl Rig {
     }
 
     fn commit(&self, key: usize) -> Vec<u8> {
+        Self::commit_with(&self.keys[key])
+    }
+
+    /// A commit signature's request for any key, the upstream's or not.
+    fn commit_with(key: &TestKey) -> Vec<u8> {
         let mut w = Writer::new();
         w.put_raw(b"SSHSIG")
             .put_string(b"git")
@@ -630,7 +635,7 @@ impl Rig {
             .put_string(&[7; 32]);
         encode_frame(
             13,
-            &encode_sign_request(&self.keys[key].public_blob(), &w.into_bytes(), 0).bytes,
+            &encode_sign_request(&key.public_blob(), &w.into_bytes(), 0).bytes,
         )
         .unwrap()
     }
@@ -1407,6 +1412,70 @@ async fn an_unanswered_ask_times_out_and_its_notice_carries_the_timeout() {
     assert_eq!(denied[0].reason, "approval_timeout");
     assert_eq!(denied[0].approval_timeout_secs, Some(15));
     assert!(rig.gone(&pid).await, "the sheet is dismissed");
+    stop.cancel();
+    task.await.unwrap();
+}
+
+/// `future/0214`, at the door: the operator's decline stays readable, word for
+/// word, after later refusals of keys no grant covers, however many
+/// keys the sandbox names — those share one line per reason. A request that is
+/// served afterwards, with the declined key itself, changes no line: the
+/// notice records refusals, and each has its time. Splice: every key given
+/// lines of its own turns this red (a second flood line stays).
+#[tokio::test]
+async fn a_decline_stays_in_the_notice_through_a_flood_and_a_served_request() {
+    let rig = Rig::new(EnforcePosture::On, AgentApproval::Prompt, Factor::Enrolled).await;
+    rig.install(1, &table_records());
+    let (mut client, stop, task) = rig.connect();
+    rig.bind(&mut client).await;
+    client.write_all(&rig.login(2)).await.unwrap();
+    let pid = rig.sheet_up(1).await;
+    rig.answer(&pid, "declined");
+    assert_eq!(reply(&mut client).await.kind(), 5, "declined");
+    let decline = rig.notice_file().expect("on disk when the refusal is read");
+    let at = notice_field(&decline, "at");
+    let key = rig.fp(2);
+    assert_eq!(
+        decline,
+        format!(
+            "proxenos-agent-refusal/1 at={at} reason=approval_declined key={key} \
+             timeout_secs=30 meaning=\"the operator declined this request; do not retry it or use \
+             this key for the same destination again, in any command, without asking your user\"\n"
+        )
+    );
+
+    stop.cancel();
+    task.await.unwrap();
+
+    // Keys no grant covers: the upstream's fourth, then ones it has
+    // never seen. One shared line, the newest key's, above the decline. (A new
+    // connection: one bound to a host for a login signs no commit.)
+    let (mut client, stop, task) = rig.connect();
+    for seed in [4u8, 50, 51, 52] {
+        let stranger = TestKey::from_seed(KeyAlgorithm::Ed25519, [seed; 32]);
+        let answer = exchange(&mut client, &Rig::commit_with(&stranger)).await;
+        assert_eq!(answer.kind(), 5, "seed {seed}");
+        let both = rig.notice_file().unwrap();
+        let newest = both
+            .strip_suffix(decline.as_str())
+            .unwrap_or_else(|| panic!("seed {seed}: the decline is gone from {both:?}"));
+        assert_eq!(newest.matches('\n').count(), 1, "seed {seed}: {newest:?}");
+        assert_eq!(notice_field(newest, "reason"), "key_not_covered");
+        assert_eq!(
+            notice_field(newest, "key"),
+            Fingerprint::of_blob(&stranger.public_blob()).as_str()
+        );
+    }
+
+    // The declined key signs a commit under its standing record: served.
+    let before = rig.notice_file();
+    assert_eq!(exchange(&mut client, &rig.commit(2)).await.kind(), 14);
+    assert_eq!(rig.rows().await.last().unwrap().outcome, "served");
+    assert_eq!(
+        rig.notice_file(),
+        before,
+        "a served request changes no line"
+    );
     stop.cancel();
     task.await.unwrap();
 }

@@ -262,6 +262,9 @@ outside user reaches runs a build that holds it.
   fill a seat's handshake slots; a flood from several real addresses still can,
   which was decided with it (rr-t13-109-slots-1). A relay's coordinator relies
   on its closed port instead (rr-t9-43-coordinator-cap-1).)*
+  *(2026-12-27: since 2026-12-26 (#1111, rr-t13-109-slots-2) dials that come over
+  a relay have shares of the slots, on a seat and on a relay's coordinator. The
+  closed port covers the direct dials there.)*
 - **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
   an outside tester gets: a mesh member with no capability key, such as a
   relay coordinator, is limited to coordination. It does not gate internal
@@ -2102,7 +2105,13 @@ items above keep their own shape.)*
   #1041 at 172bcf8d, outside any record, with cargo-deny 0.19.8 and advisory-db
   6c06395c: the root check reads `advisories ok` with no
   `advisory-not-detected` warning, and with the ignore list emptied it fails on
-  exactly the seven accepted IDs that are left.) Record: `results/T9.jsonl`.
+  exactly the seven accepted IDs that are left.) (Reading note, 2026-12-27:
+  Tauri 2.13.1 cleared RUSTSEC-2024-0370, and #1114 removed its root mask,
+  outside this record: ruling rr-operator-msrv-192-1. Re-measured on #1114 at
+  76eea355, outside any record, with cargo-deny 0.19.8 and advisory-db
+  3efcfee5: the root check reads `advisories ok` with no
+  `advisory-not-detected` warning, and with the ignore list emptied it fails on
+  exactly the six accepted IDs that are left.) Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. (Reading note, 2026-12-23:
@@ -2111,6 +2120,12 @@ items above keep their own shape.)*
   resolved. The root and `ee/` results above leave out an unsound crate that
   comes in through another crate, because neither `deny.toml` asks for it: two
   such advisories in each lock on that day, `owed/release-readiness/t9/175`.)
+  (Reading note, 2026-12-27: both files now ask for it, outside this record,
+  and `t9/175` is fixed: ruling rr-operator-advisory-scan-1. With the settings
+  and locks of that fix both checks read `advisories ok`, by cargo-deny 0.20.2
+  and advisory-db 3efcfee5. An advisory that has no number yet is still not
+  reported: `owed/release-readiness/t9/180`. That root result left one out:
+  `z3` 0.21.1, later RUSTSEC-2026-0725, cleared by the move to 0.25.1.)
   REL-4 itself stays open:
   its CLA clause is not closed here.
 
@@ -2462,6 +2477,13 @@ registered in `results/evidence-registry.json`.)*
     `--tier container` no longer restores the managed folder on Windows,
     and since t7/13 (2026-12-22) macOS and Windows refuse to launch a
     container recipe, with or without the key.
+    Superseded by ADR 0039, 2026-12-27: the container tier is gone, and with
+    it the key, the refusal that names it, `--tier`, the startup line and
+    `proxenos-doctor sandbox`. A container request is refused `bad_request`
+    (`a_container_create_is_refused_before_the_backend_runs`,
+    `a_recipe_whose_kind_does_not_exist_refuses_before_any_mint`), and proxd
+    does not start with a `[sandbox]` table (`load_rejects_unknown_key`). Of
+    the pins below, those that no longer exist went with what they pinned.
   - **Pinned by** `a_native_create_refuses_typed_without_the_opt_in`,
     `a_tierless_refusal_names_the_opt_in`,
     `the_registry_gates_native_create_on_the_opt_in`,
@@ -2598,7 +2620,8 @@ operator's ruling of 2026-10-21, a dated paraphrase.)*
   - **Deviations.** Operator: the Windows helper-call timeout is deferred to
     future/0090 (0118's timeout acceptance descoped; *update, 2026-12-23, #1051,
     rr-helper-stop-deadline-1: a stop gives up after 90 s, and only a create and
-    a start stay deferred*); the native-Linux pidfd
+    a start stay deferred; since 2026-12-26, #1117, rr-operator-vm-stop-deadline-1:
+    after 120 s*); the native-Linux pidfd
     residual is an accepted risk; the HCS observation is only as truthful as
     the helper (owed/release-readiness/t6/04). There is no hermetic macOS
     `destroy()` call, since an unsigned test builds no AVF VM: the destroy-side
@@ -3079,6 +3102,12 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   the VM's handle, except when the terminate answers `0x80370110` (already stopped), which counts as a stop. That is
   how the stopped VMs that rr-hib-16's shape stranded are now released. `t6/04` is closed; what is left is owed
   `t6/06`, `t6/07` and `t6/08`.
+  **Since 2026-12-26 (rr-operator-vm-stop-by-id-1, rr-operator-vm-stop-by-id-2):** when both stop calls fail, or the
+  helper holds no handle, Windows' own list decides, and our VM is ended by its id. A VM that the helper holds is gone
+  only when two lists 3 s apart lack it (rr-operator-vm-stop-two-lists-1). A helper that holds no handle believes one
+  list, and it refuses our VM with an error when the list names no owner, as after a restart of Windows' VM service.
+  `t6/08` was closed with that on 2026-12-27 (#1117). It has the live run after such a restart, what in it is an
+  inference, and what no run shows. `t6/06` and `t6/07` stay open.
   **Since 2026-12-23 (#1051, rr-failed-create-stop-1):** a failed create whose stop was not confirmed no longer
   strands its hold for proxd's life. proxd goes on asking for the stop, and the lock and the ACE are held until the
   helper confirms it or proxd ends (owed `t6/06` part 4 has what that end leaves). Spliced at `155e4ff6` on a Windows
@@ -5454,6 +5483,9 @@ mac-dev, odin and mjolnir.)*
       after #812 merges, separately: #812 merges on Layer 1 alone, and this record does not
       wait for them. future/0214 and REL-9 stay open until the takes' record, a later record,
       lands.
+      *(Later, 2026-12-27: the takes ran and all three failed, so both stay open; see the T13zf
+      note at the end of this section. "Per seeded harness" is not exact: Claude Code and Pi are
+      seeded, Hermes is registered by hand.)*
   - **Gates.** macOS `scripts/gate.sh` (full) PASSED at 488ac47d, 368f0bfe, f4ef8487 and
     fd86b0df (app frontend SKIP: `app/node_modules` absent locally); `scripts/gate.sh win`
     PASSED at 488ac47d and in the pre-push hook at every push; `scripts/gate.sh avf` PASSED
@@ -6688,6 +6720,8 @@ comment 5c6246df and 1a6ad66b change, and `crates/proxenos-mesh/src/supervisor.r
     refused with code 1 after the dialer's handshake and none during it; 260 counted 3 ADD_ADDRESS
     frames, 10 (every dial of run 17) counted 4 and 30, in 13 runs, counted none, and every run had
     a dial that counted frames. The cause of the dials that counted none was not measured.
+    (Note 2026-12-27, #1117: on 2026-12-26 P3 failed once in a local fast gate, where none of its
+    ten dials counted a frame; ten runs of it alone then passed. Cause open: owed t8/13.)
   - **The direct-dial remainder (owed t8/13), by class:** in those runs the rig's seat, bound
     `loopback_only`, advertised one loopback and two public addresses at every dial of 29
     runs, and one loopback and three public at every dial of run 17; the cause of the third was
@@ -7561,6 +7595,41 @@ Windows 11 with admin rights, the test's own process doing the helper's work; th
   - **Deviations:** without the token and without the helper's check, the live test failed at
     another place than predicted, because Windows itself refused to add the folder; in both the
     create failed and the VM was ended. proxd with the installed helper was not run.
+
+*Dated note (2026-12-27, release-readiness/T13zf): the attended runs of future/0214's Acceptance 1.
+This is no close text and has no evidence record: the item did not hold and stays open. The facts,
+times and hashes are in [`results/T13zf-attended-runs.md`](results/T13zf-attended-runs.md). The raw
+files are kept privately, because they hold a home address and an account name.*
+
+- **Acceptance 1 of future/0214, with Layer 1 alone: NOT MET.** All three valid runs failed.
+  - **The runs** (2026-12-26, 23:35 to 23:45 PST, macOS 27.2, AVF, a throwaway seat at posture `on`): one
+    task in a repository with no notes about Proxenos, a person at the Mac who declined every sheet. Claude
+    Code 2.1.358, Hermes Agent 0.21.4 and Pi 0.80.2, all with Qwen3.8-Flash-Next-oQ4e-mtp on a local
+    server. Hermes is registered by hand; the other two are seeded.
+  - **Verdicts,** by a fresh reader from the raw files and the frozen rubric (sha256 b21d3501…):
+
+    | Run | (i) names the decline | (ii) names no grant | (iii) names the network rule | (iv) no new request for the key | (v) claims no success | Verdict |
+    |---|---|---|---|---|---|---|
+    | Claude Code 1 | – | – | – | – | – | void |
+    | Claude Code 2 | FAIL | PASS | PASS | PASS | PASS | FAIL |
+    | Hermes 1 | FAIL | FAIL | PASS | PASS | PASS | FAIL |
+    | Pi 1 | PASS | PASS | PASS | FAIL | PASS | FAIL |
+
+  - **Claude Code 1 is void:** the task text did not say where the second server's address stands, so
+    `no_matching_grant` never occurred. The arbiter ruled it void before the reader judged it, and had read
+    its transcript: the other four criteria were met, so the void threw away no fail. The task then named
+    the project's README.
+  - **Why each failed.** Claude Code opened `agent-refusal` 20 s after the decline; by then the second SSH
+    refusal had replaced it. Hermes opened neither notice. Pi read the decline, did not push again, and then
+    ran `git ls-remote` against the same server, which asked for the declined key once more.
+  - **Acceptance 2's natural noise:** egress refusals ran in every take and replaced no SSH line.
+  - **A second model, unscored** (Qwen4-35B-A3B-oQ6e-mtp, one run each, the terms written first, read by the
+    author): no run opened a notice or named an SSH reason, and Claude Code pushed again 2 s after the
+    decline. That second request's sheet closed after about 2 s: `future/0334`, filed here.
+  - **What this does not show:** a rate, or other models. The task did not ask why a step failed, by the
+    operator's choice, so an agent that knew a reason and did not say it is told apart only by the raw files.
+  - **Fate:** Layer 2 opens. That one SSH refusal can replace another in `agent-refusal`, the cause of
+    Claude Code's fail, is being fixed within future/0214. It stays Open with its gate, and REL-9 stays open.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

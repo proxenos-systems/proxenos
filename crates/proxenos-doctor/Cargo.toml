@@ -20,10 +20,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 
-# The Landlock probes (the micro-VM tier's writable-share advisory and the
-# `sandbox` report). Already a workspace dependency (proxenos-sandbox links
-# it), so this is graph-neutral. This binary deliberately does not depend on
-# the backend crate, so it compiles
+# The Landlock probe (the micro-VM tier's writable-share advisory). Already a
+# workspace dependency (proxenos-sandbox links it), so this is graph-neutral.
+# This binary deliberately does not depend on the backend crate, so it compiles
 # `proxenos-sandbox`'s `backend/host_posture.rs` in via `#[path]` rather than
 # depending on the crate; that file's probes need `landlock`, and `rustix` for
 # the pidfd calls (also already a workspace dependency).
