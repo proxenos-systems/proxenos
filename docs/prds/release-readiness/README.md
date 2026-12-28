@@ -3128,6 +3128,8 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   after PR A merges (no stacked PRs). No pin.
 - **D2 — PR A's merge waits for the 0268 seat switch (D2, design ruling
   Q4)** Operator (2026-10-20); #701's merge is held. No pin.
+  *#701 merged on 2026-10-21. The wipe at the 0268 switch is no longer a
+  condition of `future/0268` since 2026-12-28 (rr-recipe-kinds-list-1).*
 - **D3 — macOS AVF keeps its virtio-fs folder in PR A (D3)** Operator
   (2026-10-20), option (b): no `arcbox-vz` exposes a format-naming attach,
   so R4's attach is not built. R5's `try_lock`, the AVF realization row,

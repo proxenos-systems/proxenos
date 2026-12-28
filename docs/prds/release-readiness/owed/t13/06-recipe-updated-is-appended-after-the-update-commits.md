@@ -20,7 +20,8 @@ write failed". The compare-and-swap delete has the same window for
 
 ## Bounds
 
-Q4 (a) kept the window. It loses the trace of an ordinary edit.
+Q4 (a) kept the window. It loses the trace of the edit, whatever the edit
+changed, the network policy included.
 
 ## The candidate fix
 
