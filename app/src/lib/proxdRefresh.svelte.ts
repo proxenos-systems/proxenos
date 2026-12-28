@@ -19,7 +19,7 @@ import {
   type LaunchAgentStatus,
   type ProxdRefreshState,
 } from "./ipc";
-import { ui } from "./ui.svelte";
+import { markSettings } from "./settingsDot";
 
 export const proxdRefresh = $state({
   /** The app core's last answer; `null` until it has one. */
@@ -89,11 +89,7 @@ export async function checkRefresh(): Promise<void> {
   const answer = await proxdRefreshStatus(daemon.status.daemon_version).catch(() => null);
   if (question !== asked) return;
   proxdRefresh.state = answer;
-  if (answer?.refresh_available) {
-    ui.reminders.Settings = { fill: "filled", label: "The daemon is older than this app" };
-  } else {
-    delete ui.reminders.Settings;
-  }
+  markSettings({ daemonOld: answer?.refresh_available ?? false });
 }
 
 /** Connect to the daemon that the login service has just started. It does not

@@ -32,6 +32,13 @@
 # script here runs on a machine that holds a signing secret (owed
 # release-readiness t9/161).
 #
+# Env (scripts/sign-app-dmg-macos.sh names the signing settings):
+#   PROXENOS_RELEASE_TIME        the time of the commit it is built from, in seconds
+#                                since 1970 (git log -1 --format=%ct). The app says
+#                                when that is more than 90 days ago. Set it for every
+#                                build that leaves this machine: without it, the app
+#                                never says that it is old
+#
 # Output: target/dmg/Proxenos.dmg (override dir with OUT_DIR=…); with APP_ONLY=1,
 # target/release/bundle/macos/Proxenos.app.
 
@@ -77,6 +84,22 @@ fi
 export -n APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID \
           APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD \
           APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH APPLE_PROVIDER_SHORT_NAME
+
+# PROXENOS_REQUIRE_RELEASE_TIME=1 (release.yml sets it): an app without its
+# release's date could never say that it is old (owed release-readiness t13/61).
+# Ten digits: seconds since 1970, from 2001 to 2286.
+if [[ "${PROXENOS_REQUIRE_RELEASE_TIME:-}" == "1" && ! "${PROXENOS_RELEASE_TIME:-}" =~ ^[0-9]{10}$ ]]; then
+    echo "build-app-dmg-macos.sh: PROXENOS_REQUIRE_RELEASE_TIME=1 needs PROXENOS_RELEASE_TIME, the release commit's time in seconds since 1970 (git log -1 --format=%ct); it is '${PROXENOS_RELEASE_TIME:-}'" >&2
+    exit 1
+fi
+# An app built by hand is warned about, not refused; an ad-hoc one too, since
+# sign-app-dmg-macos.sh can sign and notarize it later. The warning is printed
+# again at the end, where it is seen.
+RELEASE_TIME_WARNING=""
+if [[ ! "${PROXENOS_RELEASE_TIME:-}" =~ ^[0-9]{10}$ ]]; then
+    RELEASE_TIME_WARNING="build-app-dmg-macos.sh: WARNING: this app gets no release date and can never say that it is old: set PROXENOS_RELEASE_TIME to its commit's time (git log -1 --format=%ct); it is '${PROXENOS_RELEASE_TIME:-}'"
+    echo "${RELEASE_TIME_WARNING}" >&2
+fi
 
 # PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
 # app-frontend job, owed release-readiness t13/78). It needs licence texts made
@@ -231,7 +254,9 @@ fi
 #    run it in another job.
 if [[ "${APP_ONLY:-0}" == "1" ]]; then
     echo "build-app-dmg-macos.sh: done, unsigned -> ${APP}"
+    if [[ -n "${RELEASE_TIME_WARNING}" ]]; then echo "${RELEASE_TIME_WARNING}" >&2; fi
     exit 0
 fi
 export APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
 "${REPO_ROOT}/scripts/sign-app-dmg-macos.sh" "${APP}"
+if [[ -n "${RELEASE_TIME_WARNING}" ]]; then echo "${RELEASE_TIME_WARNING}" >&2; fi

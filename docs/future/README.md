@@ -703,7 +703,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0335](./0335-the-openai-compatible-adapter-reads-one-page-of-a-model-list.md)** The OpenAI-compatible adapter reads one page of a model list and knows one sign of a cut one — Open · defect · low. None.
 
-<!-- future/0336: unfiled -->
+**[0336](./0336-the-app-learns-only-after-90-days-that-updates-are-withheld.md)** The app learns only after 90 days that updates are being withheld — Open · hardening. None.
 
 <!-- future/0337: unfiled -->
 

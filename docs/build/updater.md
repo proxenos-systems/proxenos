@@ -64,7 +64,8 @@ the **updater private key** (a separate key from the Developer ID
 identity):
 
 ```sh
-# After scripts/build-app-dmg-macos.sh has produced + notarized the .app.
+# After scripts/build-app-dmg-macos.sh has produced + notarized the .app, with
+# PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" set (docs/build/release.md).
 # The updater extracts a gzip TAR (not a zip) — use tar, NOT `ditto -c -k`.
 APP="target/release/bundle/macos/Proxenos.app"
 COPYFILE_DISABLE=1 tar -czf Proxenos.app.tar.gz -C "$(dirname "$APP")" "Proxenos.app"
@@ -82,7 +83,7 @@ cd app && bun tauri signer sign \
 
 > **Local update e2e:** the updater hard-errors on a non-`https` endpoint
 > in release builds. To test against a local manifest, build with
-> `UPDATER_ENDPOINT=http://127.0.0.1:8000/latest.json scripts/build-app-dmg-macos.sh`
+> `PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" UPDATER_ENDPOINT=http://127.0.0.1:8000/latest.json scripts/build-app-dmg-macos.sh`
 > — the script then also sets `dangerousInsecureTransportProtocol` in the
 > build-time config override (test-only; the committed config stays
 > https-only). Serve the manifest + artifact on the target's own
