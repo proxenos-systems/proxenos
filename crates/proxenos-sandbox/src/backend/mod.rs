@@ -129,8 +129,8 @@ use proxenos_proto::audit::{
     SandboxDestroyedPayload, SandboxExecFailedPayload, SandboxExecStartedPayload,
 };
 use proxenos_types::SandboxId;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use proxenos_types::UserId;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use proxenos_types::{SessionId, TaskId, UserId};
 
 /// What a backend still holds for a sandbox — the OBSERVATION every
 /// teardown path must leave empty.
@@ -1261,6 +1261,16 @@ fn destroyed_payload(
         reason: reason.to_string(),
         authorizing_capability: authorizing_capability.to_string(),
     }
+}
+
+/// Who asked for a create, for its `sandbox.create_failed` entry: the user, the
+/// session and the task that `sandbox.created` names when the create works.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[derive(Debug, Clone, Copy)]
+struct CreateActor {
+    user: UserId,
+    session: SessionId,
+    task: Option<TaskId>,
 }
 
 /// The one terminal event a supervisor appends for the exit it recorded as
