@@ -2840,7 +2840,7 @@ See also `docs/architecture/sandboxing.md`,
   `-pi-enumerate`, `-exact-github`) and their reseed primitive were REMOVED by operator ruling
   (2026-10-12, release-readiness F3): a reseed targets today's builder, so any later
   widening of the default would reach upgrading installs silently. An install that
-  ran any build from 0.27.1 through 0.29.x already holds today's seeded rows. One that
+  ran any build from 0.27.1 through 0.29.x already holds the rows as 0.29.x seeded them. One that
   never did keeps its older rows: from before 0.20.0 the seeds stay at the container
   tier (such a row names a kind that does not exist and does not launch, ADR 0039), from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
   keep `*.github.com`; only the glob is named at startup (proxd's wildcard WARN). For
@@ -2860,7 +2860,10 @@ See also `docs/architecture/sandboxing.md`,
 - **The recipe endpoint target is operator-set and forward-compatible.** v1 recipes point
   `endpoint_config` at the backend directly (policy-bounded, not brokered); v1.0/phase-7
   flips the target to the daemon's inference endpoint with no recipe-schema change. The
-  injected env var set per `api_flavor` (the design-notes table) is the stable contract.
+  injected env var set per `api_flavor` (the design-notes table) is the stable contract; a
+  keyless Anthropic-flavor launch through `proxenos://broker` also gets
+  `ANTHROPIC_AUTH_TOKEN` with the keyless placeholder, unless `extra_env` or a credential
+  sets it.
 - **The flavor's API-key env var is the credential slot; env precedence per name is fixed**
   (v1.0/5.4). A `credential_handles` entry REPLACES the keyless placeholder (and any
   colliding `extra_env` literal) as the key var's sole source — after resolution the

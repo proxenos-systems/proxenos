@@ -114,7 +114,8 @@ start. With an image the ceiling is now 1,917
 (`FIRECRACKER_APPENDED_DRIVE_BYTES`). The headroom test counts
 the image too: the tightest line is still that seed on Firecracker, 239 bytes under
 1,917 (2026-12-24). Without the image it is 332 under 1,952, not 508: the lines have
-grown since.
+grown since. Since the launch adds Claude Code's placeholder token, 179 bytes are
+left with the image (2026-12-28).
 
 **Pins, each proved to discriminate:**
 - `a_harness_images_drive_lowers_the_firecracker_ceiling` (on Firecracker 1,952
