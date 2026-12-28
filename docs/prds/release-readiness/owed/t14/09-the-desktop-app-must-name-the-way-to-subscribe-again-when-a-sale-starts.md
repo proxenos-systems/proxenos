@@ -13,3 +13,5 @@ Since t14/06 no text of the desktop app says where to subscribe, because relay a
 ## Candidate fix
 
 The banner in `app/src/lib/relayGate.ts` (`NO_ACCESS_BANNER`) says where to subscribe. The words are the operator's. The test `never tells anybody to subscribe` in `app/tests/relayGate.test.ts` forbids that today, so it changes in the same commit. The desktop release that carries the words comes out when customers get the offer, not before.
+
+**In LLM Root:** starting the sale may be a "significant change" under the age laws that `owed/release-readiness/t13/69` names, and Apple then expects the app to show a notice (`significantAppChangeRequiresAdultNotification`). Counsel says whether it is one (`owed/release-readiness/t13/71`).

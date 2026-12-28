@@ -18,8 +18,9 @@ import Testing
 
 #if targetEnvironment(simulator)
 
-/// Every body runs on the main actor without awaiting, on a keychain it
-/// clears first, so no other suite's keychain use falls between its steps.
+/// Every body runs on the main actor, on a keychain it clears first, and does
+/// not wait between that and its last use of the keychain, so no other suite's
+/// use falls between its steps.
 @MainActor
 @Suite(.serialized)
 struct KeychainNamesTests {
@@ -109,6 +110,24 @@ struct KeychainNamesTests {
 
         #expect(model.lastError?.code == "CeremonyRequestError.unreadable")
         #expect(!model.rootExists)
+    }
+
+    /// The age check looks for the root under the same name, before its first
+    /// wait. The dummy key cannot be read, as a real one after a fault, and that
+    /// opens the app without a question.
+    @Test
+    func theAgeCheckAsksOnlyWhereNoRootIsStored() async {
+        Self.clear()
+        let empty = AgeCheck(isRequired: { true })
+        await empty.run { nil }
+        #expect(empty.door == .closed)
+
+        Self.clear()
+        Self.add("mesh-root-se-key", Data("the key".utf8))
+        defer { Self.clear() }
+        let stored = AgeCheck(isRequired: { true })
+        await stored.run { nil }
+        #expect(stored.door == .open)
     }
 }
 
