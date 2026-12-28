@@ -1,5 +1,5 @@
 # owed/release-readiness/t7/06 — the micro-VM tier refuses read-only binds
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** later-phase
 > **Blocking:** Gate RELEASE (T7; REL-9): A Linux user or recipe asking for a read-only bind on the
@@ -7,10 +7,15 @@
 > writable; the seeded recipes use read-write mounts only. A
 > condition of the first public release since 2026-12-26 (rr-t7-06-readonly-gate-1).
 > **Filed:** 2026-10-19 — release-readiness coordinator, on the operator's ruling the same day (paraphrased: document it in the container opt-in work; owe read-only serving, no gate)
+> **Fixed:** PR #1132 (2026-12-27) — shipped crates/proxenos-sandbox/src/backend/fc_shares.rs::share_server_config; deviation read-only holds for the share and not for the folder, so a second writable share of the same files can still change them, and for a change of mode, owner or times the server's check stands without Landlock behind it, and reading can still move an access time; pin proxenos-sandbox::p9_read_only_share_refuses_every_change; run 20261228-032748Z-3460195-000000 MET 0/1; applies when a Linux micro-VM is given a read-only folder
 
 **2026-12-27 (ADR 0039):** the container is no longer a way around the refusal: proxd starts none
 any more. What is left is to make the bind writable. Where the text below names the container, it
 describes the state as filed.
+
+**2026-12-27 (PR #1132):** a read-only folder is served now. proxd refuses every change on its own side: the share
+server answers `EROFS`, and the serving thread's Landlock rule allows reading alone. "The gap", "Bounds" and the
+candidate fix below describe the state as filed.
 
 ## The gap
 
