@@ -611,11 +611,13 @@ pub enum StoreError {
 /// a pool — every caller (serve, the comp CLI, tests) gets the same WAL +
 /// migration treatment.
 ///
-/// `busy_timeout` is deliberately left at sqlx's 5 s default: the two
+/// `busy_timeout` is deliberately left at sqlx's 5 s default: the
 /// read-decide-write paths begin IMMEDIATE, so contention parks at BEGIN where
-/// the busy handler CAN help, and each holds the write lock for three small
-/// statements against a local file. Readers never contend at all — WAL readers
-/// do not block writers, and `/v1/voucher` reads outside any transaction.
+/// the busy handler CAN help, and a request holds the write lock for a few small
+/// statements against a local file. The hourly rewrite of the free relay
+/// registrations holds it longer, for well under a second when they are at their
+/// cap. Readers never contend at all — WAL readers do not block writers, and
+/// `/v1/voucher` reads outside any transaction.
 pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
     let opts = SqliteConnectOptions::new()
         .filename(path)

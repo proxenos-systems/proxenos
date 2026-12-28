@@ -430,8 +430,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     let pool = store::open(&db).await?;
     let repo = SqliteSubscriptionRepo::new(pool);
     // owed/release-readiness/t13/67: ended rows are deleted 180 days after
-    // their period end. Detached, like the key probe: the listener never
-    // waits on a sweep.
+    // their period end. Detached, like the key probe: the listener waits only
+    // for the first clean-up of the free relay registrations, below.
     tokio::spawn(store::run_retention_sweeps(
         repo.clone(),
         store::RETENTION_SWEEP_INTERVAL,

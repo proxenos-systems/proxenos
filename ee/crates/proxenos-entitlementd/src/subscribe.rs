@@ -148,12 +148,13 @@ impl NonceStore {
         Self::with_ttl(SUBSCRIBE_NONCE_TTL_SECS)
     }
 
-    /// A store with an explicit TTL (tests drive expiry deterministically).
+    /// A store with an explicit TTL (the BASIC routes have their own, and tests
+    /// drive expiry deterministically).
     pub fn with_ttl(ttl_secs: u64) -> Self {
         Self {
             // Also the generation length, so it is a divisor: a zero TTL would
-            // panic in `issue`. Floored rather than refused because the only
-            // caller is a test seam.
+            // panic in `issue`. Floored rather than refused because only a test
+            // seam passes anything but a constant.
             ttl_secs: ttl_secs.max(1),
             live: Mutex::new(Generations {
                 epoch: 0,

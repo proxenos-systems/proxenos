@@ -127,16 +127,19 @@ impl SqliteSubscriptionRepo {
         root_pub_hash: &str,
         now_unix: i64,
     ) -> Result<Option<i64>, StoreError> {
-        let renewed = sqlx::query(
+        // Not `fetch_optional`: SQLite commits this statement when it has run to
+        // its end, and sqlx stops at the first row and drops the error of a
+        // commit that fails then, on a full disk say.
+        let mut renewed = sqlx::query(
             "UPDATE basic_registrations SET expires_at = MAX(expires_at, ?1) \
              WHERE root_pub_hash = ?2 AND expires_at > ?3 RETURNING expires_at",
         )
         .bind(registration_end(now_unix))
         .bind(root_pub_hash)
         .bind(now_unix)
-        .fetch_optional(self.pool())
+        .fetch_all(self.pool())
         .await?;
-        Ok(renewed.map(|row| row.try_get(0)).transpose()?)
+        Ok(renewed.pop().map(|row| row.try_get(0)).transpose()?)
     }
 
     /// Delete a root's registration, if it has one. Whether it had is not

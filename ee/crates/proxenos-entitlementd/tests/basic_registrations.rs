@@ -231,6 +231,27 @@ async fn a_purchase_leaves_the_registration_and_its_renewal_alone() {
     );
 }
 
+/// A renewal whose commit fails is an error, not a new end that is stored
+/// nowhere. A foreign key that is checked at the commit stands in for a disk
+/// that is full by then.
+#[tokio::test]
+async fn a_renewal_that_does_not_commit_is_an_error() {
+    let (_dir, repo) = temp_repo().await;
+    register(&repo, &root('a'), NOW).await;
+    sqlx::raw_sql(
+        "CREATE TABLE parent (id INTEGER PRIMARY KEY); \
+         CREATE TABLE child (id INTEGER REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED); \
+         CREATE TRIGGER fail_the_commit AFTER UPDATE ON basic_registrations \
+         BEGIN INSERT INTO child VALUES (1); END;",
+    )
+    .execute(repo.pool())
+    .await
+    .expect("set up");
+    let renewed = repo.renew_basic(&root('a'), NOW + 60 * DAY).await;
+    assert!(renewed.is_err(), "{renewed:?}");
+    assert_eq!(held(&repo, &root('a')).await, Some(registration_end(NOW)));
+}
+
 /// A purchase that commits while a registration is under way is seen by it:
 /// the check and the write are one transaction, begun after the purchase's.
 #[tokio::test]

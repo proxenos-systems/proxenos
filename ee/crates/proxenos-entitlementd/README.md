@@ -311,8 +311,9 @@ meshes and everything paid go on; only new registrations are refused.
 1. Real growth or a flood? The registrations total shows a slow rise or a jump.
    The rows do not say where they came from.
 2. Raise the limit: `MAX_REGISTRATIONS` in a new build, with no new migration.
-   Look at the free disk space first; a million rows are about 120 MB
-   (estimated).
+   Look at the free disk space first: a million rows are about 120 MB, and the
+   hourly clean-up needs at least as much again for the write-ahead log (both
+   estimated). With more rows it also holds the write lock for longer.
 3. Or wait: a row that nobody renews ends after 90 to 120 days.
 4. The last resort is to take the BASIC key out of the configuration. That
    closes all five routes, and the registered meshes lose the free relays within
@@ -355,20 +356,26 @@ clock 180 days ahead deletes it, and `comp add` restores it.
 registration lasts 90 to 120 days unless it is renewed; the end is rounded up to
 a 30-day grid, so a row does not show the day it was made. `serve` cleans
 up before it takes the first request and then every hour, and logs only a
-failure. It deletes the expired ones, writes the others again in the order of
+failure: after a `basic_housekeeping_failed` warning, expired rows can still be
+there. It deletes the expired ones, writes the others again in the order of
 their hashes and empties the write-ahead log, because SQLite's files keep the
 order in which rows were written. A copy of the disk can therefore show the
-order of the changes since the last clean-up.
+order of the changes since the last clean-up. On a host clock that is far ahead,
+the clean-up deletes live registrations, and each of those meshes has to be
+registered again from the phone; a registration made meanwhile keeps its late
+end.
 
 Without a BASIC issuer key (`--basic-issuer-key-file`, from
-`keygen --tier basic`) nothing writes this table and `/v1/basic/*` does not
-exist. Our code writes no log line on those routes, at any level: a line would
-put a time beside a sign-up. For the same reason `serve` switches off the
-database driver's own line per statement, the warning about a slow one included,
-for the paid routes too: they share its connections. Two warnings about those
-connections stay, for both sides: the driver's, when a request waited more than
-two seconds for one, and ours, when one came back inside a transaction and was
-closed, as a dropped request can cause. Neither says which request.
+`keygen --tier basic`) no mesh can register and `/v1/basic/*` does not exist;
+the clean-up runs all the same. Our code writes no log line on those routes, at
+any level: a line would put a time beside a sign-up. For the same reason `serve`
+switches off the database driver's own line per statement, the warning about a
+slow one included, for the paid routes too: they share its connections. Two
+warnings about those connections stay, for both sides: the driver's, when a
+request waited more than two seconds for one, and ours, when one came back
+inside a transaction and was closed, as a dropped request can cause. The driver
+also reports a connection that turned out to be broken. None of these lines says
+which request.
 
 Two daily totals show part of what the silence hides.
 `serve --metrics-listen <address>` answers `GET /metrics` there, in Prometheus'
