@@ -1,6 +1,10 @@
 # future/0239 — The wall-clock arm could kill an unaddressable init through its held pidfd
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness/T7 (2026-12-27) — by removal, not by a fix: the Linux container
+> is gone ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)), and with it its
+> wall-clock arm and the case that no cgroup proves the process. The text below is as it was
+> filed.
 > **Kind:** deferred-refinement
 > **Blocking:** Nothing. It was filed from PR #607 (release-readiness T7a) on the operator's
 > ruling of 2026-10-12, "Use a) for the orphan case": the native-Linux wall-clock arm keeps

@@ -2608,6 +2608,16 @@ wraps the same `cargo nextest run` but makes a zero-selected filterset an
 over nothing. Every run below is `kind: met` — under `expect = "fail"`, met
 means the selected test FAILED under the splice.*
 
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and two
+tests of this record with it.
+`agent_create_gate_is_target_aware_on_the_container_tier`: the micro-VM's
+create has the same refusals in
+`create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_capability`
+and `create_opens_the_forward_door_with_the_mounts_target`.
+`the_control_directory_precondition_precedes_the_sink_for_both_doors`: a VM
+has no control directory, so nothing takes its place. The recorded runs
+stand.*
+
 *Six deviations from the kickoff were decided during the build and are stated
 once here rather than repeated per item:*
 
@@ -3566,6 +3576,13 @@ lenses ran over this sub-PR's own commits and every finding is fixed or written
 up (`cec37963`, `c118b52d`) — the second found a HIGH in `enable`. Splice run ids
 are panoptest `discriminate` ids (`root` passed); every one is `kind: met` —
 the selected test FAILED under the splice — unless it says VIOLATED.)*
+
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and
+`live_host_door_is_unreachable_from_a_state_dir_bind` with it. That the door
+lies outside the state directory stays pinned by `host_door_e2e`, and
+`live_fc_a_host_socket_in_a_shared_folder_answers_no_guest` shows that a
+micro-VM reaches no host socket through a shared folder. The recorded runs
+stand.*
 
 - **P4-41 — a remote reason is recorded only if it is registered AND is not
   one this door itself authors (as amended 2026-09-19).** Shipped at S5a

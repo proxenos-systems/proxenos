@@ -6904,9 +6904,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   whenever tag 29 was checked. A sandbox door ALWAYS sends the attestation
   slot and the host door never does, so on an honest seat an absent slot
   means the request came through the host door. That is "host-side" only in
-  the qualified sense of the `agent.*` bullet: a bind can expose the runtime
-  directory (`docs/future/0125`). The slot is recorded and never authorizes
-  (P4-30).
+  the qualified sense of the `agent.*` bullet. The slot is recorded and never
+  authorizes (P4-30).
 - **The three verdict kinds are append-only** (`grant.allowed`,
   `grant.denied`, `grant.set_aging`); their user, session and task actors are
   None — attribution is in-payload, the `mesh.inference_denied` discipline —

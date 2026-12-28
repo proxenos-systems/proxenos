@@ -1,11 +1,15 @@
 # owed/release-readiness/t13/212 — a cloned child can wait for ever on stdout's lock while it makes a container
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
 > **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-22 — found by reading, in the review of proxd's log file (t13/208); number assigned by the orchestrator
+> **Fixed:** e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped
+> crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a
+> fix: the Linux container and libcontainer are gone (ADR 0039); pin none the code that had the
+> fault is gone, so nothing is left that a test could reach; run none; applies when always
 
 ## The gap
 

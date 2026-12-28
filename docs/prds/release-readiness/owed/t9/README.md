@@ -370,9 +370,9 @@
 
 <!-- owed/release-readiness/t9/183: unfiled -->
 
-<!-- owed/release-readiness/t9/184: unfiled -->
+**[184](./184-the-windows-guest-has-not-run-since-its-start-program-lost-the-container-s-way-in.md)** The Windows guest has not run since its start program lost the container's way in — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/185: unfiled -->
+**[185](./185-proxd-s-warning-about-a-shared-daemon-folder-says-more-than-can-happen-on-linux-and-macos.md)** proxd's warning about a shared daemon folder says more than can happen on Linux and macOS — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/186: unfiled -->
 

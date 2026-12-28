@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/178 — the SSH agent's refusal notice can hold blocking threads while it waits, and can outlive its sandbox
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** later-phase
 > **Blocking:** None (operator, 2026-12-21): Nothing a user sees: no refusal's
@@ -8,6 +8,12 @@
 > time, and a torn-down sandbox's folder, holding only notice text, can stay until the next daemon
 > start removes it.
 > **Filed:** 2026-12-21 — release-readiness owed wave, lane linux-sandbox, found while fixing t13/53 and t13/54 for the egress notice; by reading the code, not by a run
+> **Fixed:** e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped
+> crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a
+> fix: the Linux container and libcontainer are gone (ADR 0039). The notice on the host was the
+> container's only, and what is left hands each notice to the control channel of a VM, with no thread
+> and no file; pin none the code that had the fault is gone, so nothing is left that a test could
+> reach; run none; applies when always
 
 ## The gap
 

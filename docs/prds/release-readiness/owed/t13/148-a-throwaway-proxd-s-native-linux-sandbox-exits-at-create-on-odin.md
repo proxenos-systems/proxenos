@@ -1,11 +1,17 @@
 # owed/release-readiness/t13/148 — A throwaway proxd's native_linux sandbox exits at create on odin
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** cost
 > **Blocking:** After 1.0 (operator, 2026-12-23; rr-container-tier-1). It was Gate RELEASE for the diagnosis: whether
 > the fault is in how the throwaway daemon was started or in the shipped container tier's create path.
 > **Filed:** 2026-12-09 — the test-client-raw lane (feat/test-client-raw, #916), from its Linux live rehearsal (rr-916-answers-1); number assigned by the orchestrator
+> **Fixed:** e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped
+> crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a
+> fix: the Linux container and libcontainer are gone (ADR 0039), and the cause was never found,
+> and the second half, that attach --raw has not run on Linux, is owed/release-readiness/t13/223
+> now; pin none the code that had the fault is gone, so nothing is left that a test could reach;
+> run none; applies when always
 
 ## The gap
 

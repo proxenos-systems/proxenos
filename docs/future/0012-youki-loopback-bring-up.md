@@ -1,6 +1,10 @@
 # future/0012 — patch youki to bring up `lo` (remove the transient egress cap)
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness/T7 (2026-12-27) — by removal, not by a fix: the Linux container
+> is gone ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)), and with it
+> libcontainer and the capability that proxd lent it. In a VM the guest brings `lo` up itself, as
+> its root. The text below is as it was filed.
 > **Kind:** hardening
 > **Blocking:** Not blocking; security hardening. Patch youki to bring `lo` up
 > before the cap drop, removing the transient `CAP_NET_ADMIN` grant the

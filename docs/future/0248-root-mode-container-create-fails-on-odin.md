@@ -1,6 +1,9 @@
 # future/0248 — Root-mode container create fails on odin at youki's exec stage (unverified beyond a sudo-run test)
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness/T7 (2026-12-27) — by removal, not by a fix: the Linux container
+> is gone ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). Whether a real
+> root-run proxd would have hit this was never found out. The text below is as it was filed.
 > **Kind:** defect
 > **Severity:** low
 > **Blocking:** Nothing today: no known seat runs proxd as root (odin's dogfood

@@ -2227,6 +2227,20 @@ registered in `results/evidence-registry.json`.)*
 T9's block above: the item below is indexed by `results/T7d.jsonl`,
 registered in `results/evidence-registry.json`.)*
 
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and with it the
+posture, the refusals and the advice below. These tests went with it: `scenario_table`,
+`no_remedy_points_at_the_unsupported_root_mode`,
+`refusal_message_names_mode_and_every_remedy`,
+`the_apparmor_relabel_is_rootless_under_the_restriction_only`,
+`a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause`,
+`a_degraded_host_refuses_create_typed_before_allocating` (what the micro-VM needs of a
+host is in `tier_decision_names_every_missing_prerequisite` and
+`a_create_over_the_socket_path_limit_is_tier_unavailable`) and
+`a_spec_env_landlock_entry_is_overridden_by_the_daemons` (the micro-VM has
+`a_specs_own_landlock_paths_do_not_stand`).
+`the_mode_comes_from_the_real_uid_not_the_effective_one` went before them, with
+`proxenos-doctor sandbox`. The recorded runs stand.*
+
 - **REL-1 — the rootless-by-default follow-ups item: its parts (1), (2) and
   (4) close and parts (3) and (5) carry accepted-risk lines (T7d batch (d);
   REL-1 itself stays open for the follow-ups doc's other items)**
@@ -2302,6 +2316,19 @@ registered in `results/evidence-registry.json`.)*
 *Close texts (2026-10-18, release-readiness/T7e — the referenced form, as
 T9's block above: the item below is indexed by `results/T7e.jsonl`,
 registered in `results/evidence-registry.json`.)*
+
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and with it the
+shared rootfs that this item protects. These tests went with it:
+`a_sandbox_cannot_change_the_shared_rootfs` (for the root disk that micro-VMs share:
+`live_fc_a_sandbox_cannot_change_the_root_disk_that_others_share`),
+`the_rootfs_refuses_xattr_and_inode_flag_writes`, `landlock_blocks_dev_create`,
+`landlock_blocks_proc_write` and `landlock_blocks_proc_truncate` (in a micro-VM:
+`live_boot_handshake_exec_and_mac_stack`), `build_spec_produces_valid_minimal_spec`,
+`only_a_rootless_spec_requires_landlock` and
+`main_wipes_the_base_image_after_the_native_reconcile`.
+`a_non_enforcing_landlock_is_refused_where_required_or_writable` stays with four rows
+instead of eight: only the container's proxd demanded Landlock, so what is left is the
+refusal on a writable root (`rr-container-tier-removed-2`). The recorded runs stand.*
 
 - **0277 — a rootless sandbox's rootfs is a read-only mount (T7 batch (e),
   Gate RELEASE)**
@@ -2453,6 +2480,10 @@ registered in `results/evidence-registry.json`.)*
 T9's block above: the item below is indexed by `results/T7f.jsonl`,
 registered in `results/evidence-registry.json`.)*
 
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and
+`exec_per_exec_wall_clock` with it. The micro-VM has `live_fc_per_exec_wall_clock`. The
+recorded runs stand.*
+
 - **0237 — the Linux container tier is opt-in (future/0237, Gate RELEASE;
   ADR 0038, Proposed)**
   - **What shipped.** A file-only key, `allow_container` under `[sandbox]` in
@@ -2539,6 +2570,17 @@ registered in `results/evidence-registry.json`.)*
 *Close texts (2026-10-21, release-readiness/T7h — the referenced form, as
 T9's block above: the item below is indexed by `results/T7h.jsonl`,
 registered in `results/evidence-registry.json`.)*
+
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and with it the
+AppArmor profile that this item shipped. These tests went with it:
+`the_apparmor_label_is_shipped_only_on_the_exact_label`,
+`the_apparmor_relabel_is_rootless_under_the_restriction_only`,
+`the_userns_caveat_drops_only_under_the_shipped_profile`,
+`a_libcontainer_failure_under_the_apparmor_restriction_reads_likely_cause`,
+`the_apparmor_profile_fills_only_a_plain_absolute_path` and
+`deploy_bundled_copies_writes_the_apparmor_profile_and_drops_a_stale_one`. Nothing takes
+their place: a micro-VM needs no such profile (`rr-container-tier-removed-2`). The
+recorded runs stand.*
 
 - **0278 — an AppArmor profile granting proxd `userns` (T7, Gate RELEASE)**
   - **What shipped.** `assets/apparmor/proxd`: `flags=(unconfined)` +
@@ -4969,6 +5011,19 @@ author's session ran them unmodified (the long remote waits stay in the parent s
 rr-seccomp-9, 2026-11-03). panoptest 0.6.0-dev on odin (the fleet build, `804cc6b` per `tools/fleet/README.md`); the live
 batch-3's patches, predictions and run records are under `results/transcripts/T13j/`.)*
 
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and with it the
+container's seccomp profile. These tests went with it:
+`default_profile_allows_clone_only_without_namespace_flags`,
+`clone_namespace_mask_covers_each_namespace_flag_and_no_process_flag` (the guest's mask:
+`clone_namespace_flags_are_the_seven_clone_new_bits`),
+`profile_as_loaded_refuses_clone_namespace_flags` and
+`seccomp_blocks_clone_namespace_flags` (the guest's filters, as loaded:
+`clone_with_a_namespace_flag_returns_eperm_after_arming`) and
+`in_guest_allowlist_matches_the_oci_allowlist` (in its place:
+`the_allow_list_is_exactly_this_one`). `live_glibc_fork_pipeline_clone3` went before
+them; `live_happy_path_create_exec_destroy` runs the same pipeline in a micro-VM. The
+rule in the guest is unchanged. The recorded runs stand.*
+
 - **future/0159 — `clone` namespace flags in both Linux seccomp filters**
   - **What shipped.** Both Linux seccomp filters allow `clone` only when its flags word has
     none of the seven `CLONE_NEW*` bits (mask `0x7E02_0000`); anything else gets the `EPERM`
@@ -5085,6 +5140,11 @@ an absolute `--root`: F6, F7 and F10 on mac-dev in one batch (control
 not cited: the arbiter ruled the verifier re-run (rr-main-findings-5). The patches and the odin
 predictions are under `results/transcripts/T13k/splices/`; the runs' verdicts are in
 `results/transcripts/T13k/evidence/verdicts.jsonl`.)*
+
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and
+`g1_container_clone_push_refusal_and_revocation` (F2) with it.
+`g1_firecracker_clone_push_refusal_and_revocation` runs the same body in a micro-VM. The
+recorded runs stand.*
 
 - **F2 — G1's splices re-run against the moved test (gortyn/phase-3 P3-17)** Re-proved, no
   product change. The full text is P3-17's dated notes (2026-11-04) in
@@ -5254,6 +5314,23 @@ verifier designed every splice and froze its predictions (sha256 + mtime) before
 author's session applied each frozen patch unmodified (`git apply`, then `cmp`), ran it, and
 reversed it, one splice in the tree at a time (the rr-seccomp-9 split). panoptest 0.6.0-dev on
 mac-dev, odin and mjolnir.)*
+
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and with it the
+egress notice that proxd wrote as a file on the host. These tests went with it:
+`a_control_dir_egress_notice_never_follows_a_link_or_creates_its_directory` (the guest's
+own write: `egress_notice_frames_install_their_own_file_and_never_the_ssh_notice`),
+`a_failed_publish_never_changes_the_answer` (a VM's notice has no write that can fail
+there) and `a_refused_connect_writes_the_egress_refusal_file_in_the_container` (in a
+micro-VM:
+`live_a_refused_connect_writes_the_egress_refusal_file_in_the_firecracker_guest`). These
+stay under their names and check the slot that the control channel sends to the VM:
+`a_refusal_is_answered_only_after_its_notice_is_published`,
+`the_egress_notice_never_replaces_the_ssh_notice_in_either_order`,
+`two_concurrent_refusals_keep_both_lines`,
+`concurrent_refusals_through_clones_keep_both_lines`,
+`a_flood_of_hostile_hosts_is_one_unlisted_line_with_no_host_byte`,
+`an_undeliverable_notice_records_nothing_and_points_nowhere` and `the_coverage_table`
+(`rr-container-tier-removed-2`). The recorded runs stand.*
 
 - **future/0214 — a sandboxed agent learns why it was refused without its repository's help (Layer 1): PARTLY MET, Acceptance 1 follows in a later record**
   - **What shipped** (Layer 1, items 1–4, on every tier with egress):
@@ -6175,6 +6252,13 @@ from their raw logs, which the checker does not read. The batch, its predictions
 outputs and runner, and a first attempt that read instrument_error on every nextest arm before any
 build (a relative `--root`), are in `results/transcripts/T13s/`. Splices were authored by the
 building session.)*
+
+*Note (2026-12-27, ADR 0039): the code of the Linux container is gone, and
+`an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor` with it: only a
+container's cgroup could lack an address to stop it by. The near case, a stop that is
+not confirmed, is
+`an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_close`. The recorded
+runs stand.*
 
 - **owed/release-readiness/t13/03 — a dead client's sync exec is stopped and its session closes**
   - **What shipped** (PR #699: 47ea9c0d, f3f63eb6; merged 13436cb0): as T13c's close text above

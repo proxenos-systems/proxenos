@@ -1,5 +1,5 @@
 # owed/release-readiness/t7/21 — a stale AppArmor profile outlives a switch to an external proxd
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
@@ -8,6 +8,11 @@
 > user loads it, and the create still fails. The profile is still written or removed only on the
 > bundled path (`app/src-tauri/src/systemd.rs:503`) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — release-readiness 0278, review round 2 (the medium fixer; the operator's ruling of 2026-10-21, paraphrased: file it as owed)
+> **Fixed:** e05ac1bcb42b19b21cad10c457a4f9bdc2c60142 (2026-12-27) — shipped
+> crates/proxenos-sandbox/src/registry_impl.rs::HOST_NATIVE_KIND; deviation by removal, not by a
+> fix: the Linux container and libcontainer are gone (ADR 0039). The app writes no AppArmor
+> profile, and no create error names one; pin none the code that had the fault is gone, so nothing
+> is left that a test could reach; run none; applies when always
 
 ## The gap
 

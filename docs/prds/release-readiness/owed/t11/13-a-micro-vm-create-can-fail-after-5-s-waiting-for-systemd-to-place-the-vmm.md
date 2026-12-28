@@ -21,7 +21,7 @@ That run still went through libcgroups. Since PR #1055 proxd asks systemd itself
 3. It then looks every 20 ms whether the VMM is in the scope and the scope has its limits, for at most 5 s (`PLACED_TIMEOUT`).
 4. A VMM that died ends the wait at once, with words of its own, and a scope without its limits has its own words too. But a scope that does not exist yet reads as "not yet". So these three look the same, and all end in "it is still in" the old cgroup: systemd is slow; the job failed; the job was cancelled.
 
-**What a user sees.** `internal: internal error` (`crates/proxenos-kernel/src/dispatch/sandbox.rs`, the last arm). The cause is in proxd's log and in the audit row only. The container tier still waits in libcgroups, through libcontainer: 5 s too, a constant in the crate.
+**What a user sees.** `internal: internal error` (`crates/proxenos-kernel/src/dispatch/sandbox.rs`, the last arm). The cause is in proxd's log and in the audit row only.
 
 ## Bounds
 
