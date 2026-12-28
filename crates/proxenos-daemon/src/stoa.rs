@@ -27,7 +27,6 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use prost::Message as _;
 use proxenos_ipc::MeshId;
 use proxenos_kernel::Kernel;
 use proxenos_kernel::stoa::{
@@ -38,13 +37,13 @@ use proxenos_mesh::stoa::{
     StoaClient, StoaHandler, StoaQueryAuditResult, StoaQueryPoolsResult, StoaRefused, StoaRequest,
     StoaResponse, stoa_request, stoa_response,
 };
-use proxenos_mesh::{AuthorizedSet, CapabilityEnvelopePayload, MeshCallError, verify_envelope};
+use proxenos_mesh::{AuthorizedSet, MeshCallError, verify_envelope};
 use proxenos_pools::codec::{cross_node_view_to_proto, pool_cross_node_proto};
 use proxenos_pools::registry::PoolFilter;
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::{Requestor, SessionId};
 
-use crate::mesh::hex;
+use crate::mesh::{claimed_issuer, hex};
 
 /// The serving-side handler (see the module docs). Fail-closed everywhere:
 /// verification failures, clause-5 refusals, unexpected ops, and even an
@@ -90,8 +89,8 @@ impl KernelStoaHandler {
     /// Refuse + audit `mesh.envelope_denied` (all-`None` actors — a foreign
     /// principal that failed verification is attributed only by
     /// observation: the TLS-verified presenting endpoint + the CLAIMED
-    /// issuer when the payload decoded). An append failure here warns and
-    /// still refuses — the refusal is already the fail-closed outcome.
+    /// issuer, by the rule of [`claimed_issuer`]). An append failure here warns
+    /// and still refuses — the refusal is already the fail-closed outcome.
     async fn deny(&self, peer: MeshId, issuer_claim: &str, reason: &str) -> StoaResponse {
         if let Err(e) = self
             .kernel
@@ -134,22 +133,18 @@ fn now_unix() -> u64 {
 #[async_trait::async_trait]
 impl StoaHandler for KernelStoaHandler {
     async fn handle(&self, peer: MeshId, set: AuthorizedSet, request: StoaRequest) -> StoaResponse {
-        // The CLAIMED issuer for denial attribution — decoded, NOT verified
-        // ("" when the payload never decodes); the verified value replaces
-        // it the moment clauses 1–4 pass.
-        let issuer_claim = request
-            .envelope
-            .as_ref()
-            .and_then(|e| CapabilityEnvelopePayload::decode(e.payload.as_slice()).ok())
-            .map(|p| p.issuer_device_uuid)
-            .unwrap_or_default();
         let Some(envelope) = request.envelope.as_ref() else {
             return self.deny(peer, "", "malformed").await;
         };
         // Clauses 1–4, fail-closed, against the CURRENT installed set.
         let verified = match verify_envelope(envelope, &self.local_endpoint_id, &set, now_unix()) {
             Ok(v) => v,
-            Err(e) => return self.deny(peer, &issuer_claim, e.reason()).await,
+            // Nothing is verified, so the row has the CLAIMED issuer. Every later
+            // refusal has the verified one.
+            Err(e) => {
+                let claimed = claimed_issuer(envelope);
+                return self.deny(peer, &claimed, e.reason()).await;
+            }
         };
         // The op decides clause 5's required grant (byzantion/4.2 — each
         // op's envelope must dominate the SAME grant the local gate for
@@ -548,6 +543,7 @@ fn map_call_error(e: MeshCallError) -> PeerAuditError {
 mod tests {
     use super::*;
 
+    use prost::Message as _;
     use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog, build_event};
     use proxenos_capabilities::{
         CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, default_templates,
@@ -559,8 +555,8 @@ mod tests {
     use proxenos_mesh::coord::{read_frame, write_frame};
     use proxenos_mesh::stoa::stoa_response;
     use proxenos_mesh::{
-        KeepaliveConfig, MeshConfig, MeshSupervisor, StaticPeer, VerifierPolicy,
-        load_or_create_transport_key,
+        CapabilityEnvelopePayload, KeepaliveConfig, MeshConfig, MeshSupervisor, StaticPeer,
+        VerifierPolicy, load_or_create_transport_key,
     };
     use proxenos_mesh_cert::{
         CapabilityEnvelope, CapabilityKey, CertPayload, MeshRoot, SignedSnapshot, mint_envelope,
@@ -2025,6 +2021,31 @@ mod tests {
         env.sig[0] ^= 0xff;
         let resp = present(&c_conn, Some(env), query_op()).await;
         assert_eq!(refused_reason(&resp), "bad_signature");
+
+        // An issuer that is no device uuid: refused, and its row does not hold the text.
+        let claim = "x".repeat(100_000);
+        let env = mint(
+            &a_key,
+            &claim,
+            "00000000-0000-4000-8000-0000000000db",
+            grant.clone(),
+            now - 60,
+            now + 3600,
+        );
+        let resp = present(&c_conn, Some(env), query_op()).await;
+        assert_eq!(refused_reason(&resp), "unknown_issuer");
+        let rows = full_chain(&b.kernel).await;
+        let row = rows.last().unwrap();
+        assert_eq!(row.event_kind, "mesh.envelope_denied");
+        assert_eq!(
+            audit_proto::MeshEnvelopeDeniedPayload::decode(row.payload.as_slice()).unwrap(),
+            audit_proto::MeshEnvelopeDeniedPayload {
+                reason: "unknown_issuer".into(),
+                presenting_endpoint_id: hex(&id_c),
+                issuer_device_uuid: String::new(),
+                suppressed: 0,
+            }
+        );
 
         // clause 5, insufficient: cross-variant grants never dominate.
         let other = encode_delegated_grant(&CapabilityGrant::TaskManage).unwrap();

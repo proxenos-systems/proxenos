@@ -161,6 +161,39 @@ async fn channel_request_dispatches_with_sandbox_attribution() {
     server.await.unwrap().unwrap();
 }
 
+/// The limit on a model name holds for a sandbox: no row in the audit log is as long as
+/// a sandbox likes.
+#[tokio::test]
+async fn a_sandbox_s_model_name_over_the_limit_leaves_no_row() {
+    let h = Harness::new().await;
+    let sandbox = h.seed_sandbox().await;
+    let (tx, rx) = mpsc::channel::<DuplexStream>(8);
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(serve_connections(
+        ChannelListener::new(rx, shutdown.clone()),
+        Attribution::Sandbox(sandbox),
+        h.state(PolicyPreset::PreferLocal),
+        shutdown.clone(),
+    ));
+
+    for (length, status, rows) in [(4096, "404", 1), (4097, "400", 1)] {
+        let (guest, daemon_side) = tokio::io::duplex(64 * 1024);
+        tx.send(daemon_side).await.unwrap();
+        let body = serde_json::json!({"model": "m".repeat(length), "messages": []});
+        let request = raw_http_roundtrip(guest, "POST /v1/messages HTTP/1.1", Some(&body));
+        let (said, _) = request.await;
+        assert!(said.contains(status), "{length}: {said}");
+        let query = AuditQuery {
+            event_kind: Some("route.decided".into()),
+            ..Default::default()
+        };
+        assert_eq!(h.audit.query(query).await.unwrap().len(), rows, "{length}");
+    }
+
+    drop(tx);
+    server.await.unwrap().unwrap();
+}
+
 /// Repo-correctness hardening R7, the SECOND attribution. Both ingresses go
 /// through `serve_connections -> router`, so both inherited axum's 2 MiB
 /// `DefaultBodyLimit` — a sandboxed harness sending a modest vision payload got

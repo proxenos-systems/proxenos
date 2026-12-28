@@ -769,7 +769,8 @@ message MeshStoaServedPayload {
 // insufficient_grant) and unexpected_op (the NETWORK_DENIAL_REASONS parity
 // rule). All-None actors (a foreign principal that failed verification is
 // attributed only by observation: the TLS-verified presenting endpoint +
-// the CLAIMED issuer when the payload decoded).
+// the CLAIMED issuer when the payload decoded and the claim is a canonical
+// device uuid).
 // future/0102 appends one, for a proof on proxenos/keryx/1: issuer_not_peer
 // (the envelope verifies, but its issuer is another seat than the one that
 // presents it). There both sides prove themselves, so the row, with this or an
@@ -778,7 +779,7 @@ message MeshStoaServedPayload {
 message MeshEnvelopeDeniedPayload {
   string reason = 1;                // the append-only denial vocabulary
   string presenting_endpoint_id = 2;  // the TLS-verified connection peer (hex)
-  string issuer_device_uuid = 3;    // the CLAIMED issuer ("" when the payload never decoded)
+  string issuer_device_uuid = 3;    // the CLAIMED issuer ("" when the payload never decoded, or the claim is not a canonical device uuid)
   uint32 suppressed = 4;              // refusals of that seat logged but NOT chained since its previous row; 0 on every other protocol
 }
 
@@ -815,7 +816,7 @@ message MeshInferenceServedPayload {
 message MeshInferenceDeniedPayload {
   string reason = 1;                // the append-only denial vocabulary
   string presenting_endpoint_id = 2;  // the TLS-verified connection peer (hex)
-  string issuer_device_uuid = 3;    // the CLAIMED issuer ("" when the payload never decoded)
+  string issuer_device_uuid = 3;    // the CLAIMED issuer ("" when the payload never decoded, or the claim is not a canonical device uuid)
 }
 
 // AUDITED: kind = "grant.posture_resolved"

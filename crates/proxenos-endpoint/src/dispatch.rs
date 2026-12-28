@@ -32,7 +32,7 @@ use proxenos_pools::{
 use proxenos_routing::{
     AliasTarget, ApiFlavor, DefaultScorer, FilterStage, InFlightGuard, NoEligiblePool,
     RegistrySnapshot, ResolvedKind, RouteCandidate, RouteOutcome, RouteRequest, RouteScorer,
-    decide, flavor_admits_kind, route_decided_payload,
+    TARGET_MAX_BYTES, TARGET_TOO_LONG, decide, flavor_admits_kind, route_decided_payload,
 };
 use proxenos_types::{MAX_REQUEST_BODY_BYTES, Requestor, SessionId};
 use uuid::Uuid;
@@ -163,6 +163,13 @@ async fn dispatch_inner(
     let model = asked.model.ok_or_else(|| {
         EndpointError::bad_request(flavor, "request is missing a string `model` field")
     })?;
+    if model.len() > TARGET_MAX_BYTES {
+        tracing::debug!(
+            bytes = model.len(),
+            "endpoint dispatch: refused a model name over the limit"
+        );
+        return Err(EndpointError::bad_request(flavor, TARGET_TOO_LONG));
+    }
     // The client's `stream` flag drives how we relay the response: streamed
     // byte-for-byte (7.3) vs buffered (7.2). It is also forwarded verbatim in the
     // body, so the backend produces the matching shape.

@@ -12,6 +12,7 @@ use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use prost::Message as _;
 use proxenos_audit::{AuditEntry, AuditError, AuditEvent, AuditQuery, ChainVerification};
 use proxenos_mesh::keryx::MAX_GIFT_LEN;
 use proxenos_mesh::{

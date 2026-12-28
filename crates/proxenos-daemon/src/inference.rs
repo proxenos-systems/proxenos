@@ -33,7 +33,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use bytes::Bytes;
 use futures_util::StreamExt;
-use prost::Message as _;
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::CapabilityGrant;
 use proxenos_endpoint::{
@@ -48,15 +47,14 @@ use proxenos_mesh::inference::{
     InfHeader, InferenceOutcome, MAX_HEADERS, RemoteInferenceRequest, RequestBody,
 };
 use proxenos_mesh::{
-    AuthorizedSet, CapabilityEnvelopePayload, InferenceClient, InferenceHandler, VerifiedEnvelope,
-    verify_envelope,
+    AuthorizedSet, InferenceClient, InferenceHandler, VerifiedEnvelope, verify_envelope,
 };
 use proxenos_pools::PoolId;
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::{Requestor, SessionId};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
-use crate::mesh::hex;
+use crate::mesh::{claimed_issuer, hex};
 
 fn now_unix() -> u64 {
     std::time::SystemTime::now()
@@ -262,14 +260,16 @@ impl KernelInferenceHandler {
         set: &AuthorizedSet,
         header: &InfHeader,
     ) -> Result<Judged, String> {
-        let issuer_claim = claimed_issuer(header);
         let Some(envelope) = header.envelope.as_ref() else {
             return Err(self.deny(peer, "", "malformed").await);
         };
         // Clauses 1–4, fail-closed, against the CURRENT installed set.
         let verified = match verify_envelope(envelope, &self.local_endpoint_id, set, now_unix()) {
             Ok(v) => v,
-            Err(e) => return Err(self.deny(peer, &issuer_claim, e.reason()).await),
+            Err(e) => {
+                let claimed = claimed_issuer(envelope);
+                return Err(self.deny(peer, &claimed, e.reason()).await);
+            }
         };
         // Clause 5a — the grant-KIND gate, BEFORE the pool lookup: a wrap
         // that could never authorize inference refuses without learning
@@ -372,16 +372,6 @@ impl KernelInferenceHandler {
     }
 }
 
-/// The CLAIMED issuer for denial attribution (the stoa discipline).
-fn claimed_issuer(header: &InfHeader) -> String {
-    header
-        .envelope
-        .as_ref()
-        .and_then(|e| CapabilityEnvelopePayload::decode(e.payload.as_slice()).ok())
-        .map(|p| p.issuer_device_uuid)
-        .unwrap_or_default()
-}
-
 /// A request that passed the gate.
 struct Judged {
     verified: VerifiedEnvelope,
@@ -411,7 +401,8 @@ impl InferenceHandler for KernelInferenceHandler {
     }
 
     async fn refused(&self, peer: MeshId, header: &InfHeader, reason: &'static str) {
-        self.deny(peer, &claimed_issuer(header), reason).await;
+        let claimed = header.envelope.as_ref().map(claimed_issuer);
+        self.deny(peer, &claimed.unwrap_or_default(), reason).await;
     }
 
     async fn serve(
@@ -566,6 +557,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
+    use prost::Message as _;
     use proxenos_audit::{AuditQuery, SqliteAuditLog};
     use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl};
     use proxenos_credentials::backend::MemoryBackend;
@@ -926,6 +918,11 @@ mod tests {
         }
 
         async fn denied_reasons(&self) -> Vec<String> {
+            let denied = self.denied().await;
+            denied.into_iter().map(|row| row.reason).collect()
+        }
+
+        async fn denied(&self) -> Vec<audit_proto::MeshInferenceDeniedPayload> {
             self.audit
                 .query(AuditQuery {
                     event_kind: Some("mesh.inference_denied".to_string()),
@@ -935,9 +932,7 @@ mod tests {
                 .unwrap()
                 .into_iter()
                 .map(|e| {
-                    audit_proto::MeshInferenceDeniedPayload::decode(e.payload.as_slice())
-                        .unwrap()
-                        .reason
+                    audit_proto::MeshInferenceDeniedPayload::decode(e.payload.as_slice()).unwrap()
                 })
                 .collect()
         }
@@ -1777,8 +1772,23 @@ mod tests {
         .unwrap();
         let handler = f.b.handler.as_ref().unwrap();
 
-        handler.refused(f.a.local_id, &header, "saturated").await;
-        assert_eq!(f.b.denied_reasons().await, ["saturated"]);
+        // Nothing is verified on this way, so a claim that is no device uuid stays out.
+        let mut no_uuid = header.clone();
+        let envelope = no_uuid.envelope.as_mut().unwrap();
+        let mut claim =
+            proxenos_mesh_cert::CapabilityEnvelopePayload::decode(envelope.payload.as_slice())
+                .unwrap();
+        let a_uuid = std::mem::replace(&mut claim.issuer_device_uuid, "x".repeat(100_000));
+        envelope.payload = claim.encode_to_vec();
+        for header in [&header, &no_uuid] {
+            handler.refused(f.a.local_id, header, "saturated").await;
+        }
+        let denied = f.b.denied().await;
+        let rows: Vec<_> = denied
+            .iter()
+            .map(|row| (row.reason.as_str(), row.issuer_device_uuid.as_str()))
+            .collect();
+        assert_eq!(rows, [("saturated", a_uuid.as_str()), ("saturated", "")]);
 
         let place = Arc::new(());
         let held = Arc::downgrade(&place);
@@ -1830,13 +1840,13 @@ mod tests {
 
         let a_key = CapabilityKey::from_seed(&f.a_seed);
         let now = now_unix();
-        let mint_with = |grant_payload, issued: u64, expires: u64, audience: &str| {
+        let issued_by = |issuer: &str, grant_payload, issued: u64, expires: u64, audience: &str| {
             mint_envelope(
                 &a_key,
                 proxenos_mesh_cert::CapabilityEnvelopePayload {
                     format_version: 0,
                     grant_payload,
-                    issuer_device_uuid: "00000000-0000-4000-8000-0000000000da".to_string(),
+                    issuer_device_uuid: issuer.to_string(),
                     audience_device_uuid: audience.to_string(),
                     issued_at_unix: issued,
                     expires_at_unix: expires,
@@ -1844,6 +1854,10 @@ mod tests {
                 },
             )
             .unwrap()
+        };
+        let a_uuid = "00000000-0000-4000-8000-0000000000da";
+        let mint_with = |grant, issued, expires, audience: &str| {
+            issued_by(a_uuid, grant, issued, expires, audience)
         };
         let mint = |issued, expires, audience: &str| {
             mint_with(mesh_grant("b-model"), issued, expires, audience)
@@ -1924,11 +1938,30 @@ mod tests {
         ))
         .await;
         assert_eq!(reason, "insufficient_grant");
+        // an issuer that is no device uuid: its row does not hold the text.
+        let reason = present(issued_by(
+            &"x".repeat(100_000),
+            mesh_grant("b-model"),
+            now - 60,
+            now + 3600,
+            "00000000-0000-4000-8000-0000000000db",
+        ))
+        .await;
+        assert_eq!(reason, "unknown_issuer");
 
-        let reasons = f.b.denied_reasons().await;
+        let denied = f.b.denied().await;
+        let rows: Vec<_> = denied
+            .iter()
+            .map(|row| (row.reason.as_str(), row.issuer_device_uuid.as_str()))
+            .collect();
         assert_eq!(
-            reasons,
-            vec!["expired", "audience_mismatch", "insufficient_grant"]
+            rows,
+            [
+                ("expired", a_uuid),
+                ("audience_mismatch", a_uuid),
+                ("insufficient_grant", a_uuid),
+                ("unknown_issuer", ""),
+            ]
         );
 
         f.a.token.cancel();
