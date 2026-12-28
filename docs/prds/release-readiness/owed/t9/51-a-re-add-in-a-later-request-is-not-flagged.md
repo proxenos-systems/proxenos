@@ -4,7 +4,7 @@
 > **Owed-because:** cost
 > **Blocking:** Before the product's public App Store release; not a Gate BETA criterion, internal or outside (rr-859-tworequest-2)
 > **Filed:** 2026-11-16 — rr-phone-compose-s2 (phone-side compose S2, PR 1, #859), from the operator's rulings rr-859-tworequest-1 and rr-859-tworequest-2; number assigned by proxenos-cf
-> **Fixed:** PR #1120 (2026-12-27) — shipped ios/ProxenosRoot/ProxenosRoot/MembershipDiff.swift::lastHolders; deviation wider than the item (one history of every endpoint and key that a member gives up, by a change too, read in both roles), and it cannot name what was given up before the history starts or an older holder in the other role when a later one is on record; pin ios/ProxenosRoot/ProxenosRootTests/RemovedMemberReadd.swift::aMachineRemovedEarlierIsNamed; run 20261228-022740Z-3698-000000 MET 0/1; applies when a request is reviewed on a phone whose record has a key history
+> **Fixed:** PR #1120 (2026-12-27) — shipped ios/ProxenosRoot/ProxenosRoot/MembershipDiff.swift::lastHolders; deviation wider than the item (one history of every endpoint and key that a member gives up, by a change too, read in both roles), and it cannot name what was given up before the history starts, nor say that an older holder in the other role may be missing when only one is on record; pin ios/ProxenosRoot/ProxenosRootTests/RemovedMemberReadd.swift::aMachineRemovedEarlierIsNamed; run 20261228-022740Z-3698-000000 MET 0/1; applies when a request is reviewed on a phone whose record has a key history
 
 ## The gap
 
@@ -34,10 +34,11 @@ member's capability key (rr-operator-readd-later-3, rr-operator-readd-later-4).
 ## Limits
 
 - What was given up before the history starts cannot be named: before the first request signed
-  with the fix, before the last one that an older app signed, or before a loss of the record.
-  Where nobody is named, the review says from which epoch on it holds earlier keys, or that it
-  has no member list. The gap accrued until then: a tombstone from before the fix has no
-  endpoint and no key. `docs/security-posture.md` keeps this limit.
+  with the fix, up to and including the last one that an older app signed, or up to and
+  including the first one signed after a loss of the record. Where nobody is named, the review
+  says from which epoch on it holds earlier keys, or that it has no member list. The gap
+  accrued until then: a tombstone from before the fix has no endpoint and no key.
+  `docs/security-posture.md` keeps this limit.
 - If a value was held in both roles and only one holder is on record, the review names that one
   and does not say that an older holder in the other role may be missing.
 - Not run: a real device.

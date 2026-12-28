@@ -103,10 +103,11 @@ milestones; close version `0.15.0`. All six planning forks operator-ratified
 >
 > **Later (2026-12-27, #1120):** LLM Root now also warns when the re-add
 > comes in a later request, and names the last holder of every new or
-> changed endpoint and capability key. It can't name one that a member gave
-> up before the phone's key history starts; the review then says from which
-> epoch on it holds earlier keys, or that it has no member list. Recorded in
-> the rulings ledger as rr-operator-readd-later-3.
+> changed endpoint and capability key. It can't name one that a member
+> gave up before the phone's key history starts; where it names nobody,
+> the review says from which epoch on it holds earlier keys, or that it
+> has no member list. Recorded in the rulings ledger as
+> rr-operator-readd-later-3.
 
 ### byzantion/phase-4 — Fleet-aware routing — **CLOSED 2026-07-09, `0.16.0`** ([PRD](phase-4-fleet-aware-routing.md))
 

@@ -240,7 +240,8 @@ or key that a member gave up earlier also names that member (for example
 that machine comes back or its key moved; "Keys given up before epoch N are
 not on record" is normal on a phone that signed before its key history
 starts, whenever nobody is known to have held a new or changed endpoint or
-key)
+key, but it clears nothing: a machine removed before epoch N shows as a
+plain new one, so sign only when you expected exactly that machine)
 → **Grant plane**: `Grant set: sequence
 (last) → $SEQ`, the cadence row, the fleet-scope row, then the sections —
 REVOKED first and always expanded (first ceremony: none), REISSUED (§3's
