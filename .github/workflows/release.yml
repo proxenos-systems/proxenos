@@ -560,9 +560,10 @@ jobs:
 
   release:
     name: Sign + notarize the app and the DMG (macOS)
-    # Both building jobs, as in sign-appimage: the two signing jobs then wait for the
-    # reviewer together, and nothing is signed when either build failed.
-    needs: [tag-policy, build-app-macos, appimage-linux]
+    # Both building jobs and both rebuilds of the guests, as in sign-appimage: the two
+    # signing jobs then wait for the reviewer together, and nothing is signed when a
+    # build failed or a guest did not come out equal again.
+    needs: [tag-policy, build-app-macos, appimage-linux, guest-image-again, guest-image-firecracker-again]
     runs-on: macos-15
     # The signing secrets live only in this environment (tags from v0.32 on,
     # operator review): see the header.
@@ -1077,8 +1078,8 @@ jobs:
     # Holds the updater key and builds nothing: it signs one file that
     # appimage-linux made, and uploads the signature alone.
     name: Sign the AppImage's updater file (Linux)
-    # Both building jobs, as in `release`: one review covers both signing jobs.
-    needs: [tag-policy, build-app-macos, appimage-linux]
+    # The same jobs as in `release`: one review covers both signing jobs.
+    needs: [tag-policy, build-app-macos, appimage-linux, guest-image-again, guest-image-firecracker-again]
     runs-on: ubuntu-latest
     # The signing secrets live only in this environment (tags from v0.32 on,
     # operator review): see the header.

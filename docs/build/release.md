@@ -116,9 +116,9 @@ secret or an organization secret shared with this repository.
 
 ## 1. Before approving the `desktop-release` deployment
 
-One review covers both signing jobs. It is asked for after the builds, which hold no secret. Give it
-within a day of the end of `build-app-macos`: the unsigned macOS app is kept no longer (§3), and the
-other build can end hours later.
+One review covers both signing jobs. It is asked for after the builds and the two
+rebuilds of the guests, which hold no secret. Give it within a day of the end of `build-app-macos`:
+the unsigned macOS app is kept no longer (§3), and the other build can end hours later.
 
 `<sha>` is the run's commit: `gh run view <run-id> --json headSha --jq .headSha`.
 
@@ -258,8 +258,8 @@ worked out from the download action's source and not tried yet:
 
 A rebuild job (`guest-image-again` or `guest-image-firecracker-again`) that says `DOES NOT MATCH` is
 no reason to re-run: two builds of one commit gave different bytes, so find out first which file
-differs. If it stopped at a download, **Re-run failed jobs** is enough, for 11 days after the
-signing.
+differs. If it stopped at a download, **Re-run failed jobs** is enough within a day of the
+end of `build-app-macos`; later, use **Re-run all jobs**, as above.
 
 A run of which all jobs are started again more than 14 days after the package day stops at
 `tag-policy`. The way on is a new version with a newer day.

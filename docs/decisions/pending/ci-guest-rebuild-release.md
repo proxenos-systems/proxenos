@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-337-answer-1 | 2026-12-27 | Spent. Operator: approved, by name, that the two signing jobs of `release.yml` wait for the two jobs that rebuild the guest images, and the two sentences on it in the release guide. |
 | rr-273-answer-1 | 2026-12-27 | Spent. Operator: approved, by name, a check in the release guide that the shipped macOS app holds the guest rebuilt on a Mac, and a sentence in `invariants.md` that `release.yml` makes no draft without the equal rebuilds. |
 | rr-t9-163-snapshot-2 | 2026-12-24 | Operator: tagged releases build their guest images from Debian's snapshot archive, at one committed day, and publish the hashes too. [§](#rr-t9-163-snapshot-2--releases-build-their-guests-from-debians-snapshot-archive) |
 | rr-253-answer-1 | 2026-12-27 | Spent. Operator: approved, by name, the changes of `release.yml`, the draft's text, two rule sentences and the release guide's points for rebuildable guest images, with one sentence reworded: the one on the old container image. |
