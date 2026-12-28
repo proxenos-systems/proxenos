@@ -108,6 +108,8 @@ private func new(_ endpoint: String, _ key: String?) -> CeremonyRequest.New {
 }
 
 private let sameKey = " Compared with what that member held, the capability key has not changed."
+private let keyAdded = " That member held no capability key with this endpoint. This machine holds "
+    + "one, so a key is added."
 /// The history starts at the first signing, and some value has no holder.
 private let startsLate = "Keys that members gave up before epoch 4 are not in this phone's record, "
     + "so one of those would not be named here."
@@ -396,11 +398,22 @@ private let holderCases: [HolderCase] = [
         ],
         reviewed: .init(add: [new(coordinatorEndpoint, key(110))]),
         look: .new(endpoint: coordinatorEndpoint),
-        line: "Same endpoint as \(coordinatorName), which gave it up in an earlier request. That "
-            + "member held no capability key; this one holds one, so a key is added.",
+        line: "Same endpoint as \(coordinatorName), which gave it up in an earlier request." + keyAdded,
         more: [
             "Capability key is the endpoint of \(coordinatorName), which gave it up in an earlier "
                 + "request."
+        ]),
+    .init(
+        name: "a member's endpoint from before its first key, which that endpoint became",
+        signed: [
+            .init(endpoints: [coordinator: key(110)], keys: [coordinator: coordinatorEndpoint])
+        ],
+        reviewed: .init(remove: [coordinator], add: [new(coordinatorEndpoint, key(16))]),
+        look: .new(endpoint: coordinatorEndpoint),
+        line: "Same endpoint as \(coordinatorName), which gave it up in an earlier request." + keyAdded,
+        more: [
+            "Endpoint is the capability key of \(coordinatorName), which this request removes.",
+            startsLate,
         ]),
     .init(
         name: "a first key that a removed member held",

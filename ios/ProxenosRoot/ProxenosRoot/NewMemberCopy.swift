@@ -62,8 +62,8 @@ enum NewMemberCopy {
                 + " That member held a different capability key, so the key is replaced."
         case .added:
             return opening
-                + " That member held no capability key; this one holds one, so a key "
-                + "is added."
+                + " That member held no capability key with this endpoint. This machine "
+                + "holds one, so a key is added."
         case .unchanged:
             return opening
                 + (holder.standing == .removedHere || holder.standing == .removedEarlier

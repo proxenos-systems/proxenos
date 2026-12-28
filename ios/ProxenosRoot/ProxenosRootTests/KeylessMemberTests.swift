@@ -295,7 +295,8 @@ struct KeylessMemberTests {
             (.replaced, "key replaced",
              "That member held a different capability key, so the key is replaced."),
             (.added, "key added",
-             "That member held no capability key; this one holds one, so a key is added."),
+             "That member held no capability key with this endpoint. This machine holds one, so "
+                + "a key is added."),
         ]
         for (change, short, full) in words {
             #expect(

@@ -85,17 +85,22 @@ private struct Said: Equatable {
 struct LastHolderSequences {
     /// A random request over the members of `baseline`: some leave, some
     /// change, some come, a third of these with a pair that was signed before.
-    /// A member never drops its key, which the app refuses.
+    /// A member never drops its key, which the app refuses. `turning`: most
+    /// members without a key move and take the endpoint they leave as their
+    /// key, and an endpoint that had no key beside it comes back with one.
     private static func request(
-        _ baseline: Baseline, _ signed: SignedLists, _ random: inout Seeded
+        _ baseline: Baseline, _ signed: SignedLists, _ random: inout Seeded, turning: Bool
     ) -> CeremonyRequest {
         let earlier = signed.lists.flatMap { $0 }
         func chance(_ percent: Int) -> Bool { Int.random(in: 0..<100, using: &random) < percent }
         func any() -> String { pool.randomElement(using: &random)! }
         var existing: [CeremonyRequest.Existing] = []
         for member in baseline.members where !chance(20) {
-            let endpoint = chance(25) ? any() : member.endpointIDHex
-            let key = chance(25) ? any() : member.capabilityPubkeyHex
+            var endpoint = chance(25) ? any() : member.endpointIDHex
+            var key = chance(25) ? any() : member.capabilityPubkeyHex
+            if turning, member.capabilityPubkeyHex == nil, chance(80) {
+                (endpoint, key) = (any(), member.endpointIDHex)
+            }
             existing.append(
                 .init(uuid: member.name, endpointIDHex: endpoint, capabilityPubkeyHex: key))
         }
@@ -105,7 +110,7 @@ struct LastHolderSequences {
                 new.append(
                     .init(
                         endpointIDHex: back.endpointIDHex,
-                        capabilityPubkeyHex: back.capabilityPubkeyHex))
+                        capabilityPubkeyHex: back.capabilityPubkeyHex ?? (turning ? any() : nil)))
             } else {
                 new.append(
                     .init(endpointIDHex: any(), capabilityPubkeyHex: chance(75) ? any() : nil))
@@ -128,9 +133,30 @@ struct LastHolderSequences {
     /// nobody else is; a re-enrollment is one only when nobody else is named;
     /// and what is said of a changed key is true of the pair last held.
     @Test func everyLastHolderIsNamed() throws {
-        var random = Seeded(state: 51)
+        let seen = try Self.seen(in: 200, seed: 51, turning: false)
+        // The sequences reach what they are for.
+        for kind in [
+            "removedHere", "changedHere", "removedEarlier", "changedEarlier", "two holders",
+            "itself", "re-enrollment", "nobody", "key kept", "key changed", "another key holder",
+            "key held apart",
+        ] {
+            #expect(seen[kind, default: 0] >= 20, "\(kind): \(seen)")
+        }
+    }
+
+    /// The same, with members that turn their endpoint into their key: the
+    /// words for an added key stand beside a line that names that key.
+    @Test func anAddedKeyIsToldOfThisEndpointOnly() throws {
+        let seen = try Self.seen(in: 600, seed: 52, turning: true)
+        #expect(seen["no key beside its key", default: 0] >= 20, "\(seen)")
+    }
+
+    private static func seen(
+        in sequences: Int, seed: UInt64, turning: Bool
+    ) throws -> [String: Int] {
+        var random = Seeded(state: seed)
         var seen: [String: Int] = [:]
-        for sequence in 0..<200 {
+        for sequence in 0..<sequences {
             let store = InMemoryBaselineStore(
                 baseline: Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:]))
             let signer = SoftwareSigner()
@@ -138,7 +164,7 @@ struct LastHolderSequences {
             var steps = 0
             for _ in 0..<60 where steps < 7 {
                 let baseline = store.baseline!
-                let made = Self.request(baseline, signed, &random)
+                let made = Self.request(baseline, signed, &random, turning: turning)
                 // The file's own rules refuse a value given to two members.
                 guard let bytes = try? JSONEncoder().encode(made),
                     let request = try? JSONDecoder().decode(CeremonyRequest.self, from: bytes)
@@ -158,14 +184,7 @@ struct LastHolderSequences {
                 signed.lists.append(store.baseline!.members)
             }
         }
-        // The sequences reach what they are for.
-        for kind in [
-            "removedHere", "changedHere", "removedEarlier", "changedEarlier", "two holders",
-            "itself", "re-enrollment", "nobody", "key kept", "key changed", "another key holder",
-            "key held apart",
-        ] {
-            #expect(seen[kind, default: 0] >= 20, "\(kind): \(seen)")
-        }
+        return seen
     }
 
     private static func check(
@@ -256,6 +275,32 @@ struct LastHolderSequences {
             if change != nil, change != .unchanged { seen["key changed", default: 0] += 1 }
             if last != nil, otherKeyHolder { seen["another key holder", default: 0] += 1 }
             if heldApart { seen["key held apart", default: 0] += 1 }
+
+            // What the lines say of a member without a key is said of its time
+            // with this endpoint, and is true of every signed list: it can have
+            // taken a key since, this endpoint itself too.
+            let lines =
+                row.endpointHolders.map {
+                    NewMemberCopy.holderLine(
+                        $0.uuid, $0, in: .endpoint, key: $0.slot == .endpoint ? row.keyChange : nil)
+                }
+                + row.capabilityKeyHolders.map {
+                    NewMemberCopy.holderLine($0.uuid, $0, in: .capabilityKey)
+                }
+            for line in lines where line.contains("held no capability key") {
+                #expect(line.contains("held no capability key with this endpoint."), "\(at) \(line)")
+                let member = try #require(last?.uuid)
+                #expect(
+                    !signed.lists.joined().contains {
+                        $0.name == member && $0.endpointIDHex == row.endpointIDHex
+                            && $0.capabilityPubkeyHex != nil
+                    }, "\(at) \(line)")
+                if (row.endpointHolders + row.capabilityKeyHolders).contains(where: {
+                    $0.uuid == member && $0.slot == .capabilityKey
+                }) {
+                    seen["no key beside its key", default: 0] += 1
+                }
+            }
         }
         // The history covers every signing here.
         #expect(diff.recordGap == nil, "\(at) gap")

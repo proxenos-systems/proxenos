@@ -136,7 +136,8 @@ struct RemovedMemberReadd {
         (key(2), key(3), " · key replaced",
          " That member held a different capability key, so the key is replaced."),
         (nil, key(3), " · key added",
-         " That member held no capability key; this one holds one, so a key is added."),
+         " That member held no capability key with this endpoint. This machine holds one, so a "
+            + "key is added."),
         (key(2), key(2).uppercased(), " · key unchanged", " Its capability key has not changed."),
         // Neither has a key, so there is nothing to compare.
         (nil, nil, "", ""),
