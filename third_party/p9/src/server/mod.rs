@@ -554,6 +554,48 @@ fn open_fid(proc: &File, path: &File, p9_flags: u32) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
+// PROXENOS PATCH (third_party/p9-server-hardening.patch): whether a request would change something
+// in the share, or asks for a handle that could: what `Config.read_only` refuses. Every kind is
+// named, without a catch-all, so that a new one does not compile until somebody decides it.
+//
+// An open is judged by what it asks for: reading alone, and not that the file is emptied. Its
+// P9_CREATE makes nothing, since open_fid opens what the fid holds already.
+fn changes_the_share(msg: &Tmessage) -> bool {
+    match msg {
+        Tmessage::Lopen(lopen) => {
+            lopen.flags & P9_NOACCESS != P9_RDONLY || lopen.flags & P9_TRUNC != 0
+        }
+        Tmessage::Write(_)
+        | Tmessage::Remove(_)
+        | Tmessage::Lcreate(_)
+        | Tmessage::Symlink(_)
+        | Tmessage::Mknod(_)
+        | Tmessage::Rename(_)
+        | Tmessage::SetAttr(_)
+        | Tmessage::XattrCreate(_)
+        | Tmessage::Link(_)
+        | Tmessage::Mkdir(_)
+        | Tmessage::RenameAt(_)
+        | Tmessage::UnlinkAt(_) => true,
+        // Fsync writes out what others have changed. Lock and GetLock only look at the handle.
+        Tmessage::Version(_)
+        | Tmessage::Flush(_)
+        | Tmessage::Walk(_)
+        | Tmessage::Read(_)
+        | Tmessage::Clunk(_)
+        | Tmessage::Attach(_)
+        | Tmessage::Auth(_)
+        | Tmessage::Statfs(_)
+        | Tmessage::Readlink(_)
+        | Tmessage::GetAttr(_)
+        | Tmessage::XattrWalk(_)
+        | Tmessage::Readdir(_)
+        | Tmessage::Fsync(_)
+        | Tmessage::Lock(_)
+        | Tmessage::GetLock(_) => false,
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Config {
     pub root: Box<Path>,
@@ -586,6 +628,12 @@ pub struct Config {
     // channels).
     #[serde(default = "max_fids_unbounded")]
     pub max_fids: usize,
+
+    // PROXENOS PATCH (third_party/p9-server-hardening.patch): refuse EROFS, before it is acted on,
+    // every request that would change something in the share (`changes_the_share`). Default false:
+    // upstream.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 // PROXENOS PATCH (third_party/p9-server-hardening.patch): the serde default
@@ -626,6 +674,11 @@ impl FromStr for Config {
                     let max_fids = value.parse().map_err(|_| "`max_fids` must be an integer")?;
                     cfg.max_fids = max_fids;
                 }
+                // PROXENOS PATCH (third_party/p9-server-hardening.patch)
+                "read_only" => {
+                    let read_only = value.parse().map_err(|_| "`read_only` must be a boolean")?;
+                    cfg.read_only = read_only;
+                }
                 _ => return Err("unrecognized option for p9 config"),
             }
         }
@@ -644,6 +697,7 @@ impl Default for Config {
             allow_symlinks: false,
             // PROXENOS PATCH (third_party/p9-server-hardening.patch)
             max_fids: max_fids_unbounded(),
+            read_only: false,
         }
     }
 }
@@ -675,6 +729,7 @@ impl Server {
             allow_symlinks: false,
             // PROXENOS PATCH (third_party/p9-server-hardening.patch)
             max_fids: max_fids_unbounded(),
+            read_only: false,
         })
     }
 
@@ -728,6 +783,10 @@ impl Server {
         let Tframe { tag, msg } = WireFormat::decode(&mut reader.take(self.cfg.msize as u64))?;
 
         let rmsg = match msg {
+            // PROXENOS PATCH (third_party/p9-server-hardening.patch): see `Config.read_only`.
+            Ok(ref msg) if self.cfg.read_only && changes_the_share(msg) => {
+                Err(io::Error::from_raw_os_error(libc::EROFS))
+            }
             Ok(Tmessage::Version(ref version)) => self.version(version).map(Rmessage::Version),
             Ok(Tmessage::Flush(ref flush)) => self.flush(flush).and(Ok(Rmessage::Flush)),
             Ok(Tmessage::Walk(walk)) => self.walk(walk).map(Rmessage::Walk),

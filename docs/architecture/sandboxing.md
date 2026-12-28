@@ -73,10 +73,11 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   `mount` overlays an existing empty dir even on a RO rootfs. Arbitrary guest
   paths would need a writable-root overlay (which would relax the RO-rootfs
   posture) — deferred.
-- **Linux (Firecracker)** — each WRITABLE `Bind` is served in-daemon as
+- **Linux (Firecracker)** — each `Bind` is served in-daemon as
   9P2000.L (the vendored `p9` crate, `backend/fc_shares.rs`) over one
   per-share hybrid-vsock mux listener (`52003`–`52006`, `MAX_P9_SHARES = 4`);
-  a read-only `Bind` is refused typed (rw-only on this tier). Each serving
+  for a read-only `Bind` the server refuses every change (`EROFS`) and the
+  thread's landlock rule allows reading alone. Each serving
   connection runs on a dedicated landlocked `std::thread`, which confines every
   open, create, remove, rename and link; fail-closed on landlock-less kernels.
   One connection per share for the VM's life. A listing leaves out a name that
@@ -102,6 +103,18 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   typed** at two doors with one text (`WINDOWS_AGENT_SOCKET_REFUSAL`: the
   registry's Windows-only platform door and the codec translator) — PRD
   decision 8.
+
+**Read-only holds for the share, not for the folder.** The shares of a sandbox are
+served apart, and none knows of the others. Where a writable one reaches files that a
+read-only one shares too, for example `/project` writable and `/project/.git` read-only,
+the sandbox can change them through the writable one. If the read-only one is mounted
+inside the writable one, it covers them. On Linux the guest's own protection has to be
+broken before that cover comes off; on macOS and Windows root in the guest can probably
+take it off (read in the sources, not tried). Nothing warns of such a pair.
+
+Reading leaves its own traces, on Linux as anywhere: it can move a file's access time, it
+takes the bytes out of a named pipe in the folder, and on a device node it does whatever
+the device does.
 
 AVF and Firecracker reserve the declared `/run/proxenos` guest path for this
 platform tmpfs. Before starting a VM, either backend refuses `Bind` (read-only

@@ -35,7 +35,8 @@ it.
 - Linux without `/dev/kvm` has no sandbox: many rented servers, some virtual machines, WSL2 as
   far as it gives no KVM. The micro-VM has not been measured in WSL2 or on a rented server.
 - A folder cannot be shared read-only on Linux until the file server has a read-only mode (owed
-  t7/06).
+  t7/06). (Note, 2026-12-27: it has one now, and such a folder is shared:
+  [ADR 0026](0026-writable-host-mounts-across-vm-tiers.md), decision 5.)
 - In a virtual machine the guest's root can forge the file that explains a refusal. No decision
   rests on that file.
 - Once the tier's code is out, proxd needs no libseccomp, no libcontainer and no AppArmor

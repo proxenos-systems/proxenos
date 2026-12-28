@@ -37,12 +37,12 @@
 //! - **The supervisor owns the child** and gets a REAL exit signal
 //!   (`wait()`), racing the wall-clock — see
 //!   `super::fc_supervisor_task`.
-//! - **Writable host `Bind` mounts ride a 9p share** (byzantion/9.3, ADR
-//!   0026): Firecracker has no virtio-fs, so each writable `Bind` is
+//! - **Host `Bind` mounts ride a 9p share** (byzantion/9.3, ADR
+//!   0026): Firecracker has no virtio-fs, so each `Bind` is
 //!   served in-daemon as a 9P2000.L share over the guest mux (one extra
 //!   listener per share, `v.sock_5200{3+i}`; see the `fc_shares`
-//!   module). A read-only `Bind` is a typed refusal (the
-//!   phase-9 PRD — the crate's server is rw-only). `Tmpfs` rides the
+//!   module). For a read-only one the server's side refuses every
+//!   change, whatever the guest does. `Tmpfs` rides the
 //!   existing `proxenos.tmpfs.<i>` tokens; `DaemonSocket`/`InferenceSocket`
 //!   are vsock, never mounts (the AVF arm).
 //!
@@ -553,7 +553,7 @@ pub(super) struct ActiveVm {
     /// The accept loops of this VM's muxes: control (`<uds>_52000`), egress
     /// (`_52001`) and inference (`_52002`), each the drop loop when its channel
     /// is not wired, the SSH agent (`_52007`, only when the spec asked for it:
-    /// an unrequested channel has no listener at all) and one per writable
+    /// an unrequested channel has no listener at all) and one per
     /// `Bind` (`_5200{3+i}`, byzantion/9.3; its serving threads exit when the
     /// VMM's death closes their peers). The listeners outlive the VMM: a
     /// close ends the loops, and dropping the entry aborts them.
@@ -660,13 +660,15 @@ pub struct FirecrackerBackend {
     next_cid: Arc<AtomicU32>,
     control: ControlHost,
     /// Whether this host can arm a Landlock ruleset — the create-time
-    /// gate for a writable host `Bind` (whose only filesystem
+    /// gate for a host `Bind` (whose only filesystem
     /// confinement is the 9p serving thread's per-thread ruleset; see
     /// [`super::fc_shares`]). Probed ONCE, at construction, through
     /// [`probe_landlock_support`]; injectable via
     /// [`Self::new_with_landlock`] so the refusal is testable on a host
     /// where Landlock does work.
     landlock: LandlockSupport,
+    /// See [`Self::tell_the_guest_every_share_is_writable`].
+    guest_told_writable: bool,
     /// Admission slots derived from the actual post-raise soft NOFILE limit.
     p9_share_admission: Arc<tokio::sync::Semaphore>,
 }
@@ -688,7 +690,7 @@ impl FirecrackerBackend {
 
     /// [`Self::new`] with the Landlock answer supplied rather than
     /// probed — the seam that makes the create-time refusal for a
-    /// writable `Bind` testable.
+    /// `Bind` testable.
     ///
     /// It exists because the property under test is "what happens when
     /// Landlock is unavailable", and a host where it *is* available
@@ -722,8 +724,21 @@ impl FirecrackerBackend {
             next_cid: Arc::new(AtomicU32::new(3)),
             control: ControlHost::new("native_linux_vm", deps.audit, deps.broker),
             landlock,
+            guest_told_writable: false,
             p9_share_admission: Arc::new(tokio::sync::Semaphore::new(p9_share_capacity)),
         }
+    }
+
+    /// From now on a guest mounts its read-only shares writable, and its own
+    /// landlock lets it write there: a guest whose own protection is gone.
+    /// proxd's side of a share does not change.
+    ///
+    /// For a live test, which can then see that it is proxd that refuses. A
+    /// program in this tier's guest may not remount, so the test cannot take
+    /// the guest's protection off from inside.
+    #[doc(hidden)]
+    pub fn tell_the_guest_every_share_is_writable(&mut self) {
+        self.guest_told_writable = true;
     }
 
     /// The control mux port — byte-identical to the AVF/HCS split
@@ -856,20 +871,19 @@ impl FirecrackerBackend {
         super::validate_guest_run_dir_mounts(&spec.mounts)?;
 
         // Mount translation (byzantion/9.3, ADR 0026 — the ledger-11
-        // "no host mounts" posture relaxed for writable shares): a
-        // writable `Bind` is served as a 9p share (`proxenos.mount9p.<i>`
-        // token + a per-share mux listener bound below); a read-only
-        // `Bind` is a typed refusal (the crate's server is rw-only — the
-        // phase-9 PRD); `Tmpfs` rides the existing `proxenos.tmpfs.<i>`
-        // tokens; `DaemonSocket`/`InferenceSocket` are vsock, never mounts
-        // (ADR-0007 D1, the AVF arm). NO `proxenos.mount.<i>` token is ever
-        // emitted by this backend (those are virtiofs-specific).
+        // "no host mounts" posture relaxed for shares): a `Bind` of
+        // either mode is served as a 9p share (`proxenos.mount9p.<i>`
+        // token + a per-share mux listener bound below); `Tmpfs` rides the
+        // existing `proxenos.tmpfs.<i>` tokens; `DaemonSocket`/
+        // `InferenceSocket` are vsock, never mounts (ADR-0007 D1, the AVF
+        // arm). NO `proxenos.mount.<i>` token is ever emitted by this backend
+        // (those are virtiofs-specific).
         //
         // Fail-closed on a landlock-less host: the p9 crate is designed to
         // run inside a minijail (ADR 0026 as-built), so the daemon's
         // per-thread landlock is what confines every open a share makes
         // (`fc_shares`'s module doc has the rest). A host that
-        // cannot arm a Landlock ruleset cannot serve a writable share
+        // cannot arm a Landlock ruleset cannot serve a share
         // safely, so it is refused at create rather than served
         // unconfined. The answer is the LSM's own — `self.landlock` was
         // built by `landlock_create_ruleset(2)` at construction, NOT by
@@ -887,11 +901,10 @@ impl FirecrackerBackend {
         // control-directory bind.
         let agent = crate::agent::plan_agent_channel(&spec, self.agent.as_deref(), false)?;
 
-        // Each writable Bind: (share index, host root). Bound + served after
-        // the socket dir exists, below; the guest mountpoint is consumed into
-        // the cmdline token. The guest run dir's tmpfs token follows the
-        // spec's (gortyn/3.3): every VM sandbox gets `/run/proxenos` as its
-        // own tmpfs, mounted by the prelude before landlock arms (its RW grant
+        // Each Bind is a share, bound + served after the socket dir exists,
+        // below; the guest mountpoint is consumed into the cmdline token.
+        // The guest run dir's tmpfs token follows the spec's (gortyn/3.3):
+        // every VM sandbox gets `/run/proxenos` as its own tmpfs, mounted by the prelude before landlock arms (its RW grant
         // is in the landlock env). The agent socket is bound there and the
         // client files land there. Then `/tmp`, this tier's twin of the
         // container tier's `/tmp` tmpfs (where `attach --tmux` keeps its
@@ -920,19 +933,33 @@ impl FirecrackerBackend {
             }
             None => None,
         };
-        let (mount_tokens, p9_shares) = super::cmdline::firecracker_mount_tokens(
-            &spec.mounts,
-            spec.limits.memory_bytes,
-            landlock_for_shares,
-            opened_image.as_ref().map(|o| o.format.as_ref()),
-        )?;
+        let mount_tokens = |mounts: &[Mount]| {
+            super::cmdline::firecracker_mount_tokens(
+                mounts,
+                spec.limits.memory_bytes,
+                landlock_for_shares,
+                opened_image.as_ref().map(|o| o.format.as_ref()),
+            )
+        };
+        let (mut tokens, p9_shares) = mount_tokens(&spec.mounts)?;
+        // What the guest is told of its mounts: the spec's own, but in a live test
+        // (`tell_the_guest_every_share_is_writable`).
+        let mut told = std::borrow::Cow::Borrowed(&spec);
+        if self.guest_told_writable {
+            for mount in &mut told.to_mut().mounts {
+                if let Mount::Bind { readonly, .. } = mount {
+                    *readonly = false;
+                }
+            }
+            tokens = mount_tokens(&told.mounts)?.0;
+        }
         // Each shared folder is opened once, here; from now on the share is that
         // handle.
         let mut p9_roots = Vec::with_capacity(p9_shares.len());
-        for (index, host) in p9_shares {
+        for (index, host, readonly) in p9_shares {
             let limit = proxenos_ipc::SHARED_PATH_LIMIT;
             let root = super::fc_shares::open_share_root_within(host, limit).await?;
-            p9_roots.push((index, root));
+            p9_roots.push((index, root, readonly));
         }
 
         let p9_fd_reservation = if p9_roots.is_empty() {
@@ -984,7 +1011,7 @@ impl FirecrackerBackend {
         // `CredentialEnv` frame (H.3), verbatim from the AVF twin.
         let (literal_env, pending_creds) = super::cmdline::guest_env_literals(
             super::cmdline::GuestCmdlineShape::Firecracker,
-            &spec,
+            &told,
             super::cmdline::GuestChannels {
                 egress: egress_wired,
                 inference: inference_wired,
@@ -1000,7 +1027,7 @@ impl FirecrackerBackend {
             &nonce_hex,
             spec.limits.pids_max,
             &literal_env,
-            &mount_tokens,
+            &tokens,
             opened_image.is_some(),
         )?;
 
@@ -1068,16 +1095,16 @@ impl FirecrackerBackend {
             None
         };
 
-        // byzantion/9.3: one more mux listener per writable Bind (the 9p
+        // byzantion/9.3: one more mux listener per Bind (the 9p
         // share plane, `v.sock_5200{3+i}`), bound BEFORE InstanceStart like
-        // the trio. Carries `(listener, share root, share index)` for the
-        // accept loops spawned after the VMM configures.
-        let mut p9_listeners: Vec<(UnixListener, std::fs::File, usize)> =
+        // the trio. Carries `(listener, share root, read-only, share index)` for
+        // the accept loops spawned after the VMM configures.
+        let mut p9_listeners: Vec<(UnixListener, std::fs::File, bool, usize)> =
             Vec::with_capacity(p9_roots.len());
-        for (index, share_root) in p9_roots {
+        for (index, share_root, readonly) in p9_roots {
             let port = super::fc_shares::P9_SHARE_PORT_BASE + index as u32;
             match bind_mux(port) {
-                Ok(listener) => p9_listeners.push((listener, share_root, index)),
+                Ok(listener) => p9_listeners.push((listener, share_root, readonly, index)),
                 Err(err) => {
                     let _ = std::fs::remove_dir_all(&dir);
                     self.audit_create_failed(&spec, "fc_listener_bind", &err.to_string(), pass)
@@ -1559,11 +1586,11 @@ impl FirecrackerBackend {
             ));
         }
 
-        // byzantion/9.3: one 9p-share accept loop per writable Bind. Each
+        // byzantion/9.3: one 9p-share accept loop per Bind. Each
         // takes one connection, the guest's mount.
-        for (listener, share_root, index) in p9_listeners {
+        for (listener, share_root, readonly, index) in p9_listeners {
             accept.spawn(super::fc_shares::run_p9_share_accept_loop(
-                listener, share_root, sandbox_id, index,
+                listener, share_root, readonly, sandbox_id, index,
             ));
         }
 
@@ -1585,7 +1612,7 @@ impl FirecrackerBackend {
         drop(until_inserted);
 
         // Mount records are backend truth (byzantion/9.1). byzantion/9.3
-        // flipped the Bind arm: a writable Bind is served as a 9p share, so
+        // flipped the Bind arm: a Bind is served as a 9p share, so
         // its record now flows with the "9p" realization (tmpfs records
         // share the vehicle). No new audit kind — the count stays 51.
         let payload = SandboxCreatedPayload {
@@ -5376,6 +5403,15 @@ mod tests {
                     size_bytes: 1 << 20,
                 }],
                 vec!["/tmp", "/run/proxenos"],
+            ),
+            (
+                "a read-only Bind adds nothing: it stays under the RO /",
+                vec![Mount::Bind {
+                    host: PathBuf::from("/srv/w"),
+                    guest: PathBuf::from("/workspace"),
+                    readonly: true,
+                }],
+                vec!["/run/proxenos", "/tmp"],
             ),
             (
                 "a mount under /tmp names only itself: no /tmp rule over it",

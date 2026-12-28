@@ -8,8 +8,12 @@
 
 ## The gap
 
-LLM Root's main screen links to a "Relay subscription" page with the products. The desktop app's Fleet pane tells a mesh whose relay access is refused "Proxenos relays serve subscribed meshes. Subscribe on your phone in LLM Root", and labels it "not subscribed".
+The desktop app's Fleet pane tells a mesh whose relay access is refused "Proxenos relays serve subscribed meshes. Subscribe on your phone in LLM Root", and labels it "not subscribed". LLM Root offers no subscription in a build without a sale, so the sentence points to a page that is not there.
+
+The phone's half is done: `RelaySales.offered` is off in the production build. The page is then "Relay options", with no price, purchase or request to the App Store, and `RelaySalesTests` pins it.
 
 ## Candidate fix
 
-A release without a sale shows none of this, and a test in each app pins it. A mesh that already has a subscription row keeps working. The beta app keeps its page: the sandbox rehearsal and testers' Restore need it.
+A desktop release without a sale shows neither, and a test pins it. A mesh that already has a subscription row keeps working. The beta app keeps its page: the sandbox rehearsal and testers' Restore need it.
+
+The review notes of a version without a sale say that the purchase code is in the app, unused, and that the product is not part of the submission.

@@ -2494,7 +2494,9 @@ registered in `results/evidence-registry.json`.)*
     `proxenos-doctor sandbox`. A container request is refused `bad_request`
     (`a_container_create_is_refused_before_the_backend_runs`,
     `a_recipe_whose_kind_does_not_exist_refuses_before_any_mint`), and proxd
-    does not start with a `[sandbox]` table (`load_rejects_unknown_key`). Of
+    does not start with a `[sandbox]` table (`load_rejects_unknown_key`). The
+    micro-VM tier serves a read-only bind since the same day
+    (`owed/release-readiness/t7/06`), so no bind has to be made writable. Of
     the pins below, those that no longer exist went with what they pinned.
   - **Pinned by** `a_native_create_refuses_typed_without_the_opt_in`,
     `a_tierless_refusal_names_the_opt_in`,
@@ -2758,6 +2760,10 @@ registered in `results/evidence-registry.json`.)*
   `snapshot.debian.org` for its own build or publishes its shas within the
   mirror window, chosen with REL-5's tag procedure. Q5, the macOS guest gets
   the recipe fix in owed t9/02, not an arm64 runner. REL-5 stays open.]
+
+  [2026-12-27: a release builds the macOS guest on an arm64 runner after all,
+  approved by the operator with the plan for rebuildable guests
+  (`rr-253-answer-1`, owed t9/163). The recipe fix stays.]
 
 *Close texts (2026-10-18, release-readiness/T13 — the referenced form, as
 T9's block above: the item below is indexed by `results/T13.jsonl`,

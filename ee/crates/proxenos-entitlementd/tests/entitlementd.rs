@@ -1247,6 +1247,31 @@ async fn the_proof_of_possession_gate_holds() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
+/// "+4" is no spelling of the byte "04", though Rust's own number parser takes it.
+#[tokio::test]
+async fn a_sign_is_no_digit_on_the_paid_routes() {
+    let h = rail_harness().await;
+    let root = mesh_root(0x44);
+    let jws = transaction_jws("2000000000000044", SIGNED_DATE_MS, EXPIRES_MS);
+    let signed = |hex: &str| format!("+{}", &hex[1..]);
+
+    let nonce = fetch_nonce(&h.router).await;
+    let answer = post_subscribe_with_nonce(&h.router, &root, &jws, &signed(&nonce)).await;
+    let malformed = serde_json::json!({ "error": "malformed_request" });
+    assert_eq!(answer, (StatusCode::BAD_REQUEST, malformed));
+
+    let (status, body) = post_subscribe(&h.router, &root, &jws).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let root_hex = encode_hex(&root.verifying_key().to_sec1_bytes());
+    for accepted in [&root_hex, &root_hex.to_uppercase()] {
+        let (status, body) = post_voucher(&h.router, accepted).await;
+        assert_eq!(status, StatusCode::OK, "{accepted}: {body}");
+    }
+    let answer = post_voucher(&h.router, &signed(&root_hex)).await;
+    let malformed = serde_json::json!({ "error": "malformed_root_key" });
+    assert_eq!(answer, (StatusCode::BAD_REQUEST, malformed));
+}
+
 /// H5(a): the same mesh re-presenting its own transaction advances the period
 /// and does NOT count as a rebind.
 #[tokio::test]
