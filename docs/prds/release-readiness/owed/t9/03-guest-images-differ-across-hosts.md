@@ -77,3 +77,27 @@ byte-honesty control may ask for at a tag. T9 claims same-host only.
 - The Linux base image was never compared across two hosts.
 - Nor was the Windows guest. So the draft's two sentences name the Firecracker guest alone.
 - Owed t9/163 is to end these causes for a release build. Until its PR the rebuild names podman.
+
+**2026-12-27, t9/163's second change.** A release now builds the macOS and the Firecracker guest in the release mode,
+and there these causes are gone. The rebuild names Docker, no longer podman. This item stays open for what is still
+built the old way: ordinary builds of every guest, and the Linux base image.
+
+Tried that day, before any tag, with the guest sources of commit `72c6e2c3` (run 52206888840: the release's guest jobs
+and the weekly run's Windows pair, with the uploads taken out). Two hosted runners each built every guest, and both gave
+the hash of a build made on a Mac with Docker some hours before:
+
+| Guest | sha256 | Build, rebuild |
+|---|---|---|
+| macOS, the archive | `8e5e7be23588e7d82291835c5ecc55fe53ebfc214e95114ea93049e6698c6e7a` | 8 min, 2 min |
+| Firecracker, the archive | `51d46b8bcf8de42eb402e0cbc0f3f7389f2edb9d372969456c40483532c11ac3` | 43 min, 34 min |
+| Windows, the raw disk | `0162bab30ac8f78cc916d0d2c3addcaaed20568604f6f528b5329f14eb604c26` | 27 min, 25 min |
+
+Then the two that a release ships were booted, as built on the Mac:
+- Firecracker, on a Linux machine with KVM: 4 tests through `proxd` and the 20 of the live tier passed, one of them
+  without its internet part.
+- macOS, on an Apple Silicon Mac: `scripts/gate.sh avf`, 91 tests passed, one of them marked leaky by the test
+  runner (its cause was not looked for; owed t9/62 describes such marks), 12 of them without a part that has its own
+  switch, nine of those the internet's.
+
+It shows equal builds on one day, not a rebuild weeks later. Not tried: the draft with its list, the look for a
+published release, and the weekly run's macOS and Firecracker jobs.
