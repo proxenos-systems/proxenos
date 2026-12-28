@@ -44,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use crate::appstore::AppStorePolicy;
 use crate::appstore::anchors::TrustAnchors;
 use crate::appstore::liveness::LivenessCheck;
+use crate::in_time::InTime;
 use crate::signer::VoucherSigner;
 use crate::store::{RedemptionPolicy, RootStatus, SqliteSubscriptionRepo, SubscriptionRepo as _};
 use crate::subscribe::NonceStore;
@@ -324,7 +325,8 @@ impl AppState {
 /// Build the service router. The caller serves it with
 /// `into_make_service_with_connect_info::<SocketAddr>()` — the rate limiter
 /// needs [`ConnectInfo`], and a request without it is refused (500) rather
-/// than admitted unlimited (fail closed).
+/// than admitted unlimited (fail closed). A handler that reads content takes it
+/// through [`InTime`].
 pub fn router(state: AppState) -> Router {
     let app_store_configured = state.app_store.is_some();
     let mut router = Router::new().route("/healthz", get(healthz)).route(
@@ -445,7 +447,7 @@ async fn voucher(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(request): Json<VoucherRequest>,
+    InTime(Json(request)): InTime<Json<VoucherRequest>>,
 ) -> Response {
     let now = now_unix();
     // Attribute to the real client, not the socket peer: the documented

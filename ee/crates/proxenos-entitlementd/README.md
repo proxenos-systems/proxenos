@@ -22,6 +22,9 @@ allowed edge direction (ADR 0010).
   65-byte SEC1 root key, never the bare hash; typed refusals `unknown_root` /
   `subscription_inactive` / `malformed_root_key` / `rate_limited`), with a
   per-source-IP fixed-window rate limit (the H4 tail).
+- **`in_time`** — a request's content must arrive within 30 seconds of its
+  headers. Otherwise the answer is `408 request_timeout`, and the connection is
+  closed. The service's own work, such as asking Apple, does not count.
 - **`comp`** — the on-box operator CLI semantics (`add | list | remove`),
   direct store writes, deliberately no admin HTTP endpoint.
 - **retention** — `store::retention` and the daily sweep `serve` runs, plus
