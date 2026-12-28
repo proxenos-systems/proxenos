@@ -96,6 +96,10 @@ pub(crate) fn relay_tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
     iroh_relay::tls::default_provider()
 }
 
+/// How many keys the relay server's key cache holds. A choice, made here so
+/// that the size is this crate's decision and not a library default.
+const RELAY_KEY_CACHE_KEYS: usize = 131_072;
+
 /// The relay server's configuration, built without touching the network:
 /// the relay listener behind `gate`, plus the QAD listener exactly when
 /// `[relay.tls]` is set. QAD inherits the relay's TLS config (iroh-relay
@@ -104,6 +108,7 @@ pub(crate) fn relay_tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
 fn server_config(section: &RelaySection, gate: Arc<MeshAccessControl>) -> relay::ServerConfig {
     let mut relay_config = relay::RelayConfig::new(section.http_bind);
     relay_config.access = gate;
+    relay_config.key_cache_capacity = Some(RELAY_KEY_CACHE_KEYS);
     let mut quic = None;
     if let Some(tls) = &section.tls {
         let server_config = rustls::ServerConfig::builder_with_provider(relay_tls_provider())
@@ -200,6 +205,22 @@ mod tests {
                 https_bind.is_some()
             );
         }
+    }
+
+    /// The relay's key cache has the size this crate names, with TLS and
+    /// without: `server_config` is the one place both modes build the relay
+    /// from.
+    #[test]
+    fn the_relay_key_cache_has_the_named_size() {
+        for https_bind in [None, Some("0.0.0.0:443")] {
+            let config = server_config(&section(https_bind), gate());
+            assert_eq!(
+                config.relay.as_ref().expect("relay").key_cache_capacity,
+                Some(RELAY_KEY_CACHE_KEYS),
+                "https_bind {https_bind:?}"
+            );
+        }
+        assert_eq!(RELAY_KEY_CACHE_KEYS, 131_072);
     }
 
     /// Owed t9/108: a start-up that fails after the relay serves ends the
