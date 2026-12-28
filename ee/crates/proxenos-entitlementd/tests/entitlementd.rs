@@ -25,6 +25,7 @@ use proxenos_entitlementd::appstore::jws::{JwsError, verify_apple_jws};
 use proxenos_entitlementd::appstore::model::TransactionPayload;
 
 mod common;
+mod support;
 
 use axum::Router;
 use axum::body::Body;
@@ -1040,8 +1041,9 @@ impl RailStatusSource for FakeRail {
     }
 }
 
-/// A harness whose router has the App Store rail mounted, with a rail that
-/// reports every subscription live — the shape every pre-existing arm assumes.
+/// A harness whose router has every route: the App Store rail mounted, with a
+/// rail that reports every subscription live — the shape every pre-existing arm
+/// assumes — and the free relay registration.
 async fn rail_harness() -> Harness {
     rail_harness_with(RailAnswer::Live).await.0
 }
@@ -1057,8 +1059,9 @@ async fn rail_harness_with(answer: RailAnswer) -> (Harness, Arc<AtomicUsize>) {
         signer.issuer_pub_sec1()
     };
     let (rail, calls) = FakeRail::new(answer);
-    let state =
-        AppState::new(repo.clone(), Arc::new(signer), NO_LIMIT).with_app_store(AppStoreConfig {
+    let basic = SoftwareVoucherSigner::new(VoucherIssuerKey::generate());
+    let state = AppState::new(repo.clone(), Arc::new(signer), NO_LIMIT)
+        .with_app_store(AppStoreConfig {
             policy: AppStorePolicy {
                 bundle_id: BUNDLE_ID.to_string(),
                 product_ids: vec![PRODUCT_ID.to_string()],
@@ -1066,7 +1069,8 @@ async fn rail_harness_with(answer: RailAnswer) -> (Harness, Arc<AtomicUsize>) {
             },
             anchors: common::chain().anchors(),
             liveness: LivenessCheck::Rail(rail),
-        });
+        })
+        .with_basic_relays(Arc::new(BasicRelays::new(Arc::new(basic), &repo)));
     (
         Harness {
             _dir: dir,
@@ -3928,40 +3932,27 @@ async fn the_expiry_is_clamped_to_the_period_end_plus_grace() {
 // anything left to do. The others call the router directly.
 // =============================================================================
 
-use axum::extract::connect_info::MockConnectInfo;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
-use tokio::task::JoinHandle;
+use proxenos_entitlementd::basic_routes::{BasicRelays, MAX_BODY_BYTES};
+use support::serve_one;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::Instant;
 
 /// Each route that reads content, with a small one it refuses for a reason of
 /// its own, before the store.
-const CONTENT_ROUTES: [(&str, &str); 3] = [
+const CONTENT_ROUTES: [(&str, &str); 7] = [
     ("/v1/voucher", r#"{"root_pub_sec1":"00"}"#),
     (
         "/v1/subscribe",
         r#"{"jws_representation":"x","root_pub_sec1":"00","nonce":"00","pop_sig":"00"}"#,
     ),
     ("/v1/appstore/notifications", r#"{"signedPayload":"x"}"#),
+    ("/v1/basic/register", BASIC_ACTION),
+    ("/v1/basic/renew", BASIC_ACTION),
+    ("/v1/basic/delete", BASIC_ACTION),
+    ("/v1/basic/voucher", r#"{"root_pub_sec1":"00"}"#),
 ];
 
-/// Accepts one connection, and no other.
-struct OneConnection(Option<DuplexStream>);
-
-impl axum::serve::Listener for OneConnection {
-    type Io = DuplexStream;
-    type Addr = ();
-
-    async fn accept(&mut self) -> (DuplexStream, ()) {
-        match self.0.take() {
-            Some(io) => (io, ()),
-            None => std::future::pending().await,
-        }
-    }
-
-    fn local_addr(&self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
+const BASIC_ACTION: &str = r#"{"root_pub_sec1":"00","nonce":"00","pop_sig":"00"}"#;
 
 struct Answer {
     status: u16,
@@ -3971,21 +3962,10 @@ struct Answer {
     closed_after: Duration,
 }
 
-/// Serves the router over one connection in memory, and gives the caller's end.
-fn serve_one(router: &Router) -> (DuplexStream, JoinHandle<std::io::Result<()>>) {
-    let (client, server) = tokio::io::duplex(256 * 1024);
-    let service = router
-        .clone()
-        .layer(MockConnectInfo(SocketAddr::from(PEER)));
-    let serving =
-        tokio::spawn(async move { axum::serve(OneConnection(Some(server)), service).await });
-    (client, serving)
-}
-
 /// Sends `pieces` over one connection, each after its wait, and reads until the
 /// service has closed it. The clock must be paused.
 async fn exchange(router: &Router, pieces: &[(Duration, String)]) -> Answer {
-    let (client, serving) = serve_one(router);
+    let (client, serving) = serve_one(router, SocketAddr::from(PEER));
     let start = Instant::now();
     let (mut reader, mut writer) = tokio::io::split(client);
     let send = async {
@@ -4117,9 +4097,9 @@ async fn content_that_cannot_be_read_keeps_its_own_refusals() {
     let h = rail_harness().await;
     let voucher_cap = proxenos_entitlementd::routes::MAX_VOUCHER_BODY_BYTES;
     let jws_cap = proxenos_entitlementd::notifications::MAX_JWS_BODY_BYTES;
-    let [voucher, subscribe, notifications] = CONTENT_ROUTES;
+    let [voucher, subscribe, notifications, basic @ ..] = CONTENT_ROUTES;
     let json = "application/json";
-    for ((route, _), content_type, content, status) in [
+    let mut cases = vec![
         (voucher, json, " ".repeat(voucher_cap + 1), 413),
         (subscribe, json, " ".repeat(jws_cap + 1), 413),
         (notifications, json, " ".repeat(jws_cap + 1), 413),
@@ -4138,7 +4118,17 @@ async fn content_that_cannot_be_read_keeps_its_own_refusals() {
         (voucher, json, "{}".to_string(), 422),
         (subscribe, json, "{}".to_string(), 422),
         (notifications, json, "{}".to_string(), 400),
-    ] {
+    ];
+    for route in basic {
+        cases.extend([
+            (route, json, " ".repeat(MAX_BODY_BYTES + 1), 413),
+            // Read whatever its content type, as Apple's delivery is.
+            (route, "text/plain", route.1.to_string(), 400),
+            (route, json, "{".to_string(), 400),
+            (route, json, "{}".to_string(), 400),
+        ]);
+    }
+    for ((route, _), content_type, content, status) in cases {
         let length = content.len();
         let request = Request::builder()
             .method("POST")
@@ -4168,6 +4158,10 @@ async fn content_refused_before_its_end_closes_the_connection() {
         ("/v1/voucher", json, voucher_cap + 1, 413),
         ("/v1/subscribe", json, jws_cap + 1, 413),
         ("/v1/appstore/notifications", json, jws_cap + 1, 413),
+        ("/v1/basic/register", json, MAX_BODY_BYTES + 1, 413),
+        ("/v1/basic/renew", json, MAX_BODY_BYTES + 1, 413),
+        ("/v1/basic/delete", json, MAX_BODY_BYTES + 1, 413),
+        ("/v1/basic/voucher", json, MAX_BODY_BYTES + 1, 413),
         ("/v1/voucher", "text/plain", 1, 415),
         ("/v1/subscribe", "text/plain", 1, 415),
     ] {
@@ -4201,7 +4195,7 @@ async fn a_caller_that_leaves_in_the_middle_of_its_content_is_let_go() {
     tokio::time::pause();
     for (route, _) in CONTENT_ROUTES {
         for chunked in [false, true] {
-            let (mut client, serving) = serve_one(&h.router);
+            let (mut client, serving) = serve_one(&h.router, SocketAddr::from(PEER));
             client
                 .write_all(begun("POST", route, chunked).as_bytes())
                 .await
@@ -4233,7 +4227,11 @@ async fn a_caller_that_leaves_in_the_middle_of_its_content_is_let_go() {
 async fn a_route_that_reads_no_content_does_not_wait_for_it() {
     let h = rail_harness().await;
     tokio::time::pause();
-    for (method, route) in [("GET", "/healthz"), ("POST", "/v1/subscribe/nonce")] {
+    for (method, route) in [
+        ("GET", "/healthz"),
+        ("POST", "/v1/subscribe/nonce"),
+        ("POST", "/v1/basic/nonce"),
+    ] {
         for chunked in [false, true] {
             let pieces = [(Duration::ZERO, begun(method, route, chunked))];
             let answer = exchange(&h.router, &pieces).await;

@@ -254,6 +254,7 @@ A refusal's `error` is one of:
 |---|---|---|
 | `rate_limited` | 429 + `Retry-After` | over a limit below |
 | `unreadable_body` | 413 or 400 | over 1024 bytes, or the body broke off |
+| `request_timeout` | 408 | the body did not arrive within 30 seconds |
 | `malformed_request` | 400 | not the route's JSON, or a number or signature that is not hex |
 | `malformed_root_key` | 400 | not 65 bytes in hex |
 | `bad_nonce` | 401 | the number is unknown, used or older than 120 seconds |
