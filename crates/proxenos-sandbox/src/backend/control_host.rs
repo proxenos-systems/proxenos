@@ -3987,7 +3987,8 @@ mod tests {
     /// requires — enters a fresh user + mount namespace and mounts the tmpfs
     /// there; the mount dies with it. A host that refuses the namespace or the
     /// mount, or whose pages are not the guests' 4 KiB, cannot model the
-    /// guest and says `DEFERRED` loudly. Linux only: CI's linux lane allows
+    /// guest and says `DEFERRED` loudly; under `PROXENOS_REQUIRE_LIVE_SANDBOX`,
+    /// which CI's linux lane sets, it fails instead. Linux only: CI's linux lane allows
     /// unprivileged user namespaces, and odin's real gate runs it. Splices:
     /// two pages in place of the `2 * AGENT_NOTICE_PAGE_BYTES` term turn this
     /// red, and so does dropping the `2 * EGRESS_NOTICE_PAGE_BYTES` term.
@@ -4002,6 +4003,16 @@ mod tests {
 
         // The child could not build its namespace or mount: not a verdict.
         const SETUP: i32 = 75;
+
+        // This host cannot model the guest: said aloud, and a failure where
+        // the lane promises that it can.
+        let deferred = |why: String| {
+            assert!(
+                std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+                "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but {why}"
+            );
+            eprintln!("DEFERRED{why}");
+        };
 
         // The frame's worst case in pages: the largest `known_hosts` the
         // daemon's own bound admits beside the stanza, found as the boundary
@@ -4034,10 +4045,10 @@ mod tests {
         // memory is passed.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         if page != 4096 {
-            eprintln!(
-                "DEFERRED[page-size]: this host's pages are {page} bytes and the guests' are \
+            deferred(format!(
+                "[page-size]: this host's pages are {page} bytes and the guests' are \
                  4096, so a tmpfs here cannot model the guest run dir"
-            );
+            ));
             return;
         }
 
@@ -4134,10 +4145,11 @@ mod tests {
                 assert!(libc::WIFEXITED(status), "the sizing child was killed");
                 match libc::WEXITSTATUS(status) {
                     0 => {}
-                    SETUP => eprintln!(
-                        "DEFERRED[userns-tmpfs]: this host refused the user namespace or the \
+                    SETUP => deferred(
+                        "[userns-tmpfs]: this host refused the user namespace or the \
                          tmpfs mount (the child's line above says which), so the guest run \
                          dir's size was not exercised here"
+                            .to_string(),
                     ),
                     code => panic!(
                         "the guest run dir's tmpfs ({size} bytes) did not hold the files: exit \
