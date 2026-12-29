@@ -24,7 +24,7 @@
 
 **[10](./10-tester-builds-of-llm-root-still-sign-a-request-file-that-adds-a-machine-or-changes-a-machine-s-keys.md)** Tester builds of LLM Root still sign a request file that adds a machine or changes a machine's keys — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t14/11: unfiled -->
+**[11](./11-llm-root-cuts-labels-outside-the-review-at-the-large-text-sizes.md)** LLM Root cuts labels outside the review at the large text sizes — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t14/12: unfiled -->
 

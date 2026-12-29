@@ -341,10 +341,18 @@ plan above:
 - **A refusal opens no review.** It does not end in the review's record-problem state: the tap
   says why.
 
-An Android app that composes a renewal follows these rules:
+An Android app that composes a renewal follows these rules. "Add a machine" follows them too,
+with the exceptions that rule 1 names (changed on 2026-12-29, with its screens):
 
 1. `existing` holds every member of the phone's own record, with the keys on record; a member
-   without a capability key stays without one. `new` is empty.
+   without a capability key stays without one. `new` is empty in a renewal. "Add a machine" puts
+   one machine there, whose eight words the person has entered. One kind of member can be left
+   out: a machine that was added on this phone and whose join code was never entered. The phone
+   asks about each one before it prepares a request, and leaves it out only on the answer "Take
+   it out". The review shows it as a removed member, like any other. It does not say "check with
+   the sender" on a request made on this phone, which has none. When the new machine has a key
+   that a member gave up, in this request or an earlier one, the review names that member, and
+   **Close without signing** is the prominent action.
 2. `relays` is the record's list, as it is, an empty one too. A record WITHOUT a list refuses: it
    is never read as "no relays", because the signing would take every relay away.
 3. `grants` is the op `none`. A renewal never moves a grant or its end date.

@@ -40,9 +40,8 @@ use anyhow::{Context, Result, bail};
 pub use intake::Input;
 
 /// The identity file's name under `<state_dir>/mesh/`. The `.proxid`
-/// extension (and the phone's type name for it) is PROVISIONAL
-/// (rr-join-j2-idfile-1): it gets a prior-art check and the phone builder's
-/// confirmation before the first tester build.
+/// extension is permanent: LLM Root opens files that end in it
+/// (rr-operator-3476).
 pub const IDENTITY_FILE: &str = "identity.proxid";
 
 /// The keys and the proposed name `proxd identity` shows.

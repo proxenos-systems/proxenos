@@ -115,13 +115,14 @@ struct RenewalTests {
         let files = SignedFiles.temporary()
         let model = phone(store, files: files)
         for epoch in UInt64(4)...5 {
-            let opened = model.renew()
-            #expect(opened)
+            model.renew()
+            #expect(model.screens == [.review])
             #expect(model.lastError == nil)
             #expect(model.pendingEpoch == epoch)
             #expect(model.preflightRefusals.isEmpty)
             model.approveAndSign()
             #expect(model.lastError == nil)
+            #expect(model.screens.isEmpty)
             let after = try #require(try store.load())
             #expect(after.lastSignedEpoch == epoch)
             #expect(after.members == record().members)
@@ -201,9 +202,9 @@ struct RenewalTests {
         store.baselineData = damaged.baselineData
         store.anchorData = damaged.anchorData
 
-        let opened = model.renew()
+        model.renew()
 
-        #expect(!opened, "the screen would open the earlier request's review")
+        #expect(model.screens.isEmpty, "the earlier request's review would open")
         #expect(model.lastError?.message == kind.refusal)
         #expect(model.request == fromAComputer)
         #expect(model.origin == .file)
@@ -265,8 +266,8 @@ struct RenewalTests {
         let added = try #require(model.allocatedNewUUIDs.first)
         // The renewal reads the record once, and its review once more.
         store.loadsLeft = 1
-        let opened = model.renew()
-        #expect(!opened)
+        model.renew()
+        #expect(model.screens.isEmpty)
         #expect(model.lastError != nil)
         #expect(model.request == open)
         #expect(model.origin == .file)

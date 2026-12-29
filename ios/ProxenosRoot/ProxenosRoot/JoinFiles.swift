@@ -69,4 +69,7 @@ enum JoinCode {
         }
         return String(characters.prefix(4)) + " " + String(characters.dropFirst(4))
     }
+
+    /// Whether as many characters are typed as a code has.
+    static func isWhole(_ typed: String) -> Bool { normalized(typed).count == 9 }
 }

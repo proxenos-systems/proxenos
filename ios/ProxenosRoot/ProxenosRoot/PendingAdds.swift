@@ -48,9 +48,14 @@ struct PendingAdds {
         file: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("PendingAdds.json"))
 
-    /// Thrown, never read as an empty list: that would drop a machine without a
-    /// word. The file stays as it is until `startOver`.
-    enum Failure: Error, Equatable { case unreadable }
+    enum Failure: Error, Equatable {
+        /// Thrown, never read as an empty list: that would drop a machine without
+        /// a word. The file stays as it is until `startOver`.
+        case unreadable
+        /// The machine could not be noted before its signing, which then does not
+        /// start.
+        case notSaved
+    }
 
     func all() throws -> [PendingAdd] {
         // `fileExists` also says no when it could not look.
@@ -69,7 +74,8 @@ struct PendingAdds {
 
     /// Before the signing. A second try at the same signing replaces the first.
     func add(_ new: PendingAdd) throws {
-        try save(all().filter { $0.uuid != new.uuid } + [new])
+        let adds = try all().filter { $0.uuid != new.uuid } + [new]
+        do { try save(adds) } catch { throw Failure.notSaved }
     }
 
     /// Its code was entered.

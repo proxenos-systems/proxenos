@@ -159,8 +159,8 @@ enum ApprovalShortCopy {
 
 /// The warning beside a change a renewal would not carry: a relay, a
 /// removed member, a new one with a key that a member gave up earlier, an
-/// endpoint or a capability key. Only a request from a file can have one:
-/// a renewal prepared here changes none of them.
+/// endpoint or a capability key. Only a request from a file shows it
+/// (`warnsOfSender`): one made on this phone has no sender.
 struct CheckWithSender: View {
     var body: some View {
         Label {

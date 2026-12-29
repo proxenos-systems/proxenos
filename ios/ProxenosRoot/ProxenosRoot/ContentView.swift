@@ -6,8 +6,8 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The first screen of LLM Root: create the Secure-Enclave root, import
-/// a ceremony request or prepare a renewal, open its review (`ReviewView`,
+/// The first screen of LLM Root: create the Secure-Enclave root, add a machine,
+/// import a ceremony request or prepare a renewal, open its review (`ReviewView`,
 /// where the diff against this phone's OWN baseline is read and the next
 /// epoch signed), export the artifacts, and display the root public key as a QR code. A signing
 /// ceremony tool and nothing else — not the fleet UI, never a harness.
@@ -33,13 +33,12 @@ struct ContentView: View {
     @State private var model = CeremonyModel()
     @State private var showImporter = false
     @State private var showRootQR = false
-    @State private var showReview = false
     /// The error the sheet is showing: a swipe-dismissal clears only that
     /// one, never a newer error that arrived during it.
     @State private var shownErrorID: UUID?
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $model.screens) {
             Form {
                 Section {
                     Text(
@@ -87,27 +86,7 @@ struct ContentView: View {
                 }
 
                 Section("Ceremony") {
-                    Button {
-                        showImporter = true
-                    } label: {
-                        Label("Import ceremony request", systemImage: "square.and.arrow.down")
-                    }
-                    .disabled(model.busy)
-
-                    RenewRows {
-                        // Not `request != nil`: after a refusal that may be
-                        // an earlier request, and its review must not open.
-                        showReview = model.renew()
-                    }
-                    .disabled(model.busy)
-
-                    if model.request != nil {
-                        Button {
-                            showReview = true
-                        } label: {
-                            Text(verbatim: ApprovalShortCopy.reopen(model.origin))
-                        }
-                    }
+                    CeremonyRows(model: model, importRequest: { showImporter = true })
                 }
 
                 if !model.signedExports.isEmpty {
@@ -160,16 +139,16 @@ struct ContentView: View {
                 allowedContentTypes: [.json]
             ) { result in
                 model.importRequest(result)
-                showReview = model.request != nil
             }
-            .navigationDestination(isPresented: $showReview) {
-                ReviewView(model: model, close: { showReview = false })
+            .navigationDestination(for: Screen.self) { screen in
+                switch screen {
+                case .question: JoinQuestionView(model: model)
+                case .newMachine: NewMachineView(model: model)
+                case .review: ReviewView(model: model, close: { model.screens = [] })
+                case .finish(let machine): FinishView(model: model, machine: machine)
+                }
             }
-            // Signing completes the ceremony and clears the request: the
-            // review closes with it, onto the signed epoch's export.
-            .onChange(of: model.request == nil) { _, cleared in
-                if cleared { showReview = false }
-            }
+            .onOpenURL { model.openIdentity($0) }
             .sheet(isPresented: $showRootQR) {
                 if let hex = model.rootPublicKeyHex,
                     let key = Data(hexString: hex)
@@ -192,6 +171,44 @@ struct ContentView: View {
                 .ringBanner()
                 .onAppear { shownErrorID = error.id }
         }
+    }
+}
+
+/// The first screen's three ways to a request, and the way back to an open one.
+struct CeremonyRows: View {
+    let model: CeremonyModel
+    let importRequest: () -> Void
+
+    var body: some View {
+        Group {
+            AddMachineRows(model: model)
+                .disabled(model.busy)
+
+            Button(action: importRequest) {
+                // Verbatim: a localized text is set in its own language, and hyphenates.
+                Label {
+                    Text(verbatim: "Import ceremony request")
+                } icon: {
+                    Image(systemName: "square.and.arrow.down")
+                }
+            }
+            .disabled(model.busy)
+
+            RenewRows { model.start(.renewal) }
+                .disabled(model.busy)
+
+            if model.request != nil {
+                Button {
+                    model.screens = [.review]
+                } label: {
+                    Text(verbatim: ApprovalShortCopy.reopen(model.origin))
+                }
+            }
+        }
+        // The system's label style cuts these titles at the largest text sizes.
+        .labelStyle(.reviewRow)
+        .typesettingLanguage(
+            Locale.Language(identifier: ApprovalRows.typesettingLanguageIdentifier))
     }
 }
 
@@ -526,6 +543,18 @@ final class CeremonyModel {
     var status: String?
     var lastError: PresentedError?
     var busy = false
+    /// The screens over the first one. Signing completes the ceremony and closes
+    /// them, onto the signed epoch's export or the new machine's last steps.
+    var screens: [Screen] = []
+    private(set) var waiting: [WaitingMachine] = []
+    /// The list of the waiting machines could not be read. No machine is added
+    /// before the person starts a new one.
+    private(set) var waitingUnreadable = false
+    /// Why the waiting list could not be brought in line at the last try: a code
+    /// can then be missing on it.
+    private var notSettled: Error?
+    private(set) var question: JoinQuestion?
+    var newMachine = NewMachine()
 
     /// The error sheet's OK or swipe: clears the error only if it is still
     /// the one that sheet showed — a newer error that arrived meanwhile
@@ -537,17 +566,23 @@ final class CeremonyModel {
     private let store: BaselineStore
     private let files: SignedFiles
     private let root: RootKey
+    private let adds: PendingAdds
+    private let refusesNewKeys: Bool
 
     init(
         store: BaselineStore = KeychainBaselineStore(), files: SignedFiles = .onThisPhone,
-        root: RootKey = .secureEnclave
+        root: RootKey = .secureEnclave, adds: PendingAdds = .onThisPhone,
+        refusesNewKeys: Bool = RequestFileRule.refusesNewKeys
     ) {
         self.store = store
         self.files = files
         self.root = root
+        self.adds = adds
+        self.refusesNewKeys = refusesNewKeys
         signedExports = []
         settleFiles(try? CeremonyEngine.StoredRecords(in: store))
         readRootKey()
+        settleAdds()
     }
 
     /// Finishes or removes what a stop of the app left of a signing. A file
@@ -564,6 +599,43 @@ final class CeremonyModel {
             lastError = PresentedError(error)
         }
         signedExports = files.exports()
+    }
+
+    /// Brings the list of the waiting machines in line with what was signed: at
+    /// every start of the app, before each step to a signing from here or a code,
+    /// and once a signing has ended, however it ended. Never while one is open:
+    /// `approveAndSign` runs from the entry to the record without giving up the
+    /// main thread, so no other window's model can call this in it.
+    ///
+    /// An iPad can show two windows, each with its own model: the signed lists
+    /// are read again too, since the other window can have signed one.
+    private func settleAdds() {
+        signedExports = files.exports()
+        notSettled = nil
+        var records: CeremonyEngine.StoredRecords?
+        do { records = try .init(in: store) } catch { notSettled = error }
+        let key = rootPublicKeyHex.flatMap { Data(hexString: $0) }
+        do {
+            if let records {
+                try adds.settle(records, root: key, exports: signedExports)
+            }
+        } catch PendingAdds.Failure.unreadable {
+            // Said on the first screen, below.
+        } catch {
+            notSettled = error
+            lastError = PresentedError(error)
+        }
+        let listed = try? adds.all()
+        waitingUnreadable = listed == nil
+        waiting = (listed ?? []).map {
+            WaitingMachine($0, record: records?.baseline, root: key, exports: signedExports)
+        }
+    }
+
+    /// The person was told that the list cannot be read, and starts a new one.
+    func startNewWaitingList() {
+        do { try adds.startOver() } catch { lastError = PresentedError(error) }
+        settleAdds()
     }
 
     private func readRootKey() {
@@ -647,29 +719,187 @@ final class CeremonyModel {
                 throw CeremonyRequestError.unreadable
             }
             defer { url.stopAccessingSecurityScopedResource() }
-            try review(CeremonyRequest.load(from: url), from: .file)
+            openFromFile(try CeremonyRequest.load(from: url))
         } catch {
             refuse(error)
         }
     }
 
+    func openFromFile(_ loaded: CeremonyRequest) {
+        do {
+            if refusesNewKeys {
+                try RequestFileRule.check(
+                    loaded, against: CeremonyEngine.StoredRecords(in: store).baseline)
+            }
+            try review(loaded, from: .file)
+            screens = [.review]
+        } catch {
+            refuse(error)
+        }
+    }
+
+    /// The first screen's two buttons for a request made here. Each machine that
+    /// has not shown its join code is asked about first.
+    func start(_ next: JoinQuestion.Next) {
+        settleAdds()
+        if case .newMachine = next, waitingUnreadable {
+            lastError = PresentedError(PendingAdds.Failure.unreadable)
+            return
+        }
+        question = JoinQuestion(next: next, open: waiting)
+        goOn()
+    }
+
+    func keepIt() { answer { $0.keep() } }
+
+    func takeItOut() { answer { $0.takeOut() } }
+
+    /// A machine can have shown its code in another window since the question
+    /// opened. It is not asked about any more and stays in the mesh, and the
+    /// answer to it does not count for the next one.
+    private func answer(_ given: (inout JoinQuestion) -> Void) {
+        guard var question, let shown = question.open.first else { return }
+        settleAdds()
+        // `waiting` is empty now, and would read as if all had joined.
+        if waitingUnreadable {
+            lastError = PresentedError(PendingAdds.Failure.unreadable)
+            return
+        }
+        question.keepOnly(waiting)
+        if question.open.first?.uuid == shown.uuid { given(&question) }
+        self.question = question
+        goOn()
+    }
+
+    /// Leaves the request: the machine's own screen takes the code.
+    func enterItsCode() {
+        guard let machine = question?.open.first else { return }
+        question = nil
+        screens = [.finish(machine)]
+    }
+
+    private func goOn() {
+        guard let question else { return }
+        guard question.open.isEmpty else {
+            screens = [.question]
+            return
+        }
+        self.question = nil
+        switch question.next {
+        case .renewal:
+            renew(without: question.without)
+        case .newMachine(let identity):
+            newMachine = NewMachine(without: question.without)
+            screens = [.newMachine]
+            if let identity { take { identity } }
+        }
+    }
+
     /// Prepares a renewal from this phone's records and opens its review, in
-    /// the place of a request that is open. One that is refused leaves the
-    /// open request as it is, with the names typed into it: for a request
-    /// without new machines, `review` throws only before it changes anything.
-    /// True when the renewal's own review opened.
-    @discardableResult
-    func renew() -> Bool {
+    /// the place of a request that is open. One that is refused opens nothing
+    /// and leaves the open request as it is, with the names typed into it:
+    /// `review` throws only before it changes anything.
+    func renew(without: Set<String> = []) {
         do {
             lookForRoot()
             let prepared = try Renewal.request(
-                from: CeremonyEngine.StoredRecords(in: store), rootExists: rootExists)
+                from: CeremonyEngine.StoredRecords(in: store), rootExists: rootExists,
+                without: without)
             try review(prepared, from: .thisPhone)
-            return true
+            screens = [.review]
+        } catch {
+            screens = []
+            lastError = PresentedError(error)
+        }
+    }
+
+    func takeIdentity(_ text: String) { take { try MachineIdentity(Data(text.utf8)) } }
+
+    func takeIdentity(_ file: Result<URL, Error>) { take { try Self.identity(in: file.get()) } }
+
+    /// A tapped identity file: "Add a machine" with it, after the questions.
+    func openIdentity(_ file: URL) {
+        do {
+            start(.newMachine(try Self.identity(in: file)))
         } catch {
             lastError = PresentedError(error)
-            return false
         }
+    }
+
+    /// A file from the system's picker needs the access opened; one that the
+    /// system copied to this app has none to open.
+    private static func identity(in file: URL) throws -> MachineIdentity {
+        let opened = file.startAccessingSecurityScopedResource()
+        defer { if opened { file.stopAccessingSecurityScopedResource() } }
+        return try MachineIdentity(file: file)
+    }
+
+    /// Refuses a machine that cannot be added before anyone compares its words.
+    private func take(_ identity: () throws -> MachineIdentity) {
+        do {
+            lookForRoot()
+            let identity = try identity()
+            try identity.check(
+                against: CeremonyEngine.StoredRecords(in: store), rootExists: rootExists,
+                without: newMachine.without)
+            newMachine.take(identity)
+        } catch {
+            lastError = PresentedError(error)
+        }
+    }
+
+    /// The review of the request with the new machine. Only an identity whose
+    /// words were entered makes one. The comparison can take minutes: a machine
+    /// that showed its code meanwhile stays in the mesh, as in `answer`.
+    func addMachine() {
+        guard let compared = newMachine.compared else { return }
+        settleAdds()
+        do {
+            if waitingUnreadable { throw PendingAdds.Failure.unreadable }
+            newMachine.without.formIntersection(waiting.map(\.uuid))
+            lookForRoot()
+            let prepared = try compared.request(
+                named: newMachine.name,
+                from: CeremonyEngine.StoredRecords(in: store), rootExists: rootExists,
+                without: newMachine.without)
+            try review(prepared, from: .thisPhone)
+            screens = [.newMachine, .review]
+        } catch {
+            lastError = PresentedError(error)
+        }
+    }
+
+    enum CodeAnswer { case joined, wrong }
+
+    /// `nil` when the code could not be judged; the error sheet says why.
+    func enterCode(_ typed: String, for machine: WaitingMachine) -> CodeAnswer? {
+        if rootPublicKeyHex == nil { readRootKey() }
+        // The codes wait for the root's key (`PendingAdds.settle`).
+        settleAdds()
+        do {
+            guard let add = try adds.all().first(where: { $0.uuid == machine.uuid }) else {
+                // Entered or taken out in another window: nothing waits.
+                screens = []
+                return nil
+            }
+            if add.accepts(typed) {
+                try adds.remove(add.uuid)
+                waiting.removeAll { $0.uuid == add.uuid }
+                return .joined
+            }
+            // Until the list is in line with every signed one, a code that is not
+            // on it can still be right.
+            if let notSettled { throw notSettled }
+            if rootPublicKeyHex == nil {
+                lastError = PresentedError(message: RootCopy.unreadableKey)
+                return nil
+            }
+            guard add.codes.isEmpty else { return .wrong }
+            lastError = PresentedError(message: AddMachineCopy.noFiles(machine.name))
+        } catch {
+            lastError = PresentedError(error)
+        }
+        return nil
     }
 
     /// After a request from a file whose review did not open none is open, not
@@ -679,6 +909,7 @@ final class CeremonyModel {
         reviewed = nil
         diff = nil
         recoveredBaseline = nil
+        screens = []
         lastError = PresentedError(error)
     }
 
@@ -690,32 +921,16 @@ final class CeremonyModel {
         // event that blocks the import entirely, never a loss path.
         let records = try CeremonyEngine.StoredRecords(in: store)
         settleFiles(records)
-        reviewed = records
-        baseline = records.baseline
-        baselineCorrupt = records.record == .unreadable
         // With the blob lost but the anchor surviving, the same seed
         // sign will use drives the diff and the preflight — the
         // recovered tombstones and replay ledger stay visible at
         // import instead of going dark with the blob.
-        recoveredBaseline =
-            baseline == nil
+        let recovered =
+            records.baseline == nil
             ? CeremonyEngine.recoveryBaseline(
                 anchor: records.anchor, confirmedLastSignedEpoch: nil)
             : nil
-        let effective = baseline ?? recoveredBaseline
-        request = loaded
-        self.origin = origin
-        diff = MembershipDiff.compute(
-            baseline: effective?.members ?? [],
-            baselinePetnames: effective?.petnames,
-            baselineTombstones: effective?.tombstones,
-            baselineRelays: effective?.relays,
-            // A recovered record has no member list, so it can name no holder.
-            keys: baseline?.keys,
-            existing: loaded.existing,
-            new: loaded.new,
-            requestedRelays: loaded.relays)
-        revokeAllAcknowledged = false
+        let effective = records.baseline ?? recovered
         // Allocate every new member's identity NOW so the diff shows
         // the exact uuids approval will bind (ADR 0030: the phone
         // allocates; a re-import re-allocates — nothing persists
@@ -729,6 +944,24 @@ final class CeremonyModel {
                 try DeviceIdentity.allocateDeviceUUID(
                     excluding: taken.union(allocated)))
         }
+        // Nothing throws from here on: a request that is open stays whole.
+        reviewed = records
+        baseline = records.baseline
+        baselineCorrupt = records.record == .unreadable
+        recoveredBaseline = recovered
+        request = loaded
+        self.origin = origin
+        diff = MembershipDiff.compute(
+            baseline: effective?.members ?? [],
+            baselinePetnames: effective?.petnames,
+            baselineTombstones: effective?.tombstones,
+            baselineRelays: effective?.relays,
+            // A recovered record has no member list, so it can name no holder.
+            keys: baseline?.keys,
+            existing: loaded.existing,
+            new: loaded.new,
+            requestedRelays: loaded.relays)
+        revokeAllAcknowledged = false
         allocatedNewUUIDs = allocated
         editedPetnames = loaded.new.map { $0.proposedPetname ?? "" }
         witnessIntact = records.witnessPresent
@@ -744,12 +977,30 @@ final class CeremonyModel {
         status = nil
     }
 
+    /// A request made here leaves out only machines whose join code was never
+    /// entered. It can have been entered since the answer, in this window or in
+    /// another, while the request stayed open.
+    private func checkWhoIsLeftOut(
+        of request: CeremonyRequest, reviewed: CeremonyEngine.StoredRecords
+    ) throws {
+        guard origin == .thisPhone else { return }
+        settleAdds()
+        let kept = Set(request.existing.map(\.uuid))
+        let leftOut = Set((reviewed.baseline?.members ?? []).map(\.name)).subtracting(kept)
+        guard !leftOut.isEmpty else { return }
+        if waitingUnreadable { throw PendingAdds.Failure.unreadable }
+        guard leftOut.isSubset(of: waiting.map(\.uuid)) else {
+            throw CeremonyError.recordsChangedSinceReview
+        }
+    }
+
     func approveAndSign() {
         guard let request, let reviewed else { return }
         busy = true
         defer { busy = false }
         let started = Date()
         do {
+            try checkWhoIsLeftOut(of: request, reviewed: reviewed)
             // One shared LAContext: a single user-presence evaluation
             // authorizes the whole batch re-mint.
             let context = LAContext()
@@ -758,6 +1009,19 @@ final class CeremonyModel {
             // know it.
             guard let signer = try root.stored(context) else {
                 throw CeremonyError.noStoredRoot
+            }
+            // Before the signing, so that no stop of the app forgets a machine
+            // that was signed; a list that cannot take it stops the signing. A
+            // request from a file has its machines set up some other way.
+            var added: String?
+            if origin == .thisPhone, let new = request.new.first,
+                let uuid = allocatedNewUUIDs.first, let epoch = pendingEpoch
+            {
+                try adds.add(
+                    PendingAdd(
+                        uuid: uuid, name: editedPetnames.first ?? "",
+                        endpointIDHex: new.endpointIDHex, epoch: epoch))
+                added = uuid
             }
             let confirmed: UInt64? =
                 baseline == nil ? UInt64(confirmedEpochText) : nil
@@ -821,9 +1085,13 @@ final class CeremonyModel {
             confirmedInstalledText = ""
             confirmedGrantSeqText = ""
             restoreConfirmed = false
+            newMachine = NewMachine()
+            settleAdds()
+            screens = waiting.filter { $0.uuid == added }.map(Screen.finish)
         } catch {
             // An error of the save can come after the record: the epoch counts.
             signedExports = files.exports()
+            settleAdds()
             lastError = PresentedError(error)
         }
     }
