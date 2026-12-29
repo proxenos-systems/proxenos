@@ -5242,6 +5242,73 @@ mod register_kind_tests {
 }
 
 #[cfg(test)]
+mod register_note_tests {
+    //! No agent is forgotten (future/0214): every recipe that `recipe register`
+    //! builds and every seeded one tells its agent where refusals are written.
+
+    use super::*;
+    use cli::HarnessArg;
+    use proxenos_recipes::{AGENT_NOTE_PRESETS, AgentNote, HarnessRecipe};
+
+    /// The shipped command for `agent`, with proxd's default text.
+    fn note_for(agent: &str) -> Option<AgentNote> {
+        let preset = AGENT_NOTE_PRESETS.iter().find(|p| p.agent == agent)?;
+        Some(AgentNote {
+            command: preset.command.into(),
+            text: None,
+        })
+    }
+
+    fn register(harness: HarnessArg, base_url: Option<&str>, interactive: bool) -> HarnessRecipe {
+        build_registered_recipe(
+            "t",
+            harness,
+            base_url,
+            None,
+            interactive.then_some("00000000-0000-4000-8000-000000000001"),
+            interactive,
+            false,
+            None,
+            cli::AgentApprovalArg::Deny,
+            &[],
+            &[],
+        )
+        .unwrap_or_else(|e| panic!("{harness:?} {base_url:?} interactive={interactive}: {e}"))
+    }
+
+    #[test]
+    fn every_built_in_recipe_carries_the_note_of_its_agent() {
+        for &harness in <HarnessArg as clap::ValueEnum>::value_variants() {
+            // A new harness does not compile here until its agent has a command.
+            let agent = match harness {
+                HarnessArg::ClaudeCode => "Claude Code",
+                HarnessArg::Pi => "Pi",
+                HarnessArg::Opencode => "OpenCode",
+                HarnessArg::Hermes => "Hermes",
+            };
+            let note = note_for(agent);
+            assert!(note.is_some(), "{agent} has a command");
+            assert_eq!(register(harness, None, false).agent_note, note, "{agent}");
+            if matches!(harness, HarnessArg::ClaudeCode) {
+                let direct = register(harness, Some("https://api.anthropic.com"), false);
+                assert_eq!(direct.agent_note, note, "--base-url");
+                let interactive = register(harness, None, true);
+                assert_eq!(interactive.agent_note, note, "--interactive");
+            }
+        }
+        for seed in proxenos_recipes::seeded_recipes() {
+            let agent = match &*seed.recipe.name {
+                "claude-code" => "Claude Code",
+                "pi" => "Pi",
+                "opencode" => "OpenCode",
+                other => panic!("name the agent of the seeded recipe {other}"),
+            };
+            assert_eq!(seed.recipe.agent_note, note_for(agent), "{}", seed.sentinel);
+        }
+    }
+}
+
+#[cfg(test)]
 mod register_approval_tests {
     //! `recipe register --agent-approval` (gortyn/phase-6): the rung lands
     //! on the built descriptor as declared, the recipe rule refuses `prompt`

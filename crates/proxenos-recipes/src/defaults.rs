@@ -72,9 +72,10 @@
 //!
 //! [`SqliteRecipeRegistry::seed_recipes`]: crate::SqliteRecipeRegistry::seed_recipes
 
+use crate::agent_note;
 use crate::error::RecipeError;
 use crate::types::{
-    ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole,
+    AgentNote, ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole,
     RecipeEnvEntry, RecipeMount, endpoint_vars,
 };
 use proxenos_capabilities::{
@@ -180,7 +181,10 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
         agent_brokering: false,
         agent_forward_target: None,
         agent_approval: proxenos_capabilities::AgentApproval::Deny,
-        agent_note: None,
+        agent_note: Some(AgentNote {
+            command: agent_note::CLAUDE_CODE.into(),
+            text: None,
+        }),
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: crate::types::BROKER_BASE_URL.into(),
@@ -224,6 +228,45 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
         ],
         enabled: true,
     }
+}
+
+/// A default recipe that proxd seeds, and the file in its state dir that says
+/// this was done.
+pub struct SeededRecipe {
+    /// The file's name. Once it is there, the recipe is never seeded again.
+    pub sentinel: &'static str,
+    /// What is seeded.
+    pub recipe: HarnessRecipe,
+}
+
+/// The recipes that proxd seeds, in the order it seeds them. Each one is a seed
+/// generation with its own sentinel: a recipe that the operator removed never
+/// comes back, and a later addition still lands exactly once on an existing
+/// state dir. A sentinel is never renamed or used for another recipe.
+///
+/// - `claude-code`: the recommended default (`proxenos://broker`).
+/// - `pi`: v1.0/phase-11.
+/// - `opencode`: v1.0/phase-11, seeded once its local tool-calling was validated
+///   live in an AVF sandbox (2026-06-25).
+///
+/// `default-recipes.seeded` (`claude-code-local`, v1.0/phase-4) is retired; the
+/// module's text says why. No direct-to-backend recipe is seeded: that is an
+/// operator's explicit choice (`recipe register --base-url`).
+pub fn seeded_recipes() -> [SeededRecipe; 3] {
+    [
+        SeededRecipe {
+            sentinel: "default-recipes-v2.seeded",
+            recipe: claude_code_broker_recipe(),
+        },
+        SeededRecipe {
+            sentinel: "default-recipes-pi.seeded",
+            recipe: pi_broker_recipe(),
+        },
+        SeededRecipe {
+            sentinel: "default-recipes-opencode.seeded",
+            recipe: opencode_broker_recipe(),
+        },
+    ]
 }
 
 /// The harness-lifecycle egress destinations every brokered base recipe
@@ -569,13 +612,14 @@ const PI_MODELS_JS: &str = concat!(
 /// workspace/harness mounts, [`harness_egress_policy`] (setup+git only — no
 /// inference destination, brokered inference rides the per-sandbox channel), and
 /// the HOME/TMPDIR/npm env that lands everything the harness writes on the
-/// writable harness mount (the RO-rootfs constraint). `setup_command` +
-/// `entrypoint` are the per-harness bits.
+/// writable harness mount (the RO-rootfs constraint). `setup_command`,
+/// `entrypoint` and `note_command` (`agent_note.rs`) are the per-harness bits.
 fn openai_broker_recipe(
     id: u128,
     name: &str,
     setup_command: Vec<String>,
     entrypoint: Vec<String>,
+    note_command: &str,
 ) -> HarnessRecipe {
     HarnessRecipe {
         id: RecipeId(Uuid::from_u128(id)),
@@ -613,7 +657,10 @@ fn openai_broker_recipe(
         agent_brokering: false,
         agent_forward_target: None,
         agent_approval: proxenos_capabilities::AgentApproval::Deny,
-        agent_note: None,
+        agent_note: Some(AgentNote {
+            command: note_command.into(),
+            text: None,
+        }),
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: crate::types::BROKER_BASE_URL.into(),
@@ -787,6 +834,7 @@ pub fn pi_broker_recipe() -> HarnessRecipe {
         "pi",
         vec!["sh".into(), "-c".into(), setup],
         vec!["pi".into()],
+        agent_note::PI,
     )
 }
 
@@ -864,6 +912,7 @@ pub fn opencode_broker_recipe() -> HarnessRecipe {
         "opencode",
         setup,
         vec!["opencode".into()],
+        agent_note::OPENCODE,
     )
 }
 
@@ -1053,6 +1102,7 @@ mkdir -p /run/hermes-ssh
         "hermes",
         vec!["sh".into(), "-c".into(), setup],
         vec!["hermes".into()],
+        agent_note::HERMES,
     );
     // Exactly the hosts the install used in the 2026-09-24 probe (its allowed
     // `network.*` rows), all HTTPS:443:
@@ -1620,11 +1670,7 @@ mod tests {
     /// the only kind of sandbox that starts (ADR 0039).
     #[test]
     fn every_builder_requests_the_vm_floor() {
-        for seed in [
-            claude_code_broker_recipe(),
-            pi_broker_recipe(),
-            opencode_broker_recipe(),
-        ] {
+        for seed in seeded_recipes().map(|s| s.recipe) {
             assert_eq!(
                 seed.kind_requested,
                 SandboxKindRequest::NativeVm,
@@ -1643,6 +1689,21 @@ mod tests {
         )
         .expect("interactive variant builds");
         assert_eq!(interactive.kind_requested, SandboxKindRequest::NativeVm);
+    }
+
+    /// An existing state dir holds these files: another name would seed its
+    /// recipe a second time, and bring back one that the operator removed.
+    #[test]
+    fn the_seeds_keep_their_sentinels_and_their_order() {
+        let seeds = seeded_recipes();
+        assert_eq!(
+            seeds.each_ref().map(|s| (s.sentinel, &*s.recipe.name)),
+            [
+                ("default-recipes-v2.seeded", "claude-code"),
+                ("default-recipes-pi.seeded", "pi"),
+                ("default-recipes-opencode.seeded", "opencode"),
+            ]
+        );
     }
 
     /// The v1.0/7.4 brokered seed: sentinel base URL, alias model default,

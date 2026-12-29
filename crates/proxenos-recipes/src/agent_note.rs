@@ -34,20 +34,20 @@ When you report a refused step, give the reason from that file.";
 // sandbox, and a write would follow a link that an earlier one left at that name.
 
 /// Claude Code reads every file in its rules folder, so ours is one of its own.
-const CLAUDE_CODE: &str = r#"mkdir -p "$HOME/.claude/rules"
+pub(crate) const CLAUDE_CODE: &str = r#"mkdir -p "$HOME/.claude/rules"
 rm -f "$HOME/.claude/rules/proxenos-note.md"
 printf '%s\n' "$PROXENOS_NOTE" > "$HOME/.claude/rules/proxenos-note.md""#;
 
 /// OpenCode reads the files that `instructions` names, so ours is a file and an
 /// entry there. The setup writes `opencode.json` anew at every launch.
-const OPENCODE: &str = r#"cd "$HOME/.config/opencode"
+pub(crate) const OPENCODE: &str = r#"cd "$HOME/.config/opencode"
 rm -f proxenos-note.md
 printf '%s\n' "$PROXENOS_NOTE" > proxenos-note.md
 node -e 'const fs=require("fs"),f="opencode.json",n=process.cwd()+"/proxenos-note.md",c=JSON.parse(fs.readFileSync(f));c.instructions=[...new Set([...(c.instructions||[]),n])];fs.writeFileSync(f,JSON.stringify(c,null,2))'"#;
 
 /// Pi reads one file. Ours lies beside it and that file is a link to it, so a
 /// file of the user's own is never written: the command says so and fails.
-const PI: &str = r#"cd "$HOME/.pi/agent"
+pub(crate) const PI: &str = r#"cd "$HOME/.pi/agent"
 rm -f proxenos-note.md
 printf '%s\n' "$PROXENOS_NOTE" > proxenos-note.md
 [ APPEND_SYSTEM.md -ef proxenos-note.md ] || if [ -e APPEND_SYSTEM.md ] || [ -L APPEND_SYSTEM.md ]; then echo "APPEND_SYSTEM.md is a file of your own: it stays, the note is not placed" >&2; exit 1; else ln -s proxenos-note.md APPEND_SYSTEM.md; fi"#;
@@ -57,7 +57,7 @@ printf '%s\n' "$PROXENOS_NOTE" > proxenos-note.md
 /// copy beside it says which value is ours, so one of the user's own stays; it is
 /// kept with its line ends as they are, to compare equal. An unchanged text
 /// writes nothing.
-const HERMES: &str = r#"cd /harness/hermes-agent
+pub(crate) const HERMES: &str = r#"cd /harness/hermes-agent
 venv/bin/python -c '
 import os, yaml
 from utils import atomic_roundtrip_yaml_update as put
@@ -151,7 +151,7 @@ mod tests {
 
     /// The commands run for real, by `/bin/sh -e -c` as a launch does, in an empty
     /// home. OpenCode's needs `node`, as its setup does, and Hermes's a Python; a
-    /// host without them runs the other two.
+    /// developer's machine without them runs the other two.
     #[cfg(unix)]
     mod run {
         use super::super::*;
@@ -180,6 +180,15 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
+        }
+
+        /// `tool` is missing: a failure where CI requires it, else said aloud.
+        fn deferred(tool: &str) {
+            assert!(
+                std::env::var_os("PROXENOS_REQUIRE_SCRIPT_TOOLS").is_none_or(|v| v != "1"),
+                "PROXENOS_REQUIRE_SCRIPT_TOOLS=1, but {tool} is missing"
+            );
+            eprintln!("DEFERRED: {tool} is missing on this machine; nothing was checked");
         }
 
         fn read(path: &Path) -> String {
@@ -254,7 +263,7 @@ mod tests {
         #[test]
         fn opencode_gets_a_file_and_one_entry_that_names_it() {
             if Command::new("node").arg("--version").output().is_err() {
-                eprintln!("DEFERRED[node]: no node here, so OpenCode's command did not run");
+                deferred("node");
                 return;
             }
             let home = tempfile::TempDir::new().unwrap();
@@ -298,7 +307,7 @@ mod tests {
                     .is_ok_and(|o| o.status.success())
             });
             let Some(python) = python else {
-                eprintln!("DEFERRED[python]: no Python here, so Hermes's command did not run");
+                deferred("Python");
                 return;
             };
             let home = tempfile::TempDir::new().unwrap();

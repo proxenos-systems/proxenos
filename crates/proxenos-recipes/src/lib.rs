@@ -36,8 +36,9 @@ pub use agent_note::{
     AGENT_NOTE_ENV, AGENT_NOTE_PRESETS, AgentNotePreset, DEFAULT_AGENT_NOTE_TEXT,
 };
 pub use defaults::{
-    claude_code_broker_recipe, claude_code_interactive_broker_variant, claude_code_variant,
-    hermes_broker_recipe, opencode_broker_recipe, pi_broker_recipe,
+    SeededRecipe, claude_code_broker_recipe, claude_code_interactive_broker_variant,
+    claude_code_variant, hermes_broker_recipe, opencode_broker_recipe, pi_broker_recipe,
+    seeded_recipes,
 };
 pub use error::RecipeError;
 pub use launch::{
