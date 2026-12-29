@@ -120,7 +120,8 @@ For an unattended install, give them with `--root-fingerprint`.
 
 When it has installed the files, it prints the lines to add to
 `config.toml`, then a join code. Type the join code into the phone's "Finish on"
-screen to finish: the phone then says that the machine has joined.
+screen to finish: the phone then says that the machine has joined. A machine
+that a request file added has no such screen, and needs no code.
 If the mesh had machines before, copy the same member list over the one that one
 of them uses, as the phone says: the others take it from there.
 Add the printed lines to `config.toml` in the state directory, then start
@@ -255,9 +256,10 @@ Replace them:
 
 1. Remove this machine from the mesh. If it still waits for its join code on
    the phone, tap **Renew certificates** there, choose **Take it out** and
-   sign. Otherwise the phone needs a request file for that (see "What the phone
-   cannot do yet" above). The other machines stop trusting the old keys once
-   they have the new member list.
+   sign (if it is your only machine, leave it for now: the phone asks about it
+   at step 5, choose **Take it out** there). Otherwise the phone needs a request
+   file for that (see "What the phone cannot do yet" above). The other machines
+   stop trusting the old keys once they have the new member list.
    In a mesh with no relay, and no coordinator other than this machine, put the
    new member list on one of the other machines: the rest take it from there
    when they are on and can reach it. Until a machine has it, it keeps trusting

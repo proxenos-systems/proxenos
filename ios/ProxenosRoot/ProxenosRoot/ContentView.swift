@@ -553,6 +553,8 @@ final class CeremonyModel {
     /// Why the waiting list could not be brought in line at the last try: a code
     /// can then be missing on it.
     private var notSettled: Error?
+    /// The epoch of the last signed list, as the record had it at that try.
+    private var newestSigned: UInt64?
     private(set) var question: JoinQuestion?
     var newMachine = NewMachine()
 
@@ -614,6 +616,7 @@ final class CeremonyModel {
         notSettled = nil
         var records: CeremonyEngine.StoredRecords?
         do { records = try .init(in: store) } catch { notSettled = error }
+        newestSigned = records?.baseline?.lastSignedEpoch
         let key = rootPublicKeyHex.flatMap { Data(hexString: $0) }
         do {
             if let records {
@@ -894,8 +897,16 @@ final class CeremonyModel {
                 lastError = PresentedError(message: RootCopy.unreadableKey)
                 return nil
             }
-            guard add.codes.isEmpty else { return .wrong }
-            lastError = PresentedError(message: AddMachineCopy.noFiles(machine.name))
+            // A list whose files cannot be read is left out there: as long as the
+            // newest one's code is not noted, this can be it.
+            let judged = newestSigned.map { add.codes[$0] != nil } ?? !add.codes.isEmpty
+            guard !judged else { return .wrong }
+            // An older list can still be read: then its files are on the screen.
+            let hasFiles = waiting.contains { $0.uuid == add.uuid && $0.files != nil }
+            lastError = PresentedError(
+                message: hasFiles
+                    ? AddMachineCopy.cannotCheck(machine.name)
+                    : AddMachineCopy.noFiles(machine.name))
         } catch {
             lastError = PresentedError(error)
         }

@@ -82,6 +82,12 @@ struct WaitingMachine: Hashable, Identifiable {
         return rootUnreadable ? RootCopy.unreadableKey : AddMachineCopy.noFiles(name)
     }
 
+    /// The join files name no coordinator, so only the relay's operator can give
+    /// the machine those lines.
+    var configStep: String {
+        meshHasRelay ? AddMachineCopy.configWithRelay(name) : AddMachineCopy.config(name)
+    }
+
     init(
         uuid: String, name: String, files: Files?, rootUnreadable: Bool = false,
         meshHasOthers: Bool, meshHasRelay: Bool

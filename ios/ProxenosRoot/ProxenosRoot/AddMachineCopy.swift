@@ -104,6 +104,10 @@ enum AddMachineCopy {
     static func config(_ name: String) -> String {
         "If \(name) prints lines for its config.toml, add them. Then start the Proxenos daemon."
     }
+    static func configWithRelay(_ name: String) -> String {
+        "If \(name) prints lines for its config.toml, add them, with the lines that your "
+            + "relay's operator gives you. Then start the Proxenos daemon."
+    }
     static func configOnOthers(_ name: String) -> String {
         "Your mesh has no relay: also add the entry that \(name) prints for itself to "
             + "config.toml on each of your other machines. Then restart the "
@@ -154,6 +158,11 @@ enum AddMachineCopy {
         "The join files of \(name) are not on this phone any more. Tap \"Renew certificates\" "
             + "and sign: that makes new ones. If the phone asks whether \(name) joined, tap "
             + "\"Keep it\"."
+    }
+    static func cannotCheck(_ name: String) -> String {
+        "This phone can't check the code now, because it can't read the files of the newest list "
+            + "it signed. Compare the code with the one on \(name). If it is the same, close the "
+            + "app, open it again and type the code once more."
     }
 }
 

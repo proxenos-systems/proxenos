@@ -205,7 +205,7 @@ struct AddMachineRequestTests {
         let renewal = try Renewal.request(
             from: records(record()), rootExists: true, without: [laptop])
         #expect(renewal.existing.map(\.uuid) == [desk] && renewal.new.isEmpty)
-        #expect(throws: Renewal.Refusal.noMachines) {
+        #expect(throws: Renewal.Refusal.takesOutAll) {
             try Renewal.request(
                 from: records(record()), rootExists: true, without: [desk, laptop])
         }

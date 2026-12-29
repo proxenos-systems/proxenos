@@ -287,7 +287,7 @@ struct FinishRows: View {
             }
             Note(AddMachineCopy.neverSend)
         case .config:
-            numbered(number, AddMachineCopy.config(machine.name))
+            numbered(number, machine.configStep)
             if machine.meshHasOthers && !machine.meshHasRelay {
                 Note(AddMachineCopy.configOnOthers(machine.name))
             }

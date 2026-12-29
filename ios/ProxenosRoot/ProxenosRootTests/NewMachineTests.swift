@@ -422,6 +422,51 @@ struct NewMachineTests {
         #expect(model.enterCode(code, for: machine) == .joined)
     }
 
+    /// As above, and the newer list's files, or the whole list of signed files,
+    /// cannot be read when the code is entered.
+    @Test(arguments: [false, true])
+    func aCodeOfAListThatCannotBeReadIsNotCalledWrong(_ wholeList: Bool) throws {
+        let phone = Phone()
+        let model = phone.start()
+        let machine = try phone.add(1, name: "studio", on: model)
+        let files = FileManager.default
+        func allow(_ mode: Int, _ folder: URL) throws {
+            try files.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+        }
+        let noted = phone.adds.file.deletingLastPathComponent()
+        try allow(0o500, noted)
+        defer { try? allow(0o700, noted) }
+        model.renew()
+        model.approveAndSign()
+        let code = try phone.code(1, epoch: 5)
+        try allow(0o700, noted)
+
+        let unread = wholeList ? phone.files.listed : phone.files.folder(epoch: 5)
+        try allow(0, unread)
+        defer { try? allow(0o700, unread) }
+        model.lastError = nil
+        #expect(model.enterCode(code, for: machine) == nil)
+        let said =
+            wholeList ? AddMachineCopy.noFiles("studio") : AddMachineCopy.cannotCheck("studio")
+        #expect(model.lastError?.message == said)
+        #expect(model.waiting.map(\.uuid) == [machine.uuid])
+        try allow(0o700, unread)
+        #expect(model.enterCode("0000 0000", for: machine) == .wrong)
+        #expect(model.enterCode(code, for: machine) == .joined)
+    }
+
+    /// The join files name no coordinator: only the relay's operator can.
+    @Test func onlyAMeshWithARelayNeedsItsOperatorsLines() throws {
+        for (relays, step) in [
+            ([relay], AddMachineCopy.configWithRelay("studio")),
+            ([], AddMachineCopy.config("studio")),
+        ] {
+            let phone = Phone(record(relays: relays))
+            let machine = try phone.add(1, name: "studio", on: phone.start())
+            #expect(machine.configStep == step)
+        }
+    }
+
     @Test func aRecordThatCannotBeReadIsNotCalledMissingFiles() throws {
         let phone = Phone()
         let model = phone.start()
@@ -545,6 +590,32 @@ struct JoinQuestionTests {
         model.approveAndSign()
         #expect(model.lastError == nil && model.waiting.map(\.uuid) == [studio.uuid])
         #expect(try phone.store.load()?.members.map(\.name) == [desk, studio.uuid])
+    }
+
+    /// A renewal cannot leave a mesh without a machine; the refusal names the way
+    /// that can, and it does.
+    @Test func theOnlyMachineIsTakenOutWithTheOneThatReplacesIt() throws {
+        let phone = Phone(record(epoch: 0, members: false, relays: []))
+        let model = phone.start()
+        let studio = try phone.add(1, name: "studio", on: model)
+        model.start(.renewal)
+        model.takeItOut()
+        #expect(model.request == nil && model.screens.isEmpty)
+        #expect(
+            model.lastError?.message
+                == "A mesh needs at least one machine, so a renewal can't take out all of them. Tap \"Add a machine\" and choose \"Take it out\" there."
+        )
+        #expect(model.waiting == [studio])
+
+        model.lastError = nil
+        model.start(.newMachine(nil))
+        model.takeItOut()
+        model.takeIdentity(line(3, name: "laptop"))
+        for word in try #require(model.newMachine.identity).words { model.newMachine.enter(word) }
+        model.addMachine()
+        model.approveAndSign()
+        #expect(model.lastError == nil && model.waiting.map(\.name) == ["laptop"])
+        #expect(try phone.store.load()?.members.map(\.name) == model.waiting.map(\.uuid))
     }
 
     @Test func keepingBothRenewsThemAndAsksAgain() throws {
@@ -906,6 +977,10 @@ struct AddMachineCopyTests {
                 "If studio prints lines for its config.toml, add them. Then start the Proxenos daemon."
             ),
             (
+                copy.configWithRelay("studio"),
+                "If studio prints lines for its config.toml, add them, with the lines that your relay's operator gives you. Then start the Proxenos daemon."
+            ),
+            (
                 copy.configOnOthers("studio"),
                 "Your mesh has no relay: also add the entry that studio prints for itself to config.toml on each of your other machines. Then restart the Proxenos daemon there."
             ),
@@ -949,6 +1024,10 @@ struct AddMachineCopyTests {
             (
                 copy.fileUnreadable,
                 "This file could not be opened. Save it to Files on this phone and choose it there."
+            ),
+            (
+                copy.cannotCheck("studio"),
+                "This phone can't check the code now, because it can't read the files of the newest list it signed. Compare the code with the one on studio. If it is the same, close the app, open it again and type the code once more."
             ),
             (
                 copy.noFiles("studio"),
