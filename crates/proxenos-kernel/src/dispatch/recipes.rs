@@ -541,7 +541,10 @@ pub(crate) async fn handle_list_recipes(
             conn.send(&proto::ServerFrame {
                 request_id,
                 body: Some(proto::server_frame::Body::ListRecipes(
-                    proto::ListRecipesResponse { recipes },
+                    proto::ListRecipesResponse {
+                        recipes,
+                        agent_note_defaults: Some(agent_note_defaults()),
+                    },
                 )),
             })
             .await?;
@@ -549,6 +552,20 @@ pub(crate) async fn handle_list_recipes(
         Err(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
     }
     Ok(())
+}
+
+/// What this proxd puts in a note to the agent by default (`future/0214`).
+fn agent_note_defaults() -> proto::AgentNoteDefaultsProto {
+    proto::AgentNoteDefaultsProto {
+        text: proxenos_recipes::DEFAULT_AGENT_NOTE_TEXT.to_string(),
+        presets: proxenos_recipes::AGENT_NOTE_PRESETS
+            .iter()
+            .map(|p| proto::AgentNotePresetProto {
+                agent: p.agent.to_string(),
+                command: p.command.to_string(),
+            })
+            .collect(),
+    }
 }
 
 /// Handles `GetRecipe`: a `RecipeManage`-gated read of a single recipe by id.

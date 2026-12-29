@@ -678,10 +678,12 @@ impl ControlHost {
     /// - `SandboxError::NotFound` if no live control channel is
     ///   installed for `sandbox_id` (handshake not yet complete or
     ///   sandbox terminated).
-    /// - `SandboxError::Backend` on connection / channel failures, when
-    ///   `stop` ended the exec, and when captured output was lost to a fault
-    ///   of proxd's own ([`collected_output`]), past the wall time too. The
-    ///   audit row is written first.
+    /// - `SandboxError::Backend` on connection / channel failures, and when
+    ///   `stop` ended the exec.
+    /// - `SandboxError::ExecOutputLost` when captured output was lost to a
+    ///   fault of proxd's own ([`collected_output`]), past the wall time too.
+    ///
+    /// The audit row is written first.
     pub(crate) async fn exec_in(
         &self,
         pass: CapabilityCheckPass,
@@ -1101,11 +1103,6 @@ const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 /// The error a stopped exec returns; its caller is gone, so nobody reads it.
 const STOPPED_DETAIL: &str = "exec stopped: its caller is gone";
 
-/// The error of an exec whose captured output was lost. It does not say that the
-/// command ended: past the wall time its exit may not have been seen.
-const OUTPUT_LOST_DETAIL: &str =
-    "the exec's captured output was lost; its outcome is in the audit log";
-
 /// What a captured exec keeps of stdout and stderr together: one IPC frame,
 /// less 64 KiB for the report's other fields and its envelopes, so the answer
 /// always fits its frame. Without it the command decides how much proxd holds,
@@ -1124,7 +1121,7 @@ fn collected_output(
     collected.or_else(|error| {
         tracing::error!(%sandbox_id, captured, %error, "the task that collects an exec's output failed");
         if captured {
-            return Err(SandboxError::Backend(OUTPUT_LOST_DETAIL.into()));
+            return Err(SandboxError::ExecOutputLost);
         }
         Ok(FinishedOutput::default())
     })
@@ -4757,7 +4754,7 @@ mod tests {
         }
         let id = SandboxId(Uuid::new_v4());
         match collected_output(id, true, failed().await) {
-            Err(SandboxError::Backend(msg)) => assert_eq!(msg, OUTPUT_LOST_DETAIL),
+            Err(SandboxError::ExecOutputLost) => {}
             other => panic!("expected the lost-output error, got {other:?}"),
         }
         let uncaptured = collected_output(id, false, failed().await).unwrap();

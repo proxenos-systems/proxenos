@@ -70,6 +70,13 @@ pub enum SandboxError {
     /// milestones if dispatch needs to discriminate.
     #[error("backend error: {0}")]
     Backend(String),
+    /// A fault of proxd's own lost an exec's captured output. It does not say
+    /// that the command ended: past the wall time its exit may not have been
+    /// seen. Apart from [`Backend`](Self::Backend), because the sandbox is not
+    /// lost with it: a launch goes on when its note to the agent ends like this
+    /// (`future/0214`).
+    #[error("the exec's captured output was lost; its outcome is in the audit log")]
+    ExecOutputLost,
     /// The targeted sandbox was already destroyed; no further
     /// operations may be issued against it.
     #[error("sandbox already terminated")]

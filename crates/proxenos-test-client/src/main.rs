@@ -960,6 +960,8 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "recipe_content_hash": p.recipe_content_hash,
                 "kind_requested": p.kind_requested,
                 "mounts": mount_records_to_json(&p.mounts),
+                "agent_note_result": p.agent_note_result,
+                "agent_note_exit_code": p.agent_note_exit_code,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -6536,6 +6538,8 @@ mod audit_payload_tests {
             }],
             recipe_content_hash: "abc".into(),
             kind_requested: "native_vm".into(),
+            agent_note_result: "failed".into(),
+            agent_note_exit_code: Some(0),
         };
         let v = decode_payload("recipe.launched", &launched.encode_to_vec());
         no_stub(&v);
@@ -6546,6 +6550,8 @@ mod audit_payload_tests {
         assert_eq!(v["mounts"][0]["realization"], "tmpfs");
         assert_eq!(v["mounts"][0]["host_path"], "");
         assert_eq!(v["kind_requested"], "native_vm");
+        assert_eq!(v["agent_note_result"], "failed");
+        assert_eq!(v["agent_note_exit_code"], 0, "0 is a value, not an absence");
     }
 
     #[test]
