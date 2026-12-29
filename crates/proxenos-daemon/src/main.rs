@@ -61,6 +61,7 @@ mod fleet;
 mod inference;
 #[cfg(feature = "mesh")]
 mod join;
+mod join_file;
 // release-readiness t13/215: the writer of the seat's own kept member list.
 #[cfg(feature = "mesh")]
 mod kept_list;
@@ -346,6 +347,8 @@ async fn daemon_main() -> anyhow::Result<()> {
     // the anyhow error surfaces on stderr — fail loud, never silently drop
     // operator config.
     let launch = config::resolve(&matches, &args, config::load(&state_dir)?);
+    // The join's own settings file, read here on the same terms.
+    let join_file = join_file::load(&state_dir)?;
     // gortyn/8.1 (P8-11): an absolute socket path on Unix, a named pipe on
     // Windows — refused here, before tracing, like the rest of the file layer.
     config::refuse_agent_socket_if_unusable(
@@ -383,13 +386,30 @@ async fn daemon_main() -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     raise_nofile_soft_limit_macos();
 
-    // byzantion/1.3: `[mesh]` table presence = mesh on (file-only keys — no
-    // flag, no env). A mesh-less (--no-default-features) build refuses a
-    // mesh-enabled config LOUDLY: silently ignoring the table would betray
-    // operator intent.
-    let mesh_file = launch.mesh;
+    // byzantion/1.3: a `[mesh]` table, or the join's settings file under it =
+    // mesh on (file-only keys — no flag, no env). A mesh-less
+    // (--no-default-features) build refuses either LOUDLY: silently ignoring it
+    // would betray operator intent.
     #[cfg(not(feature = "mesh"))]
-    config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
+    {
+        config::refuse_mesh_config_if_unbuilt(&launch.mesh)?;
+        join_file::refuse_if_unbuilt(&state_dir, join_file.as_ref())?;
+    }
+    #[cfg(feature = "mesh")]
+    let root_sha256 = join_file
+        .as_ref()
+        .and_then(join_file::JoinFile::root_sha256);
+    let merged = join_file::merge(launch.mesh, join_file);
+    if merged.mesh.is_some() {
+        tracing::info!(
+            target: "mesh",
+            coordinators_from = merged.coordinators_from.as_str(),
+            entitlement_from = merged.entitlement_from.as_str(),
+            "where the mesh settings come from"
+        );
+    }
+    // Every later reader of the mesh table reads this one.
+    let mesh_file = merged.mesh;
 
     // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_ssh_agent` names
     // a SECOND prerequisite (a resolvable upstream agent), refused here —
@@ -411,7 +431,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     // gortyn/4.4 P4-48: the same doctrine one key later, for the DIALING half.
     // `ssh_agent_forward_seat` names the seat this daemon's host-side agent door
     // forwards to; it refuses here — before the store opens — on a
-    // non-canonical uuid or without a [mesh] table. Windows refused too until
+    // non-canonical uuid or with the mesh off. Windows refused too until
     // gortyn/8.3 (P8-19): its door is the daemon pipe's `-agent` twin.
     // Whether the seat is THIS seat cannot be judged yet: the local uuid exists
     // only after the boot snapshot installs inside `MeshSupervisor::start`, so
@@ -485,9 +505,9 @@ async fn daemon_main() -> anyhow::Result<()> {
     // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot
     // honour — arming without enrollment, an unparseable posture, a zero
     // staleness ceiling — fails startup before any state is touched. The
-    // `[mesh]` presence check is the enrollment precondition (ADR 0029 D3),
-    // and it covers the mesh-less BUILD for free: the table cannot be present
-    // there, so `mesh_present` is false and the same guard fires.
+    // mesh-on check is the enrollment precondition (ADR 0029 D3), and it covers
+    // the mesh-less BUILD for free: that has refused both files above, so
+    // `mesh_present` is false and the same guard fires.
     let grant_settings =
         grants::Settings::resolve(launch.grants.as_ref(), &state_dir, mesh_file.is_some())?;
 
@@ -1051,9 +1071,9 @@ async fn daemon_main() -> anyhow::Result<()> {
     let agent_doors = agent::forward::AgentDoors {
         broker: agent::AgentBroker {
             upstream: launch.ssh_agent_socket.clone(),
-            // gortyn/4.3: `[mesh]` presence IS mesh-on (byzantion/1.3), and
-            // a mesh-less build has already refused a mesh config above
-            // (`refuse_mesh_config_if_unbuilt`), so this cannot be true on
+            // gortyn/4.3: the merged table's presence IS mesh-on (byzantion/1.3),
+            // and a mesh-less build has already refused both of its files
+            // above, so this cannot be true on
             // a build that could not dial — no feature conjunct needed.
             mesh_configured: mesh_file.is_some(),
             plane: grant_plane.clone(),
@@ -1899,6 +1919,7 @@ async fn daemon_main() -> anyhow::Result<()> {
             .unwrap_or(22);
         let mut cfg = mesh::config_from_file(mesh_file, &state_dir)
             .context("resolve the [mesh] config table")?;
+        cfg.root_sha256 = root_sha256;
         // H7's wake channel: capacity 1, so a full channel already means "a
         // refetch is pending" and a second deny needs no queue slot.
         let (forced_tx, forced_rx) = tokio::sync::mpsc::channel(1);
@@ -2043,6 +2064,12 @@ async fn daemon_main() -> anyhow::Result<()> {
         let grant_poll_interval = cfg.poll_interval;
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
+            .map_err(|e| match e {
+                proxenos_mesh::MeshStartError::OtherRoot { .. } => {
+                    anyhow::Error::new(e).context(join_file::unusable(&state_dir))
+                }
+                e => e.into(),
+            })
             .context("start the mesh supervisor")?;
         // byzantion/4.3: land the outbound handle into the dialer the
         // endpoint state already carries (the divert seam goes live here).

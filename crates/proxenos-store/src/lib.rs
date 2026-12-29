@@ -54,9 +54,9 @@ pub enum StoreError {
     Migration(#[from] sqlx::migrate::MigrateError),
     /// Windows (gortyn/phase-8 review W44): the state directory, or a file
     /// in it the daemon trusts on open (`state.db`, its `-wal` / `-shm` /
-    /// `-journal`, `config.toml`), is not owner + SYSTEM only — the twin of
-    /// the Unix `0700`/`0600`. Startup refuses rather than trust a store
-    /// another account could have written.
+    /// `-journal`, `config.toml`, `join.toml`), is not owner + SYSTEM only —
+    /// the twin of the Unix `0700`/`0600`. Startup refuses rather than trust a
+    /// store another account could have written.
     #[error(
         "{} is not in this daemon's custody: {found}. A Windows state directory must be \
          owned by this daemon's account ({account}) and grant exactly that account and \
@@ -67,9 +67,9 @@ pub enum StoreError {
          inherited by files and subfolders (icacls \"<dir>\" /setowner *{account}, then \
          icacls \"<dir>\" /inheritance:r /grant:r \"*{account}:(OI)(CI)F\" \
          \"*S-1-5-18:(OI)(CI)F\"), \
-         then check that the directory, state.db, its -wal, -shm and -journal files and \
-         config.toml carry no other entry. Refusing to start on a store another account \
-         could have written.",
+         then check that the directory, state.db, its -wal, -shm and -journal files, \
+         config.toml and join.toml carry no other entry. Refusing to start on a store \
+         another account could have written.",
         path.display()
     )]
     Custody {
@@ -459,8 +459,8 @@ impl Store {
     /// existing directory only that account and the OS could have touched is
     /// given the same; any other existing directory must already be so (its
     /// two entries inherited by files and subfolders), and `state.db`, its
-    /// `-wal` / `-shm` / `-journal` and `config.toml`, where present, must
-    /// grant exactly those two, or the open refuses with
+    /// `-wal` / `-shm` / `-journal`, `config.toml` and `join.toml`, where
+    /// present, must grant exactly those two, or the open refuses with
     /// [`StoreError::Custody`] naming the entry it found (the operator's
     /// threshold, 2026-10-16: `BUILTIN\Administrators` refuses too). A second
     /// proxd adopting the same empty directory at the same moment gets
@@ -640,14 +640,15 @@ mod windows_custody {
     /// like `state.db` when present (review #667 #5): the store, SQLite's
     /// files beside it (a `-wal` or `-journal` left by a crash is replayed
     /// into the store on open; `-shm` indexes the `-wal`), and the launch
-    /// defaults. Not every child: the directory also holds sandbox state,
-    /// whose own custody is not this check's.
-    pub(super) const CHECKED_FILES: [&str; 5] = [
+    /// defaults, the person's and the join's. Not every child: the directory
+    /// also holds sandbox state, whose own custody is not this check's.
+    pub(super) const CHECKED_FILES: [&str; 6] = [
         "state.db",
         "state.db-wal",
         "state.db-shm",
         "state.db-journal",
         "config.toml",
+        "join.toml",
     ];
 
     /// The two of [`CHECKED_FILES`] that SQLite removes when the last
@@ -1489,8 +1490,8 @@ mod tests {
 
     /// Review #667 #5: each file beside `state.db` that the daemon trusts on
     /// open — SQLite's `-wal`, `-shm` and `-journal` (replayed into the store)
-    /// and `config.toml` (the launch defaults) — refuses the same way when it
-    /// grants another principal, even under a directory in custody. A row per
+    /// and the launch defaults, `config.toml` and `join.toml` — refuses the same
+    /// way when it grants another principal, even under a directory in custody. A row per
     /// file, each in a fresh directory; the refusal comes before SQLite reads
     /// any of them, so their bytes are irrelevant. No store is opened before
     /// the refusal: a closed store can still hold `state.db-shm` mapped for a
@@ -1509,6 +1510,7 @@ mod tests {
             "state.db-shm",
             "state.db-journal",
             "config.toml",
+            "join.toml",
         ] {
             let tmp = tempfile::TempDir::new().unwrap();
             let dir = tmp.path().join("state");
@@ -1528,7 +1530,8 @@ mod tests {
                 "state.db-wal",
                 "state.db-shm",
                 "state.db-journal",
-                "config.toml"
+                "config.toml",
+                "join.toml"
             ]
         );
     }
@@ -1548,6 +1551,7 @@ mod tests {
             ("state.db-shm", true),
             ("state.db-journal", false),
             ("config.toml", false),
+            ("join.toml", false),
         ] {
             let tmp = tempfile::TempDir::new().unwrap();
             let dir = tmp.path().join("state");

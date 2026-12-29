@@ -16,9 +16,10 @@ cargo run -p proxenos-daemon -- [--state-dir <PATH>] [--log-level <FILTER>] [--f
 
 The `mesh` feature is ON by default (since 2026-08-07 — the ADR 0015
 addendum), so a plain build is fleet-capable; runtime enablement is the
-`[mesh]` table in `<state_dir>/config.toml` (table presence = mesh on).
+`[mesh]` table in `<state_dir>/config.toml` or the settings file that
+`proxd join` writes beside it, `join.toml` (the presence of either = mesh on).
 `cargo build -p proxenos-daemon --no-default-features` builds an iroh-free
-proxd, which refuses a config carrying a `[mesh]` table rather than silently
+proxd, which refuses either rather than silently
 ignoring it (the ci.yml no-mesh check keeps that build compiling and tested).
 
 | Flag           | Default                              | Effect                                                                 |

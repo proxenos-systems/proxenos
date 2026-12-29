@@ -131,7 +131,8 @@ Restart proxd. It refuses to start, naming the key and where the value came
 from, when:
 
 - the value is not a canonical device uuid;
-- there is no `[mesh]` table;
+- the mesh is off: `proxd join` has not set this machine up, and there is no
+  `[mesh]` table;
 - the value names **this** seat;
 - (Windows) the door's pipe name — the `-agent` twin of proxd's own pipe — is
   already held: by a proxd that has not finished exiting (if you just
@@ -413,7 +414,7 @@ clients' agent requests (below).
 |---|---|---|
 | `ssh-add -l`: `error fetching identities: agent refused operation` | The identities request failed; the message does not say why. | Check R's refusal reason and K's audit if reached. Arm the pair if R reports it unarmed; otherwise address the reported forwarding, policy, or upstream failure. |
 | `ssh-add -l`: `The agent has no identities.` | A successful reply listed zero keys. | Check whether K's upstream has usable keys, then its `ssh-signing` coverage for R and any prompt-only withholding. |
-| proxd will not start, naming `ssh_agent_forward_seat` | A non-canonical uuid, no `[mesh]` table, the seat is this seat, the runtime directory is not a private directory this user owns (Unix), or the door's pipe name is already held (Windows). | The refusal names which one, where the value came from, and the remedy. |
+| proxd will not start, naming `ssh_agent_forward_seat` | A non-canonical uuid, the mesh is off, the seat is this seat, the runtime directory is not a private directory this user owns (Unix), or the door's pipe name is already held (Windows). | The refusal names which one, where the value came from, and the remedy. |
 | proxd will not start, naming a runtime directory at or under `--state-dir` | The configured door would be exposed by a state-directory bind. | Set `XDG_RUNTIME_DIR` to a private directory outside `--state-dir`. |
 | proxd will not start, naming an unknown key in `[mesh]` | The TOML trap: `ssh_agent_forward_seat` was written after a table header. | Move it above every `[…]` table. |
 | `enable`: `the host agent door's socket … does not exist` | No socket was found by the path check; a missing, inaccessible, or non-socket entry can produce this message. | Check the daemon's startup result and published IPC path, then inspect the derived door path. |

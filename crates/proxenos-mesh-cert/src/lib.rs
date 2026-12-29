@@ -1999,6 +1999,11 @@ pub struct SnapshotHashes {
 }
 
 impl SnapshotHashes {
+    /// [`Self::root`] of this public key.
+    pub fn root_of(root_public_sec1: &[u8]) -> [u8; 32] {
+        Sha256::digest(root_public_sec1).into()
+    }
+
     /// [`Self::payload`] of this list. It says nothing of the signature.
     pub fn payload_of(snapshot: &SignedSnapshot) -> [u8; 32] {
         Sha256::digest(&snapshot.payload).into()
@@ -2213,7 +2218,7 @@ impl AuthorizedSet {
             relay_entries: parse_relay_entries(&payload.relays),
             ceiling_dropped_not_after,
             hashes: Some(SnapshotHashes {
-                root: Sha256::digest(root_public_sec1).into(),
+                root: SnapshotHashes::root_of(root_public_sec1),
                 payload: SnapshotHashes::payload_of(snapshot),
             }),
         })

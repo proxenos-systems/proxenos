@@ -29,7 +29,7 @@ use sha2::Digest as _;
 use crate::isolated::{isolated_daemon, isolated_proxd, state_tempdir};
 
 /// Kills the daemon when the test ends, however it ends.
-struct Daemon(std::process::Child);
+pub struct Daemon(pub std::process::Child);
 
 impl Drop for Daemon {
     fn drop(&mut self) {
