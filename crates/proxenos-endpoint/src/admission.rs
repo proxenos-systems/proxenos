@@ -982,7 +982,14 @@ mod tests {
         let (answer, gate) = open(&room, Body::new(Declared(text.len()))).await;
         let out = gate.rewrite_model(text.as_bytes(), "m").await.unwrap();
         drop((answer, gate));
-        let sent = tokio::spawn(crate::dispatch_client().unwrap().post(url).body(out).send());
+        let sent = tokio::spawn(
+            crate::dispatch_clients()
+                .unwrap()
+                .direct
+                .post(url)
+                .body(out)
+                .send(),
+        );
         let (mut backend, _) = listener.accept().await.unwrap();
         let mut read = 0;
         let mut piece = vec![0; MIB];

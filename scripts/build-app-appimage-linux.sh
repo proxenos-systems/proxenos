@@ -31,6 +31,11 @@
 # Env:
 #   UPDATER_ENDPOINT             override the committed updater endpoint (a local
 #                                test manifest; sets dangerousInsecureTransportProtocol)
+#   PROXENOS_RELEASE_TIME        the time of the commit it is built from, in seconds
+#                                since 1970 (git log -1 --format=%ct). The app says
+#                                when that is more than 90 days ago. Set it for every
+#                                build that leaves this machine: without it, the app
+#                                never says that it is old
 #   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE  the guest's archive, which
 #                                proxd's build.rs embeds; its licence texts and
 #                                package list lie beside it (an ABSOLUTE path)
@@ -81,6 +86,21 @@ TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 
 echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
+
+# PROXENOS_REQUIRE_RELEASE_TIME=1 (release.yml sets it): an app without its
+# release's date could never say that it is old (owed release-readiness t13/61).
+# Ten digits: seconds since 1970, from 2001 to 2286.
+if [[ "${PROXENOS_REQUIRE_RELEASE_TIME:-}" == "1" && ! "${PROXENOS_RELEASE_TIME:-}" =~ ^[0-9]{10}$ ]]; then
+    echo "build-app-appimage-linux.sh: PROXENOS_REQUIRE_RELEASE_TIME=1 needs PROXENOS_RELEASE_TIME, the release commit's time in seconds since 1970 (git log -1 --format=%ct); it is '${PROXENOS_RELEASE_TIME:-}'" >&2
+    exit 1
+fi
+# An AppImage built by hand is warned about, not refused. The warning is printed
+# again at the end, where it is seen.
+RELEASE_TIME_WARNING=""
+if [[ ! "${PROXENOS_RELEASE_TIME:-}" =~ ^[0-9]{10}$ ]]; then
+    RELEASE_TIME_WARNING="build-app-appimage-linux.sh: WARNING: this app gets no release date and can never say that it is old: set PROXENOS_RELEASE_TIME to its commit's time (git log -1 --format=%ct); it is '${PROXENOS_RELEASE_TIME:-}'"
+    echo "${RELEASE_TIME_WARNING}" >&2
+fi
 
 # PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
 # app-frontend job, owed release-readiness t13/78). It needs licence texts made
@@ -395,3 +415,4 @@ if [[ -n "${APPIMAGE_OUT:-}" ]]; then
 fi
 
 echo "build-app-appimage-linux.sh: done -> ${APPIMAGE}"
+if [[ -n "${RELEASE_TIME_WARNING}" ]]; then echo "${RELEASE_TIME_WARNING}" >&2; fi

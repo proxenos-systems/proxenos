@@ -68,7 +68,7 @@ pub use serve::{
     ByteStreamError, GuardedByteStream, ServeBody, ServeError, ServeReply, ServeTarget,
     refuse_if_saturated, resolve_serve_target, serve_target,
 };
-pub use state::{EndpointState, dispatch_client};
+pub use state::{DispatchClients, EndpointState, dispatch_clients};
 // The wire flavor lives in the routing crate (the filter owner); re-exported here
 // so the endpoint's public error surface (`EndpointError`) is self-contained.
 pub use proxenos_routing::ApiFlavor;
@@ -365,7 +365,7 @@ mod tests {
             ))),
             audit,
             proxenos_routing::PolicyPreset::PreferLocal,
-            dispatch_client().unwrap(),
+            dispatch_clients().unwrap(),
             Arc::from(Vec::new()),
             None,
         )
@@ -388,7 +388,7 @@ mod tests {
             shutdown.clone(),
             gate.clone(),
         ));
-        let client = dispatch_client().unwrap();
+        let client = dispatch_clients().unwrap().direct;
 
         let held = gate.hold().await;
         let chat = client.post(format!("{url}/v1/chat/completions")).body("{}");

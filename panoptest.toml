@@ -175,6 +175,20 @@ expect = "pass"
 timeout = "1m"
 description = "package-proxd-bundle.sh refuses a bundle missing its helper"
 
+[suite.release-time-table]
+cmd = ["scripts/test-release-time.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "1m"
+description = "the app build scripts refuse a release build without its date"
+
+[suite.discriminate-release-time]
+cmd = ["scripts/test-release-time.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "1m"
+description = "discriminate for a release-time-table pin"
+
 [suite.appimage-tooling-table]
 cmd = ["scripts/test-appimage-tooling.sh"]
 parser = "declared"

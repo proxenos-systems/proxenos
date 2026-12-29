@@ -3959,6 +3959,11 @@ jobs:
         # fires only here. Hermetic: nothing is built, and one row packages a
         # made-up file (its .sha256 file, owed release-readiness t13/182).
         run: scripts/test-package-bundle-helpers.sh
+      - name: release date refusal table (scripts/test-release-time.sh)
+        # release.yml always sets the release's date, so the app build scripts'
+        # refusal of a release build without it (owed release-readiness t13/61)
+        # fires only here. Hermetic: nothing is built.
+        run: scripts/test-release-time.sh
       - name: AppImage tooling refusal table (scripts/test-appimage-tooling.sh)
         # The AppImage build downloads its tooling and refuses a file off the
         # committed sha256 list. A real build downloads the right files, so the

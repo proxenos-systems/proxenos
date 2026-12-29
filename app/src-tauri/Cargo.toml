@@ -124,6 +124,8 @@ toml_edit = { workspace = true, optional = true }
 # workspace dep.
 sha2 = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
+# The release's age (release_age.rs, owed release-readiness t13/61).
+time = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 # future/0197 option 3: the app logs its own WARNs (a dropped daemon session)
 # to stderr — `tools/selfhost` captures it in `app.out.log`. Both already
@@ -187,6 +189,7 @@ desktop = [
     "dep:toml_edit",
     "dep:sha2",
     "dep:uuid",
+    "dep:time",
     "dep:zeroize",
     "dep:tracing",
     "dep:tracing-subscriber",

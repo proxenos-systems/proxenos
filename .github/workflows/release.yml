@@ -476,6 +476,12 @@ jobs:
         with:
           artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
+      - name: Read the release's date
+        # The app says when its release is more than 90 days old (owed
+        # release-readiness t13/61). The build below refuses an empty value.
+        run: |
+          git log -1 --format='release time: %ct (%cI)'
+          echo "PROXENOS_RELEASE_TIME=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - name: Build the app (unsigned)
         # APP_ONLY=1 stops at the unsigned app and refuses a signing setting.
         env:
@@ -485,6 +491,7 @@ jobs:
           # cargo-about in a job that builds what we sign).
           PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/dmg.txt
           PROXENOS_REQUIRE_LICENCES: "1"
+          PROXENOS_REQUIRE_RELEASE_TIME: "1"
           # app-frontend's build, so tauri builds none of its own.
           PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
           # Keeps the dev-only Critic pane out of any frontend this step would build.
@@ -900,12 +907,19 @@ jobs:
         with:
           artifact-ids: ${{ needs.app-frontend.outputs.artifact-id }}
           path: ${{ runner.temp }}/app-frontend
+      - name: Read the release's date
+        # The app says when its release is more than 90 days old (owed
+        # release-readiness t13/61). The build below refuses an empty value.
+        run: |
+          git log -1 --format='release time: %ct (%cI)'
+          echo "PROXENOS_RELEASE_TIME=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - name: Build the AppImage (real embedded Firecracker guest)
         env:
           # The AppImage's third-party licence texts, from licence-texts (no
           # cargo-about in a job that builds what we sign).
           PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/appimage.txt
           PROXENOS_REQUIRE_LICENCES: "1"
+          PROXENOS_REQUIRE_RELEASE_TIME: "1"
           APPIMAGE_EXTRACT_AND_RUN: "1"
           # app-frontend's build, so tauri builds none of its own.
           PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist

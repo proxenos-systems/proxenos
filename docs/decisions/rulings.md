@@ -9253,7 +9253,7 @@ Field meanings:
 
 - **Date:** 2026-11-06
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3286
 - **Question:** Owed t13/60 found that the updater signatures carry no app version, so the updater plugin's signed-version check never runs and an older validly signed artifact could be served under a newer version. Is it fixed now, in which PR, and what of freeze attacks? Separately, the release-env PR targets main while the first `v*` tag was to be cut from beta-2: which base does it take?
 - **Decision:**
   1. Operator: t13/60 is fixed now, before the first `v*` tag, in the release-env PR. The arbiter's shape: both signing sites pass `--app-version` with `$VERSION`, from the same source as latest.json's version; the app config sets `requireSignedVersion` to true (the operator's pick) and leaves `allowDowngrades` unset; a throwaway-key rehearsal shows the signature's trusted comment carries the version and a mismatched announced version fails; a static check covers every `signer sign` call and the config flag; and at the first draft, verifier B runs with the mismatch negative on the draft's signatures before publishing.
