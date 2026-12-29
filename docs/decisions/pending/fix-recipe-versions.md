@@ -6,6 +6,7 @@
 | rr-operator-3276 | 2026-12-28 | Operator: the first release waits until Pi and OpenCode answer when opened from the app. [§](#rr-operator-3276--the-release-waits-for-pi-and-opencode) |
 | rr-operator-3336 | 2026-12-28 | Operator: the launch adds Claude Code's placeholder token, only where no real key is; the recipe does not hold it. [§](#rr-operator-3336--the-launch-adds-claude-codes-placeholder-token) |
 | rr-operator-3398 | 2026-12-28 | Operator: the Linux guest's system-call list allows the four inotify calls. [§](#rr-operator-3398--the-linux-guest-allows-inotify) |
+| rr-operator-3412 | 2026-12-28 | Operator: Pi's first settings file lists our models instead of naming one, and the setup never edits it. [§](#rr-operator-3412--pis-first-settings-file-lists-our-models) |
 
 ### rr-operator-3264 — the version as a minimum
 
@@ -66,3 +67,13 @@
 - **Decision:** Yes, for `inotify_init`, `inotify_init1`, `inotify_add_watch` and `inotify_rm_watch`, in the Linux guest only. Not part of it: any other call, `fanotify`, and the guests on macOS and Windows.
 - **Why:** What was shown: a watch needs only read permission on the path and no capability, it stays inside the sandbox's own virtual machine, and the default profiles of Docker and Podman allow the same four calls.
 - **Supersedes:** none
+
+### rr-operator-3412 — Pi's first settings file lists our models
+
+- **Date:** 2026-12-28
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The setup wrote one model into Pi's settings file and never touched it again, so a later change of the recipe's model did not reach Pi. How should Pi follow it?
+- **Decision:** Where Pi has no settings file, the recipe's setup command creates one that limits Pi's start to our models, and never edits it. Pi then starts on the recipe's current model unless the user saved another one. A dated note at the close of v1.0/phase-11 says which OpenCode version its live proof is for.
+- **Why:** What a recipe does should stand in the recipe, where the user can see it, and nothing should happen that they did not ask for. Known costs, accepted: continuing an old session whose model is gone, a start line with all our model names, and a model name with a part that starts with a dot.
+- **Supersedes:** rr-operator-3275, as far as Pi's settings name one model

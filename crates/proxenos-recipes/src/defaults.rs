@@ -495,11 +495,19 @@ const PI_NPM_BEFORE: &str = "2026-12-12";
 /// one-entry config is otherwise indistinguishable from a fleet of one.
 ///
 /// `$OPENAI_MODEL` is placed **first** and de-duplicated out of the rest, so it
-/// leads Pi's picker. List order does NOT make it the default: a bare `pi`
+/// leads Pi's picker. List order alone does NOT make it the default: a bare `pi`
 /// takes a built-in provider's model first when that provider counts as signed
 /// in, and the placeholder in `OPENAI_API_KEY` signs OpenAI in. So the program
-/// also writes `settings.json` with our provider and model as the default, but
-/// only where there is none (`wx`): Pi keeps the user's own settings in it.
+/// also writes `settings.json` with `enabledModels` set to our provider's: Pi
+/// then starts on the default that the user saved, if it is one of them, else on
+/// the first of them, which is the recipe's model of this launch. It is written
+/// only where there is none: Pi keeps the user's own settings in it. An empty
+/// file counts as none, and the new one is moved into place whole: a sandbox
+/// killed in the middle of the write must not leave a file that every later
+/// launch takes for the user's. A link stays a link, one that leads nowhere too,
+/// and the file behind it keeps its mode. A settings file that cannot be read or
+/// written does not end the launch; the reason goes to stderr, without the
+/// file's text.
 ///
 /// The fetch is bounded by a 10s `AbortSignal.timeout`. Unbounded, a broker that
 /// accepts the connection but never answers would stall every launch for
@@ -524,9 +532,16 @@ const PI_MODELS_JS: &str = concat!(
     "const w=(ids)=>fs.writeFileSync(process.env.HOME+\"/.pi/agent/models.json\",",
     "JSON.stringify({providers:{proxenos:{baseUrl:base,api:\"openai-completions\",",
     "apiKey:key,models:ids.map(id=>({id}))}}}));",
-    "try{fs.writeFileSync(process.env.HOME+\"/.pi/agent/settings.json\",",
-    "JSON.stringify({defaultProvider:\"proxenos\",defaultModel:fb}),{flag:\"wx\"});",
-    "}catch(e){if(e.code!==\"EEXIST\")throw e;}",
+    "const put=(f,o)=>{let m;try{f=fs.realpathSync(f);m=fs.statSync(f).mode;}",
+    "catch(e){if(e.code!==\"ENOENT\")throw e;}",
+    "const t=f+\".tmp\",d=fs.openSync(t,\"w\");if(m)fs.fchmodSync(d,m&4095);",
+    "fs.writeFileSync(d,JSON.stringify(o));fs.fsyncSync(d);fs.closeSync(d);",
+    "fs.renameSync(t,f);};",
+    "const sf=process.env.HOME+\"/.pi/agent/settings.json\";",
+    "try{const there=fs.lstatSync(sf,{throwIfNoEntry:false}),",
+    "cur=fs.existsSync(sf)?fs.readFileSync(sf,\"utf8\"):there?null:\"\";",
+    "if(cur===\"\")put(sf,{enabledModels:[\"proxenos/**\"]});",
+    "}catch(e){console.error(\"proxenos: Pi settings left as they are: \"+(e.code||e.name));}",
     "fetch(base+\"/models\",{signal:AbortSignal.timeout(10000)})",
     ".then(r=>r.json()).then(j=>{",
     "const ids=(j.data||[]).map(m=>m.id).filter(Boolean);",
@@ -1168,7 +1183,10 @@ mod tests {
             .env("HOME", home)
             .env("OPENAI_BASE_URL", "http://127.0.0.1:1/v1")
             .env("OPENAI_API_KEY", "placeholder")
-            .env("OPENAI_MODEL", "proxenos/default")
+            .env(
+                "OPENAI_MODEL",
+                recipe.endpoint_config.model_override.unwrap(),
+            )
             .status()
             .unwrap();
         assert!(status.success(), "{script}");
@@ -1235,8 +1253,10 @@ mod tests {
         }
     }
 
-    /// A bare `pi` and a bare `opencode` start on our model: the default that the
-    /// setup writes is one that the same setup declares for our provider.
+    /// A bare `pi` and a bare `opencode` start on our model. OpenCode's default is
+    /// one that the same setup declares. Pi takes the first model of our provider,
+    /// so a recipe whose model was changed is followed without an edit of the
+    /// settings.
     #[cfg(unix)]
     #[test]
     fn the_default_model_is_one_the_setup_declares() {
@@ -1248,11 +1268,23 @@ mod tests {
         }
         assert_eq!(
             read(home.path(), ".pi/agent/settings.json"),
-            r#"{"defaultProvider":"proxenos","defaultModel":"proxenos/default"}"#
+            r#"{"enabledModels":["proxenos/**"]}"#
         );
         assert_eq!(
             read(home.path(), ".pi/agent/models.json"),
             r#"{"providers":{"proxenos":{"baseUrl":"http://127.0.0.1:1/v1","api":"openai-completions","apiKey":"placeholder","models":[{"id":"proxenos/default"}]}}}"#
+        );
+
+        let mut edited = pi_broker_recipe();
+        edited.endpoint_config.model_override = Some("proxenos/large".into());
+        run_setup(edited, "pi", None, home.path()).unwrap();
+        assert_eq!(
+            read(home.path(), ".pi/agent/settings.json"),
+            r#"{"enabledModels":["proxenos/**"]}"#
+        );
+        assert!(
+            read(home.path(), ".pi/agent/models.json")
+                .contains(r#""models":[{"id":"proxenos/large"}"#)
         );
 
         run_setup(opencode_broker_recipe(), "opencode", None, home.path()).unwrap();
@@ -1281,6 +1313,54 @@ mod tests {
             return;
         }
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), theirs);
+    }
+
+    /// An empty file is what a sandbox killed during the write can leave. It
+    /// holds nobody's settings, so the next launch writes the default.
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_pi_settings_file_gets_the_default() {
+        let home = tempfile::TempDir::new().unwrap();
+        let agent = home.path().join(".pi/agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::write(agent.join("settings.json"), "").unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert_eq!(
+            std::fs::read_to_string(agent.join("settings.json")).unwrap(),
+            r#"{"enabledModels":["proxenos/**"]}"#
+        );
+        assert!(!agent.join("settings.json.tmp").exists());
+    }
+
+    /// The settings file may be a link into a folder of the user's: the setup
+    /// writes behind it and keeps the mode, and leaves a link to nothing alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_pi_settings_file_stays_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::TempDir::new().unwrap();
+        let agent = home.path().join(".pi/agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        let (link, theirs) = (agent.join("settings.json"), home.path().join("pi.json"));
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert_eq!(std::fs::read_link(&link).unwrap(), theirs);
+        assert!(!theirs.exists(), "a link to nothing is left alone");
+
+        std::fs::write(&theirs, "").unwrap();
+        std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o600)).unwrap();
+        run_setup(pi_broker_recipe(), "pi", None, home.path()).unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), theirs);
+        assert_eq!(
+            std::fs::read_to_string(&theirs).unwrap(),
+            r#"{"enabledModels":["proxenos/**"]}"#
+        );
+        let mode = || std::fs::metadata(&theirs).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(), 0o600);
     }
 
     /// Q9 for the UNPINNED Claude Code: "latest" is the pin, asked of the
