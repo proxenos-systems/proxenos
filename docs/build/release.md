@@ -313,3 +313,37 @@ artifacts and find out which job and attempt uploaded each of the two of that na
 attempt uploaded the other one, delete that one and re-run the failed jobs. In a run's first attempt
 there is no ordinary cause: a second upload nobody can explain is a reason to stop the release, not to
 re-run it.
+
+## 4. The check of the Windows signatures
+
+No release has a Windows build yet, and `release.yml` does not call this check yet.
+
+`scripts/check-windows-signatures.ps1` looks at the four Windows programs (`proxd.exe`, `proxenos-hcs-helper.exe`,
+`proxenos-ssh.exe`, `proxenos-test-client.exe`) and refuses them all if one of these does not hold:
+
+| Word in its last line | What must hold for each program |
+|---|---|
+| `files` | the folder holds exactly these four, and each differs from the hash given for its unsigned build |
+| `signature` | it is signed in the file itself, and what the signature covers was not changed afterwards |
+| `trust` | with `-Mode ship`, Windows trusts it; with `-Mode test`, Windows does not, and the only flag on its chain is the unknown root (whether it was revoked is not looked at) |
+| `name` | the certificate's subject equals ours, whole |
+| `number` | the certificate carries our own profile's number, not only the general ones that other customers have too |
+| `timestamp` | it has a timestamp; a real signature then outlives its certificate, a test one does not |
+
+It ends with `FAULTS: none` and exit 0, or with the words of what refused and exit 1. Above that line it prints what it found.
+`FAULTS: stopped` means that an error ended it early; that refuses the programs too. **Only `FAULTS: none` with exit 0 is a
+pass**, never the exit code alone: a parameter that PowerShell itself refuses ends it without either.
+
+It does not show which of our programs, or which build, stands under a name: two of ours swapped, or an older signed one,
+would pass. The hashes of the unsigned programs must come from the build's own output, right before signing.
+
+**If it refuses, nothing is released.** Find the cause, mend it and sign again. Never make the check softer to get a release out.
+
+After a change to it, run its table on a Windows machine with the Windows SDK (CI does it too, `windows-signature-check.yml`,
+which does not block a merge yet):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-check-windows-signatures.ps1 -SignTool <path of signtool.exe>
+
+It must end with `ALL ROWS PASSED`. It makes three throwaway certificates in your own store and removes them again; the line
+`LEFT` must say 0 for both. A run that is killed leaves them there: look for `CN=Rig-`. Without administrator rights Windows may
+show no program that is signed by a catalog; then that one row fails with `did not run`.
