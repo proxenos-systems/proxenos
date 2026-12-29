@@ -45,7 +45,8 @@ use proxenos_sandbox::spec::{
     Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
 };
 use proxenos_sandbox::{
-    ExecCommand, ExecutionReport, SandboxKind, SandboxRegistry, SandboxRegistryImpl, SandboxStore,
+    EnvEntry, EnvValue, ExecCommand, ExecutionReport, SandboxKind, SandboxRegistry,
+    SandboxRegistryImpl, SandboxStore,
 };
 use proxenos_store::Store;
 use std::path::PathBuf;
@@ -406,6 +407,34 @@ async fn vm_create_exec_destroy_round_trip() {
         os.contains("trixie") || os.contains("debian"),
         "/etc/os-release did not look like Debian trixie: {os}"
     );
+
+    // Real exec round-trip #3: a variable of this one exec arrives whole. A
+    // recipe's note to the agent is handed over like this (future/0214), with
+    // spaces, quotes and line breaks, which no kernel command line could carry.
+    let text = "one \"two\" 'three' $HOME `id` %s \\n a=b\n\n  line three";
+    let read_back = |env| ExecCommand {
+        argv: vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "printf '%s' \"${PROXENOS_NOTE-unset}\"".into(),
+        ],
+        env,
+        ..echo_hello()
+    };
+    let note = EnvEntry {
+        name: "PROXENOS_NOTE".into(),
+        value: EnvValue::Literal(text.into()),
+    };
+    for (env, want) in [(vec![note], text), (vec![], "unset")] {
+        let report = harness
+            .backend
+            .exec_in(pass.clone(), sandbox.id, read_back(env))
+            .await
+            .expect("exec_in with a variable of its own");
+        assert_eq!(report.exit_code, Some(0), "{}", err(&report));
+        assert_eq!(out(&report), want);
+    }
+    println!("HCS-EXEC-ENV: a variable with quotes and line breaks came back equal");
 
     // Tear down; destroy() is idempotent (a second call returns Ok(())).
     harness
