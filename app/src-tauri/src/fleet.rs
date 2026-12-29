@@ -264,11 +264,13 @@ fn classify_gate(gated: bool, reason: &str) -> (RelayGateClass, Option<&'static 
         return (RelayGateClass::None, None);
     }
     if reason.starts_with("unauthorized:") {
-        // Two known shapes behind the one prefix, and they mean different
+        // Three known shapes behind the one prefix, and they mean different
         // things to an operator — a stale snapshot is fixed by publishing a
-        // ceremony, contention by waiting.
+        // ceremony, contention by waiting, a full mesh by fewer connections.
         let label = if reason.contains("warming") {
             "The relay is at capacity for new meshes; retrying."
+        } else if reason.contains("mesh at capacity") {
+            "This mesh has as many connections as the relay allows; retrying."
         } else {
             "This seat is not in the membership snapshot the relay holds."
         };
@@ -637,6 +639,12 @@ mod tests {
                 .gate_label
                 .as_deref()
                 .is_some_and(|l| l.contains("capacity"))
+        );
+        let full = relay(false, "unauthorized: mesh at capacity");
+        assert_eq!(full.gate_class, RelayGateClass::Unauthorized);
+        assert_eq!(
+            full.gate_label.as_deref(),
+            Some("This mesh has as many connections as the relay allows; retrying.")
         );
 
         // Unrecognized ⇒ transient, and the copy is CAUSAL, never a claim

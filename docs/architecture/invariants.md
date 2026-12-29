@@ -5726,9 +5726,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   over `proxenos/coord/1`. It verifies on ingest against its pinned anchor
   and applies the caller-owned install-iff-greater, with the seat's one
   same-epoch exception, the same-bytes ceiling re-evaluate (release-readiness
-  T8 D2(b)): every sweep tick (single-mesh, and each hosted slot) re-verifies
-  the installed bytes once this box's clock admits a ceiling-dropped cert,
-  and pushes the unchanged epoch so coord connections re-check membership —
+  T8 D2(b)): once this box's clock admits a ceiling-dropped cert, the sweep tick
+  re-verifies the installed bytes (a hosted slot at most once in 60 s, and
+  beside the run loop), and pushes the unchanged epoch so coord connections
+  re-check membership —
   hygiene, not trust:
   consumers ALWAYS re-verify against their own pinned root under their own
   explicit policy (H9). Any member may publish (the artifact is
@@ -5809,7 +5810,22 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   one entrance, serialized with installs, re-evaluation and slot pruning; pruning
   detaches a slot only under that step's lock, and the epoch floor is read and
   raised inside it. A member's publish commits only into a slot still registered at
-  that step, and may still fill an empty one during its warming window. A hosted
+  that step, and one that came during the warming window of an empty slot may still
+  fill it. For a filled slot the gate asks the cheap questions first: the same bytes are
+  "already current"; then the root's signature alone; then the epoch; and only a
+  newer list has its certificates verified. That pass runs off the runtime's
+  workers, one at a time for a mesh and on at most half of the cores for the box
+  (at least one), and holds its permits until it ends. The boot file's list is
+  asked no question first and takes no turn: the run loop verifies it itself, at
+  start-up and on SIGHUP. A publish waits at most
+  10 s for its turn, within a bound on the bytes that wait; past either it is
+  refused as busy and the seat sends again at its next poll. An offer at the
+  snapshot door waits for its turn in the same way; without one it gets the
+  door's one refusal. An early check can
+  only refuse or answer "already current"; nothing is installed on its word,
+  since the pass checks the root's signature again and the one step under the
+  lock asks the rest again, and a pass that ends after a newer install commits
+  nothing. A hosted
   relay may also run the **snapshot door** (ADR 0028's door amendment): a second
   endpoint, under its own key and a member of no mesh, that admits NOBODY. A paid
   voucher plus a root-signed, strictly newer snapshot that names the
@@ -5828,18 +5844,20 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   file on, a refusal's event names the endpoint and the slot, never an address, a
   record like a debug line. Transport state and the standing epoch floors are
   separate RAM state, with retention stated in the ADR.
-  ONE unified sweep, run on
-  every install (via a wake `Notify`) AND the periodic tick, with precedence
-  **entitlement-expiry > warming > membership**; dead slots are pruned on the tick
-  (the boot slot never). The deny grammar is parsing-stable — `entitlement:
+  ONE unified sweep, run on every install, on a heal that installs and on a
+  connection marked for closing (this one over its own mesh alone; each via a
+  wake `Notify`) AND the periodic tick, with precedence
+  **entitlement-expiry > warming > membership > ceiling**; dead slots are pruned
+  on the tick (the boot slot never). The deny grammar is parsing-stable — `entitlement:
   missing voucher` / `invalid voucher (<why>)` / `voucher expired` (each an
   `entitlement_deny` event), beside `unauthorized: endpoint not in mesh
-  membership` (a `deny`) for a valid voucher whose endpoint is not a member. The
-  JSONL event sink (`events.rs`) gains a skip-if-none `slot` attribution so the
+  membership` (a `deny`) for a valid voucher whose endpoint is not a member, and
+  `unauthorized: mesh at capacity` (a `deny`) for a member that the mesh's
+  ceilings refuse. The JSONL event sink (`events.rs`) gains a skip-if-none `slot` attribution so the
   four single-mesh kinds (`allow`/`deny`/`disconnect`/`revocation_disconnect`)
-  emit byte-identically and the six hosted kinds (`entitlement_deny`,
+  emit byte-identically and the seven hosted kinds (`entitlement_deny`,
   `entitlement_disconnect`, `slot_created`, `slot_filled`, `warming_expired`,
-  `slot_pruned`) carry it — NEVER an audit kind (kinds stay 51). Every event is
+  `slot_pruned`, `ceiling_disconnect`) carry it — NEVER an audit kind (kinds stay 51). Every event is
   also traced regardless of the sink, at `debug`. The journal subscriber
   (`logging.rs`, `future/0188`) holds three lines no `RUST_LOG` can move: below
   `error` it admits only agora's own targets (`agora`, `proxenos_agora*`); it
@@ -5850,7 +5868,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   each at most once a minute for each endpoint and with counts only: that every
   slot is held, and that relayed dials were left unanswered. The second counts
   attempts since its last line: a dial that sends again counts again, and the
-  rest of a short burst can go unwritten. So unsetting
+  rest of a short burst can go unwritten. One more line, `mesh_at_capacity`,
+  says that a mesh's ceiling refused a member's connection: at most once a
+  minute for each mesh, with a count and no name. So unsetting
   `events_jsonl` keeps the paying roster off disk at any filter. An
   identifier written into a message's text is not covered; the build-time
   identifying build is release-readiness T8.6's. `membership_is_empty`
@@ -5975,9 +5995,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   preference: `iroh-relay` does not CLOSE the connection it replaces (it parks
   it on an unbounded `inactive` list and reaps it only cooperatively, via the
   keepalive or the active connection ending), so nothing below us bounds a peer
-  that keeps its replaced connections open. The membership path `record_live`
-  still has no cap — a filled slot's connections belong to signed members,
-  which is a different threat model. TWO residuals
+  that keeps its replaced connections open. A filled slot has ceilings of its
+  own, checked and taken under the slot's one lock: 512 connections for the mesh
+  and 8 for one endpoint. At either, an endpoint that already has an unmarked
+  connection is seated and its oldest is marked, and the sweep, woken at once,
+  closes it; at the mesh's ceiling an endpoint with none is refused (`unauthorized: mesh at
+  capacity`). Marked connections count toward a hard end, 640 for the mesh and
+  16 for one endpoint, past which everyone is refused. They count connections,
+  not machines. The single-mesh relay has none: it serves one owner. TWO
+  residuals
   stand, both bounded by the window and both only on a MEMBERLESS slot:
   ~`warming_secs` of free relay transit per prune→recreate cycle, and DENIAL OF
   BOOTSTRAP — a squatter at the cap keeps the victim's real seat out of the only

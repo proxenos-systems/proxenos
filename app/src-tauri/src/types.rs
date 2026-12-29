@@ -1257,9 +1257,9 @@ pub enum RelayGateClass {
     /// none, it has expired, or the relay does not accept it. The ONE class
     /// that raises the pane's banner on missing access.
     Entitlement,
-    /// `unauthorized:` — membership or warming contention. A real problem, but
-    /// telling this operator that the mesh has no access would be a WRONG
-    /// answer, not merely an unhelpful one: it may well have it.
+    /// `unauthorized:` — membership, warming contention or a full mesh. A real
+    /// problem, but telling this operator that the mesh has no access would be a
+    /// WRONG answer, not merely an unhelpful one: it may well have it.
     Unauthorized,
     /// Anything else — a transport failure, a rate limit, an unrecognized
     /// string. Rendered causally and neutrally: the seat saw a failure, it did

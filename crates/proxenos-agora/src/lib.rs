@@ -58,6 +58,8 @@ pub mod events;
 #[cfg(feature = "mesh")]
 pub mod logging;
 #[cfg(feature = "mesh")]
+mod passes;
+#[cfg(feature = "mesh")]
 pub mod relay;
 #[cfg(feature = "mesh")]
 pub mod replace;
@@ -487,8 +489,9 @@ mod run_loop {
     /// endpoint (hardening H2 — never an operator exempt-root). Startup is the SAME
     /// hard gate (a verifying boot snapshot required before anything binds);
     /// the loop sweeps the registry on every install AND the periodic tick, and
-    /// prunes dead slots on the tick. `[relay]` and `[coordinator]` are both
-    /// guaranteed present by the caller.
+    /// one mesh when a connection of it is marked for closing, and prunes dead
+    /// slots on the tick. `[relay]` and `[coordinator]` are both guaranteed
+    /// present by the caller.
     async fn run_hosted(
         config: Config,
         policy: VerifierPolicy,
@@ -690,8 +693,10 @@ mod run_loop {
         let door = door.map(|bound| bound.serve(shutdown.child_token()));
 
         // Sweep drivers: the registry wake (every install → sweep-on-fill +
-        // per-slot revocation) and the periodic tick (sweep + prune).
+        // per-slot revocation), the mark (a connection marked at a ceiling → its
+        // close, by a sweep of its mesh) and the periodic tick (sweep + prune).
         let wake = registry.wake_handle();
+        let marked = registry.marked_handle();
         let sweep_interval = Duration::from_secs(config.sweep_secs.max(1));
         let mut tick = tokio::time::interval(sweep_interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -762,12 +767,15 @@ mod run_loop {
                 }
                 due = tick_or_install(&mut tick, &wake) => if due == Due::Tick {
                     let now = crate::boot::now_unix();
-                    // The ceiling heal first, per slot, so a member it removes
-                    // is swept by this tick (release-readiness T8 D2(b)).
+                    // The ceiling heal first, per slot (release-readiness T8
+                    // D2(b)). It runs beside this loop, which does not wait for
+                    // it: a member it removes is swept when its install wakes
+                    // the sweep, or by this tick if it has ended by then.
                     registry.reevaluate(now);
                     let swept = registry.sweep(relay_service.clients(), now);
-                    if swept.iter().any(|s| s.found) {
-                        tracing::info!(count = swept.len(), "periodic re-sweep disconnected connection(s)");
+                    let count = crate::slots::closes_to_log(&swept);
+                    if count > 0 {
+                        tracing::info!(count, "periodic re-sweep disconnected connection(s)");
                     }
                     let pruned = registry.prune(now);
                     if !pruned.is_empty() {
@@ -789,8 +797,18 @@ mod run_loop {
                     }
                 } else {
                     let swept = registry.sweep(relay_service.clients(), crate::boot::now_unix());
-                    if swept.iter().any(|s| s.found) {
-                        tracing::info!(count = swept.len(), "install sweep disconnected connection(s)");
+                    let count = crate::slots::closes_to_log(&swept);
+                    if count > 0 {
+                        tracing::info!(count, "install sweep disconnected connection(s)");
+                    }
+                },
+                // Last: a sweep of all meshes closes what was marked too.
+                () = marked.notified() => {
+                    let now = crate::boot::now_unix();
+                    let swept = registry.sweep_marked(relay_service.clients(), now);
+                    let count = crate::slots::closes_to_log(&swept);
+                    if count > 0 {
+                        tracing::info!(count, "ceiling sweep disconnected connection(s)");
                     }
                 }
             }

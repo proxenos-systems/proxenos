@@ -74,9 +74,11 @@ every member at the boot install for the ceiling. Like a seat, agora heals
 that on its own for certs minted with `not_before = 0`, as Root mints them:
 each sweep tick re-verifies the installed bytes once the clock would admit a
 dropped cert, so the members return within one `sweep_secs` (agora's
-top-level config key, default 2 s, clamped ≥ 1) of the clock syncing. A cert
-with a later `not_before` is dropped as not yet valid at such a clock, and
-that does not heal.
+top-level config key, default 2 s, clamped ≥ 1) of the clock syncing. A hosted
+relay does this at most once in 60 s for a mesh, and the check waits for its
+turn among the meshes, so there it can take longer. A cert with a later
+`not_before` is dropped as not yet valid at such a clock, and that does not
+heal.
 
 A clock far ahead drops every member as expired instead, and that does not
 heal. The same holds for a forward step while a ceiling heal is pending: the
@@ -184,9 +186,10 @@ door_per_source_live_conns = 4   # the door's; absent means 4
 - **`door_per_source_live_conns`**: absent means 4, a quarter of the door's
   box-wide bound of 16 live connections (a join holds one for about 17 s of
   the door's own deadlines: the 10 s read and 5 s answer deadlines, then up
-  to 2 s waiting for the submitter to close; plus its handshake and the
-  door's decision, which the door's deadlines do not cover). A cap turned on
-  by a re-read counts only the connections accepted after it.
+  to 2 s waiting for the submitter to close; plus its handshake, up to 10 s
+  waiting for a turn to have its list checked, and the door's decision, none
+  of which the door's deadlines cover). A cap turned on by a re-read counts
+  only the connections accepted after it.
 - **`coordinator_per_source_live_conns`**: absent, the coordinator is
   uncapped (`COORDINATOR_CAP_WHEN_ABSENT` in `src/config.rs`), as ADR 0028's
   door amendment records: the box's firewall keeps its port closed. In the
@@ -233,6 +236,14 @@ door_per_source_live_conns = 4   # the door's; absent means 4
   drops every connection. Do not use either to change these keys.
 - Wiring `systemctl reload` to SIGUSR1 is the box's own unit file's choice;
   agora does not set it.
+
+## The hosted relay's ceilings for one mesh
+
+One mesh may hold 512 connections on a hosted relay and one machine 8, or 640
+and 16 with those already marked for closing. These ceilings are fixed: no
+setting changes them. The journal line `mesh_at_capacity` says that a member's
+connection was refused at one of them; it comes at most once a minute for each
+mesh, with the number refused since the last such line and no name.
 
 ## The hosted coordinator's endpoint is replaced
 
@@ -329,12 +340,16 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
   `snapshot_rollback_refused` line at `warn`, and one refused on its epoch
   before that logs no `snapshot_rollback_refused` line. Neither names the
   submitter.
-  Debug is off by default. The opt-in sink writes on the runtime worker that
-  emits, so a stalled sink can hold a door permit: a refusal's after its
-  close, and a successful answer's before it is sent; an over-bound
-  refusal's also holds the door's accept loop and its stop (owed t9/106).
-  A stalled sink write inside a handler holds the door's stop too: the stop's
-  abort cannot interrupt a synchronous write, and the stop joins its handlers.
+  Debug is off by default. The opt-in sink writes on the thread that emits: a
+  runtime worker or, for a successful answer that took a turn, the blocking
+  thread that ran the decision. So a stalled sink can hold a door permit: a
+  refusal's after its close, and a successful answer's before it is sent; an
+  over-bound refusal's also holds the door's accept loop and its stop (owed
+  t9/106). A stalled sink write on a worker inside a handler holds the door's
+  stop too: the stop's abort cannot interrupt a synchronous write, and the stop
+  joins its handlers. One on the blocking thread does not hold the door's stop,
+  but it holds that mesh's turn to check a list and one of the box's, and the
+  end of the process still waits for it.
 - **To see the address a machine comes from,** watch the door's port on the box
   while that machine tries again. No door line names a source address, at any
   level. This needs tcpdump on the box; where it is not there, installing it is

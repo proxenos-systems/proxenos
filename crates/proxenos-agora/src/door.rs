@@ -66,13 +66,16 @@
 //! JSONL sink), naming the submitter's endpoint, the slot, and on a refusal
 //! the refusing step's name ([`DoorRefusal::as_str`]), never a source
 //! address. Nothing else about a submission is kept by this type. The sink's
-//! write is synchronous on a runtime worker, so a stalled sink can hold a
-//! door permit: a refusal's after its close, and a successful answer, with
-//! its permit, before it is sent. An over-bound refusal is written by
-//! `serve` itself, so a stalled sink there also holds the door's accept loop
-//! and its stop (owed t9/106). A stalled sink write inside a handler holds
-//! the door's stop too: the stop's abort cannot interrupt a synchronous
-//! write, and the stop joins its handlers.
+//! write is synchronous, on a runtime worker or, for a successful answer that
+//! took a turn, on the blocking thread that ran the decision. So a stalled
+//! sink can hold a door permit: a refusal's after its close, and a successful
+//! answer, with its permit, before it is sent. An over-bound refusal is
+//! written by `serve` itself, so a stalled sink there also holds the door's
+//! accept loop and its stop (owed t9/106). A stalled sink write on a worker
+//! inside a handler holds the door's stop too: the stop's abort cannot
+//! interrupt a synchronous write, and the stop joins its handlers. One on the
+//! blocking thread does not hold the door's stop, but it holds its turn: that
+//! mesh's one and one of the box's.
 //!
 //! It admits nobody: its handshake accepts any endpoint (that is what lets a
 //! machine the relay refuses reach it), and nothing it decides touches relay
@@ -154,6 +157,9 @@ pub enum DoorRefusal {
     FinalCurrentNotNamed,
     /// Step 9: the candidate no longer clears the installed epoch or floor.
     FinalEpoch,
+    /// Between steps 7 and 8: no turn for the certificate pass in time, or no
+    /// room to wait for one.
+    Busy,
 }
 
 impl DoorRefusal {
@@ -180,11 +186,12 @@ impl DoorRefusal {
             Self::FinalEmpty => "final_empty",
             Self::FinalCurrentNotNamed => "final_current_not_named",
             Self::FinalEpoch => "final_epoch",
+            Self::Busy => "busy",
         }
     }
 
-    /// Every step, in order (the counters' index).
-    pub const ALL: [Self; 18] = [
+    /// Every step, in the order they were added (the counters' index).
+    pub const ALL: [Self; 19] = [
         Self::OverBound,
         Self::Unread,
         Self::Oversize,
@@ -203,6 +210,7 @@ impl DoorRefusal {
         Self::FinalEmpty,
         Self::FinalCurrentNotNamed,
         Self::FinalEpoch,
+        Self::Busy,
     ];
 }
 
@@ -246,7 +254,9 @@ impl DoorBounds {
     };
 }
 
-/// A clock in unix seconds, sampled ONCE per submission.
+/// A clock in unix seconds, sampled ONCE for each run of the steps: a submission
+/// that waits for its turn has a run before the wait and one after it, and only
+/// the second can commit.
 pub type DoorClock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 /// Counts, by step and by answer. RAM only; no submitter, address, root or
@@ -565,7 +575,7 @@ impl SnapshotDoor {
                 return self.refuse(&*conn, None, DoorRefusal::Unread);
             }
         };
-        let (slot, decided) = self.decide_attributed(submitter, &body);
+        let (slot, decided) = self.clone().decide_in_turn(submitter, body).await;
         let answer = match decided {
             Ok(answer) => answer,
             Err(step) => {
@@ -621,6 +631,40 @@ impl SnapshotDoor {
         self.decide_attributed(submitter, body).1
     }
 
+    /// [`decide`](Self::decide) as the door serves it: whatever the steps before
+    /// the certificate pass can answer is answered here; for the rest the offer
+    /// waits for its turn, and then the whole decision runs beside the runtime's
+    /// workers, every step again (owed t9/95). The turn is moved into it, so a
+    /// submitter who goes away does not give it back early.
+    pub(crate) async fn decide_in_turn(
+        self: Arc<Self>,
+        submitter: [u8; 32],
+        body: Vec<u8>,
+    ) -> (Option<[u8; 32]>, Result<u8, DoorRefusal>) {
+        let now = (self.clock)();
+        let slot = match self.reach(&body, now) {
+            Ok((slot, snapshot)) => match slot.door_early(snapshot, submitter, now) {
+                Some(decided) => return self.answer(&slot, submitter, decided),
+                None => slot,
+            },
+            Err(step) => return (None, Err(step)),
+        };
+        let Some(turn) = slot.turn(body.len()).await else {
+            return (Some(slot.root_pub_hash()), Err(DoorRefusal::Busy));
+        };
+        // The turn is this slot's. Prune takes it to drop the slot, so a slot that
+        // is registered here stays so until the pass has ended.
+        if slot.detached() {
+            return (Some(slot.root_pub_hash()), Err(DoorRefusal::SlotDetached));
+        }
+        let pass = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            self.decide_attributed(submitter, &body)
+        });
+        crate::passes::ran(pass.await)
+            .unwrap_or((Some(slot.root_pub_hash()), Err(DoorRefusal::Busy)))
+    }
+
     /// [`decide`](Self::decide), with the slot it reached (for the event
     /// line), and the `door_installed` event on an install.
     fn decide_attributed(
@@ -629,24 +673,49 @@ impl SnapshotDoor {
         body: &[u8],
     ) -> (Option<[u8; 32]>, Result<u8, DoorRefusal>) {
         let now = (self.clock)();
-        let Some((voucher, snapshot)) = split_request(body) else {
-            return (None, Err(DoorRefusal::Malformed));
-        };
+        match self.reach(body, now) {
+            Ok((slot, snapshot)) => {
+                let decided = slot.door_offer(snapshot, submitter, now);
+                self.answer(&slot, submitter, decided)
+            }
+            Err(step) => (None, Err(step)),
+        }
+    }
+
+    /// Steps 2 to 4: the registered slot that the request's voucher names, and
+    /// the snapshot it carries.
+    fn reach<'b>(
+        &self,
+        body: &'b [u8],
+        now: u64,
+    ) -> Result<(Arc<crate::slots::MeshSlot>, &'b [u8]), DoorRefusal> {
+        let (voucher, snapshot) = split_request(body).ok_or(DoorRefusal::Malformed)?;
         let Some(voucher) = std::str::from_utf8(voucher)
             .ok()
             .and_then(|token| decode_token(token).ok())
         else {
-            return (None, Err(DoorRefusal::Voucher));
+            return Err(DoorRefusal::Voucher);
         };
         let issuers: Vec<&[u8]> = self.issuers.iter().map(Vec::as_slice).collect();
         let Ok(verified) = verify_voucher(&voucher, &issuers, now) else {
-            return (None, Err(DoorRefusal::Voucher));
+            return Err(DoorRefusal::Voucher);
         };
-        let Some(slot) = self.registry.resolve_by_authority(verified.root_pub_sec1()) else {
-            return (None, Err(DoorRefusal::NoSlot));
-        };
+        self.registry
+            .resolve_by_authority(verified.root_pub_sec1())
+            .map(|slot| (slot, snapshot))
+            .ok_or(DoorRefusal::NoSlot)
+    }
+
+    /// The answer byte or the refusal of a decision on `slot`, counted and on the
+    /// event stream.
+    fn answer(
+        &self,
+        slot: &crate::slots::MeshSlot,
+        submitter: [u8; 32],
+        decided: DoorDecision,
+    ) -> (Option<[u8; 32]>, Result<u8, DoorRefusal>) {
         let key = Some(slot.root_pub_hash());
-        let answer = match slot.door_offer(snapshot, submitter, now) {
+        let answer = match decided {
             DoorDecision::Installed { .. } => {
                 self.counters.installed.fetch_add(1, Ordering::Relaxed);
                 self.events
@@ -822,6 +891,7 @@ mod tests {
             "final_empty",
             "final_current_not_named",
             "final_epoch",
+            "busy",
         ];
         let got: Vec<&str> = DoorRefusal::ALL.iter().map(|s| s.as_str()).collect();
         assert_eq!(got, want);

@@ -75,7 +75,7 @@ type Dial = Box<dyn Fn(MeshId, Option<String>, Vec<SocketAddr>) -> DialFuture + 
 /// `REQUEST_EXCHANGE_DEADLINE` reading the request and as long again writing
 /// the answer, so a limit at or under their sum could cut an exchange the
 /// coordinator still allows. The 15 s above the sum is a chosen margin, not a
-/// measured one.
+/// measured one, and a publish may use `PUBLISH_LIMIT` of it.
 ///
 /// Two waits are outside that sum, so a slow exchange can still be cut: a
 /// `Notify` push the coordinator finishes first (up to one more deadline), and
@@ -87,7 +87,9 @@ type Dial = Box<dyn Fn(MeshId, Option<String>, Vec<SocketAddr>) -> DialFuture + 
 /// to arrive late now does not arrive.
 const ANSWER_LIMIT: Duration = Duration::from_secs(75);
 const _: () = assert!(
-    ANSWER_LIMIT.as_nanos() > 2 * crate::coord_server::REQUEST_EXCHANGE_DEADLINE.as_nanos()
+    ANSWER_LIMIT.as_nanos()
+        > 2 * crate::coord_server::REQUEST_EXCHANGE_DEADLINE.as_nanos()
+            + crate::coord_server::PUBLISH_LIMIT.as_nanos()
 );
 
 /// Why this client itself ends a coordinator session.
