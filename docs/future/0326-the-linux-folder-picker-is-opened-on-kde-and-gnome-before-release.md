@@ -26,6 +26,10 @@ fails too, the dialog returns no path, and the app has no field to type a path i
 
 Nothing has opened these dialogs on KDE or GNOME since the bump.
 
+Update (2026-12-28): `tauri-plugin-dialog` is at 2.9.0 and rfd at 0.18.0. Its portal client still
+`dlopen`s libdbus, and the fallback logs the same WARN, so the check below stays as it is. It counts
+only on a build with rfd 0.18.0 or later.
+
 ## The check
 
 On a KDE Plasma session and on a GNOME session, in the Linux app (the release candidate's
