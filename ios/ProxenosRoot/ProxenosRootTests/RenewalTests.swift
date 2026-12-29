@@ -247,19 +247,35 @@ struct RenewalTests {
         #expect(after.petnames == [allocated[0]: "studio"])
     }
 
-    /// An error after that, while the review opens, leaves no request open: the
-    /// button would open a review that is half the one and half the other.
-    @Test func anErrorWhileItsReviewOpensLeavesNoRequestOpen() throws {
+    /// An error after that, as the review reads the record again, leaves the
+    /// open request as it is too, with a name typed into it, and it signs.
+    @Test func anErrorWhileItsReviewOpensLeavesTheOpenRequest() throws {
         let store = FailingStore()
         let model = phone(store)
-        try model.review(fromAComputer)
+        let open = CeremonyRequest(
+            version: 5, ceremonyID: "one-more", installedEpoch: 3,
+            existing: [
+                .init(uuid: seat, endpointIDHex: hex("11"), capabilityPubkeyHex: seatKey),
+                .init(uuid: coordinator, endpointIDHex: hex("22")),
+            ],
+            new: [.init(endpointIDHex: hex("33"))], relays: [fsn1, usw1])
+        try model.review(open, from: .file)
+        model.editedPetnames = ["laptop"]
+        let diff = try #require(model.diff)
+        let added = try #require(model.allocatedNewUUIDs.first)
         // The renewal reads the record once, and its review once more.
         store.loadsLeft = 1
         let opened = model.renew()
         #expect(!opened)
         #expect(model.lastError != nil)
-        #expect(model.request == nil)
-        #expect(model.diff == nil)
+        #expect(model.request == open)
+        #expect(model.origin == .file)
+        #expect(model.diff == diff)
+        store.loadsLeft = .max
+        model.lastError = nil
+        model.approveAndSign()
+        #expect(model.lastError == nil)
+        #expect(try store.load()?.petnames?[added] == "laptop")
     }
 
     /// A phone that never had a root has lost nothing, nor has one whose new
