@@ -94,7 +94,7 @@ it signs: `snapshot-1.bin` is a mesh's first. Use the name of the file the
 phone gave you, here and wherever this guide says `snapshot-1.bin`.
 
 Or paste the block (it starts with `proxenos-join v1`), then end the input
-(Ctrl-D, or Ctrl-Z then Enter on Windows):
+(Ctrl-D, or on Windows Enter and then Ctrl-Z):
 
 ```
 proxd join -

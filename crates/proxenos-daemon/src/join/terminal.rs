@@ -15,12 +15,17 @@
 //! the end key is dropped, and so is what waits before each prompt, until nothing
 //! has come for half a second: a paste arrives in pieces.
 //!
-//! On Windows the console is read as it is.
+//! On Windows the line mode stays on while a block is read, and what still waits in
+//! the console is dropped when a join that read a block ends, except by Ctrl-C.
 
 use std::io::{Read, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result};
+
+/// How long the terminal must be quiet before what waits in it counts as dropped,
+/// in tenths of a second (the unit of Unix' `VTIME`).
+const QUIET_TENTHS: u8 = 5;
 
 /// The person ended the join at the terminal, before anything was changed.
 #[derive(Debug)]
@@ -49,7 +54,11 @@ pub fn stdin() -> Box<dyn Read> {
     if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         return Box::new(keys::Block::new(std::io::stdin(), std::io::stderr()));
     }
-    Box::new(std::io::stdin())
+    #[cfg(windows)]
+    let stdin = keys::Block::default();
+    #[cfg(not(windows))]
+    let stdin = std::io::stdin();
+    Box::new(stdin)
 }
 
 /// The confirmation's terminal on this platform: the controlling terminal,
@@ -71,7 +80,6 @@ pub(super) fn prompt_on(input: &Path, output: &Path, prompt: &str) -> Result<Opt
     let Ok(mut write) = std::fs::OpenOptions::new().write(true).open(output) else {
         return Ok(None);
     };
-    #[cfg(unix)]
     keys::drop_waiting(&read).map_err(|e| read_error(e, "read the terminal".into()))?;
     write.write_all(prompt.as_bytes())?;
     write.flush()?;
@@ -80,6 +88,44 @@ pub(super) fn prompt_on(input: &Path, output: &Path, prompt: &str) -> Result<Opt
         .read_line(&mut line)
         .context("read the terminal")?;
     Ok(Some(line))
+}
+
+#[cfg(windows)]
+mod keys {
+    use std::io::{Read, Result};
+    use std::os::windows::io::AsHandle;
+    use std::time::Duration;
+
+    use super::QUIET_TENTHS;
+
+    /// Standard input as the block's input. If it was read, what still waits in the
+    /// console is dropped with it, when the join ends. An error there is ignored (it
+    /// comes at once if this is no console): the join has ended as it did.
+    #[derive(Default)]
+    pub struct Block {
+        was_read: bool,
+    }
+
+    impl Read for Block {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+            self.was_read = true;
+            std::io::stdin().read(buf)
+        }
+    }
+
+    impl Drop for Block {
+        fn drop(&mut self) {
+            if self.was_read {
+                let _ = drop_waiting(std::io::stdin());
+            }
+        }
+    }
+
+    /// Drop what was typed or pasted before a prompt.
+    pub fn drop_waiting(console: impl AsHandle) -> Result<()> {
+        let quiet = Duration::from_millis(100 * u64::from(QUIET_TENTHS));
+        proxenos_ipc::drop_waiting_console_input(console, quiet)
+    }
 }
 
 #[cfg(unix)]
@@ -92,12 +138,8 @@ pub(super) mod keys {
         tcsetattr,
     };
 
-    use super::Cancelled;
+    use super::{Cancelled, QUIET_TENTHS};
     use crate::join::intake::MAX_INPUT_BYTES;
-
-    /// How long the terminal must be quiet before what waits in it counts as
-    /// dropped, in tenths of a second (the unit of `VTIME`).
-    pub const QUIET_TENTHS: u8 = 5;
 
     /// A terminal as the block's input: read whole at the first read. `ready` is
     /// told when to paste.
