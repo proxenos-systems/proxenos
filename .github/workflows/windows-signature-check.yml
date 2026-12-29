@@ -1,0 +1,50 @@
+# The table of scripts/check-windows-signatures.ps1, the check that refuses a
+# Windows program that is not signed by us, whole and timestamped.
+#
+# ADVISORY for now: not in ci.yml's ci-gate and not a required check, so a red
+# here does not stop a merge. No release calls the check yet. The change that
+# makes release.yml call it also settles whether this becomes a gate.
+#
+# HOSTED on purpose, never the self-hosted Windows runner: the table makes
+# certificates in the account's own store, and a hosted machine is thrown away.
+# No secret, and no certificate of ours.
+name: windows signature check (advisory)
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/check-windows-signatures.ps1'
+      - 'scripts/test-check-windows-signatures.ps1'
+      - '.github/workflows/windows-signature-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-signature-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  table:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      # Written out whole: if the image changes its SDK, the run stops here and
+      # says so, and does not pick another version by itself.
+      SIGNTOOL: C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: The table, PowerShell 7 (what a workflow step uses)
+        shell: pwsh
+        run: |
+          & scripts\test-check-windows-signatures.ps1 -SignTool $env:SIGNTOOL
+          exit $LASTEXITCODE
+      - name: The table, Windows PowerShell 5.1 (what every Windows has)
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          & scripts\test-check-windows-signatures.ps1 -SignTool $env:SIGNTOOL
+          exit $LASTEXITCODE
