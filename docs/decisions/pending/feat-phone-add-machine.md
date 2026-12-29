@@ -10,4 +10,4 @@
 - **Question:** LLM Root gets "Add a machine": it takes a new machine's identity, has the person compare eight words, signs, and gives back what the machine needs to join. Are its sentences right? Tester builds were to refuse, from the first version, a request file that adds a machine or changes a machine's keys. A first mesh on a relay still needs such a file, because the phone cannot add a relay yet: may that refusal start later?
 - **Decision:** The sentences are approved. The refusal, with its sentences and its changelog line, starts in the build in which the phone can add a relay.
 - **Why:** What was shown: every sentence with its place, and the case of a first mesh on a relay.
-- **Supersedes:** none
+- **Supersedes:** rr-join-importer-1 (in part: when the refusal in tester builds starts)

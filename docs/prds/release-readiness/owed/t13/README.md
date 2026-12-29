@@ -451,7 +451,7 @@
 
 **[224](./224-a-sandbox-s-new-connections-can-be-cut-off-while-it-downloads.md)** A sandbox's new connections can be cut off while it downloads — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t13/225: unfiled -->
+**[225](./225-tester-builds-of-llm-root-still-sign-a-request-file-that-adds-a-machine-or-changes-a-machine-s-keys.md)** Tester builds of LLM Root still sign a request file that adds a machine or changes a machine's keys — Owed · deferred-feature · later-phase.
 
 <!-- owed/release-readiness/t13/226: unfiled -->
 

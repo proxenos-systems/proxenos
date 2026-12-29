@@ -13,8 +13,10 @@ struct PendingAdd: Codable, Equatable, Identifiable {
     /// The first signed list that names it.
     let epoch: UInt64
     /// The code for that list and for each later one: a machine can join with
-    /// any of them, and the code covers the list's exact bytes. They stay here
-    /// so that a code still counts when the files are gone.
+    /// any of them that names its key, and the code covers the list's exact
+    /// bytes. After a change of the key, the lists from before it get a code
+    /// too. No machine can show that one, so it does no harm. All stay here so
+    /// that a code still counts when the files are gone.
     var codes: [UInt64: String] = [:]
 
     var id: String { uuid }

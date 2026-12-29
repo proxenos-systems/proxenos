@@ -7944,7 +7944,7 @@ Field meanings:
 
 - **Date:** 2026-11-13
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3354
 - **Question:** The root app can import a request composed elsewhere and sign it. What may tester builds import?
 - **Decision:** In tester builds, an imported request that adds a machine or changes any member's keys is refused, while renewals, relay changes and grant sets can still be imported. Development builds keep the whole importer for the runbooks. The end state removes the importer.
 - **Why:** The operator picked the recommended option. Its stated cost: tester and development builds then sign different things, and only a test and review keep that difference in check.
