@@ -813,7 +813,8 @@ jobs:
 
   appimage-linux:
     # Builds and holds no secret and no id-token: sign-appimage signs the updater
-    # file, attest-proxd attests the proxd bundle (owed release-readiness t9/161).
+    # file, and the job attest makes the attestation of the AppImage and the proxd
+    # bundle (owed release-readiness t9/161).
     name: Build the AppImage and the proxd bundle (Linux)
     needs: [tag-policy, guest-image-firecracker, bundle-sbom, app-frontend, licence-texts]
     runs-on: ubuntu-22.04
@@ -963,7 +964,7 @@ jobs:
         # Unsigned like the dev bundle: there is no Linux codesigning story,
         # and reusing the Tauri updater key for a different artifact class is a
         # key-policy decision that has not been made. Provenance comes from
-        # attest-proxd and SHA256SUMS.
+        # the job attest and SHA256SUMS.
         #
         # proxenos-test-client is built HERE because build-app-appimage-linux.sh
         # builds only the daemon and the YubiKey helper — the AppImage has no
@@ -1099,12 +1100,14 @@ jobs:
           retention-days: 12
           if-no-files-found: error
 
-  attest-proxd:
+  attest:
     # The one job that can make an attestation, and it runs nothing else: no
-    # checkout, no build (docs/future/0226). After sign-appimage, so that nothing is
-    # attested before the reviewer has approved.
-    name: Attest the proxd bundle
-    needs: [appimage-linux, sign-appimage]
+    # checkout, no build (docs/future/0226). After both signing jobs, so that nothing
+    # is attested before the reviewer has approved. The DMG is final only in `release`,
+    # which signs, notarizes and staples it. Each file comes by the artifact id that
+    # updater-manifest takes it by, so what is attested is what the draft gets.
+    name: Attest the DMG, the AppImage and the proxd bundle
+    needs: [release, appimage-linux, sign-appimage]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1113,31 +1116,56 @@ jobs:
     steps:
       - name: Refuse an empty artifact id (it would download every artifact)
         env:
+          DMG: ${{ needs.release.outputs.dmg-artifact-id }}
+          APPIMAGE: ${{ needs.appimage-linux.outputs.appimage-artifact-id }}
           PROXD: ${{ needs.appimage-linux.outputs.proxd-artifact-id }}
-        run: ': "${PROXD:?}"'
+        run: ': "${DMG:?}" "${APPIMAGE:?}" "${PROXD:?}"'
+      - name: Fetch the DMG
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.release.outputs.dmg-artifact-id }}
+          path: ${{ runner.temp }}/dmg
+      - name: Fetch the AppImage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.appimage-linux.outputs.appimage-artifact-id }}
+          path: ${{ runner.temp }}/appimage
       - name: Fetch the proxd bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.appimage-linux.outputs.proxd-artifact-id }}
           path: ${{ runner.temp }}/proxd
-      - name: Refuse anything but one bundle and its .sha256
-        # The next step attests every .tar.zst it finds.
+      - name: Refuse anything but one DMG, one AppImage, and one bundle with its .sha256
+        # The next step attests every file that its patterns find.
         run: |
           set -euo pipefail
+          found="$(ls -A "$RUNNER_TEMP/dmg")"
+          if [ "$found" != Proxenos.dmg ] || [ ! -f "$RUNNER_TEMP/dmg/$found" ]; then
+            echo "::error::the artifact must hold Proxenos.dmg and nothing beside it, got: $found"
+            exit 1
+          fi
+          found="$(ls -A "$RUNNER_TEMP/appimage")"
+          if [[ "$found" != *.AppImage ]] || [ ! -f "$RUNNER_TEMP/appimage/$found" ]; then
+            echo "::error::the artifact must hold one .AppImage and nothing beside it, got: $found"
+            exit 1
+          fi
           found="$(ls -A "$RUNNER_TEMP/proxd")"
           bundle="${found%%$'\n'*}"
           if [[ "$bundle" != *.tar.zst || "$found" != "$bundle"$'\n'"$bundle.sha256" ]] || [ ! -f "$RUNNER_TEMP/proxd/$bundle" ]; then
             echo "::error::the artifact must hold one .tar.zst and its .sha256, got: $found"
             exit 1
           fi
-      - name: Attest the proxd bundle
+      - name: Attest the three files
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-path: ${{ runner.temp }}/proxd/*.tar.zst
+          subject-path: |
+            ${{ runner.temp }}/dmg/Proxenos.dmg
+            ${{ runner.temp }}/appimage/*.AppImage
+            ${{ runner.temp }}/proxd/*.tar.zst
 
   updater-manifest:
     # The workflow's ONE Release write, as a draft: every asset goes up in a
-    # single call after both signing jobs and attest-proxd succeed. Not atomic: the
+    # single call after both signing jobs and attest succeed. Not atomic: the
     # action creates the draft, then uploads asset by asset, so a failed upload leaves
     # a partial draft, and the operator deletes it before "Re-run jobs"
     # (docs/build/release.md §3). One call
@@ -1147,7 +1175,7 @@ jobs:
     # environment. The operator checks the draft and publishes it by hand
     # (docs/build/release.md); until then no client sees latest.json.
     name: Assemble latest.json + create the draft Release
-    needs: [release, sign-appimage, attest-proxd, appimage-linux, source-runtimes, guest-image, guest-image-firecracker, guest-image-again, guest-image-firecracker-again]
+    needs: [release, sign-appimage, attest, appimage-linux, source-runtimes, guest-image, guest-image-firecracker, guest-image-again, guest-image-firecracker-again]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:

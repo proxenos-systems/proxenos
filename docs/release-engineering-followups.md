@@ -1644,7 +1644,8 @@ links here rather than carrying the detail inline.
      the Linux job's Firecracker fetch. Splitting build from attest there is
      [future/0226](future/0226-attesting-jobs-also-build-what-they-attest.md).
      In release.yml they are split (2026-12-23): `appimage-linux` builds without
-     the token, and `attest-proxd` attests and builds nothing.
+     the token, and the job `attest` (`attest-proxd` until 2026-12-28) attests and builds
+     nothing. It attests the proxd bundle, the AppImage and the DMG.
      cargo-sbom reads unfiltered `cargo metadata`, so one document per commit
      covers all three platforms. `scripts/check-bundle-sbom.sh` then
      reads the archive: the manifest must say `spdx-2.3` and

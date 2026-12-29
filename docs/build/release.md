@@ -45,7 +45,7 @@ The first `vX.Y.Z-rc.N` tag is the first run of eight things in release.yml: its
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
 build (the `app-frontend` job, whose files both building jobs ship), its downloads by artifact id, its
 source archives (below), its signing jobs, which are separate from the jobs that build, with the
-attestation of the `proxd` bundle in a job of its own (`attest-proxd`), its two jobs that rebuild the
+attestation of the DMG, the AppImage and the `proxd` bundle in a job of its own (`attest`), its two jobs that rebuild the
 guest images and compare them, its list of the guest images' hashes (`guest-images.sha256`), and the
 step in both building jobs that reads the release's date.
 Before publishing that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
@@ -258,7 +258,22 @@ The first line must print exactly one release, with `isDraft` true.
        test "${#T}" -eq 10 && grep -qaF "$T" squashfs-root/usr/bin/proxenos-app && echo "this app carries its release's date"
 
    Each must print `this app carries its release's date`.
-8. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
+8. **The record of where the files come from.** The job `attest` leaves one with GitHub for the DMG, the
+   AppImage and the proxd bundle. In the download directory, with `gh` 2.102.0 or newer, signed in (an
+   older one compares the tag and the workflow less strictly):
+
+       made-by-release() { gh attestation verify "$1" --repo proxenos-systems/proxenos --signer-workflow proxenos-systems/proxenos/.github/workflows/release.yml --source-ref "refs/tags/$2" --source-digest <sha>; }
+
+   Then, for each file `F` (`Proxenos.dmg`, `Proxenos_<X.Y.Z>_amd64.AppImage` and the proxd bundle's
+   `.tar.zst`):
+
+       made-by-release F v<X.Y.Z>   # must succeed
+       made-by-release F v0.0.1     # must FAIL: the record names another tag
+
+   The second line is the negative: it shows that the first one reads the tag. The record is public and
+   stays, a rehearsal's too. It says which workflow, tag and commit a file came from, not that the file
+   has no faults or was ever published.
+9. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
    draft stops here: it was the rehearsal.
 
 Publish only if every check passes:
@@ -274,7 +289,7 @@ If an upload fails, a draft with only some of the files stays behind. Nobody has
 so it can be deleted and the tag's run re-run. Delete every draft for
 the tag: repeat `! gh release delete v<X.Y.Z> --yes` until `gh release list --limit 1000 --json tagName,isDraft --jq '.[]|select(.tagName=="v<X.Y.Z>")'`
 prints nothing, then repeat §1's checks, and only then Re-run jobs. Repeat those checks before every
-re-run, and start none if one fails: when only `attest-proxd` or the last job failed, **Re-run failed
+re-run, and start none if one fails: when only `attest` or the last job failed, **Re-run failed
 jobs** asks for no approval and goes on to the draft. A signing job that runs again waits for the
 `desktop-release` approval again. `release.yml` has no manual dispatch.
 
@@ -301,6 +316,8 @@ A run of which all jobs are started again more than 14 days after the package da
 
 What a re-run repeats: the signing jobs build nothing, so after a failed signing or notarizing **Re-run
 failed jobs** runs that job again and the ones after it, with a new approval and without a new build.
+A file of an earlier attempt keeps its record: if `attest` had ended then, the old DMG and the new one
+both pass §2's check 8.
 The guest images, the frontend, the SBOM, the licence texts and the unsigned macOS app are kept for one
 day only (`retention-days: 1`), each from its own upload; a re-run of a later job does not renew it.
 What `release` signs is kept for 11 days and the Linux files for 12. The sources, uploaded first,
