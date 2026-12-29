@@ -5,8 +5,7 @@
 > **Blocking:** None.
 > **Trigger:** the first `host key pin mismatch` after an OpenSSH update; or Debian's stable release or Windows itself ships
 > OpenSSH 10.6 or newer.
-> **Related:** `future/0339` (post-quantum server keys in the broker), `docs/architecture/invariants.md` (the ssh host-key
-> pin store)
+> **Related:** `docs/architecture/invariants.md` (the ssh host-key pin store)
 
 At the first SSH connection through the mesh, proxd pins the other machine's SSH server keys, all of them as one set. Later
 connections must bring exactly that set. One key more is refused like a changed key: "never a per-type merge, never silent

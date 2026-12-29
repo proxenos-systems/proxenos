@@ -3129,7 +3129,8 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   and npm's `semver`. CI's macOS job requires them; the Linux job passes
   without them, and checks nothing then. In #1158's own CI the Linux job took 6
   to 7 ms for each of the nine and so did not run them (job 162182235075); the
-  macOS job did.*
+  macOS job did. Until the Linux job has `node` and `semver`, the first two pins
+  count only in the macOS job.*
 - **Q10 — the image is not encrypted in this build (design ruling Q10)**
   Shipped: plaintext ext4 blocks, disclosed in the custody table and the
   changelog; owed `t4/04`. No pin.

@@ -63,5 +63,6 @@ What bounds it today, from that reading:
 *(Note, 2026-12-28: #1162 did step 2 for the certificate pass. Both intakes run it beside the workers, each in its mesh's turn
 (`publish_in_turn`, `decide_in_turn`), after a measurement of the pass on one machine. Two tests hold the pass and show the
 workers free: `a_held_pass_leaves_the_workers_to_other_meshes` and `a_door_offers_turn_ends_with_its_pass`. Still open: the
-door's early check (`door_early`) takes the install lock on a worker, and no test holds that lock while another mesh's task
-runs on the same runtime, as step 3 asks.)*
+door's early check (`door_early`) takes the install lock on a worker; of step 1, neither the largest request the door
+accepts nor the contended lock was measured; and no test holds that lock while another mesh's task runs on the same runtime,
+as step 3 asks.)*

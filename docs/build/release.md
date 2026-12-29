@@ -128,6 +128,10 @@ secret or an organization secret shared with this repository.
   leftover one would let a tag on a commit older than the release-env merge (whose
   `release.yml` has no `tag-policy` and no environment) sign, and publish a non-draft Release.
 
+And the tag ruleset, before the first tag: in the repository's settings, under Rules, Rulesets, an
+active ruleset must cover `refs/tags/v*`, restrict updates and deletions, and list no bypass. No tag
+before it does.
+
 ## 1. Before approving the `desktop-release` deployment
 
 One review covers both signing jobs. It is asked for after the builds and the two
