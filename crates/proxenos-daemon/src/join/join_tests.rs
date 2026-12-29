@@ -1101,6 +1101,14 @@ pub(super) fn coordinator(n: u8, relay_url: &str) -> String {
     format!("coordinator {id} {relay_url}\n")
 }
 
+/// The two files that the phone gives, in `dir`. They name no coordinator.
+fn phone_files(dir: &Path, root: &[u8], list: &[u8]) -> [PathBuf; 2] {
+    let files = ["root-pub.sec1", "snapshot-1.bin"].map(|name| dir.join(name));
+    std::fs::write(&files[0], root).unwrap();
+    std::fs::write(&files[1], list).unwrap();
+    files
+}
+
 /// Join with the fingerprint as an argument.
 fn join_list(rig: &Rig, list: &[u8], hint: &str) -> Run {
     let root = rig.root_pub();
@@ -1469,9 +1477,7 @@ fn a_join_that_writes_no_settings_says_that_the_pair_given_is_not_saved() {
     let named = block(&root, &list, &format!("coordinator {me} {OWN}\n"));
 
     let files = tempfile::TempDir::new().unwrap();
-    let [root_file, list_file] = ["root-pub.sec1", "snapshot-1.bin"].map(|n| files.path().join(n));
-    std::fs::write(&root_file, &root).unwrap();
-    std::fs::write(&list_file, &list).unwrap();
+    let [root_file, list_file] = phone_files(files.path(), &root, &list);
     let two_files = [Input::File(&root_file), Input::File(&list_file)];
 
     for (inputs, text, line) in [
@@ -1510,37 +1516,247 @@ fn a_join_that_writes_no_settings_says_that_the_pair_given_is_not_saved() {
 }
 
 /// The coordinator's role moves to a machine that joined with another coordinator:
-/// what the join says to do ends without the old settings and with the line.
+/// what the join says to do ends without the old settings and with the line, from a
+/// block that names this machine and from the two files.
 #[test]
 fn a_joined_machine_that_becomes_the_coordinator_is_led_to_its_line() {
+    for (from_files, line) in [
+        (false, "the line serve_coordinator = true"),
+        (true, "its line is serve_coordinator = true"),
+    ] {
+        let rig = Rig::new();
+        let root = rig.root_pub();
+        let list = list(&rig, 1, &[relay("eu1", PROD)]);
+        join_list(&rig, &list, &coordinator(1, PROD))
+            .result
+            .unwrap();
+        let earlier = std::fs::read(settings_path(&rig)).unwrap();
+
+        let id = proxenos_types::hex(&rig.me.endpoint_id);
+        let itself = block(&root, &list, &format!("coordinator {id} {PROD}\n"));
+        let files = tempfile::TempDir::new().unwrap();
+        let [root_file, list_file] = phone_files(files.path(), &root, &list);
+        let two_files = [Input::File(&root_file), Input::File(&list_file)];
+        let fingerprint = fp(&root);
+        let given = Given {
+            root_fingerprint: Some(&fingerprint),
+            ..Given::default()
+        };
+        let again = || {
+            let run = if from_files {
+                run_inputs(&rig, &two_files, "", &given, None)
+            } else {
+                run_given(&rig, &itself, &given, None)
+            };
+            run.result.as_ref().unwrap();
+            run.all_output
+        };
+
+        let out = again();
+        assert!(
+            out.contains("run `proxd leave` and join again: the join then names the line"),
+            "{out}"
+        );
+        assert_eq!(std::fs::read(settings_path(&rig)).unwrap(), earlier);
+
+        leave(&rig.state_dir, &mut Vec::new()).unwrap();
+        let out = again();
+        assert!(out.contains(line), "{out}");
+        assert!(!settings_path(&rig).exists(), "{out}");
+    }
+}
+
+/// A pair that this machine's relays cannot use, or do not need: the join says so, and
+/// never how to set it. On a mesh with no relay too, and beside earlier settings.
+#[test]
+fn a_join_never_tells_the_person_to_set_a_pair_that_its_relays_cannot_use() {
+    const COVERS_NONE: &str = "given are not saved: that suffix covers none of the relays that \
+                               this machine uses.";
+    const NOT_NEEDED: &str = "given are not saved: this machine uses Proxenos's own relays, which \
+                              need no entitlement address of your own.";
+    const ONLY_ONE: &str = "given are not saved: this machine also uses Proxenos's own relays, and \
+                            it can have only one entitlement address at a time. Which relays it \
+                            uses is set by relay_selection in ";
+    let own_service = ("https://entitlement.example.org", "relay.example.org");
+    let built_in = crate::entitlement::built_in_pair();
+    let built_in = (built_in.url.as_str(), built_in.managed_suffixes[0].as_str());
+    for (relays, mine, (url, suffix), reason, said) in [
+        (
+            vec![relay("eu1", PROD)],
+            false,
+            own_service,
+            "leave the two arguments out",
+            COVERS_NONE,
+        ),
+        (
+            vec![relay("eu1", PROD)],
+            true,
+            built_in,
+            "is this machine",
+            NOT_NEEDED,
+        ),
+        (
+            vec![relay("eu1", PROD), relay("own", OWN)],
+            false,
+            own_service,
+            "leave the two arguments out",
+            ONLY_ONE,
+        ),
+        (
+            vec![],
+            false,
+            own_service,
+            config_lines::IGNORED_HINT,
+            COVERS_NONE,
+        ),
+    ] {
+        let rig = Rig::new();
+        let root = rig.root_pub();
+        let list = list(&rig, 1, &relays);
+        let hint = if mine {
+            let id = proxenos_types::hex(&rig.me.endpoint_id);
+            format!("coordinator {id} {PROD}\n")
+        } else {
+            coordinator(1, PROD)
+        };
+        let fingerprint = fp(&root);
+        let given = Given {
+            root_fingerprint: Some(&fingerprint),
+            entitlement_url: Some(url),
+            managed_suffix: Some(suffix),
+            confirm_entitlement_host: None,
+        };
+        let text = block(&root, &list, &hint);
+        for beside in [false, true] {
+            if beside {
+                // An earlier join's settings: with the coordinator, or without a relay.
+                let first = if relays.is_empty() {
+                    String::new()
+                } else {
+                    coordinator(1, PROD)
+                };
+                join_list(&rig, &list, &first).result.unwrap();
+            }
+            let earlier = std::fs::read(settings_path(&rig)).ok();
+            assert_eq!(earlier.is_some(), beside);
+            let run = run_given(&rig, &text, &given, None);
+            run.result.as_ref().unwrap();
+            let out = &run.all_output;
+            // Beside earlier settings, a mesh with no relay has the general words.
+            if !(beside && relays.is_empty()) {
+                assert!(out.contains(reason), "{out}");
+            }
+            assert!(out.contains(said), "{reason}, beside {beside}: {out}");
+            assert!(!out.contains("set them under"), "{out}");
+            assert!(!out.contains(url), "a value is repeated: {out}");
+            assert!(run.prompts.is_empty(), "{:?}", run.prompts);
+            assert_eq!(std::fs::read(settings_path(&rig)).ok(), earlier);
+        }
+    }
+}
+
+/// `proxd leave` removes the pair that an earlier join wrote. What the join says to do
+/// about it, followed as printed, ends in the answer that is right for the relays in use
+/// by then: `relay_selection` may have changed since the earlier join.
+#[test]
+fn a_pair_of_the_earlier_join_given_again_after_leave_gets_its_answer() {
+    let own = "relay_selection = [\"own\"]\n";
+    for (selection, answer) in [
+        (own, "set them under [mesh.entitlement] in "),
+        (
+            "relay_selection = [\"eu1\"]\n",
+            "that suffix covers none of the relays that this machine uses.",
+        ),
+        ("", "it can have only one entitlement address at a time."),
+    ] {
+        let rig = Rig::new();
+        rig.config(own);
+        let root = rig.root_pub();
+        let list = list(&rig, 1, &[relay("eu1", PROD), relay("own", OWN)]);
+        let fingerprint = fp(&root);
+        let with_pair = Given {
+            root_fingerprint: Some(&fingerprint),
+            entitlement_url: Some("https://entitlement.example.org"),
+            managed_suffix: Some("relay.example.org"),
+            confirm_entitlement_host: Some("entitlement.example.org"),
+        };
+        let text = block(&root, &list, &coordinator(1, OWN));
+        run_given(&rig, &text, &with_pair, None).result.unwrap();
+        assert!(written(&rig).unwrap().entitlement.is_some());
+
+        rig.config(selection);
+        let files = tempfile::TempDir::new().unwrap();
+        let [root_file, list_file] = phone_files(files.path(), &root, &list);
+        let two_files = [Input::File(&root_file), Input::File(&list_file)];
+        let without = Given {
+            root_fingerprint: Some(&fingerprint),
+            ..Given::default()
+        };
+        let run = run_inputs(&rig, &two_files, "", &without, None);
+        run.result.as_ref().unwrap();
+        let out = &run.all_output;
+        assert!(out.contains("run `proxd leave` and join again"), "{out}");
+        assert!(out.contains("note them first and give them again"), "{out}");
+        assert!(!out.contains("[mesh.entitlement]"), "{out}");
+
+        leave(&rig.state_dir, &mut Vec::new()).unwrap();
+        let run = run_inputs(&rig, &two_files, "", &with_pair, None);
+        run.result.as_ref().unwrap();
+        let out = &run.all_output;
+        assert!(out.contains(answer), "{selection:?}: {out}");
+        assert!(!settings_path(&rig).exists(), "{out}");
+    }
+}
+
+/// The step printed for a pair that may be needed, followed as printed: the start then
+/// takes the pair, and a voucher is asked for the relay in use. Proxenos's relay is
+/// signed too, but not selected.
+#[test]
+fn the_step_printed_for_a_pair_leads_to_a_voucher_for_the_relay_in_use() {
     let rig = Rig::new();
-    let list = list(&rig, 1, &[relay("eu1", PROD)]);
-    join_list(&rig, &list, &coordinator(1, PROD))
-        .result
-        .unwrap();
-    let earlier = std::fs::read(settings_path(&rig)).unwrap();
-
+    rig.config("relay_selection = [\"own\"]\n");
+    let root = rig.root_pub();
+    let list = list(&rig, 1, &[relay("eu1", PROD), relay("own", OWN)]);
     let id = proxenos_types::hex(&rig.me.endpoint_id);
-    let itself = format!("coordinator {id} {PROD}\n");
-    let run = join_list(&rig, &list, &itself);
+    let fingerprint = fp(&root);
+    let given = Given {
+        root_fingerprint: Some(&fingerprint),
+        entitlement_url: Some("https://entitlement.example.org"),
+        managed_suffix: Some("relay.example.org"),
+        confirm_entitlement_host: None,
+    };
+    let text = block(&root, &list, &format!("coordinator {id} {OWN}\n"));
+    let run = run_given(&rig, &text, &given, None);
     run.result.as_ref().unwrap();
-    assert!(
-        run.all_output
-            .contains("run `proxd leave` and join again: the join then names the line"),
-        "{}",
-        run.all_output
-    );
-    assert_eq!(std::fs::read(settings_path(&rig)).unwrap(), earlier);
+    let out = &run.all_output;
+    let (_, shown) = out
+        .split_once("set them under [mesh.entitlement] in ")
+        .expect(out);
+    let (_, form) = shown.split_once(", as ").expect(out);
+    let (form, _) = form.split_once(".\n").expect(out);
+    let (url, suffixes) = form.split_once(" and ").expect(out);
 
-    leave(&rig.state_dir, &mut Vec::new()).unwrap();
-    let run = join_list(&rig, &list, &itself);
-    run.result.as_ref().unwrap();
-    assert!(
-        run.all_output.contains("the line serve_coordinator = true"),
-        "{}",
-        run.all_output
-    );
-    assert!(!settings_path(&rig).exists(), "{}", run.all_output);
+    let asked = || {
+        let mesh = crate::config::load(&rig.state_dir).unwrap().mesh.unwrap();
+        let service = crate::entitlement::Settings::resolve(mesh.entitlement.as_ref()).url;
+        let config = crate::mesh::config_from_file(mesh, &rig.state_dir).unwrap();
+        let posture = crate::entitlement::Posture {
+            bootstrap_active: false,
+            effective: vec![OWN.to_string()],
+            bootstrap_urls: Vec::new(),
+        };
+        let suffixes = &config.managed_relay_suffixes;
+        crate::entitlement::should_fetch(&posture, suffixes).then_some(service)
+    };
+    assert_eq!(asked(), None, "before the step");
+    let filled = format!(
+        "relay_selection = [\"own\"]\nserve_coordinator = true\n\n\
+         [mesh.entitlement]\n{url}\n{suffixes}\n"
+    )
+    .replace("<the address>", "https://entitlement.example.org")
+    .replace("<the suffix>", "relay.example.org");
+    rig.config(&filled);
+    assert_eq!(asked().as_deref(), Some("https://entitlement.example.org"));
 }
 
 /// The settings are written before anything more is printed: an output that ends

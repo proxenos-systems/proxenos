@@ -6,6 +6,7 @@ use proxenos_mesh_cert::{RelayEntry, SignedSnapshot, VerifierPolicy};
 
 use super::super::rig::{Member, Rig, relay};
 use super::*;
+use crate::join::config_lines;
 
 const PROD: &str = "https://eu1.relay.proxenos.systems/";
 const OWN: &str = "https://one.relay.example.org/";
@@ -104,6 +105,101 @@ fn the_settings_follow_the_signed_relays_or_are_refused_whole() {
             (Err(_), Ok(got)) => panic!("{what} was accepted: {got:?}"),
         }
     }
+}
+
+/// Every reason for writing no settings, each as [`resolve`] gives it, against what the
+/// join then says of the pair given. That hangs on the pair and on the relays in use: a
+/// pair that cannot be right for them is never shown as one to set by hand.
+#[test]
+fn an_unsaved_pair_is_judged_by_the_relays_in_use_whatever_the_reason() {
+    use UnsavedPair::{CoversNone, MayBeNeeded, NotNeeded, OnlyOne};
+    const TWO: &str = "https://two.relay.example.net/";
+    let rig = Rig::new();
+    let prod = || relay("eu1", PROD);
+    let own = || relay("own", OWN);
+    let own_pair = || given_pair(OWN_URL, OWN_SUFFIX).unwrap();
+    let mistyped = || given_pair(OWN_URL, "realy.example.org").unwrap();
+    let ring = crate::entitlement::built_in_pair;
+    let at = |url: &str| Some(hint(&other(), url));
+    let me = |url: &str| Some(hint(&proxenos_types::hex(&rig.me.endpoint_id), url));
+    let stranger = proxenos_types::hex(&Member::other(7).endpoint_id);
+    type Row = (
+        &'static str,
+        Vec<RelayEntry>,
+        Option<&'static str>,
+        Option<CoordinatorHint>,
+        Entitlement,
+        UnsavedPair,
+    );
+    #[rustfmt::skip]
+    let rows: Vec<Row> = vec![
+        ("uses no relay", vec![], None, None, own_pair(), CoversNone),
+        ("uses no relay", vec![own()], Some("none"), None, own_pair(), CoversNone),
+        ("the snapshot signs no relay", vec![], None, at(OWN), own_pair(), CoversNone),
+        ("the snapshot signs no relay", vec![], None, at(PROD), ring(), CoversNone),
+        (NO_COORDINATOR, vec![own()], None, None, own_pair(), MayBeNeeded),
+        (NO_COORDINATOR, vec![own()], None, None, mistyped(), CoversNone),
+        (NO_COORDINATOR, vec![prod()], None, None, own_pair(), CoversNone),
+        (NO_COORDINATOR, vec![prod()], None, None, ring(), NotNeeded),
+        (NO_COORDINATOR, vec![prod(), own()], None, None, own_pair(), OnlyOne),
+        (NO_COORDINATOR, vec![prod(), own()], None, None, ring(), NotNeeded),
+        (NO_COORDINATOR, vec![prod(), own()], Some("own"), None, own_pair(), MayBeNeeded),
+        (NO_COORDINATOR, vec![prod(), own()], Some("own"), None, ring(), CoversNone),
+        (NO_COORDINATOR, vec![prod(), own()], Some("eu1"), None, own_pair(), CoversNone),
+        ("not 64 hex", vec![own()], None, Some(hint("7", OWN)), own_pair(), MayBeNeeded),
+        ("not 64 hex", vec![own()], None, Some(hint("7", OWN)), mistyped(), CoversNone),
+        (THIS_MACHINE, vec![own()], None, me(OWN), own_pair(), MayBeNeeded),
+        (THIS_MACHINE, vec![own()], None, me(OWN), mistyped(), CoversNone),
+        (THIS_MACHINE, vec![prod()], None, me(PROD), own_pair(), CoversNone),
+        (THIS_MACHINE, vec![prod()], None, me(PROD), ring(), NotNeeded),
+        (THIS_MACHINE, vec![prod(), own()], None, me(OWN), own_pair(), OnlyOne),
+        (THIS_MACHINE, vec![prod(), own()], Some("own"), me(OWN), own_pair(), MayBeNeeded),
+        (THIS_MACHINE, vec![prod(), own()], Some("own"), me(OWN), ring(), CoversNone),
+        ("not a member", vec![own()], None, Some(hint(&stranger, OWN)), own_pair(), MayBeNeeded),
+        ("not a member", vec![prod()], None, Some(hint(&stranger, PROD)), ring(), NotNeeded),
+        ("not one the snapshot signs", vec![own()], None, at(PROD), own_pair(), MayBeNeeded),
+        ("not one the snapshot signs", vec![prod()], None, at(OWN), own_pair(), CoversNone),
+        ("not selected", vec![prod(), own()], Some("own"), at(PROD), own_pair(), MayBeNeeded),
+        ("not selected", vec![prod(), own()], Some("own"), at(PROD), ring(), CoversNone),
+        ("not those of the coordinator's relay", vec![prod()], None, at(PROD), own_pair(), CoversNone),
+        ("not those of the coordinator's relay", vec![prod(), own()], None, at(PROD), own_pair(), OnlyOne),
+        ("another selected relay is", vec![prod(), own()], None, at(OWN), own_pair(), OnlyOne),
+        ("another selected relay is", vec![prod(), own()], None, at(OWN), ring(), NotNeeded),
+        ("another selected relay is", vec![prod(), own()], None, at(OWN), mistyped(), CoversNone),
+        ("not under the suffix given", vec![own()], None, at(OWN), mistyped(), CoversNone),
+        ("not under the suffix given", vec![own()], None, at(OWN), ring(), CoversNone),
+        ("not under the suffix given", vec![prod(), own()], Some("own"), at(OWN), ring(), CoversNone),
+        // The pair is right for the other relay in use; a machine has only one pair.
+        ("not under the suffix given", vec![own(), relay("two", TWO)], None, at(TWO), own_pair(), MayBeNeeded),
+    ];
+    let config = std::path::Path::new("/state/config.toml");
+    let mut wrong = Vec::new();
+    for (words, relays, selection, hint, given, want) in rows {
+        let set = set(&rig, &relays);
+        let selection = selection.map(|name| vec![name.to_string()]);
+        let selection = selection.as_deref();
+        let me = &rig.me.endpoint_id;
+        let reason = resolve(&set, hint.as_ref(), selection, Some(&given), me)
+            .expect_err("settings for a row without any");
+        assert!(reason.contains(words), "{words}: {reason}");
+        let row = format!("{words}, {} relays, {selection:?}, {given:?}", relays.len());
+        let got = unsaved_pair(&set, selection, &given);
+        if got != want {
+            wrong.push(format!("{row}: {got:?}, not {want:?}"));
+        }
+        for text in [
+            config_lines::refused(&reason, config, true, Some(got)),
+            config_lines::refused_beside(&reason, config, config, Some(got)),
+        ] {
+            assert!(text.contains("given are not saved"), "{row}: {text}");
+            assert_eq!(
+                text.contains("set them under [mesh.entitlement]"),
+                got == MayBeNeeded,
+                "{row}: {text}"
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The address written is the signed list's own, not the phone's spelling of it.

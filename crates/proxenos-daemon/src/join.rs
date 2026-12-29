@@ -410,10 +410,11 @@ fn join_with(
     // Checked against the list given, which is the one that stays installed:
     // `select`, below, keeps another by refusing.
     let mesh = file.mesh.as_ref();
+    let selection = mesh.and_then(|m| m.relay_selection.as_deref());
     let settings = settings::resolve(
         &set,
         received.coordinator.as_ref(),
-        mesh.and_then(|m| m.relay_selection.as_deref()),
+        selection,
         own_pair.as_ref(),
         &endpoint_id,
     );
@@ -525,18 +526,23 @@ fn join_with(
         Err(reason) => {
             let no_relay = set.relays().is_empty();
             let config = state_dir.join("config.toml");
-            let pair_given = own_pair.is_some();
+            let pair = own_pair
+                .as_ref()
+                .map(|given| settings::unsaved_pair(&set, selection, given));
             if paths.settings.exists() {
                 write!(
                     out,
                     "{}",
-                    config_lines::refused_beside(&reason, &paths.settings, &config, pair_given)
+                    config_lines::refused_beside(&reason, &paths.settings, &config, pair)
                 )?;
             } else if no_relay {
                 print_no_relay_lines(state_dir, &set, &endpoint_id, out)?;
                 writeln!(out)?;
                 if received.coordinator.is_some() {
                     writeln!(out, "{}", config_lines::IGNORED_HINT)?;
+                    if let Some(pair) = pair {
+                        write!(out, "{}", config_lines::pair_not_saved(pair, &config))?;
+                    }
                 } else {
                     writeln!(out, "No settings file is written: {reason}.")?;
                 }
@@ -544,7 +550,7 @@ fn join_with(
                 write!(
                     out,
                     "{}",
-                    config_lines::refused(&reason, &config, mesh.is_some(), pair_given)
+                    config_lines::refused(&reason, &config, mesh.is_some(), pair)
                 )?;
             }
         }

@@ -11,13 +11,15 @@ use std::path::Path;
 
 use proxenos_mesh_cert::AuthorizedSet;
 
+use super::settings::UnsavedPair;
+
 /// What a join says when it refused the settings and no earlier settings file is
 /// there. The values that it refused are not repeated: the entry is a form, which
 /// the daemon's start refuses until it is filled in. The coordinator's own machine
 /// gets the line that serves the coordinator instead. `mesh_table`: `config` has a
-/// `[mesh]` table, and a second one would be no TOML. `pair_given`: the person gave
-/// an entitlement address and suffix.
-pub fn refused(reason: &str, config: &Path, mesh_table: bool, pair_given: bool) -> String {
+/// `[mesh]` table, and a second one would be no TOML. `pair`: what to say of the
+/// entitlement address and suffix that the person gave.
+pub fn refused(reason: &str, config: &Path, mesh_table: bool, pair: Option<UnsavedPair>) -> String {
     let shown = config.display();
     let (state, table) = if mesh_table {
         (
@@ -65,44 +67,62 @@ pub fn refused(reason: &str, config: &Path, mesh_table: bool, pair_given: bool) 
              serve_coordinator = true, under [mesh].\n",
         );
     }
-    if pair_given {
-        text.push_str(&pair_not_saved(config));
+    if let Some(pair) = pair {
+        text.push_str(&pair_not_saved(pair, config));
     }
     text
 }
 
 /// [`refused`] where an earlier join's settings file is there: that file stays.
-pub fn refused_beside(reason: &str, earlier: &Path, config: &Path, pair_given: bool) -> String {
+pub fn refused_beside(
+    reason: &str,
+    earlier: &Path,
+    config: &Path,
+    pair: Option<UnsavedPair>,
+) -> String {
     let mut text = format!(
         "No new settings are written: {reason}. The earlier join's settings file, {}, stays as it \
          was.\n",
         earlier.display()
     );
-    if reason == super::settings::THIS_MACHINE {
+    if reason == super::settings::THIS_MACHINE || reason == super::settings::NO_COORDINATOR {
         // The earlier file alone may hold a pair, and leaving removes that file.
-        let _ = writeln!(
-            text,
-            "For this machine to serve the coordinator, run `proxd leave` and join again: the join \
+        text.push_str(
+            "If this machine is to serve the coordinator, run `proxd leave` and join again: the join \
              then names the line that config.toml needs. If you gave an entitlement address and \
-             suffix of your own at the earlier join, `proxd leave` removes them too: set them \
-             first, under [mesh.entitlement] in {}.",
-            config.display()
+             suffix of your own at the earlier join, `proxd leave` removes them too: note them \
+             first and give them again, and the join then says what becomes of them.\n",
         );
     }
-    if pair_given {
-        text.push_str(&pair_not_saved(config));
+    if let Some(pair) = pair {
+        text.push_str(&pair_not_saved(pair, config));
     }
     text
 }
 
 /// The pair's values are not repeated: nobody has confirmed the address's host.
-fn pair_not_saved(config: &Path) -> String {
-    format!(
-        "\nThe entitlement address and suffix given are not saved. If this mesh's relays need \
-         them, set them under [mesh.entitlement] in {}, as url = \"<the address>\" and \
-         managed_suffixes = [\"<the suffix>\"].\n",
-        config.display()
-    )
+pub fn pair_not_saved(pair: UnsavedPair, config: &Path) -> String {
+    let what = match pair {
+        UnsavedPair::CoversNone => {
+            ": that suffix covers none of the relays that this machine uses.".to_string()
+        }
+        UnsavedPair::NotNeeded => {
+            ": this machine uses Proxenos's own relays, which need no entitlement address of your \
+             own."
+                .to_string()
+        }
+        UnsavedPair::OnlyOne => format!(
+            ": this machine also uses Proxenos's own relays, and it can have only one entitlement \
+             address at a time. Which relays it uses is set by relay_selection in {}.",
+            config.display()
+        ),
+        UnsavedPair::MayBeNeeded => format!(
+            ". If this mesh's relays need them, set them under [mesh.entitlement] in {}, as url = \
+             \"<the address>\" and managed_suffixes = [\"<the suffix>\"].",
+            config.display()
+        ),
+    };
+    format!("\nThe entitlement address and suffix given are not saved{what}\n")
 }
 
 /// What `proxd join` says, on its own line after the printed lines, when it
@@ -180,7 +200,7 @@ mod tests {
             ("log_level = \"info\"\n", false),
             ("[mesh]\nrelay_selection = [\"own\"]\n", true),
         ] {
-            let text = refused("the reason", &path, table, false);
+            let text = refused("the reason", &path, table, None);
             assert!(text.contains("the reason"), "{text}");
             assert_eq!(text.contains("does not turn the mesh on"), !table, "{text}");
             assert_eq!(text.contains("runs on what"), table, "{text}");
@@ -222,7 +242,7 @@ mod tests {
         let path = rig.state_dir.join("config.toml");
         let reason = "the coordinator given is this machine";
         for table in [false, true] {
-            let text = refused(reason, &path, table, false);
+            let text = refused(reason, &path, table, None);
             assert!(text.contains(reason), "{text}");
             for form in ["Join again", "[[mesh.coordinators]]", "<"] {
                 assert!(!text.contains(form), "{form}: {text}");
@@ -251,35 +271,53 @@ mod tests {
     #[test]
     fn each_added_sentence_stands_only_where_its_condition_holds() {
         use crate::join::settings::{NO_COORDINATOR, THIS_MACHINE};
-        const PAIR: &str = "The entitlement address and suffix given are not saved. If this mesh's \
-                            relays need them, set them under [mesh.entitlement] in \
-                            /state/config.toml, as url = \"<the address>\" and managed_suffixes = \
-                            [\"<the suffix>\"].\n";
+        const COVERS_NONE: &str = "The entitlement address and suffix given are not saved: that \
+                                   suffix covers none of the relays that this machine uses.\n";
+        const NOT_NEEDED: &str = "The entitlement address and suffix given are not saved: this \
+                                  machine uses Proxenos's own relays, which need no entitlement \
+                                  address of your own.\n";
+        const ONLY_ONE: &str = "The entitlement address and suffix given are not saved: this \
+                                machine also uses Proxenos's own relays, and it can have only one \
+                                entitlement address at a time. Which relays it uses is set by \
+                                relay_selection in /state/config.toml.\n";
+        const MAY_BE_NEEDED: &str = "The entitlement address and suffix given are not saved. If \
+                                     this mesh's relays need them, set them under \
+                                     [mesh.entitlement] in /state/config.toml, as url = \"<the \
+                                     address>\" and managed_suffixes = [\"<the suffix>\"].\n";
         const SERVES: &str = "If this machine itself serves the coordinator, leave that entry out: \
                               its line is serve_coordinator = true, under [mesh].\n";
-        const LEAVE: &str = "For this machine to serve the coordinator, run `proxd leave` and join \
-                             again: the join then names the line that config.toml needs. If you \
+        const LEAVE: &str = "If this machine is to serve the coordinator, run `proxd leave` and \
+                             join again: the join then names the line that config.toml needs. If you \
                              gave an entitlement address and suffix of your own at the earlier \
-                             join, `proxd leave` removes them too: set them first, under \
-                             [mesh.entitlement] in /state/config.toml.\n";
+                             join, `proxd leave` removes them too: note them first and give them \
+                             again, and the join then says what becomes of them.\n";
         let config = Path::new("/state/config.toml");
         let earlier = Path::new("/state/join.toml");
         for reason in [THIS_MACHINE, NO_COORDINATOR, "another reason"] {
-            for pair in [false, true] {
+            for pair in [
+                None,
+                Some(UnsavedPair::CoversNone),
+                Some(UnsavedPair::NotNeeded),
+                Some(UnsavedPair::OnlyOne),
+                Some(UnsavedPair::MayBeNeeded),
+            ] {
                 for (file, text) in [
                     (false, refused(reason, config, false, pair)),
                     (false, refused(reason, config, true, pair)),
                     (true, refused_beside(reason, earlier, config, pair)),
                 ] {
                     for (sentence, due) in [
-                        (PAIR, pair),
+                        (COVERS_NONE, pair == Some(UnsavedPair::CoversNone)),
+                        (NOT_NEEDED, pair == Some(UnsavedPair::NotNeeded)),
+                        (ONLY_ONE, pair == Some(UnsavedPair::OnlyOne)),
+                        (MAY_BE_NEEDED, pair == Some(UnsavedPair::MayBeNeeded)),
                         (SERVES, reason == NO_COORDINATOR && !file),
-                        (LEAVE, reason == THIS_MACHINE && file),
+                        (LEAVE, reason != "another reason" && file),
                     ] {
                         assert_eq!(
                             text.matches(sentence).count(),
                             usize::from(due),
-                            "{reason}, pair {pair}, earlier file {file}: {sentence}\n{text}"
+                            "{reason}, pair {pair:?}, earlier file {file}: {sentence}\n{text}"
                         );
                     }
                 }
@@ -294,7 +332,8 @@ mod tests {
     fn the_pair_as_shown_and_the_coordinators_line_load_as_one_config_file() {
         let rig = Rig::new();
         let path = rig.state_dir.join("config.toml");
-        let text = refused(super::super::settings::THIS_MACHINE, &path, true, true);
+        let pair = Some(UnsavedPair::MayBeNeeded);
+        let text = refused(super::super::settings::THIS_MACHINE, &path, true, pair);
         let (url, suffixes) = (
             "url = \"<the address>\"",
             "managed_suffixes = [\"<the suffix>\"]",

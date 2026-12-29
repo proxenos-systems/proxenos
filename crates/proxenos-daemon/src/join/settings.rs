@@ -68,12 +68,7 @@ pub fn resolve(
     given: Option<&Entitlement>,
     this_machine: &[u8; 32],
 ) -> Result<Settings, String> {
-    let effective: Vec<&str> = set
-        .relays()
-        .iter()
-        .filter(|r| relay_selection.is_none_or(|names| names.contains(&r.name)))
-        .map(|r| r.url.as_str())
-        .collect();
+    let effective = relays_in_use(set, relay_selection);
     if effective.is_empty() && hint.is_none() {
         return match given {
             None => Ok(Settings::default()),
@@ -138,6 +133,55 @@ pub fn resolve(
         }),
         entitlement,
     })
+}
+
+/// The signed relays that `relay_selection` names, all of them when it is absent.
+fn relays_in_use<'a>(set: &'a AuthorizedSet, relay_selection: Option<&[String]>) -> Vec<&'a str> {
+    set.relays()
+        .iter()
+        .filter(|r| relay_selection.is_none_or(|names| names.contains(&r.name)))
+        .map(|r| r.url.as_str())
+        .collect()
+}
+
+/// What a join that writes no settings says of the pair that the person gave.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UnsavedPair {
+    /// Its suffix covers no relay that this machine uses.
+    CoversNone,
+    /// It covers no relay but the built-in pair's, which no setting has to name.
+    NotNeeded,
+    /// It covers a relay that this machine uses, and a relay of the built-in pair is
+    /// in use too.
+    OnlyOne,
+    /// It covers a relay that this machine uses, and none of the built-in pair's is
+    /// in use: the person decides.
+    MayBeNeeded,
+}
+
+/// Judged by the pair and the relays that this machine uses alone, never by the
+/// reason for writing no settings: [`resolve`] can end before it looks at the pair.
+pub fn unsaved_pair(
+    set: &AuthorizedSet,
+    relay_selection: Option<&[String]>,
+    given: &Entitlement,
+) -> UnsavedPair {
+    let in_use = relays_in_use(set, relay_selection);
+    let built_in = crate::entitlement::built_in_pair();
+    let covers = |pair: &Entitlement, url: &str| relay_url_is_managed(url, &pair.managed_suffixes);
+    let (proxenos, others): (Vec<&str>, Vec<&str>) =
+        in_use.into_iter().partition(|url| covers(&built_in, url));
+    if others.iter().any(|url| covers(given, url)) {
+        if proxenos.is_empty() {
+            UnsavedPair::MayBeNeeded
+        } else {
+            UnsavedPair::OnlyOne
+        }
+    } else if proxenos.iter().any(|url| covers(given, url)) {
+        UnsavedPair::NotNeeded
+    } else {
+        UnsavedPair::CoversNone
+    }
 }
 
 /// Parsed-URL equality, the seat's own comparison for relay addresses.

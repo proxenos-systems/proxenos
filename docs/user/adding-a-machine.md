@@ -128,8 +128,10 @@ In three cases you also add lines to `config.toml` before you start the daemon:
   instead.
 - **This machine is itself the coordinator.** The `[mesh]` table must have the
   line `serve_coordinator = true`, if it isn't there yet. `proxd join` then
-  saves no entitlement address either: if you gave one, set it under
-  `[mesh.entitlement]`, as shown below.
+  saves no entitlement address either: if your relays need the one you gave, set
+  it under `[mesh.entitlement]`, as shown below. In the file, `[mesh]` with that
+  line under it comes first and `[mesh.entitlement]` below it: a line belongs to
+  the table that it stands under.
 - **Your mesh has no relay.** See [A mesh with no relay](#a-mesh-with-no-relay).
 
 **A relay of your own with its own entitlement service.** Proxenos's own
@@ -213,14 +215,16 @@ It installs nothing, and changes nothing, when:
   placed; move it away first.
 
 It can also install the files and still write no settings, when the
-coordinator it was given doesn't fit the member list or your relays. It then
-says why, and an earlier `join.toml` stays as it was. Put that right and join
-again. If this machine is itself the coordinator, there is nothing to put right:
+coordinator or the entitlement address it was given doesn't fit the member list
+or your relays, or when this machine uses a relay and nothing named its
+coordinator.
+It then says why, and an earlier `join.toml` stays as it was. Put that right and
+join again. If this machine is itself the coordinator, there is nothing to put right:
 the `[mesh]` table in `config.toml` must have the line
 `serve_coordinator = true`. If an earlier `join.toml` is there, run
 `proxd leave` and join again first. If you gave an entitlement address of your
-own at an earlier join, `proxd leave` removes it too: set it first under
-`[mesh.entitlement]`.
+own at an earlier join, `proxd leave` removes it too: note it first and give it
+again.
 
 If a join stops part-way, run `proxd join` again. If it refuses, do what it
 says: it may send you to `proxd leave` first.
@@ -231,7 +235,9 @@ If `proxd leave` refuses, it removes nothing and tells you what to do by hand.
 You can run `proxd join` again on a machine that is already in the mesh, for
 example to write its settings again:
 
-- with the member list the machine already has, it writes `join.toml` again;
+- with the member list the machine already has, it writes `join.toml` again,
+  unless this machine uses a relay and what you give doesn't name another machine
+  as its coordinator;
 - with a newer list, it takes the list if there is no `join.toml`. If there is
   one, run `proxd leave` first, then join;
 - with an older list it refuses: that could bring back a machine you removed.

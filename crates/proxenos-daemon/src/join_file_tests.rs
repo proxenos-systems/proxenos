@@ -288,10 +288,10 @@ fn a_written_file_reads_back_the_same() {
     }
 }
 
-/// The lane that builds without the mesh runs this one.
+/// The lane that builds without the mesh picks this one by `mesh_refusal`.
 #[cfg(not(feature = "mesh"))]
 #[test]
-fn a_build_without_the_mesh_refuses_the_file_by_its_name() {
+fn mesh_refusal_names_the_file_in_a_build_without_the_mesh() {
     let dir = Path::new("a-state-dir");
     refuse_if_unbuilt(dir, None).unwrap();
     let shown = refuse_if_unbuilt(dir, Some(&file()))
