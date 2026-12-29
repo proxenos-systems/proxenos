@@ -21,7 +21,6 @@
   } from "../format";
   import {
     backendsList,
-    calibrateSubmit,
     classOverrideSet,
     describeError,
     hostMemoryTotal,
@@ -34,7 +33,7 @@
     type PoolView,
     type RouteDecision,
   } from "../ipc";
-  import { jobs, trackCalibrate, untrackCalibrate } from "../jobs.svelte";
+  import { calibrate, calibrationsEnded, jobs } from "../jobs.svelte";
   import { settings } from "../settings.svelte";
   import PoolsMemoryView from "./PoolsMemoryView.svelte";
 
@@ -81,27 +80,14 @@
     closeCalibrate();
     if (!p) return;
     error = null;
-    try {
-      trackCalibrate(await calibrateSubmit(p.id), p.id);
-    } catch (e) {
-      error = describeError(e);
-    }
+    await calibrate(p.id);
   }
 
   // Fold terminal calibrate jobs back into the pane: drop tracking,
   // surface failures, reload (the sample/residency changed). Converges
-  // because untrack removes the entry this effect keyed on.
+  // because the entries this effect keyed on are gone after it.
   $effect(() => {
-    for (const [jid] of Object.entries(jobs.calibratingPool)) {
-      const j = jobs.byId[jid];
-      if (j && j.state !== "running") {
-        untrackCalibrate(jid);
-        if (j.state === "failed") {
-          error = `Calibration failed: ${j.error_message ?? j.error_code ?? "unknown"}`;
-        }
-        void load();
-      }
-    }
+    if (calibrationsEnded()) void load();
   });
 
   // ---- The route.decided feed (the audit-browser down-payment) ----
@@ -294,7 +280,14 @@
           Manage in oMLX <Icon name="external" label="opens in another app" />
         </button>
       {/if}
-      <button class="btn" disabled={loading} onclick={() => load()}>
+      <button
+        class="btn"
+        disabled={loading}
+        onclick={() => {
+          jobs.calibrationError = null;
+          void load();
+        }}
+      >
         Refresh
       </button>
     </div>
@@ -311,6 +304,9 @@
     Connect
   </button>
 {:else}
+  {#if jobs.calibrationError}
+    <p class="error">{jobs.calibrationError}</p>
+  {/if}
   {#if error}
     <p class="error">{error}</p>
   {/if}
