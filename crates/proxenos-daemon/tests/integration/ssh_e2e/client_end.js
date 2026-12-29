@@ -9,7 +9,9 @@
 //             the answer; the client then stays open for another 8 s
 //   download  clients leave in the middle of a download, with bytes unread. Prints
 //             CONNECTS and how many ms each took to open its tunnel, "!" for one
-//             that got none. A failed run prints the times known at the first error
+//             that got none. A failed run prints the times known at the first error.
+//             Then the longest time between two turns of a 100 ms timer, and the
+//             guest's processor times before and after (owed t13/224)
 //   linger    one such client, which stands still for 5 s first
 //   upload    the destination reads nothing. One tunnel measures how much the whole
 //             path holds; then `COUNT` tunnels send amounts around that, so that the
@@ -72,10 +74,30 @@ async function farewell() {
   await sleep(8000);
 }
 
+// The times of all processors together since the start, in 1/100 s: user, nice, system,
+// idle, iowait, irq, softirq, steal, and two more. "steal" is what the machine below did
+// not give. As the kernel prints them, for a person to read. An error is printed in their
+// place: a figure must not hide what the test found.
+function processorTimes() {
+  try {
+    return fs.readFileSync("/proc/stat", "utf8").split("\n", 1)[0];
+  } catch (error) {
+    return String(error);
+  }
+}
+
 // Each client reads a little, stands still until the path behind it is full, and
 // closes.
 async function download(count = COUNT, still = 1000) {
   const took = [];
+  const before = processorTimes();
+  let [turn, pause] = [performance.now(), 0];
+  const look = () => {
+    const now = performance.now();
+    [turn, pause] = [now, Math.max(pause, now - turn)];
+  };
+  // It does not keep a script alive whose connections have all gone.
+  setInterval(look, 100).unref();
   const clients = Array.from({ length: count }, async () => {
     const from = performance.now();
     const ms = () => Math.round(performance.now() - from);
@@ -94,7 +116,10 @@ async function download(count = COUNT, still = 1000) {
   try {
     await Promise.all(clients);
   } finally {
+    look();
     console.log(`CONNECTS ${took.join(" ")}`);
+    console.log(`LONGEST PAUSE ${Math.round(pause)} ms`);
+    console.log(`GUEST BEFORE ${before}\nGUEST AFTER ${processorTimes()}`);
   }
 }
 
