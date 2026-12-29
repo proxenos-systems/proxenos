@@ -1,6 +1,13 @@
 # future/0106 — RSA host-key signature verification is confined to 2048–4096-bit moduli
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness (2026-12-28) — the wrong reason is fixed, with `ssh-key` 0.7.1
+> (`future/0244`): a signature by an RSA host key outside 2048 to 4096 bits is now
+> `bind_signature_unsupported` ("cannot check"). The range itself stays, by decision: `ssh-key` 0.7
+> would verify 1024 to 8192 bits, and `HostKey::verify` refuses what lies outside before it calls
+> the crate. The broker's README states it. Pinned by `hostkey_rsa_size_table.rs`: both of its
+> tests fail without the check. What opens this again: a real server with an RSA host key over
+> 4096 bits. The text below is as it was filed.
 > **Kind:** limitation
 > **Blocking:** Not blocking. Measured 2026-09-05 (gortyn/3.1, a scratch
 > program over `HostKey::parse` + `HostKey::verify` with throwaway

@@ -62,7 +62,7 @@
 
 **[29](./29-a-re-verified-splice-trailers-run-has-no-durable-verdict.md)** a `Re-verified:` splice trailer's run has no durable verdict — Owed · hardening · later-phase.
 
-**[30](./30-rustsec-2026-0387-is-ignored-until-ssh-key-0-7.md)** RUSTSEC-2026-0387 is an accepted ignore until the move to ssh-key 0.7 — Owed · limitation · later-phase.
+**[30](./30-rustsec-2026-0387-is-ignored-until-ssh-key-0-7.md)** RUSTSEC-2026-0387 is an accepted ignore until the move to ssh-key 0.7 — Fixed · limitation · later-phase. Fixed: 3c00fd47 (2026-12-28) — `ssh-key` 0.7.1 is on the 0.14 curve crates, so `crypto-bigint` 0.5.5 has left the root lock and the broker's fuzz lock. The ignore, the route guard in the root `deny.toml` and the five bans in `ee/deny.toml` went in the same pull request, and the row in the advisory table says so. No test pins it: the scheduled check reports the advisory again if the old release comes back. RUSTSEC-2023-0071 (`rsa`) went with it. The text below is as it was filed.
 
 **[31](./31-the-artifact-actions-still-target-node-20.md)** the artifact actions still target Node 20 — Fixed · hardening · later-phase. Fixed: PR #945 (2026-12-15) — shipped .github/workflows/ci.yml::upload-artifact; deviation `release.yml` has not run with these pins, and the first release tag will be its first run of them, and `fuzz-explore.yml`'s upload step has run with them but has had nothing to upload; pin none a version pin in a workflow file, which no test in the repository can run; run none; applies when always
 
