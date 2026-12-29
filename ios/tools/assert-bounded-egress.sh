@@ -46,9 +46,12 @@
 #      EVERY .swift file under the target for the idioms that give a URL to
 #      Safari, a web view or another app: a hand-off opens no app-level
 #      socket, so check 1 cannot see one, yet it is still the app sending the
-#      user somewhere.
+#      user somewhere;
+#   7. exactly one file asks Apple for the person's age range, and it is
+#      AgeCheck.swift: a system query of its own, asked only before the first
+#      root.
 #
-# Checks 3, 4, 5 and 6 are proven to still FAIL on injected violations by
+# Checks 3 to 7 are proven to still FAIL on injected violations by
 # ios/tools/test-assert-bounded-egress.sh (the P23 rule: an edit to a check is
 # not trusted until it is shown to fire).
 #
@@ -970,6 +973,24 @@ if [ -z "$why6" ]; then
 else
   bad "system URL hand-offs are not confined to the two pinned policy URLs"
   printf '%s' "$why6" | while read -r m; do [ -n "$m" ] && note "$m"; done
+fi
+
+# --- 7. Apple's age range is asked for from one file ------------------------
+# One fixed text, wherever it stands in a line, so an attribute or an access
+# level before it changes nothing. As in check 6, a comment that holds it is
+# reworded.
+AGE_CHECK="$APP_DIR/AgeCheck.swift"
+AGE_IMPORT='import DeclaredAgeRange'
+age_files=""
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  if grep -qF "$AGE_IMPORT" "$f" 2>/dev/null; then age_files="${age_files:+$age_files }$f"; fi
+done <<<"$swift_files"
+if [ "$age_files" = "$AGE_CHECK" ]; then
+  pass "Apple's age range is asked for from $(basename "$AGE_CHECK") alone"
+else
+  bad "Apple's age range is not asked for from one file"
+  note "'$AGE_IMPORT' is in: ${age_files:-no file}; expected $AGE_CHECK alone"
 fi
 
 # Informational: the ONE origin each build may reach, echoed so a reviewer

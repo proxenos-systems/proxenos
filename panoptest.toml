@@ -595,7 +595,7 @@ cmd = ["ios/tools/test-assert-bounded-egress.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "10m"
-description = "mutation harness for assert-bounded-egress.sh checks 3-6"
+description = "mutation harness for assert-bounded-egress.sh checks 3-7"
 
 # {work} must be a path that does NOT exist yet (an existing directory, even
 # an empty one, is refused). A relative path resolves from the tree root, so
