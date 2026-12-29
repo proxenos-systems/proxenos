@@ -1285,6 +1285,8 @@ jobs:
             **Source code of the third-party software in these files.** The macOS app: `source-macos-guest` and `source-runtimes`. The Linux proxd bundle: `source-linux-guests` and `source-runtimes`. The AppImage: those two and `source-appimage`. Proxenos's own source is this repository at the release's tag.
 
             **The guest images in these files** are listed by sha256 in `guest-images.sha256`. To rebuild one and compare, use an Apple Silicon Mac with Docker, check out this tag, and run `scripts/rebuild-guest-image.sh macos` for the guest in the macOS app, or `scripts/rebuild-guest-image.sh linux` for the Firecracker guest in the AppImage and the Linux proxd bundle. This works as long as Debian's snapshot archive and the other downloads are served. A match shows that our build machines added nothing to these images. It says nothing about the app, `proxd`, or the packages inside.
+
+            **Where these files come from.** For `Proxenos.dmg`, the `.AppImage` and the Linux proxd bundle (`.tar.zst`), GitHub keeps a signed record of the workflow run and the commit that the file came from. To check a file, you need a GitHub account and GitHub's command line tool `gh`, version 2.102.0 or newer. Put the file's name in place of `<file>`: `gh attestation verify <file> --repo proxenos-systems/proxenos --signer-workflow proxenos-systems/proxenos/.github/workflows/release.yml --source-ref refs/tags/${{ github.ref_name }}`. The record says where a file was made. It does not say that the file has no faults, or that we ever published it.
           files: |
             dist/dmg/Proxenos.dmg
             dist/macos/Proxenos.app.tar.gz
