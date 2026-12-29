@@ -21,7 +21,8 @@ socket holds data and the guest takes it, so the answer to a new connect can wai
 Job 162163664205 is the first failure since the test prints its connect times. The failed try: 16 connects took 428 to
 870 ms, and the next one was reset at 2677 ms. The passed try: 13 took 1553 to 1579 ms and 11 took 3551 to 3615 ms.
 Job 162289523321 failed both tries. In the first, 16 connects took 465 to 497 ms, one 766 ms and one 22634 ms; in the
-second, seven took 1448 to 1908 ms, one 10176 ms and four 19131 to 19179 ms. So a connect can wait for over 20 s.
+second, seven took 1448 to 1908 ms, one 10176 ms and four 19131 to 19179 ms. So a client can wait over 20 s for the
+result; how long the connect on vsock took, these times do not say.
 
 ## Bounds
 
@@ -40,12 +41,15 @@ second, seven took 1448 to 1908 ms, one 10176 ms and four 19131 to 19179 ms. So 
 
 ## Candidate fix
 
-1. Done with the pull request that files this item: the test prints how long each of its 24 connects took, on passed
-   runs too (`CLIENT-END CONNECTS`); a failed run prints the times known at the first error. Not cured, and older: if
-   the only fault is a connection that closes without an error, the script exits 0 and prints no such line.
-2. Find the cause: the source's reading above, or a VMM or guest CPU that did not run for a while.
-   The guest kernel's line "clocksource: Long readout interval" stands in three of the seven failed tries (160976715713,
-   161574719054, the first of 162289523321), and also in passed ones (162119442736, 162182235075). Its cause is not known.
-   A guess, not shown: the two groups of the passed try, 2 s apart, look like repeated SYNs on the guest's own loopback,
-   on the way to the relay (they come after 1 s and 3 s), which would be a second wait beside the one on vsock.
+1. Done: the test prints how long each of its 24 connects took (`CLIENT-END CONNECTS`), on a failed run those known at
+   the first error. Older, not cured: it prints no such line if the only fault is a client that waits for good (closed
+   without an error, never answered, or reset between its tunnel's 200 and the first byte).
+2. Find the cause: the source's reading above, or a VMM or guest CPU that did not run for a while. For this the test
+   prints, passed or failed, the longest time between two turns of a 100 ms timer in its client (`LONGEST PAUSE`) and
+   the processor times of guest and CI machine around the downloads (`GUEST`, `MACHINE`; in item 1's older cases only
+   `MACHINE`). Signs, not proof: a long pause says that the client stood still, not why; much "steal" in either points
+   to the machine below, little rules nothing out. No long pause (100 ms is none): the path, or a VMM or another guest
+   CPU that did not run. The guest kernel's "clocksource: Long readout interval" (failed tries 160976715713,
+   161574719054, the first of 162289523321; passed ones 162119442736, 162182235075): a check due every 0.5 s came after
+   over 1 s (Linux 6.18.70, `kernel/time/clocksource.c`), a late timer in the guest, why is not known.
 3. Then decide what the relay does when a connect takes long, and what its client is told.
