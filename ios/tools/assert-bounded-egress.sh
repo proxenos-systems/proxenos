@@ -304,8 +304,8 @@ fi
 
 # --- 2. no ATS exception ----------------------------------------------------
 # The app generates its Info.plist from build settings
-# (GENERATE_INFOPLIST_FILE = YES), so the pbxproj is where an exception would
-# actually live; any committed plist is checked too, for the day that changes.
+# (GENERATE_INFOPLIST_FILE = YES) and adds the keys of the committed one, so an
+# exception could live in the pbxproj or in a plist: both are checked.
 #
 # The premise first. A check that scans the wrong bytes prints the same PASS as
 # one that scans the right ones, and that PASS is quoted in commit bodies as
@@ -331,10 +331,10 @@ ats_hits="$(
       --exclude-dir=build --exclude-dir=xcuserdata 2>/dev/null || true
   } | sort -u
 )"
-# Reported, not hidden: how many plists git tracks, beside the pbxproj. It is 1
-# today, the Settings bundle's Root.plist. Counted from git and not from disk,
-# because build-ios.sh generates one more there, which is not committed. The
-# grep above reads that one too.
+# Reported, not hidden: how many plists git tracks, beside the pbxproj. It is 2
+# today: the app's Info.plist and the Settings bundle's Root.plist. Counted from
+# git and not from disk, because build-ios.sh generates one more there, which is
+# not committed. The grep above reads that one too.
 plists_committed="$(git ls-files 'ios/ProxenosRoot/*.plist' | grep -c . || true)"
 
 if [ -z "$ats_hits" ]; then

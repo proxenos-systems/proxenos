@@ -815,6 +815,13 @@ gets a surface).**
 > shows every refusal, each named by its position; see the phase-5
 > rider's amendment. "Mirrors mint" above now holds by construction.
 
+> **Amended (phone-ux, 2026-12-29, rr-operator-3272):** the third
+> composer exists: LLM Root prepares its own renewals, and the request for
+> a machine that is added on the phone. It shares no crate
+> and no fixtures with the other two, because its request never leaves
+> the phone. "No shared crate until a third composer exists" below is no
+> longer a plan for one.
+
 *What lands where:* `app/src-tauri/src/ceremony.rs` — the composer
 (pure v3 JSON emission + mint-rule validation) + a
 `compose_ceiling_request` command; fixture-parity tests against

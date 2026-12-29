@@ -1,6 +1,8 @@
 # Removing a machine or a permission from your mesh
 
-You remove a machine, or end a permission, on your phone. The phone signs a new
+You remove a machine, or end a permission, on your phone. For both, the phone
+needs a request file that a computer makes. Only a machine that still waits for
+its join code on the phone can be taken out without one. The phone signs a new
 member list or a new grant set. Nothing changes on your machines until they have
 it.
 
@@ -40,11 +42,13 @@ For a "Problem", the note says what to do. After it, in grey, stands proxd's own
 reason.
 
 - **Sign a new member list** or **Sign a new grant set:** do it on the phone. The
-  two machines have different ones with the same number.
+  two machines have different ones with the same number. For a new grant set the
+  phone needs a request file, as said at the top.
 - **Copy the files to that machine:** if the note stays, sign new ones on the
   phone.
 - **Check the clocks on both machines:** set the clock that is wrong.
-- **Remove that machine, then add it again:** do both on the phone.
+- **Remove that machine, then add it again:** do both on the phone. To remove it,
+  the phone needs a request file, as said at the top.
 - **Check the disk on that machine:** it has the new one, but may lose it at a
   restart.
 - **Put both machines on the same mesh:** let that machine leave its mesh and join
@@ -55,7 +59,7 @@ reason.
   and whether the member list names it.
 - **Check that machine:** normally, a machine in order does not cause this. Update
   Proxenos there. If the note stays, or if somebody else may have used that
-  machine, remove it on the phone.
+  machine, remove it from the mesh, as said at the top.
 
 Another note does not need a "Problem":
 

@@ -420,11 +420,12 @@ struct MembershipRowMarkdown {
     @Test(arguments: ["**odin**", "_odin_", "`odin`", "[odin](https://example.invalid)"])
     func aMarkedUpNameRendersLiterally(name: String) throws {
         let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
-        let key = String(repeating: "c1", count: 32)
         func summary(_ prior: String) -> some View {
+            // Without a key: the line of eight words would be the widest one,
+            // and hide what the label does.
             NewMemberSummary(
                 reenrollmentOf: prior, enrollsAs: nil, endpointIDHex: endpoint,
-                capabilityPubkeyHex: key)
+                capabilityPubkeyHex: nil)
         }
         func row(_ name: String, detail: String = "…") -> some View {
             MemberRow(marker: .removed, title: name, detail: detail, color: .red)

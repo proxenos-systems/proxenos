@@ -52,7 +52,7 @@ struct ApprovalRows: View {
         return HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
                 row()
-                if change.checkWithSender { CheckWithSender() }
+                if model.warnsOfSender(change) { CheckWithSender() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .ownHeight()
@@ -182,6 +182,9 @@ struct ApprovalRows: View {
                     ApprovalGlyph.lanOnly.image
                         .foregroundStyle(.orange)
                 }
+                Text(verbatim: AddMachineCopy.withoutRelay)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
         // The grant-plane block (Chunk E): third in the screen order —
@@ -375,13 +378,11 @@ struct ApprovalRows: View {
             color: change.isAddition ? .blue : .orange)
     }
 
-    /// The way out, above the sign button. Prominent when the request
-    /// carries a change a renewal would not. No grant change is one, so the
-    /// grant diff, recomputed at each read, is left out.
+    /// The way out, above the sign button.
     @ViewBuilder
     private var closeButton: some View {
         let button = Button(action: close) { Text(verbatim: ApprovalShortCopy.close) }
-        if ApprovalChange.list(model.diff, nil).contains(where: \.checkWithSender) {
+        if model.closeStandsOut {
             button.buttonStyle(.borderedProminent)
         } else {
             button
@@ -430,6 +431,30 @@ struct ReviewHeader: View {
 
 /// What the review and a change's detail both read from the screen's model.
 extension CeremonyModel {
+    /// A request made on this phone has no sender to ask: the person took the
+    /// machine out, or added it, a moment ago.
+    func warnsOfSender(_ change: ApprovalChange) -> Bool {
+        origin == .file && change.checkWithSender
+    }
+
+    /// Whether "Close without signing" is the prominent button: when the
+    /// request carries a change a renewal would not. In a request made on this
+    /// phone a removal is not one, the person just asked for it. A new machine
+    /// with a key that a member gave up is, in this request too: that member may
+    /// have been removed because it was lost. No grant change is one, so the
+    /// grant diff, recomputed at each read, is left out.
+    var closeStandsOut: Bool {
+        ApprovalChange.list(diff, nil).contains { change in
+            switch (origin, change) {
+            case (.thisPhone, .removedMember): return false
+            case (.thisPhone, .newMember(let row)):
+                return row.continuityOfUUID != nil
+                    || !(row.endpointHolders + row.capabilityKeyHolders).isEmpty
+            default: return change.checkWithSender
+            }
+        }
+    }
+
     /// The operator's local display name for an identity: the petname
     /// map's entry, else the trailing uuid fragment. Naming comes from
     /// THIS side, never the wire.
@@ -449,13 +474,19 @@ extension CeremonyModel {
     func distinctName(
         _ uuid: String, lastPetname: String? = nil, withID: Bool = false
     ) -> String {
-        guard let name = lastPetname ?? baseline?.petnames?[uuid], name != uuid else {
+        Self.distinctName(uuid, lastPetname: lastPetname, withID: withID, in: baseline)
+    }
+
+    static func distinctName(
+        _ uuid: String, lastPetname: String? = nil, withID: Bool = false, in record: Baseline?
+    ) -> String {
+        guard let name = lastPetname ?? record?.petnames?[uuid], name != uuid else {
             // A name from before the ids is its own id, and stands whole.
-            return DeviceIdentity.isCanonicalDeviceUUID(uuid) ? displayName(uuid) : uuid
+            return DeviceIdentity.isCanonicalDeviceUUID(uuid) ? "…\(uuid.suffix(12))" : uuid
         }
         let bearers =
-            (baseline?.petnames ?? [:]).values.filter { $0 == name }.count
-            + (baseline?.tombstones ?? []).filter { $0.lastPetname == name }.count
+            (record?.petnames ?? [:]).values.filter { $0 == name }.count
+            + (record?.tombstones ?? []).filter { $0.lastPetname == name }.count
         return withID || bearers > 1 ? "\(name) (…\(uuid.suffix(12)))" : name
     }
 

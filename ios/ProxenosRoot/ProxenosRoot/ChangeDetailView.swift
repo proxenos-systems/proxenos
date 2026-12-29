@@ -275,7 +275,7 @@ struct ChangeDetailRows: View {
                 }
                 if let detail = ChangeDetail(change, model: model) {
                     Text(verbatim: detail.action).font(.callout.bold())
-                    if change.checkWithSender { CheckWithSender() }
+                    if model.warnsOfSender(change) { CheckWithSender() }
                     facts(detail.facts)
                     if !detail.before.isEmpty {
                         Text(verbatim: "Before").font(.callout.bold())

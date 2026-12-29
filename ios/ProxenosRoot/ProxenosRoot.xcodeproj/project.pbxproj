@@ -487,6 +487,7 @@
 				DEVELOPMENT_TEAM = UFJ6SAQ6QR;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "LLM Root";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Authorizes signing with the Secure-Enclave mesh root.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -521,6 +522,7 @@
 				DEVELOPMENT_TEAM = UFJ6SAQ6QR;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "LLM Root";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Authorizes signing with the Secure-Enclave mesh root.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -555,6 +557,7 @@
 				DEVELOPMENT_TEAM = UFJ6SAQ6QR;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "LLM Root Beta";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Authorizes signing with the Secure-Enclave mesh root.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

@@ -38,8 +38,9 @@ struct MachineIdentity: Equatable {
     /// caller opens the access first (`startAccessingSecurityScopedResource`).
     init(file: URL) throws {
         guard let handle = try? FileHandle(forReadingFrom: file),
-            let text = try? handle.read(upToCount: Self.maxBytes + 1)
-        else { throw AddMachineRefusal.notAnIdentity }
+            // `nil` at the end of an empty file.
+            let text = try? handle.read(upToCount: Self.maxBytes + 1) ?? Data()
+        else { throw AddMachineRefusal.unreadableFile }
         try self.init(text)
     }
 
@@ -58,7 +59,7 @@ struct MachineIdentity: Equatable {
 }
 
 enum AddMachineRefusal: Error, LocalizedError, Equatable {
-    case notAnIdentity, damaged
+    case notAnIdentity, unreadableFile, damaged
     case inTheMesh(String)
     case noRoot, noMemberList, noRelayList
 
@@ -67,6 +68,8 @@ enum AddMachineRefusal: Error, LocalizedError, Equatable {
         case .notAnIdentity:
             return "This is not a machine's identity. Copy the whole line that proxd identity "
                 + "prints, or choose its file."
+        case .unreadableFile:
+            return AddMachineCopy.fileUnreadable
         case .damaged:
             return "This identity is damaged. Run proxd identity on the machine again."
         case .inTheMesh(let name):
@@ -122,13 +125,20 @@ extension MachineIdentity {
 }
 
 extension MachineIdentity.Compared {
-    /// The record as it stands, with this machine. `without` as in a renewal.
+    /// The record as it stands, with this machine under the name that the
+    /// person left it: an emptied one is none. `without` as in a renewal.
     func request(
-        from records: CeremonyEngine.StoredRecords, rootExists: Bool, without: Set<String> = []
+        named name: String, from records: CeremonyEngine.StoredRecords, rootExists: Bool,
+        without: Set<String> = []
     ) throws -> CeremonyRequest {
         let (baseline, relays) = try MachineIdentity.standing(
             records, rootExists: rootExists, adding: identity, without: without)
+        let empty = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let new = CeremonyRequest.New(
+            endpointIDHex: identity.entry.endpointIDHex,
+            capabilityPubkeyHex: identity.entry.capabilityPubkeyHex,
+            proposedPetname: empty ? nil : name)
         return try Renewal.prepared(
-            from: baseline, relays: relays, new: [identity.entry], without: without)
+            from: baseline, relays: relays, new: [new], without: without)
     }
 }

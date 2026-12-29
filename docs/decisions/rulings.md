@@ -6893,7 +6893,7 @@ Field meanings:
 
 - **Date:** 2026-11-15
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3476
 - **Question:** Where does the join base part (the first build of the join design: the daemon's join, leave and identity commands) write the machine's identity file
   for the phone, and under what extension? The extension came from a scratch
   build and was unruled.

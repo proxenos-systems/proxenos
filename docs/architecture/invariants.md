@@ -5025,10 +5025,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     field, a discovered value, or anything a ceremony request can
     influence. "One client" is the property; "a small number" is not.
   - **No App Transport Security exception**, so the one client cannot be
-    pointed at a plaintext or otherwise-weakened origin. (The app generates
-    its `Info.plist` from build settings, so an exception would live as
-    `INFOPLIST_KEY_NSAppTransportSecurity*` in the pbxproj — that is where
-    the check looks.)
+    pointed at a plaintext or otherwise-weakened origin. (Xcode generates the
+    app's `Info.plist` from build settings and merges the committed
+    `ios/ProxenosRoot/Info.plist` into it, so an exception would live as
+    `INFOPLIST_KEY_NSAppTransportSecurity*` in the pbxproj or as
+    `NSAppTransportSecurity` in that file: the check looks in both.)
   - **The ceremony and signing paths stay byte-unchanged**, proven from each
     path's entry (mode and blob) in the commit, the index and the work tree
     rather than asserted, apart from an exact, commit-cited transition listed
@@ -6523,10 +6524,17 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   parity is fixture-pinned in the app core's tests. The phone's diff +
   replay ledger remain the gate; the app never signs and holds no key
   custody.
-  LLM Root is a third composer, for a renewal alone: it prepares the
-  request from its own record (`existing[]` and `relays` as recorded,
-  `new` empty, `grants` pinned to `{"op":"none"}`), in memory, and it
-  passes the same decode checks and review. Its `installed_epoch` is the
+  LLM Root is a third composer, for a renewal or for one added machine:
+  it prepares the request from its own record (`existing[]` and `relays`
+  as recorded, `grants` pinned to `{"op":"none"}`), in memory, and it
+  passes the same decode checks and review. It shares no definition and
+  no fixtures with the other two, because its request never leaves the
+  phone. `new` is empty, or holds one machine: no request with it exists
+  before the person has entered the eight words which that machine shows
+  for its two keys. `existing[]` leaves out only a machine that was added
+  on this phone, whose join code was never entered, and that the person
+  chose to take out; the review shows it as removed.
+  Its `installed_epoch` is the
   epoch this phone last signed: it says nothing about the fleet and its
   floor can never refuse, so on this path only what the phone keeps
   itself surfaces a restored or rolled-back record: the restore witness,

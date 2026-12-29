@@ -872,8 +872,9 @@ off before step 2, and on again at the end of step 6.
    [`seat-config.toml`](seat-config.toml) to the machine's `config.toml`,
    with agora-beta's endpoint id in place of the zeros, and leave out the
    coordinator lines that `proxd join` prints: their values are not filled in.
-   Then turn the switch on again. The join code it shows at the end is not needed: the phone has
-   no place to type it yet. Then the tester opens the app's Fleet pane: under
+   Then turn the switch on again. The join code it shows at the end is not
+   needed: the phone asks for one only when the machine was added on the
+   phone. Then the tester opens the app's Fleet pane: under
    Coordinator, the row that begins with the first 8 characters of
    agora-beta's endpoint id must show Connected "yes". That says only that
    the machine has reached the coordinator, not that the relay has taken the

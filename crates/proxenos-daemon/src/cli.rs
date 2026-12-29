@@ -179,8 +179,7 @@ pub enum Command {
     /// identity for the phone: one line of text, a file, and the eight
     /// key-binding words. Needs no root and no running daemon; the daemon
     /// must be stopped only when something has to be written (a key, or the
-    /// identity file). Output and flags may
-    /// change; the identity file's `.proxid` extension is PROVISIONAL.
+    /// identity file). Output and flags may change.
     Identity,
     /// Join the mesh the phone added this machine to: verify the root key and
     /// snapshot from the phone, confirm the root (type the 16 characters the

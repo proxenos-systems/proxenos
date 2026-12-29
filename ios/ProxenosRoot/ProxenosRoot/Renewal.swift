@@ -8,12 +8,15 @@ import Foundation
 /// signed.
 enum Renewal {
     enum Refusal: Error, LocalizedError, Equatable {
-        case noMachines, noMemberList, noRelayList
+        case noMachines, takesOutAll, noMemberList, noRelayList
 
         var errorDescription: String? {
             switch self {
             case .noMachines:
                 return "There are no machines to renew yet."
+            case .takesOutAll:
+                return "A mesh needs at least one machine, so a renewal can't take out all of "
+                    + "them. Tap \"Add a machine\" and choose \"Take it out\" there."
             case .noMemberList:
                 return "This phone has no record of your machines, or can't read it, so it "
                     + "can't renew them. Only an all-new request (an identity reset) can sign."
@@ -35,8 +38,9 @@ enum Renewal {
                 !rootExists && records.record == .absent && records.anchor == nil
             throw nothingSigned ? Refusal.noMachines : .noMemberList
         }
+        guard !baseline.members.isEmpty else { throw Refusal.noMachines }
         guard baseline.members.contains(where: { !without.contains($0.name) }) else {
-            throw Refusal.noMachines
+            throw Refusal.takesOutAll
         }
         // Never read as "no relays": the signing would take them all away.
         guard let relays = baseline.relays else { throw Refusal.noRelayList }

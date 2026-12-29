@@ -1,7 +1,7 @@
 # Adding a machine to your mesh
 
 This guide covers the machine's side of adding it to a mesh you manage from
-the Proxenos Root app on your phone. You run three commands on the machine:
+the LLM Root app on your phone. You run three commands on the machine:
 
 | Command | What it does |
 | --- | --- |
@@ -12,17 +12,11 @@ the Proxenos Root app on your phone. You run three commands on the machine:
 None of them starts the daemon. Their output and flags may still change
 between releases, so don't build scripts around them yet.
 
-**What the phone does today.** Proxenos Root does not yet have the steps
-this guide's step 2 describes: an "Add a machine" screen that takes the
-identity, the join block, and a place to type the join code. Until it does:
-
-- add the machine at a ceremony as you do now, with the two keys from the
-  identity line (`endpoint_id` and `capability_pubkey`);
-- give `proxd join` the two files the phone shares after the ceremony
-  (`root-pub.sec1` and `snapshot-1.bin`); the pasted block needs a phone app
-  that makes it;
-- `proxd join` still shows a join code at the end; there is nowhere to type
-  it yet, and nothing waits for it.
+**What the phone cannot do yet.** LLM Root cannot add a relay by itself. The
+first list of a mesh that uses a relay still comes from a request file that a
+computer makes. After that, "Add a machine" adds each further machine and keeps
+the relay. LLM Root also needs such a request file to remove a machine, unless
+that machine still waits for its join code on the phone.
 
 ## Before you start: stop the daemon
 
@@ -58,7 +52,7 @@ It prints one line of text (the machine's identity), saves the same line as
 `identity.proxid` in the state directory's `mesh` folder, and prints eight
 words. Send the line or the file to your phone (mail, a message, a shared
 folder or a nearby transfer all work: it holds only public keys and the
-machine's name). The `.proxid` extension is provisional.
+machine's name).
 
 The name is the one the daemon pins on its first start: the `--node-name`
 or `PROXENOS_NODE_NAME` that start is given, or else this machine's host
@@ -74,12 +68,26 @@ keys exist, `proxd identity` shows them even while the daemon runs.
 
 ## 2. Add the machine on the phone
 
-(Not in Proxenos Root yet: see "What the phone does today" above.)
-In Proxenos Root, add the machine with the identity you sent. The phone asks
-for the eight words: check they match what `proxd identity` printed. When the
-phone has signed the new membership, it gives you the files for the machine:
-the mesh's root key and the signed member list, as two files or as one block
-of text.
+1. In LLM Root, tap **Add a machine**. Paste the line, or tap **Choose the
+   file** and pick `identity.proxid`. Opening that file from a mail or a message
+   can also bring you here.
+2. Enter the eight words, in order. Read them on the machine itself, where
+   `proxd identity` printed them, never in the message that brought the
+   identity: only so do they show that the identity is that machine's. For each
+   word, type its first letters and tap it. If the words don't match, nothing is
+   added.
+3. Change the name if you like. It stays on the phone.
+4. Tap **Review and sign**. The review shows what changes in your mesh, with the
+   new machine and its eight words. Then sign.
+5. The phone now shows **Finish on** and the machine's name. It gives you the
+   files for the machine: the mesh's root key and the signed member list, as two
+   files or as one block of text. Go on with step 3 below.
+
+You can leave that screen and come back: LLM Root's first screen lists each
+machine that is "waiting for its join code". Before the next request it asks
+what to do with such a machine. **Keep it** if it joined and you no longer have
+its code. **Take it out** leaves it out of the next list you sign. If it did
+join, it loses its place in the mesh with that list.
 
 ## 3. Join
 
@@ -102,17 +110,22 @@ proxd join -
 
 `proxd join` first checks that the member list is signed by the root key it
 came with, and that it names this machine's own keys. Then it asks you to
-type 16 characters: the Fingerprint that the phone shows when you tap "Show
-root key QR + fingerprint" (four groups of four), not the "Public key" line
-of its first screen. It shows nothing of the key it received until what you
+type 16 characters: the ones that the phone shows on its "Finish on" screen
+(four groups of four). They are also the Fingerprint under "Show root key QR +
+fingerprint", not the "Public key" line of its first screen.
+It shows nothing of the key it received until what you
 type matches: read the characters from the phone, never from the message
 that carried the files.
 For an unattended install, give them with `--root-fingerprint`.
 
 When it has installed the files, it writes this mesh's settings to
 `join.toml`, beside `config.toml` in the state directory, and shows a join
-code. Type the join code into the phone to finish (once the phone has the
-step; see "What the phone does today"). Then start the daemon.
+code. Type the join code into the phone's "Finish on" screen to finish: the
+phone then says that the machine has joined. A machine that a request file
+added has no such screen, and needs no code.
+If the mesh had machines before, copy the same member list over the one that one
+of them uses, as the phone says: the others take it from there. Then start the
+daemon.
 
 `proxd join` wrote `join.toml`, a next join replaces it, and `proxd leave`
 removes it, with anything you add to it. Your own settings go in
@@ -171,8 +184,9 @@ seconds, with or without a coordinator. Grant sets travel the same way.
 `proxd join` prints lines to add to `config.toml`. They include a
 `[[mesh.peers]]` entry for each machine already in the mesh, and this
 machine's own entry, which you add to each of the other machines'
-`config.toml`. Each of those machines' firewalls must also let this machine's
-address through.
+`config.toml`. Then restart the daemon there: it reads that file only when it
+starts. Each of those machines' firewalls must also let this machine's address
+through.
 The printed lines also turn on LAN discovery (`lan_discovery = true`), which
 a mesh with no relay needs to find its peers. On a Mac it is off by default,
 because while proxd runs it can disrupt the Mac's own discovery of printers,
@@ -317,7 +331,11 @@ Backups, such as Time Machine, carry copies of them.
 
 Replace them:
 
-1. On the phone, remove this machine from the mesh. The other machines
+1. Remove this machine from the mesh. If it still waits for its join code on
+   the phone, tap **Renew certificates** there, choose **Take it out** and
+   sign (if it is your only machine, leave it for now: the phone asks about it
+   at step 5, choose **Take it out** there). Otherwise the phone needs a request
+   file for that (see "What the phone cannot do yet" above). The other machines
    stop trusting the old keys once they have the new member list.
    In a mesh with no relay, and no coordinator other than this machine, put the
    new member list on one of the other machines: the rest take it from there
@@ -347,11 +365,11 @@ Replace them:
    `proxd join` reads its settings, and add only printed lines it doesn't
    already have. If your mesh has no relay, also replace this
    machine's old `[[mesh.peers]]` entry on each of the other machines with
-   the new one `proxd join` prints. They let it in only once each has the
-   member list you gave `proxd join`: put that list on one of them, and the
-   others take it from there. If this machine serves the mesh's coordinator
-   (`serve_coordinator = true`), the other machines' coordinator entry
-   still names its old `endpoint_id`, and they stop getting membership
-   updates from it, so they keep trusting the old keys until they have
+   the new one `proxd join` prints, and restart the daemon there. They let it
+   in only once each has the member list you gave `proxd join`: put that list on
+   one of them, and the others take it from there. If this machine serves the
+   mesh's coordinator (`serve_coordinator = true`), the other machines'
+   coordinator entry still names its old `endpoint_id`, and they stop getting
+   membership updates from it, so they keep trusting the old keys until they have
    the new member list: put it on one of them, and the others take it from
    there.

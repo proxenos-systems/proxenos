@@ -142,7 +142,9 @@ struct MachineIdentityTests {
         try (good + Data(repeating: UInt8(ascii: "\n"), count: MachineIdentity.maxBytes))
             .write(to: file)
         #expect(throws: AddMachineRefusal.notAnIdentity) { try MachineIdentity(file: file) }
-        #expect(throws: AddMachineRefusal.notAnIdentity) {
+        try Data().write(to: file)
+        #expect(throws: AddMachineRefusal.notAnIdentity) { try MachineIdentity(file: file) }
+        #expect(throws: AddMachineRefusal.unreadableFile) {
             try MachineIdentity(file: file.appendingPathExtension("absent"))
         }
     }
@@ -174,7 +176,8 @@ struct MachineIdentityTests {
 struct AddMachineRequestTests {
     @Test func itAddsTheOneMachineAndChangesNothingElse() throws {
         let new = try compared(machine())
-        let request = try new.request(from: records(record()), rootExists: true)
+        let request = try new.request(
+            named: "studio", from: records(record()), rootExists: true)
         #expect(request.new == [new.identity.entry])
         #expect(request.existing.map(\.uuid) == [desk, laptop])
         #expect(request.existing.map(\.endpointIDHex) == [publicKey(11), publicKey(13)])
@@ -182,25 +185,27 @@ struct AddMachineRequestTests {
         #expect(request.relays == [relay])
         #expect(request.grants == .none)
         #expect(request.installedEpoch == 3)
-        let again = try new.request(from: records(record()), rootExists: true)
+        let again = try new.request(
+            named: "studio", from: records(record()), rootExists: true)
         #expect(again.ceremonyID != request.ceremonyID)
     }
 
     @Test func aNewRootTakesItsFirstMachineWithoutARelay() throws {
         let fresh = Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:])
-        let request = try compared(machine()).request(from: records(fresh), rootExists: true)
+        let request = try compared(machine()).request(
+            named: "studio", from: records(fresh), rootExists: true)
         #expect(request.existing.isEmpty && request.new.count == 1)
         #expect(request.relays == [])
     }
 
     @Test func aMachineThatNeverJoinedCanBeLeftOut() throws {
         let request = try compared(machine()).request(
-            from: records(record()), rootExists: true, without: [laptop])
+            named: "studio", from: records(record()), rootExists: true, without: [laptop])
         #expect(request.existing.map(\.uuid) == [desk])
         let renewal = try Renewal.request(
             from: records(record()), rootExists: true, without: [laptop])
         #expect(renewal.existing.map(\.uuid) == [desk] && renewal.new.isEmpty)
-        #expect(throws: Renewal.Refusal.noMachines) {
+        #expect(throws: Renewal.Refusal.takesOutAll) {
             try Renewal.request(
                 from: records(record()), rootExists: true, without: [desk, laptop])
         }
@@ -227,7 +232,8 @@ struct AddMachineRequestTests {
                 try machine.check(against: stored, rootExists: rootExists)
             }
             let late = refused {
-                _ = try compared(machine).request(from: stored, rootExists: rootExists)
+                _ = try compared(machine).request(
+                    named: "studio", from: stored, rootExists: rootExists)
             }
             #expect(early == late)
             return early
@@ -396,6 +402,35 @@ struct PendingAddsTests {
         let waiting = try #require(try adds.all().first)
         #expect(!waiting.accepts(old))
         #expect(waiting.codes == [3: three, 4: four])
+    }
+
+    /// A new capability key alone changes no code: the machine is the same member
+    /// and shows its code only once.
+    @Test func aNewCapabilityKeyAloneLeavesTheCodes() throws {
+        try adds.add(laptopAdd)
+        let list3 = try export(3, list: "three")
+        try adds.settle(records(record()), root: ownRoot, exports: [list3])
+        let changed = record(
+            epoch: 4,
+            members: [
+                .init(
+                    name: laptop, endpointIDHex: publicKey(13), capabilityPubkeyHex: publicKey(22))
+            ])
+        try adds.settle(
+            records(changed), root: ownRoot, exports: [export(4, list: "four"), list3])
+        let waiting = try #require(try adds.all().first)
+        let (three, four) = (try code("three"), try code("four"))
+        #expect(waiting.accepts(three) && waiting.accepts(four))
+    }
+
+    /// The folder takes no file: the machine is not noted, and that is no list
+    /// that cannot be read.
+    @Test func aMachineThatCannotBeNotedIsToldApart() throws {
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        #expect(throws: PendingAdds.Failure.notSaved) { try adds.add(laptopAdd) }
     }
 
     /// Written before the signing. A stop of the app before the record is saved

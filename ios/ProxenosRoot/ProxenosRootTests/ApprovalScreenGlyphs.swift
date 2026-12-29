@@ -565,6 +565,75 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
     ]
 }
 
+/// Every state of the rows of "Add a machine", with the longest name a machine
+/// may propose. Its button is drawn with the two under it.
+@MainActor
+func newMachineRows() throws -> [(String, AnyView)] {
+    let adds = PendingAdds(
+        file: FileManager.default.temporaryDirectory
+            .appendingPathComponent("rows-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("PendingAdds.json"))
+    try adds.add(PendingAdd(uuid: seat, name: "", endpointIDHex: endpoint(1), epoch: 3))
+    func phone() -> CeremonyModel {
+        CeremonyModel(
+            store: AnchorBackedBaselineStore.healthy(
+                Baseline(
+                    lastSignedEpoch: 3, members: [seatMember], signedRequestDigests: [:],
+                    relays: [fsn1], petnames: [seat: longestName])),
+            files: .temporary(), adds: adds)
+    }
+    let identity = try MachineIdentity(
+        Data(
+            (#"{"endpoint_id":"\#(endpoint(2))","capability_pubkey":"\#(key(2))","#
+                + #""proposed_petname":"\#(longestName)"}"#).utf8))
+    func adding(_ words: [String]?) -> AnyView {
+        let model = phone()
+        if let words {
+            model.newMachine.take(identity)
+            for word in words { model.newMachine.enter(word) }
+        }
+        return AnyView(NewMachineRows(model: model, chooseFile: {}))
+    }
+    let files = WaitingMachine.Files(
+        urls: [], listName: "snapshot-18446744073709551615.bin", text: "",
+        fingerprint: RootFingerprint.short(x963: Data([4])))
+    func finish(
+        _ files: WaitingMachine.Files?, others: Bool = true, relay: Bool = false,
+        unreadable: Bool = false,
+        _ answer: CeremonyModel.CodeAnswer? = nil
+    ) -> AnyView {
+        AnyView(
+            FinishRows(
+                machine: WaitingMachine(
+                    uuid: seat, name: longestName, files: files, rootUnreadable: unreadable,
+                    meshHasOthers: others, meshHasRelay: relay),
+                check: { _ in nil }, later: {}, answer: answer))
+    }
+    let first = phone()
+    let waiting = try #require(first.waiting.first)
+    var rows = [
+        ("first screen", AnyView(CeremonyRows(model: first, importRequest: {}))),
+        ("identity", adding(nil)),
+        ("no word", adding([])),
+        ("seven words", adding(Array(repeating: "massachusetts", count: 7))),
+        ("no match", adding(Array(repeating: "massachusetts", count: 8))),
+        ("the name", adding(identity.words)),
+        ("finish, no relay", finish(files)),
+        ("finish, relay, first machine", finish(files, others: false, relay: true)),
+        ("finish, wrong code", finish(files, .wrong)),
+        ("finish, joined", finish(files, .joined)),
+        ("finish, no files", finish(nil)),
+        ("finish, no key", finish(nil, unreadable: true)),
+        ("the question", AnyView(JoinQuestionRows(model: first, machine: waiting))),
+    ]
+    try Data("{ not a list".utf8).write(to: adds.file)
+    let unreadable = phone()
+    try #require(unreadable.waitingUnreadable)
+    rows.append(
+        ("list unreadable", AnyView(CeremonyRows(model: unreadable, importRequest: {}))))
+    return rows
+}
+
 @MainActor
 private func detailRows(_ model: CeremonyModel, _ index: Int) -> ChangeDetailRows {
     ChangeDetailRows(model: model, index: .constant(index), back: {})
@@ -581,6 +650,7 @@ struct ApprovalScreenGlyphs {
     /// So are the icon guide, the unchanged members and the review's header.
     @MainActor
     @Test func noRowShowsAGlyphItsValueDoesNotHold() throws {
+        let addMachine = try newMachineRows()
         for width in phoneWidths {
             for size in sizes {
                 let at = "\(Int(width)) pt, \(size)"
@@ -593,6 +663,9 @@ struct ApprovalScreenGlyphs {
                         "header, \(origin), \(at)")
                 }
                 expectWhole(counted(RenewRows {}, size, phoneWidth: width), "renew, \(at)")
+                for (name, rows) in addMachine {
+                    expectWhole(counted(rows, size, phoneWidth: width), "\(name), \(at)")
+                }
             }
         }
         for (name, model, shows) in cases() {
@@ -1124,6 +1197,9 @@ struct ApprovalFormLayout {
             try await expectWhole(name, ReviewView(model: model, close: {}))
         }
         try await expectWhole("icon guide", IconGuideView())
+        for (name, rows) in try newMachineRows() {
+            try await expectWhole(name, Form { rows })
+        }
     }
 
     /// Signing clears the request and reloads the records while the review is
@@ -1534,7 +1610,8 @@ struct ApprovalRowSources {
     static let files = [
         "ApprovalRows.swift", "MembershipRows.swift", "GrantCardView.swift",
         "ApprovalGlyph.swift", "ApprovalShortCopy.swift", "ChangeDetailView.swift",
-        "IconGuideView.swift", "UnchangedMembersView.swift",
+        "IconGuideView.swift", "UnchangedMembersView.swift", "AddMachineCopy.swift",
+        "AddMachineViews.swift",
     ]
 
     /// The views whose first argument may be a localizable title.
