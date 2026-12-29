@@ -184,8 +184,9 @@ pub enum Command {
     Identity,
     /// Join the mesh the phone added this machine to: verify the root key and
     /// snapshot from the phone, confirm the root (type the 16 characters the
-    /// phone shows), install them, and print the config lines and the join
-    /// code. The daemon must be stopped. Output and flags may change.
+    /// phone shows), install them, write this mesh's settings to join.toml, and
+    /// print the join code. The daemon must be stopped. Output and flags may
+    /// change.
     Join {
         /// The files from the phone (the root key and the snapshot, in any
         /// order, or a file holding the join block), or `-` to paste the join
@@ -196,11 +197,24 @@ pub enum Command {
         /// an unattended join. Without it, the join asks on the terminal.
         #[arg(long, value_name = "CHARACTERS")]
         root_fingerprint: Option<String>,
+        /// Only for a relay of your own with its own entitlement service: that
+        /// service's address (https://, a host and, if needed, a port). It
+        /// receives this mesh's root public key. With --managed-suffix.
+        #[arg(long, value_name = "ADDRESS")]
+        entitlement_url: Option<String>,
+        /// The host name that your own relays' names end in, such as
+        /// relay.example.org. With --entitlement-url.
+        #[arg(long, value_name = "HOST")]
+        managed_suffix: Option<String>,
+        /// The host of --entitlement-url once more, for an unattended join.
+        /// Without it, the join asks on the terminal.
+        #[arg(long, value_name = "HOST")]
+        confirm_entitlement_host: Option<String>,
     },
-    /// Remove what `proxd join` installed on this machine (the root key, the
-    /// snapshot and the join's record) and proxd's own copies of the member
-    /// list and of the grant set, and nothing else: the keys and config.toml
-    /// stay. The daemon must be stopped. Output may change.
+    /// Remove what `proxd join` installed on this machine (the settings file,
+    /// the root key, the snapshot and the join's record) and proxd's own copies
+    /// of the member list and of the grant set, and nothing else: the keys and
+    /// config.toml stay. The daemon must be stopped. Output may change.
     Leave,
     /// Show the key that the local model port (`http_listen`) asks for, alone
     /// on one line. The daemon makes it at its first start with the port on.
@@ -275,12 +289,17 @@ mod tests {
         let Some(Command::Join {
             inputs,
             root_fingerprint,
+            entitlement_url,
+            managed_suffix,
+            confirm_entitlement_host,
         }) = args.command
         else {
             panic!("not a join");
         };
         assert_eq!(inputs, vec![PathBuf::from("a"), PathBuf::from("-")]);
         assert_eq!(root_fingerprint.as_deref(), Some("ab12"));
+        let own = (entitlement_url, managed_suffix, confirm_entitlement_host);
+        assert_eq!(own, (None, None, None));
         assert!(Args::try_parse_from(["proxd", "join"]).is_err(), "no input");
         let args = Args::try_parse_from(["proxd", "leave", "--state-dir", "/tmp/j"]).unwrap();
         assert!(matches!(args.command, Some(Command::Leave)));

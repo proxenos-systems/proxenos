@@ -18,6 +18,14 @@
 //! is present but unmarked refuses the whole leave (it may be another
 //! program's, even with equal bytes).
 //!
+//! **The settings file** (`<state_dir>/join.toml`, `join_file.rs`) is written
+//! last, over a completed install. The record gets it as a third entry, marked,
+//! BEFORE the file is put in place, so a stop between the two leaves a mark with
+//! no file, which leave accepts. The mark alone is the evidence: a file that no
+//! longer reads is still the join's, since a start refused by it sends the person
+//! to leave. A file there that no record names is never adopted, replaced or
+//! deleted.
+//!
 //! **Custody.** Every file here is created owner-only from creation (Unix:
 //! mode 0600 at `open(2)` in the 0700 mesh directory; Windows:
 //! `create_custody_file`, the posture the daemon's trusted-file reader admits)
@@ -38,6 +46,9 @@
 //! Unix, before anything is installed; the root key's on Windows, when only the
 //! join's own record and the root key's temp file are in place, which `proxd
 //! leave` removes. A trust file never falls back to a rename or a copy (c3).
+//! The one list that is replaced is a finished join's own `snapshot.bin`, by a
+//! re-join's newer one ([`replace_snapshot`]); a list that a courier writes there
+//! between the re-join's last look and its rename is replaced too.
 //!
 //! **Ownership** (G(b)): the root is the join's while its bytes equal the
 //! recorded root; the snapshot is the join's while it verifies under the
@@ -56,6 +67,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::grants::{KEPT_SET_FILE, KEPT_SET_TEMP};
+use crate::join_file::JOIN_FILE;
 use crate::kept_list::{KEPT_LIST_FILE, KEPT_LIST_TEMP};
 
 /// The trust files' names under `<state_dir>/mesh/` (the daemon's defaults,
@@ -67,11 +79,13 @@ pub const RECORD_FILE: &str = "join-install.json";
 pub const RECORD_TEMP: &str = "join-install.json.tmp";
 const ROOT_TEMP: &str = "root-pub.sec1.join-tmp";
 const SNAPSHOT_TEMP: &str = "snapshot.bin.join-tmp";
-const RECORD_VERSION: u32 = 1;
+const SETTINGS_TEMP: &str = "join.toml.join-tmp";
+/// The one version this build writes and reads.
+const RECORD_VERSION: u32 = 2;
 
-/// The installed root differs from, or equals, the one this join received.
-/// The base refuses both (rr-join-rebuild-1); they are kept apart so plan
-/// 1's re-join can later give [`RootRefusal::SameRoot`] its own path.
+/// The installed root differs from the one this join received, or equals it and
+/// no join record says that a join put it there ([`own_install`] takes the one
+/// that a join did install).
 #[derive(Debug, PartialEq, Eq)]
 pub enum RootRefusal {
     /// The installed root's path, shown.
@@ -85,8 +99,9 @@ impl std::fmt::Display for RootRefusal {
         match self {
             RootRefusal::SameRoot(path) => write!(
                 f,
-                "this machine already has this mesh's root key installed ({path}). This build \
-                 has no re-join: to join this mesh again, run `proxd leave` first, then join"
+                "this machine already has this mesh's root key installed ({path}), and no join \
+                 record says this command put it there, so the join will not replace or adopt it. \
+                 If it is not needed, move it away, then join again"
             ),
             RootRefusal::DifferentRoot(path) => write!(
                 f,
@@ -137,8 +152,13 @@ impl Record {
             root_pub_hex: proxenos_types::hex(root_pub),
             endpoint_id_hex: proxenos_types::hex(endpoint_id),
             record_temp: rel(RECORD_TEMP),
-            files: expected_files(),
+            files: expected_files(false),
         }
+    }
+
+    /// Whether this record names the join's settings file.
+    fn names_settings(&self) -> bool {
+        self.files.iter().any(|f| f.path == JOIN_FILE)
     }
 }
 
@@ -146,8 +166,9 @@ fn rel(name: &str) -> String {
     format!("mesh/{name}")
 }
 
-fn expected_files() -> Vec<RecordFile> {
-    vec![
+/// The files that a record names, none marked; `settings`: the settings file too.
+fn expected_files(settings: bool) -> Vec<RecordFile> {
+    let mut files = vec![
         RecordFile {
             path: rel(ROOT_FILE),
             temp: rel(ROOT_TEMP),
@@ -158,11 +179,20 @@ fn expected_files() -> Vec<RecordFile> {
             temp: rel(SNAPSHOT_TEMP),
             linked: false,
         },
-    ]
+    ];
+    if settings {
+        files.push(RecordFile {
+            path: JOIN_FILE.to_string(),
+            temp: SETTINGS_TEMP.to_string(),
+            linked: false,
+        });
+    }
+    files
 }
 
-/// The points an install passes, in order: the test rigs stop a join at each
-/// to prove what a later join and leave do after an interruption there.
+/// The points an install and the settings' write pass, in order: the test rigs
+/// stop a join at each to prove what a later join and leave do after an
+/// interruption there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Point {
     RecordTempWritten,
@@ -177,6 +207,10 @@ pub enum Point {
     InstalledTempWritten,
     Installed,
     SnapshotTempRemoved,
+    SettingsMarkTempWritten,
+    SettingsMarked,
+    SettingsTempWritten,
+    SettingsPlaced,
 }
 
 /// The install's three seams: the link that places a trust file (and, except
@@ -225,6 +259,9 @@ pub struct Paths {
     pub record_temp: PathBuf,
     root_temp: PathBuf,
     snapshot_temp: PathBuf,
+    /// The join's settings file, beside `config.toml`, and its temporary file.
+    pub settings: PathBuf,
+    settings_temp: PathBuf,
     /// proxd's own kept member list and its temporary file: never the join's,
     /// so no record names them. Their names are proxd's own.
     kept: PathBuf,
@@ -246,6 +283,8 @@ impl Paths {
             record_temp: mesh.join(RECORD_TEMP),
             root_temp: mesh.join(ROOT_TEMP),
             snapshot_temp: mesh.join(SNAPSHOT_TEMP),
+            settings: state_dir.join(JOIN_FILE),
+            settings_temp: state_dir.join(SETTINGS_TEMP),
             kept: mesh.join(KEPT_LIST_FILE),
             kept_temp: mesh.join(KEPT_LIST_TEMP),
             kept_set: mesh.join(KEPT_SET_FILE),
@@ -291,8 +330,8 @@ impl Paths {
     fn by_hand_files(&self, proved: &[&PathBuf]) -> String {
         if proved.is_empty() {
             return "Nothing here is proved to be this join's, so no file is named for removal: \
-                    with the daemon stopped, check each file under the mesh directory yourself \
-                    before removing any"
+                    with the daemon stopped, check each file under the mesh directory, and \
+                    join.toml beside config.toml, yourself before removing any"
                 .to_string();
         }
         // Each path quoted (with escapes): a state directory named "seat, backup"
@@ -302,7 +341,8 @@ impl Paths {
             .iter()
             .any(|p| **p == self.root || **p == self.snapshot)
         {
-            ". Then remove the [mesh] table from config.toml, or the daemon will not start"
+            ". Then remove the [mesh] table from config.toml, if it has one, or the daemon will \
+             not start"
         } else {
             ""
         };
@@ -329,6 +369,101 @@ fn exists(path: &Path) -> Result<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e).with_context(|| format!("check {}", path.display())),
     }
+}
+
+/// Whether this machine's own finished join installed `received_root`, so that a
+/// join on it again is a re-join. `false` leaves the answer to
+/// [`check_destinations`]. A join that stopped part-way refuses, but for one that
+/// was writing the settings file its record names; so does a settings file that the
+/// record does not name. Nothing is changed.
+pub fn own_install(paths: &Paths, received_root: &[u8], endpoint_id: &[u8; 32]) -> Result<bool> {
+    paths.mesh_is_a_directory(NOTHING_INSTALLED_OR_REMOVED)?;
+    if read_in_custody(&paths.root)?.is_none_or(|root| root != received_root)
+        || !exists(&paths.record)?
+    {
+        return Ok(false);
+    }
+    for path in [
+        &paths.record,
+        &paths.root,
+        &paths.snapshot,
+        &paths.kept,
+        &paths.settings,
+        &paths.settings_temp,
+    ] {
+        if exists(path)? && !std::fs::symlink_metadata(path)?.file_type().is_file() {
+            bail!(
+                "{} is not a regular file (a link or a directory), so {NOTHING_INSTALLED_OR_REMOVED}",
+                path.display()
+            );
+        }
+    }
+    let record = read_in_custody(&paths.record)?
+        .context("the join record is gone")
+        .and_then(|bytes| parse_record(&bytes))
+        .with_context(|| {
+            format!(
+                "{} is not a join record this build reads, so {NOTHING_INSTALLED_OR_REMOVED}",
+                paths.record.display()
+            )
+        })?;
+    if record.root_pub_hex != proxenos_types::hex(received_root)
+        || record.endpoint_id_hex != proxenos_types::hex(endpoint_id)
+    {
+        bail!(
+            "{} is another join's record: it names another root key or another machine, so \
+             {NOTHING_INSTALLED_OR_REMOVED}",
+            paths.record.display()
+        );
+    }
+    let mut left = None;
+    if matches!(record.state, State::Installing) {
+        left = Some(&paths.record);
+    }
+    for temp in [&paths.record_temp, &paths.root_temp, &paths.snapshot_temp] {
+        if exists(temp)? {
+            left = Some(temp);
+        }
+    }
+    if let Some(left) = left {
+        bail!(
+            "a previous join on this machine was interrupted ({} is present): run `proxd \
+             leave` first, then join again",
+            left.display()
+        );
+    }
+    // A temporary file that the record names is the join's own, from a write that
+    // stopped: [`write_settings`] takes it away.
+    for path in [&paths.settings, &paths.settings_temp] {
+        if !record.names_settings() && exists(path)? {
+            bail!(
+                "{} is already present and no join record says this command put it there, so the \
+                 join will not replace or adopt it. If it is not needed, move it away, then join \
+                 again",
+                path.display()
+            );
+        }
+    }
+    Ok(true)
+}
+
+/// The member lists on the machine, in custody: `snapshot.bin`, and the one that
+/// proxd kept.
+pub fn lists(paths: &Paths) -> Result<[Option<Vec<u8>>; 2]> {
+    Ok([
+        read_in_custody(&paths.snapshot)?,
+        read_in_custody(&paths.kept)?,
+    ])
+}
+
+/// A re-join's newer list over the join's own `snapshot.bin`, whole or not at all.
+/// The record stands: leave judges the list by the recorded root.
+pub fn replace_snapshot(paths: &Paths, snapshot: &[u8], seams: &mut Seams<'_>) -> Result<()> {
+    write_new(&paths.snapshot_temp, snapshot, seams)?;
+    (seams.after)(Point::SnapshotTempWritten)?;
+    std::fs::rename(&paths.snapshot_temp, &paths.snapshot)
+        .with_context(|| format!("rename to {}", paths.snapshot.display()))?;
+    sync_dir(&paths.snapshot)
 }
 
 /// The join's checks before it installs anything (its caller holds the
@@ -390,6 +525,8 @@ pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
         (&paths.record_temp, "a join record's temporary file"),
         (&paths.root_temp, "a join's temporary file"),
         (&paths.snapshot_temp, "a join's temporary file"),
+        (&paths.settings, "a join's settings file"),
+        (&paths.settings_temp, "a join's temporary file"),
     ] {
         if exists(path)? {
             bail!(
@@ -470,6 +607,58 @@ pub fn install(
         "the join stopped part-way; nothing it placed is in use until the daemon starts: run \
          `proxd leave` to remove it, then join again",
     )
+}
+
+/// Write the join's settings file, the last of the join's writes: it turns the
+/// mesh on. Its caller holds the exclusion and has checked `contents`. A failure
+/// up to the rename leaves an earlier settings file as it was; if the sync after
+/// it fails, the new file is in place but may not outlast a power cut.
+pub fn write_settings(paths: &Paths, contents: &[u8], seams: &mut Seams<'_>) -> Result<()> {
+    let bytes = read_in_custody(&paths.record)?
+        .with_context(|| format!("{} is absent", paths.record.display()))?;
+    let mut record = parse_record(&bytes)?;
+    if record.names_settings() {
+        // The join's own, from a write that stopped part-way.
+        match std::fs::remove_file(&paths.settings_temp) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("remove {}", paths.settings_temp.display()));
+            }
+            _ => {}
+        }
+    } else {
+        if !matches!(record.state, State::Installed) {
+            bail!("the join's trust files are not all in place");
+        }
+        for path in [&paths.settings, &paths.settings_temp] {
+            if exists(path)? {
+                bail!(
+                    "{} is already present and no join record says this command put it there, \
+                     so the join will not replace or adopt it. If it is not needed, move it \
+                     away, then join again",
+                    path.display()
+                );
+            }
+        }
+        record.files = expected_files(true);
+        for file in &mut record.files {
+            file.linked = true;
+        }
+        write_record(
+            paths,
+            &record,
+            false,
+            seams,
+            [Point::SettingsMarkTempWritten, Point::SettingsMarked],
+        )
+        .context("name the settings file in the join's install record")?;
+    }
+    write_new(&paths.settings_temp, contents, seams)?;
+    (seams.after)(Point::SettingsTempWritten)?;
+    std::fs::rename(&paths.settings_temp, &paths.settings)
+        .with_context(|| format!("rename to {}", paths.settings.display()))?;
+    sync_dir(&paths.settings)?;
+    (seams.after)(Point::SettingsPlaced)?;
+    Ok(())
 }
 
 /// One trust file: an owner-only temp, written and synced, linked to its
@@ -670,6 +859,8 @@ pub fn leave(
         &paths.kept_temp,
         &paths.kept_set,
         &paths.kept_set_temp,
+        &paths.settings,
+        &paths.settings_temp,
     ] {
         match std::fs::symlink_metadata(path) {
             Ok(meta) if !meta.file_type().is_file() => bail!(
@@ -702,6 +893,8 @@ pub fn leave(
             &paths.kept_temp,
             &paths.kept_set,
             &paths.kept_set_temp,
+            &paths.settings,
+            &paths.settings_temp,
         ];
         // A temp that might be this machine's first record cannot be judged
         // without this machine's key: say so, naming the key, rather than
@@ -789,6 +982,22 @@ pub fn leave(
         );
     }
 
+    // The record names the settings file before the join writes it, or its temp:
+    // with a record that does not, neither can be the join's. Left there it would
+    // stop the daemon's start once the root is gone, so the whole leave refuses.
+    if !record.names_settings() {
+        for path in [&paths.settings, &paths.settings_temp] {
+            if exists(path)? {
+                bail!(
+                    "{} is present, but this machine's join record does not name it, so the join \
+                     did not write it and `proxd leave` removes nothing. If it is not needed, \
+                     move it away, then run `proxd leave` again",
+                    path.display()
+                );
+            }
+        }
+    }
+
     // The trust-file temps are the join's only by their content: the root
     // temp holds the recorded root; the snapshot temp verifies under the
     // RECORDED root, never a root it claims itself.
@@ -809,12 +1018,19 @@ pub fn leave(
         return Err(foreign_temp(&paths.snapshot_temp));
     }
 
-    // What is proved the join's so far: its record, and each temp present
-    // (checked above); then each MARKED destination that passes its check.
+    // What is proved the join's so far: its record, and each temp and settings
+    // file present (checked above); then each MARKED destination that passes its
+    // check.
     let mut proved: Vec<&PathBuf> = vec![&paths.record];
-    for temp in [&paths.record_temp, &paths.root_temp, &paths.snapshot_temp] {
-        if exists(temp)? {
-            proved.push(temp);
+    for path in [
+        &paths.record_temp,
+        &paths.root_temp,
+        &paths.snapshot_temp,
+        &paths.settings,
+        &paths.settings_temp,
+    ] {
+        if exists(path)? {
+            proved.push(path);
         }
     }
     let root_now = read_in_custody(&paths.root)?;
@@ -901,7 +1117,12 @@ pub fn leave(
 
     let mut removed = Vec::new();
     for path in [
-        // The root first: a leave stopped anywhere after it leaves nothing a
+        // The settings file before all: without it, and with no `[mesh]` table
+        // typed, the mesh is off, so a leave stopped here still lets the daemon
+        // start.
+        record.names_settings().then_some(&paths.settings),
+        record.names_settings().then_some(&paths.settings_temp),
+        // Then the root: a leave stopped anywhere after it leaves nothing a
         // start accepts. With the root still there, a start would use whatever
         // list is left, or take one from a coordinator, and either can be older
         // than the list this seat had.
@@ -962,7 +1183,7 @@ fn this_endpoint(paths: &Paths) -> Option<String> {
 
 /// Whether `bytes` is a signed snapshot that verifies under `root`, and if
 /// not, why (a fixed sentence: no input is in it).
-fn verify_under(
+pub(super) fn verify_under(
     bytes: &[u8],
     root: &[u8],
     now_unix: u64,
@@ -973,13 +1194,19 @@ fn verify_under(
     proxenos_mesh_cert::AuthorizedSet::from_snapshot(&snapshot, root, now_unix, policy).map(|_| ())
 }
 
-/// A record this build wrote: version 1, the default destinations and temps
+/// A record this build wrote: its version, and the join's destinations and temps
 /// exactly. Anything else is refused, never followed.
 fn parse_record(bytes: &[u8]) -> Result<Record> {
     // serde's own error is dropped: it quotes the file's text (an unknown
     // field's name, say), which is not this build's and must not be printed.
     let record: Record =
         serde_json::from_slice(bytes).map_err(|_| anyhow::anyhow!("not a join record"))?;
+    if record.version == 1 {
+        bail!(
+            "an older proxd wrote it. To clean up by hand, see \"When `proxd leave` names no \
+             file\" in the guide \"Adding a machine\""
+        );
+    }
     if record.version != RECORD_VERSION {
         bail!("join record version {} is unknown", record.version);
     }
@@ -989,8 +1216,10 @@ fn parse_record(bytes: &[u8]) -> Result<Record> {
             .map(|f| (f.path.clone(), f.temp.clone()))
             .collect()
     };
-    if names(&record.files) != names(&expected_files()) || record.record_temp != rel(RECORD_TEMP) {
-        bail!("the join record names files other than the defaults under the mesh directory");
+    if names(&record.files) != names(&expected_files(record.names_settings()))
+        || record.record_temp != rel(RECORD_TEMP)
+    {
+        bail!("the join record names files other than the join's defaults");
     }
     // This build always writes both: a record without them is not its own.
     // The root is one the join verified a snapshot under, so it parses as a
@@ -1007,15 +1236,18 @@ fn parse_record(bytes: &[u8]) -> Result<Record> {
     Ok(record)
 }
 
-/// Where a record stands among the only three the writer makes, in order:
-/// installing with nothing marked, installing with the root marked, then
-/// installed with both marked (the root is marked first; the snapshot's mark
-/// and "installed" are one rewrite). `None` for any other combination.
+/// Where a record stands among the only four the writer makes, in order:
+/// installing with nothing marked, installing with the root marked, installed
+/// with both marked (the root is marked first; the snapshot's mark and
+/// "installed" are one rewrite), then with the settings file too, marked. `None`
+/// for any other combination.
 fn step(record: &Record) -> Option<u8> {
-    match (record.state, record.files[0].linked, record.files[1].linked) {
-        (State::Installing, false, false) => Some(0),
-        (State::Installing, true, false) => Some(1),
-        (State::Installed, true, true) => Some(2),
+    let marks: Vec<bool> = record.files.iter().map(|f| f.linked).collect();
+    match (record.state, marks.as_slice()) {
+        (State::Installing, [false, false]) => Some(0),
+        (State::Installing, [true, false]) => Some(1),
+        (State::Installed, [true, true]) => Some(2),
+        (State::Installed, [true, true, true]) => Some(3),
         _ => None,
     }
 }
@@ -1034,3 +1266,7 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 #[path = "install_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "settings_tests.rs"]
+mod settings_tests;

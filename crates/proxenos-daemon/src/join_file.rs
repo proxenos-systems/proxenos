@@ -54,6 +54,17 @@ impl JoinFile {
     pub fn root_sha256(&self) -> Option<[u8; 32]> {
         decode_hex32(&self.root_sha256)
     }
+
+    /// The whole file, with the lines that say whose it is.
+    #[cfg(feature = "mesh")]
+    pub fn to_text(&self) -> anyhow::Result<String> {
+        let items = toml::to_string(self).context("write the join's settings as TOML")?;
+        Ok(format!(
+            "# `proxd join` wrote this file. The next join replaces it, and `proxd leave`\n\
+             # removes it, with anything you add here. Your own settings go in config.toml,\n\
+             # which wins over this file.\n\n{items}"
+        ))
+    }
 }
 
 /// Read the file through `config.toml`'s own reader, which on Windows judges the

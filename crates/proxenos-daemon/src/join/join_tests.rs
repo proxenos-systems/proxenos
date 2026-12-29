@@ -5,7 +5,7 @@
 //! confirmation's silence before a match, the root refusals, G1, the
 //! exclusion, and leave's ownership checks.
 
-use super::rig::{Member, Rig, relay, snapshot_under, tree};
+use super::rig::{Member, Rig, relay, snapshot_at, snapshot_under, tree};
 use super::*;
 
 use base64::Engine as _;
@@ -31,6 +31,15 @@ struct Run {
 /// Run a join with `text` on stdin; `typed` is the unattended argument, or
 /// with `None` the prompt answers `answer` (`None` = no terminal).
 fn run_join(rig: &Rig, text: &str, typed: Option<&str>, answer: Option<&str>) -> Run {
+    let given = Given {
+        root_fingerprint: typed,
+        ..Given::default()
+    };
+    run_given(rig, text, &given, answer)
+}
+
+/// [`run_join`] with every argument.
+fn run_given(rig: &Rig, text: &str, given: &Given<'_>, answer: Option<&str>) -> Run {
     let mut out = Vec::new();
     let mut prompts = Vec::new();
     let mut prompt = |shown: &str| -> Result<Option<String>> {
@@ -40,7 +49,7 @@ fn run_join(rig: &Rig, text: &str, typed: Option<&str>, answer: Option<&str>) ->
     let result = join(
         &rig.state_dir,
         &[Input::Stdin],
-        typed,
+        given,
         &mut text.as_bytes(),
         &mut prompt,
         &mut out,
@@ -127,6 +136,9 @@ fn a_join_installs_prints_the_lines_and_the_join_code() {
         !out.contains(config_lines::IGNORED_HINT),
         "no hint, none ignored: {out}"
     );
+    // The settings file holds neither item, and turns the mesh on.
+    let file = written(&rig).expect("a settings file");
+    assert_eq!((file.coordinator, file.entitlement), (None, None));
     // No relay: this machine's peers, and its own entry for them.
     let other = proxenos_types::hex(&Member::other(1).endpoint_id);
     assert!(
@@ -339,10 +351,10 @@ fn a_join_without_the_machines_keys_refuses() {
     );
 }
 
-/// rr-join-rebuild-1: an installed root refuses a join, the same root and a
-/// different one each with its own message.
+/// rr-join-rebuild-1: another mesh's root refuses a join. The same root with the
+/// same list is a repair, which here has nothing to change.
 #[test]
-fn an_installed_root_refuses_same_and_different_apart() {
+fn an_installed_root_refuses_another_and_takes_its_own_again() {
     let rig = Rig::new();
     let root = rig.root_pub();
     let snapshot = rig.plain_snapshot();
@@ -351,7 +363,10 @@ fn an_installed_root_refuses_same_and_different_apart() {
         .unwrap();
     let before = tree(&rig.state_dir);
 
-    let same = run_join(&rig, &block(&root, &snapshot, ""), Some(&fp(&root)), None);
+    run_join(&rig, &block(&root, &snapshot, ""), Some(&fp(&root)), None)
+        .result
+        .expect("the same root and list");
+    assert_eq!(tree(&rig.state_dir), before);
     let other_root = proxenos_mesh_cert::MeshRoot::generate();
     let other_pub = other_root.root_public_sec1();
     let other_snapshot = snapshot_under(&other_root, std::slice::from_ref(&rig.me), &[]);
@@ -361,20 +376,10 @@ fn an_installed_root_refuses_same_and_different_apart() {
         Some(&fp(&other_pub)),
         None,
     );
-    let refusal = |run: &Run| match run
-        .result
-        .as_ref()
-        .unwrap_err()
-        .downcast_ref::<install::RootRefusal>()
-    {
-        Some(install::RootRefusal::SameRoot(_)) => "same",
-        Some(install::RootRefusal::DifferentRoot(_)) => "different",
-        None => "not a root refusal",
-    };
-    assert_eq!(refusal(&same), "same");
-    assert_eq!(refusal(&different), "different");
-    assert_ne!(err_text(&same), err_text(&different));
-    assert!(err_text(&same).contains("has no re-join"));
+    assert!(matches!(
+        different.result.as_ref().unwrap_err().downcast_ref(),
+        Some(install::RootRefusal::DifferentRoot(_))
+    ));
     assert!(err_text(&different).contains("belongs to another mesh"));
     assert_no_fingerprint(&different.all_output, &other_pub);
     assert_eq!(tree(&rig.state_dir), before);
@@ -477,7 +482,7 @@ fn an_operator_placed_snapshot_is_never_adopted_or_removed() {
             Some(&fp(&root)),
             None
         ))
-        .contains("has no re-join")
+        .contains("no join record says")
     );
     assert!(leave(&rig.state_dir, &mut Vec::new()).is_err());
     assert_eq!(tree(&rig.state_dir), before);
@@ -673,7 +678,7 @@ fn the_mesh_folder_is_judged_before_the_keys_or_the_input_are_read() {
     let err = join(
         &here.state_dir,
         &[Input::Stdin],
-        None,
+        &Given::default(),
         &mut Unread,
         &mut |_: &str| Ok(None),
         &mut out,
@@ -690,7 +695,7 @@ fn the_mesh_folder_is_judged_before_the_keys_or_the_input_are_read() {
     let err = join(
         &here.state_dir,
         &[Input::Stdin],
-        None,
+        &Given::default(),
         &mut Unread,
         &mut |_: &str| Ok(None),
         &mut out,
@@ -935,187 +940,6 @@ fn leave_removes_a_software_rooted_join_after_the_mesh_table_is_removed() {
     assert!(!rig.path("root-pub.sec1").exists());
 }
 
-/// The printed lines (Q6): a coordinator entry only when the verified
-/// snapshot confirms it; each unconfirmed case says why and prints none.
-#[test]
-fn the_printed_coordinator_entry_follows_the_signed_relays() {
-    let prod = "https://eu1.relay.proxenos.systems";
-    let own = "https://relay.example.org";
-    let other = Member::other(1);
-    let other_hex = proxenos_types::hex(&other.endpoint_id);
-    let coord = |id: &str, url: &str| format!("coordinator {id} {url}\n");
-    struct Case {
-        relays: Vec<proxenos_mesh_cert::RelayEntry>,
-        selection: &'static str,
-        hint: String,
-        want: Result<&'static str, &'static str>,
-    }
-    let cases = vec![
-        Case {
-            relays: vec![relay("eu1", prod)],
-            selection: "",
-            hint: coord(&other_hex, &format!("{prod}/")),
-            want: Ok("relay_url = \"https://eu1.relay.proxenos.systems\""),
-        },
-        Case {
-            relays: vec![relay("own", own)],
-            selection: "",
-            hint: coord(&other_hex, own),
-            want: Ok("for the beta\n# relays, the tester notice"),
-        },
-        Case {
-            relays: vec![relay("eu1", prod)],
-            selection: "",
-            hint: String::new(),
-            want: Err("no coordinator was given"),
-        },
-        Case {
-            relays: vec![relay("eu1", prod)],
-            selection: "",
-            hint: coord(&other_hex[..63], prod),
-            want: Err("not 64 hex"),
-        },
-        Case {
-            relays: vec![relay("eu1", prod)],
-            selection: "",
-            hint: coord(&proxenos_types::hex(&Member::other(7).endpoint_id), prod),
-            want: Err("not a member"),
-        },
-        Case {
-            relays: vec![relay("eu1", prod)],
-            selection: "",
-            hint: coord(&other_hex, "https://unsigned.example.org"),
-            want: Err("not one the snapshot signs"),
-        },
-        Case {
-            relays: vec![relay("eu1", prod), relay("own", own)],
-            selection: "relay_selection = [\"own\"]",
-            hint: coord(&other_hex, prod),
-            want: Err("not selected"),
-        },
-        Case {
-            relays: vec![relay("eu1", prod), relay("own", own)],
-            selection: "",
-            hint: coord(&other_hex, own),
-            want: Err("mix relays under this machine's relay-subscription settings"),
-        },
-        // The mix either way round (rr-join-q1b-1): a production coordinator
-        // with an own relay also selected is two rings too.
-        Case {
-            relays: vec![relay("eu1", prod), relay("own", own)],
-            selection: "",
-            hint: coord(&other_hex, prod),
-            want: Err("mix relays under this machine's relay-subscription settings"),
-        },
-        // Both rings signed, one selected: relay_selection settles the mix, so
-        // the check reads the selected relays, not the signed ones. Each row
-        // catches the signed set read on one side of the check.
-        Case {
-            relays: vec![relay("eu1", prod), relay("own", own)],
-            selection: "relay_selection = [\"eu1\"]",
-            hint: coord(&other_hex, prod),
-            want: Ok("relay_url = \"https://eu1.relay.proxenos.systems\""),
-        },
-        Case {
-            relays: vec![relay("eu1", prod), relay("own", own)],
-            selection: "relay_selection = [\"own\"]",
-            hint: coord(&other_hex, own),
-            want: Ok("for the beta\n# relays, the tester notice"),
-        },
-    ];
-    for case in cases {
-        let rig = Rig::new();
-        rig.config(case.selection);
-        let root = rig.root_pub();
-        let me_hex = proxenos_types::hex(&rig.me.endpoint_id);
-        let snapshot = rig.snapshot(&[rig.me.clone(), other.clone()], &case.relays);
-        let run = run_join(
-            &rig,
-            &block(&root, &snapshot, &case.hint),
-            Some(&fp(&root)),
-            None,
-        );
-        run.result.as_ref().unwrap();
-        let out = &run.all_output;
-        // Every case signs a relay, so no hint is ever reported as ignored,
-        // whether its coordinator entry printed or was refused.
-        assert!(!out.contains(config_lines::IGNORED_HINT), "{out}");
-        match case.want {
-            Ok(want) => {
-                assert!(out.contains("[[mesh.coordinators]]"), "{out}");
-                assert!(
-                    out.contains(&format!("endpoint_id = \"{other_hex}\"")),
-                    "{out}"
-                );
-                assert!(out.contains(want), "want {want:?}:\n{out}");
-            }
-            Err(want) => {
-                assert!(!out.contains("[[mesh.coordinators]]"), "{out}");
-                assert!(out.contains(want), "want {want:?}:\n{out}");
-            }
-        }
-        assert!(
-            !out.contains("[mesh.entitlement]\n"),
-            "no entitlement table: {out}"
-        );
-        assert!(!out.contains(&format!("coordinator {me_hex}")));
-        // Every case here signs a relay: no LAN line.
-        assert!(!out.contains("lan_discovery"), "{out}");
-    }
-
-    // The coordinator may not be this machine.
-    let rig = Rig::new();
-    let root = rig.root_pub();
-    let snapshot = rig.snapshot(&[rig.me.clone(), other.clone()], &[relay("eu1", prod)]);
-    let me_hex = proxenos_types::hex(&rig.me.endpoint_id);
-    let run = run_join(
-        &rig,
-        &block(&root, &snapshot, &coord(&me_hex, prod)),
-        Some(&fp(&root)),
-        None,
-    );
-    assert!(
-        run.all_output.contains("is this machine"),
-        "{}",
-        run.all_output
-    );
-}
-
-/// The join sorts relays by this machine's own `[mesh.entitlement]`, as the
-/// daemon will (finding 10): with suffixes that cover an own relay, that relay
-/// gets no notice comment, and beside production's relay it is no mix.
-#[test]
-fn the_printed_lines_sort_relays_by_this_machines_entitlement_settings() {
-    let prod = "https://eu1.relay.proxenos.systems";
-    let own = "https://relay.example.org";
-    let other = Member::other(1);
-    let other_hex = proxenos_types::hex(&other.endpoint_id);
-    let covered = "[mesh.entitlement]\n\
-                   managed_suffixes = [\"relay.proxenos.systems\", \"relay.example.org\"]\n";
-    for relays in [
-        vec![relay("own", own)],
-        vec![relay("eu1", prod), relay("own", own)],
-    ] {
-        let rig = Rig::new();
-        rig.config(covered);
-        let root = rig.root_pub();
-        let snapshot = rig.snapshot(&[rig.me.clone(), other.clone()], &relays);
-        let hint = format!("coordinator {other_hex} {own}\n");
-        let run = run_join(
-            &rig,
-            &block(&root, &snapshot, &hint),
-            Some(&fp(&root)),
-            None,
-        );
-        run.result.as_ref().unwrap();
-        let out = &run.all_output;
-        assert!(!out.contains("relay-subscription settings"), "{out}");
-        assert!(out.contains("[[mesh.coordinators]]"), "{out}");
-        assert!(out.contains(&format!("relay_url = \"{own}\"")), "{out}");
-        assert!(!out.contains("No coordinator entry is printed"), "{out}");
-    }
-}
-
 /// The signed record decides (rr-join-j2-strings-3): a snapshot that signs no
 /// relay gets the no-relay lines even when the join block names a coordinator,
 /// and the hint is reported as ignored, after the lines and before "Joined.".
@@ -1145,7 +969,7 @@ fn a_hint_on_a_mesh_with_no_signed_relay_is_ignored_and_the_no_relay_lines_print
         "{out}"
     );
     assert!(!out.contains("[[mesh.coordinators]]"), "{out}");
-    assert!(!out.contains("No coordinator entry is printed"), "{out}");
+    assert!(!settings_path(&rig).exists(), "no settings file: {out}");
     // The words the operator approved (rr-join-j2-strings-3), as a literal:
     // a changed constant fails here and returns to the operator as a delta.
     let approved = "The coordinator named in the join block was ignored: this mesh's snapshot \
@@ -1158,4 +982,503 @@ fn a_hint_on_a_mesh_with_no_signed_relay_is_ignored_and_the_no_relay_lines_print
         lines_end < said && said < joined,
         "after the lines, before Joined: {out}"
     );
+}
+
+const PROD: &str = "https://eu1.relay.proxenos.systems/";
+const OWN: &str = "https://one.relay.example.org/";
+
+fn settings_path(rig: &Rig) -> PathBuf {
+    rig.state_dir.join("join.toml")
+}
+
+fn written(rig: &Rig) -> Option<crate::join_file::JoinFile> {
+    crate::join_file::load(&rig.state_dir).unwrap()
+}
+
+/// A list of version `epoch` with this machine and the members 1 and 2.
+fn list(rig: &Rig, epoch: u64, relays: &[proxenos_mesh_cert::RelayEntry]) -> Vec<u8> {
+    let members = [rig.me.clone(), Member::other(1), Member::other(2)];
+    snapshot_at(epoch, &rig.root, &members, relays)
+}
+
+fn coordinator(n: u8, relay_url: &str) -> String {
+    let id = proxenos_types::hex(&Member::other(n).endpoint_id);
+    format!("coordinator {id} {relay_url}\n")
+}
+
+/// Join with the fingerprint as an argument.
+fn join_list(rig: &Rig, list: &[u8], hint: &str) -> Run {
+    let root = rig.root_pub();
+    run_join(rig, &block(&root, list, hint), Some(&fp(&root)), None)
+}
+
+/// The whole of a join on a hosted relay: the file holds the checked settings and
+/// its root, says whose it is, and nothing is left for the person to paste.
+#[test]
+fn a_join_writes_its_settings_file_and_leaves_config_toml_alone() {
+    let rig = Rig::new();
+    let config = std::fs::read(rig.state_dir.join("config.toml")).unwrap();
+    let run = join_list(
+        &rig,
+        &list(&rig, 1, &[relay("eu1", PROD)]),
+        &coordinator(1, PROD),
+    );
+    run.result.as_ref().unwrap();
+    let file = written(&rig).expect("a settings file");
+    let root = proxenos_mesh_cert::SnapshotHashes::root_of(&rig.root_pub());
+    assert_eq!(file.root_sha256(), Some(root));
+    let got = file.coordinator.expect("a coordinator");
+    assert_eq!(
+        got.endpoint_id,
+        proxenos_types::hex(&Member::other(1).endpoint_id)
+    );
+    assert_eq!(got.relay_url, PROD);
+    assert_eq!(file.entitlement, Some(crate::entitlement::built_in_pair()));
+
+    let text = std::fs::read_to_string(settings_path(&rig)).unwrap();
+    for words in ["`proxd join`", "`proxd leave`", "config.toml"] {
+        assert!(
+            text.starts_with('#') && text.contains(words),
+            "{words}: {text}"
+        );
+    }
+    let out = &run.all_output;
+    assert!(
+        out.contains(&settings_path(&rig).display().to_string()),
+        "{out}"
+    );
+    assert!(!out.contains("[mesh"), "nothing to paste: {out}");
+    assert!(out.contains("Joined."), "{out}");
+
+    let mut left = Vec::new();
+    leave(&rig.state_dir, &mut left).unwrap();
+    assert!(!settings_path(&rig).exists());
+    assert!(String::from_utf8(left).unwrap().contains("join.toml"));
+    let after = std::fs::read(rig.state_dir.join("config.toml")).unwrap();
+    assert_eq!(after, config, "config.toml is the person's");
+}
+
+/// Refused settings write no file and say why; the trust files are installed, and
+/// the same list with a good coordinator then writes the file.
+#[test]
+fn refused_settings_write_no_file_and_the_next_join_can_repair_them() {
+    let rig = Rig::new();
+    let relays = [relay("eu1", PROD), relay("own", OWN)];
+    let list = list(&rig, 1, &relays);
+    for (hint, reason) in [
+        (String::new(), "no coordinator was given"),
+        (coordinator(1, OWN), "another selected relay is"),
+        (coordinator(7, PROD), "not a member"),
+    ] {
+        let run = join_list(&rig, &list, &hint);
+        run.result
+            .as_ref()
+            .unwrap_or_else(|e| panic!("{reason}: {e:#}"));
+        assert!(run.all_output.contains(reason), "{}", run.all_output);
+        assert!(run.all_output.contains("Joined."), "{}", run.all_output);
+        // This machine's config.toml has a [mesh] table, so the mesh is on by it.
+        assert!(
+            run.all_output.contains("runs on what") && !run.all_output.contains("\n[mesh]\n"),
+            "{}",
+            run.all_output
+        );
+        assert!(!settings_path(&rig).exists(), "{reason}");
+        assert_eq!(std::fs::read(rig.path("snapshot.bin")).unwrap(), list);
+    }
+    // An own relay beside the built-in ring's is no reason to refuse.
+    join_list(&rig, &list, &coordinator(1, PROD))
+        .result
+        .unwrap();
+    let first = std::fs::read(settings_path(&rig)).unwrap();
+    let mesh = tree(&rig.mesh());
+
+    // The same list again: another coordinator replaces the file, and only it.
+    join_list(&rig, &list, &coordinator(2, PROD))
+        .result
+        .unwrap();
+    assert_ne!(std::fs::read(settings_path(&rig)).unwrap(), first);
+    assert_eq!(tree(&rig.mesh()), mesh, "a repair changes no trust file");
+
+    // Refused with a file there: the earlier one stays, and the person is told.
+    let before = tree(&rig.state_dir);
+    let run = join_list(&rig, &list, &coordinator(7, PROD));
+    run.result.as_ref().unwrap();
+    assert!(
+        run.all_output.contains("stays as it was"),
+        "{}",
+        run.all_output
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// A newer list goes in on a re-join only where no settings file is there; an older
+/// one never does; and the list that proxd kept counts.
+#[test]
+fn a_re_join_installs_a_newer_list_only_without_a_settings_file() {
+    let relays = [relay("eu1", PROD)];
+    let rig = Rig::new();
+    let [v1, v2, v3] = [1, 2, 3].map(|epoch| list(&rig, epoch, &relays));
+    join_list(&rig, &v1, "").result.unwrap();
+    join_list(&rig, &v2, "")
+        .result
+        .expect("a newer list, no settings file");
+    assert_eq!(std::fs::read(rig.path("snapshot.bin")).unwrap(), v2);
+    let refused = |list: &[u8], words: &str| {
+        let before = tree(&rig.state_dir);
+        let run = join_list(&rig, list, &coordinator(1, PROD));
+        assert!(err_text(&run).contains(words), "{}", err_text(&run));
+        assert_eq!(tree(&rig.state_dir), before, "{words}");
+    };
+    refused(&v1, "older than the one on this machine");
+
+    join_list(&rig, &v2, &coordinator(1, PROD)).result.unwrap();
+    refused(&v3, "newer than the one on this machine");
+
+    // proxd has received version 3 since: that one repairs, version 2 is old.
+    std::fs::write(rig.path("snapshot.kept.bin"), &v3).unwrap();
+    refused(&v2, "older than the one on this machine");
+    join_list(&rig, &v3, &coordinator(2, PROD)).result.unwrap();
+    assert_eq!(std::fs::read(rig.path("snapshot.bin")).unwrap(), v2);
+    leave(&rig.state_dir, &mut Vec::new()).unwrap();
+    assert!(!settings_path(&rig).exists());
+}
+
+/// A re-join works only over this machine's own finished join: anything left by a
+/// stopped one sends to leave, and a file of the settings' names that no record
+/// names is for the person to move.
+#[test]
+fn a_re_join_over_an_unfinished_or_foreign_state_refuses() {
+    let names = [
+        ("mesh/join-install.json.tmp", "run `proxd leave` first"),
+        ("mesh/root-pub.sec1.join-tmp", "run `proxd leave` first"),
+        ("mesh/snapshot.bin.join-tmp", "run `proxd leave` first"),
+        ("join.toml.join-tmp", "move it away"),
+        ("join.toml", "move it away"),
+    ];
+    for (name, way_on) in names {
+        let rig = Rig::new();
+        let list = list(&rig, 1, &[relay("eu1", PROD)]);
+        join_list(&rig, &list, "").result.unwrap();
+        std::fs::write(rig.state_dir.join(name), b"left here").unwrap();
+        let before = tree(&rig.state_dir);
+        let run = join_list(&rig, &list, &coordinator(1, PROD));
+        let file = name.rsplit('/').next().unwrap();
+        let err = err_text(&run);
+        assert!(err.contains(file) && err.contains(way_on), "{name}: {err}");
+        assert_eq!(tree(&rig.state_dir), before, "{name}");
+    }
+}
+
+/// A re-join that stops leaves the earlier list and settings whole. The next join
+/// goes on from there, or sends to leave and changes nothing.
+#[test]
+fn a_re_join_stopped_at_any_point_is_repaired_or_sent_to_leave() {
+    use install::Point::*;
+    let relays = [relay("eu1", PROD)];
+    // Whether a settings file was there, the stop, and whether a join goes on.
+    for (had_settings, stop, goes_on) in [
+        (false, SnapshotTempWritten, false),
+        (false, SettingsMarkTempWritten, false),
+        (false, SettingsMarked, true),
+        (false, SettingsTempWritten, true),
+        (false, SettingsPlaced, true),
+        (true, SettingsTempWritten, true),
+        (true, SettingsPlaced, true),
+    ] {
+        let case = format!("settings before: {had_settings}, stopped at {stop:?}");
+        let rig = Rig::new();
+        let [v1, v2] = [1, 2].map(|epoch| list(&rig, epoch, &relays));
+        let (hint, newest) = if had_settings {
+            (coordinator(1, PROD), &v1)
+        } else {
+            (String::new(), &v2)
+        };
+        join_list(&rig, &v1, &hint).result.unwrap();
+        let settings = || std::fs::read(settings_path(&rig)).ok();
+        let first = settings();
+        assert_eq!(first.is_some(), had_settings, "{case}");
+
+        let root = rig.root_pub();
+        let text = block(&root, newest, &coordinator(2, PROD));
+        let shown = fp(&root);
+        let given = Given {
+            root_fingerprint: Some(&shown),
+            ..Given::default()
+        };
+        let stopped = install::Seams::real(|seams| {
+            let mut after = |point| {
+                if point == stop {
+                    return Err(std::io::Error::other("stopped here by the test"));
+                }
+                Ok(())
+            };
+            let mut seams = install::Seams {
+                link: &mut *seams.link,
+                write: &mut *seams.write,
+                after: &mut after,
+            };
+            join_with(
+                &rig.state_dir,
+                &[Input::Stdin],
+                &given,
+                &mut text.as_bytes(),
+                &mut |_| Ok(None),
+                &mut Vec::new(),
+                &mut seams,
+            )
+        });
+        let err = format!("{:#}", stopped.expect_err("a stop at each point"));
+        assert!(err.contains("stopped here"), "{case}: {err}");
+        if stop != SnapshotTempWritten {
+            assert!(err.contains("run `proxd join` again"), "{case}: {err}");
+        }
+        let list_now = std::fs::read(rig.path("snapshot.bin")).unwrap();
+        let list_left = if stop == SnapshotTempWritten {
+            &v1
+        } else {
+            newest
+        };
+        assert_eq!(&list_now, list_left, "{case}: a whole list");
+        if stop != SettingsPlaced {
+            assert_eq!(settings(), first, "{case}: the earlier settings");
+        }
+
+        let before = tree(&rig.state_dir);
+        let next = join_list(&rig, newest, &coordinator(2, PROD));
+        if goes_on {
+            next.result.unwrap_or_else(|e| panic!("{case}: {e:#}"));
+            let got = written(&rig).expect("a settings file").coordinator;
+            let id = proxenos_types::hex(&Member::other(2).endpoint_id);
+            assert_eq!(got.expect("a coordinator").endpoint_id, id, "{case}");
+        } else {
+            let err = err_text(&next);
+            assert!(err.contains("proxd leave"), "{case}: {err}");
+            assert_eq!(tree(&rig.state_dir), before, "{case}");
+        }
+        leave(&rig.state_dir, &mut Vec::new()).unwrap_or_else(|e| panic!("{case}: {e:#}"));
+        for (path, _) in tree(&rig.state_dir) {
+            let name = path.file_name().unwrap().to_string_lossy();
+            assert!(!name.contains("join"), "{case}: {name} is left");
+        }
+    }
+}
+
+/// The settings are written before anything more is printed: an output that ends
+/// after the confirmation leaves no installed root without them.
+#[test]
+fn an_output_that_ends_early_does_not_keep_the_settings_from_the_file() {
+    struct Ends(Vec<u8>);
+    impl Write for Ends {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let said = String::from_utf8_lossy(&self.0);
+            if said.contains("Root key confirmed") && said.ends_with('\n') {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let list = list(&rig, 1, &[relay("eu1", PROD)]);
+    let shown = fp(&root);
+    join(
+        &rig.state_dir,
+        &[Input::Stdin],
+        &Given {
+            root_fingerprint: Some(&shown),
+            ..Given::default()
+        },
+        &mut block(&root, &list, &coordinator(1, PROD)).as_bytes(),
+        &mut |_| Ok(None),
+        &mut Ends(Vec::new()),
+    )
+    .expect_err("the output ended");
+    assert!(rig.path("root-pub.sec1").exists());
+    assert!(written(&rig).is_some(), "installed without its settings");
+}
+
+/// A pair of the person's own: both arguments, and the address's host typed back,
+/// before anything changes. Only then is the pair in the file.
+#[test]
+fn an_own_entitlement_address_is_shown_and_confirmed_by_its_host() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let list = list(&rig, 1, &[relay("own", OWN)]);
+    let text = block(&root, &list, &coordinator(1, OWN));
+    let fingerprint = fp(&root);
+    let given = |host: Option<&'static str>| Given {
+        root_fingerprint: Some(&fingerprint),
+        entitlement_url: Some("https://entitlement.example.org:8443"),
+        managed_suffix: Some("relay.example.org"),
+        confirm_entitlement_host: host,
+    };
+    let before = tree(&rig.state_dir);
+    let half = Given {
+        managed_suffix: None,
+        ..given(None)
+    };
+    for (given, answer, words) in [
+        (half, None, "together"),
+        (given(None), None, "--confirm-entitlement-host"),
+        (given(None), Some("elsewhere.example.org"), "not the host"),
+        (given(None), Some(""), "not the host"),
+        (given(Some("elsewhere.example.org")), None, "not the host"),
+    ] {
+        let run = run_given(&rig, &text, &given, answer);
+        assert!(
+            err_text(&run).contains(words),
+            "{words}: {}",
+            err_text(&run)
+        );
+        assert_eq!(tree(&rig.state_dir), before, "{words}");
+    }
+
+    let run = run_given(
+        &rig,
+        &text,
+        &given(None),
+        Some(" Entitlement.example.org\n"),
+    );
+    run.result.as_ref().unwrap();
+    let shown = run.prompts.join("");
+    for words in [
+        "https://entitlement.example.org:8443",
+        "relay.example.org",
+        "public key",
+    ] {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    let pair = written(&rig).unwrap().entitlement.expect("the pair");
+    assert_eq!(pair.url, "https://entitlement.example.org:8443");
+    assert_eq!(pair.managed_suffixes, ["relay.example.org"]);
+
+    let unattended = given(Some("entitlement.example.org"));
+    let run = run_given(&rig, &text, &unattended, None);
+    run.result.as_ref().unwrap();
+    assert!(run.prompts.is_empty(), "the argument form asks nothing");
+}
+
+/// The host prompt can wait as long as a person takes, and a courier can write a
+/// newer list meanwhile: the list is chosen after the prompt, so that one stays. A
+/// re-join whose host is wrong or missing changes nothing.
+#[test]
+fn a_re_join_chooses_the_list_after_the_host_is_confirmed() {
+    let rig = Rig::new();
+    let relays = [relay("own", OWN)];
+    let [v1, v2, v3] = [1, 2, 3].map(|epoch| list(&rig, epoch, &relays));
+    join_list(&rig, &v1, "").result.unwrap();
+    let root = rig.root_pub();
+    let text = block(&root, &v2, &coordinator(1, OWN));
+    let fingerprint = fp(&root);
+    let given = Given {
+        root_fingerprint: Some(&fingerprint),
+        entitlement_url: Some("https://entitlement.example.org"),
+        managed_suffix: Some("relay.example.org"),
+        confirm_entitlement_host: None,
+    };
+    let before = tree(&rig.state_dir);
+    for (answer, words) in [
+        (None, "--confirm-entitlement-host"),
+        (Some("elsewhere.example.org"), "not the host"),
+    ] {
+        let run = run_given(&rig, &text, &given, answer);
+        assert!(err_text(&run).contains(words), "{}", err_text(&run));
+        assert_eq!(tree(&rig.state_dir), before, "{words}");
+    }
+
+    let mut prompt = |_: &str| -> Result<Option<String>> {
+        std::fs::write(rig.path("snapshot.bin"), &v3).unwrap();
+        Ok(Some("entitlement.example.org".into()))
+    };
+    let result = join(
+        &rig.state_dir,
+        &[Input::Stdin],
+        &given,
+        &mut text.as_bytes(),
+        &mut prompt,
+        &mut Vec::new(),
+    );
+    assert_eq!(std::fs::read(rig.path("snapshot.bin")).unwrap(), v3);
+    let err = format!("{:#}", result.expect_err("an older list"));
+    assert!(err.contains("older than the one on this machine"), "{err}");
+    assert!(!settings_path(&rig).exists());
+}
+
+/// A typed `[mesh.entitlement]` that covers the ring's relays and an own one is no
+/// exception from the join-ceremony PRD's paragraph "Mixed sets and missing
+/// coordinates": an own coordinator beside a selected relay of the ring is refused.
+/// With the ring's relay not selected, the same table and list are accepted.
+#[test]
+fn a_typed_entitlement_table_over_both_rings_does_not_admit_the_mix() {
+    let covered = "[mesh.entitlement]\n\
+                   managed_suffixes = [\"relay.proxenos.systems\", \"relay.example.org\"]\n";
+    for (selection, refused) in [("", true), ("relay_selection = [\"own\"]\n", false)] {
+        let rig = Rig::new();
+        rig.config(&format!("{selection}{covered}"));
+        let list = list(&rig, 1, &[relay("eu1", PROD), relay("own", OWN)]);
+        let run = join_list(&rig, &list, &coordinator(1, OWN));
+        run.result.as_ref().unwrap();
+        let out = &run.all_output;
+        assert_eq!(out.contains("another selected relay is"), refused, "{out}");
+        assert_eq!(written(&rig).is_none(), refused, "{out}");
+    }
+}
+
+/// What the file alone does not tell the person: no voucher will be asked for a
+/// relay outside the settings in force, or no relay is in use at all.
+#[test]
+fn a_join_says_when_no_voucher_or_no_relay_will_be_used() {
+    const NO_VOUCHER: &str = "No relay voucher will be asked for";
+    const TYPED_WINS: &str = "win over this join's, and they do not cover that relay";
+    const NO_RELAY: &str = "relay_selection selects none of them";
+    let elsewhere = "[mesh.entitlement]\nmanaged_suffixes = [\"relay.example.net\"]\n";
+    let covered = "[mesh.entitlement]\nmanaged_suffixes = [\"relay.example.org\"]\n";
+    for (config, url, hint, said) in [
+        ("", OWN, coordinator(1, OWN), &[NO_VOUCHER][..]),
+        (covered, OWN, coordinator(1, OWN), &[]),
+        ("", PROD, coordinator(1, PROD), &[]),
+        // The typed settings win, also over the pair that this join writes.
+        (
+            covered,
+            PROD,
+            coordinator(1, PROD),
+            &[NO_VOUCHER, TYPED_WINS],
+        ),
+        (
+            elsewhere,
+            OWN,
+            coordinator(1, OWN),
+            &[NO_VOUCHER, TYPED_WINS],
+        ),
+        (
+            "relay_selection = [\"none\"]\n",
+            PROD,
+            String::new(),
+            &[NO_RELAY],
+        ),
+    ] {
+        let rig = Rig::new();
+        rig.config(config);
+        let run = join_list(&rig, &list(&rig, 1, &[relay("one", url)]), &hint);
+        run.result.as_ref().unwrap();
+        assert!(written(&rig).is_some(), "{}", run.all_output);
+        for words in [NO_VOUCHER, TYPED_WINS, NO_RELAY] {
+            let want = said.contains(&words);
+            assert_eq!(
+                run.all_output.contains(words),
+                want,
+                "{words}: {}",
+                run.all_output
+            );
+        }
+        assert!(
+            !run.all_output.contains("lan_discovery"),
+            "{}",
+            run.all_output
+        );
+    }
 }

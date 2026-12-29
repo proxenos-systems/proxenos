@@ -99,6 +99,16 @@ impl Rig {
 }
 
 pub fn snapshot_under(root: &MeshRoot, members: &[Member], relays: &[RelayEntry]) -> Vec<u8> {
+    snapshot_at(1, root, members, relays)
+}
+
+/// [`snapshot_under`] with the list's version.
+pub fn snapshot_at(
+    epoch: u64,
+    root: &MeshRoot,
+    members: &[Member],
+    relays: &[RelayEntry],
+) -> Vec<u8> {
     let certs: Vec<_> = members
         .iter()
         .map(|m| {
@@ -120,7 +130,7 @@ pub fn snapshot_under(root: &MeshRoot, members: &[Member], relays: &[RelayEntry]
             .unwrap()
         })
         .collect();
-    root.sign_snapshot_with_relays(1, &certs, &[], relays)
+    root.sign_snapshot_with_relays(epoch, &certs, &[], relays)
         .unwrap()
         .encode_to_vec()
 }

@@ -228,6 +228,9 @@ fn run_ceremony_step(
         cli::Command::Join {
             inputs,
             root_fingerprint,
+            entitlement_url,
+            managed_suffix,
+            confirm_entitlement_host,
         } => {
             let inputs: Vec<join::Input<'_>> = inputs
                 .iter()
@@ -242,7 +245,12 @@ fn run_ceremony_step(
             join::join(
                 state_dir,
                 &inputs,
-                root_fingerprint.as_deref(),
+                &join::Given {
+                    root_fingerprint: root_fingerprint.as_deref(),
+                    entitlement_url: entitlement_url.as_deref(),
+                    managed_suffix: managed_suffix.as_deref(),
+                    confirm_entitlement_host: confirm_entitlement_host.as_deref(),
+                },
                 &mut std::io::stdin().lock(),
                 &mut join::terminal_prompt,
                 &mut out,
@@ -3069,9 +3077,9 @@ mod main_rs_code_tests {
     }
 
     /// The join ceremony's base contract (E1, form "P", rr-join-j2-plan-1):
-    /// daemon startup takes the early lock FIRST — before `config.toml` is
-    /// read and before anything that reads or changes state (the store and
-    /// its preparation, the node-name pin) — and the store is opened ON that
+    /// daemon startup takes the early lock FIRST — before `config.toml` or
+    /// `join.toml` is read and before anything that reads or changes state (the
+    /// store and its preparation, the node-name pin) — and the store is opened ON that
     /// lock, so it is held for the daemon's life with no release at store
     /// open (rr-join-j2-startorder-1: the rest of the order is unchanged). A
     /// ceremony step returns before the daemon's lock: it takes its own.
@@ -3093,9 +3101,11 @@ mod main_rs_code_tests {
             "a ceremony step leaves before the daemon's lock"
         );
         let config = at("config::load(&state_dir)");
+        let join_file = at("join_file::load(&state_dir)");
         let store = at("let store = Store::open_prepared(early_lock)");
         let pin = at("node::resolve_and_pin_node_name(");
         assert!(lock < config && config < store);
+        assert!(lock < join_file && join_file < store);
         assert!(
             !body.contains("prepare_state_dir"),
             "the state dir is prepared inside the store open, not before the config read"

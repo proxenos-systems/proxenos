@@ -2029,6 +2029,18 @@ impl<'a> BootLists<'a> {
     }
 }
 
+/// The list that a start with these two files uses, with its epoch: `proxd join`
+/// asks here, so that it checks against the list the daemon will run on. A list
+/// that the root did not sign is passed over, as the start does.
+pub fn start_list<'a>(
+    file: Option<&'a [u8]>,
+    kept: Option<&'a [u8]>,
+    root_pub: &[u8],
+) -> Option<(&'a [u8], u64)> {
+    let newest = BootLists::choose(file, kept, root_pub).newest;
+    newest.map(|(bytes, _, epoch)| (bytes, epoch))
+}
+
 /// Route one refusal through the R27 throttle and onto the event feed.
 /// The caller's `tracing::warn` is unconditional and happens first.
 fn emit_rejection(gate: &InstallGate<'_>, bytes: &[u8], source: SnapshotSource, reason: String) {
