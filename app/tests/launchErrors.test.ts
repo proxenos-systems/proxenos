@@ -43,11 +43,7 @@ describe("why a launch failed", () => {
 
   it("says that the person has destroyed the sandbox since, unless a later launch names it", () => {
     const errors = new LaunchErrors();
-    errors.launchEnded(launch("pi"), names("s1"));
-    const refused = errors.startAfresh();
     errors.destroyed("s1");
-    refused();
-    expect(texts(errors)).toEqual([]);
     const reason = "pi did not start: Sandbox s1 is still running. (internal)";
     errors.launchEnded(launch("pi"), names("s1"));
     errors.launchEnded(launch("pi", Date.now() + 1000), names("s1"));
@@ -66,29 +62,25 @@ describe("why a launch failed", () => {
     ]);
   });
 
-  it("comes back when the next launch is refused at once, before one that failed meanwhile", () => {
+  it("goes with the page's own error when the next launch has begun, but not what came since", () => {
     const errors = new LaunchErrors();
-    errors.launchEnded(launch("pi"), failed);
-    const refused = errors.startAfresh();
-    errors.launchEnded(launch("opencode"), failed);
-    refused();
-    expect(texts(errors)).toEqual([
-      "pi did not start: the setup step failed. (internal)",
-      "opencode did not start: the setup step failed. (internal)",
-    ]);
+    errors.page = "sandbox not found";
+    errors.attachFailed("s1", "pi", "sandbox not found");
+    const first = errors.standing();
+    const second = errors.standing();
+    errors.attachFailed("s2", "pi", "timed out");
+    expect(errors.launch.length).toBe(2);
+    first();
+    expect(errors.page).toBe(null);
+    expect(errors.launch.map((r) => r.sandbox)).toEqual(["s2"]);
+    // Two launches were asked at once, and the page has a new error since.
+    errors.page = "timed out";
+    second();
+    expect(errors.page).toBe("timed out");
+    expect(errors.launch.map((r) => r.sandbox)).toEqual(["s2"]);
   });
 
-  it("does not come back for a refused launch once the person has begun something else", () => {
-    const errors = new LaunchErrors();
-    errors.launchEnded(launch("pi"), failed);
-    // The dialog is closed while the daemon is asked, then Refresh is pressed.
-    const refused = errors.startAfresh();
-    errors.startAfresh();
-    refused();
-    expect(texts(errors)).toEqual([]);
-  });
-
-  it("goes when the next launch starts", () => {
+  it("goes when the person presses Refresh, or attaches by hand", () => {
     const errors = new LaunchErrors();
     errors.launchEnded(launch("pi"), failed);
     errors.startAfresh();

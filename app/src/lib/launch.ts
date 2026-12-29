@@ -49,18 +49,19 @@ export async function checkAndLaunch(press: LaunchPress): Promise<LaunchOutcome>
   return over ? { over } : launch(press);
 }
 
-/** Asks the daemon. A dialog closed meanwhile cannot call the launch back: it
- * shows as running, opens no terminal, and its folder is not remembered. */
+/** Asks the daemon. The page's lines from before the press go only once the
+ * launch has begun. A dialog closed meanwhile cannot call it back: it shows as
+ * running, opens no terminal, and its folder is not remembered. */
 export async function launch(press: LaunchPress): Promise<LaunchOutcome> {
   const { id, name, entrypoint } = press.recipe;
-  const refused = errors.startAfresh();
+  const clearEarlier = errors.standing();
   let jobId: string;
   try {
     jobId = await recipeLaunchSubmit(id, press.mounts);
   } catch (e) {
-    refused();
     return { error: describeError(e) };
   }
+  clearEarlier();
   const open = press.open();
   trackLaunch(jobId, id, name, open && press.thenAttach ? entrypoint : null);
   if (open && press.remember !== undefined) {

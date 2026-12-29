@@ -35,21 +35,20 @@ export class LaunchErrors {
   launch: Reason[] = $state([]);
   /** When the person destroyed which sandbox. */
   private gone = new Map<string, number>();
-  /** Counts the fresh starts. */
-  private starts = 0;
 
-  /** A launch, or an attach by hand, begins; or the person pressed Refresh.
-   * Returns what puts the reasons back, for a launch that was refused at once:
-   * none began. It does nothing after another fresh start. */
-  startAfresh(): () => void {
-    const earlier = this.launch;
-    const at = Date.now();
-    const start = ++this.starts;
-    this.page = null;
-    this.launch = [];
+  /** The person pressed Refresh or attaches by hand, or another daemon
+   * answers: the lines go. */
+  startAfresh(): void {
+    this.standing()();
+  }
+
+  /** Notes the lines that stand now, and returns what takes exactly these away.
+   * A launch calls it once it has begun, so a refused one changes nothing. */
+  standing(): () => void {
+    const { page, launch } = this;
     return () => {
-      if (start !== this.starts) return;
-      this.launch = [...earlier.filter((r) => !this.goneSince(at, r)), ...this.launch];
+      if (this.page === page) this.page = null;
+      this.launch = this.launch.filter((r) => !launch.includes(r));
     };
   }
 

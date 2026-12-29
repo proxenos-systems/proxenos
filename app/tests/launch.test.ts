@@ -81,13 +81,46 @@ it("asks before it goes over the memory budget, and launches when the check fail
   expect(ipc.recipeLaunchSubmit).toHaveBeenCalledOnce();
 });
 
-it("puts the earlier reasons back when the launch is refused", async () => {
+it("leaves the page's lines as they are when it is refused, also two at once", async () => {
   fresh();
+  errors.page = "sandbox not found";
   errors.attachFailed("s1", "pi", "sandbox not found");
   ipc.recipeLaunchSubmit.mockRejectedValue("not connected");
-  expect(await launch(pressed().press)).toEqual({ error: "not connected" });
-  expect(errors.launch.length).toBe(1);
+  const error = "not connected";
+  const two = [launch(pressed().press), launch(pressed().press)];
+  expect(await Promise.all(two)).toEqual([{ error }, { error }]);
+  expect(errors.page).toBe("sandbox not found");
+  expect(errors.launch.map((r) => r.sandbox)).toEqual(["s1"]);
   expect(jobs.launchingRecipe).toEqual({});
+});
+
+it("takes the lines from before its press away once it has begun, and none that came since", async () => {
+  fresh();
+  errors.page = "sandbox not found";
+  errors.attachFailed("s1", "pi", "sandbox not found");
+  let asked: string | null = null;
+  ipc.recipeLaunchSubmit.mockImplementation(async () => {
+    asked = errors.page;
+    errors.attachFailed("s2", "pi", "timed out");
+    return "j1";
+  });
+  expect(await launch(pressed().press)).toEqual({});
+  expect(asked).toBe("sandbox not found");
+  expect(errors.page).toBe(null);
+  expect(errors.launch.map((r) => r.sandbox)).toEqual(["s2"]);
+});
+
+it("brings no line back when it is refused after the person pressed Refresh", async () => {
+  fresh();
+  errors.page = "sandbox not found";
+  errors.attachFailed("s1", "pi", "sandbox not found");
+  ipc.recipeLaunchSubmit.mockImplementation(async () => {
+    errors.startAfresh();
+    throw "not connected";
+  });
+  expect(await launch(pressed().press)).toEqual({ error: "not connected" });
+  expect(errors.page).toBe(null);
+  expect(errors.launch).toEqual([]);
 });
 
 it("leaves the remembered folder alone unless one was chosen or cleared, and says what was not saved", async () => {
