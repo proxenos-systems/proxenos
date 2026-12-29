@@ -42,19 +42,22 @@ export interface LaunchOutcome {
  * The check is advisory, so a failed check launches: the launch reports its own
  * errors. A dialog closed meanwhile launches nothing. */
 export async function checkAndLaunch(press: LaunchPress): Promise<LaunchOutcome> {
+  const clearEarlier = errors.standing();
   const over = await recipeLaunchMemoryCheck(press.recipe.limits.memory_bytes).catch(
     () => null,
   );
   if (!press.open()) return {};
-  return over ? { over } : launch(press);
+  return over ? { over } : launch(press, clearEarlier);
 }
 
-/** Asks the daemon. The page's lines from before the press go only once the
- * launch has begun. A dialog closed meanwhile cannot call it back: it shows as
- * running, opens no terminal, and its folder is not remembered. */
-export async function launch(press: LaunchPress): Promise<LaunchOutcome> {
+/** Asks the daemon. The page's lines from before the press (`clearEarlier`) go
+ * only once the launch has begun. A dialog closed meanwhile cannot call it back:
+ * it shows as running, opens no terminal, and its folder is not remembered. */
+export async function launch(
+  press: LaunchPress,
+  clearEarlier = errors.standing(),
+): Promise<LaunchOutcome> {
   const { id, name, entrypoint } = press.recipe;
-  const clearEarlier = errors.standing();
   let jobId: string;
   try {
     jobId = await recipeLaunchSubmit(id, press.mounts);

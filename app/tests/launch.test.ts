@@ -95,19 +95,24 @@ it("leaves the page's lines as they are when it is refused, also two at once", a
 });
 
 it("takes the lines from before its press away once it has begun, and none that came since", async () => {
-  fresh();
-  errors.page = "sandbox not found";
-  errors.attachFailed("s1", "pi", "sandbox not found");
-  let asked: string | null = null;
-  ipc.recipeLaunchSubmit.mockImplementation(async () => {
-    asked = errors.page;
-    errors.attachFailed("s2", "pi", "timed out");
-    return "j1";
-  });
-  expect(await launch(pressed().press)).toEqual({});
-  expect(asked).toBe("sandbox not found");
-  expect(errors.page).toBe(null);
-  expect(errors.launch.map((r) => r.sandbox)).toEqual(["s2"]);
+  // It waits twice: while the memory is checked, and while the daemon is asked.
+  for (const wait of [ipc.recipeLaunchMemoryCheck, ipc.recipeLaunchSubmit]) {
+    fresh();
+    errors.page = "sandbox not found";
+    errors.attachFailed("s1", "pi", "sandbox not found");
+    errors.workspaceNotSaved("pi", false, "the disk is full");
+    let during: string | null = null;
+    wait.mockImplementation(async () => {
+      during = errors.page;
+      // The same words again: a new line all the same.
+      errors.workspaceNotSaved("pi", false, "the disk is full");
+      return wait === ipc.recipeLaunchSubmit ? "j1" : null;
+    });
+    expect(await checkAndLaunch(pressed().press)).toEqual({});
+    expect(during).toBe("sandbox not found");
+    expect(errors.page).toBe(null);
+    expect(errors.launch.map((r) => r.sandbox)).toEqual([undefined]);
+  }
 });
 
 it("brings no line back when it is refused after the person pressed Refresh", async () => {

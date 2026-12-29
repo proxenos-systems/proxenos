@@ -66,18 +66,21 @@ describe("why a launch failed", () => {
     const errors = new LaunchErrors();
     errors.page = "sandbox not found";
     errors.attachFailed("s1", "pi", "sandbox not found");
+    errors.workspaceNotSaved("pi", false, "the disk is full");
     const first = errors.standing();
     const second = errors.standing();
-    errors.attachFailed("s2", "pi", "timed out");
-    expect(errors.launch.length).toBe(2);
+    // The same words again: a new line all the same.
+    errors.workspaceNotSaved("pi", false, "the disk is full");
+    expect(errors.launch.length).toBe(3);
     first();
     expect(errors.page).toBe(null);
-    expect(errors.launch.map((r) => r.sandbox)).toEqual(["s2"]);
+    const folder = "pi: the workspace folder was not remembered: the disk is full";
+    expect(texts(errors)).toEqual([folder]);
     // Two launches were asked at once, and the page has a new error since.
     errors.page = "timed out";
     second();
     expect(errors.page).toBe("timed out");
-    expect(errors.launch.map((r) => r.sandbox)).toEqual(["s2"]);
+    expect(texts(errors)).toEqual([folder]);
   });
 
   it("goes when the person presses Refresh, or attaches by hand", () => {
