@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-operator-3257 | 2026-12-28 | Operator: a recipe holds a note to its agent, and only the command that stands in the recipe puts it in place. [§](#rr-operator-3257--a-recipes-note-to-its-agent) |
+| rr-operator-3456 | 2026-12-28 | Spent. Operator: approved two texts in `docs/architecture/invariants.md`: a failed note to the agent does not fail a launch, and a note that a user types is stored and shown as typed. |
 
 ### rr-operator-3257 — a recipe's note to its agent
 

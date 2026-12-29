@@ -2712,7 +2712,14 @@ See also `docs/architecture/sandboxing.md`,
   capability's owner and the launching session; a revocation is unrecorded only
   under an audit-store fault, which the ERROR log names, `future/0156`). A failed setup
   leaves the created sandbox + an error carrying its id —
-  evidence over tidiness.
+  evidence over tidiness. A failed note to the agent (`agent_note`, `future/0214`) does not
+  fail a launch: the launch goes on, and `recipe.launched` says how the note ended, with an
+  append-only word and the exit code, never with the command's output. The launch still ends
+  if the sandbox has ended, its control channel is lost, the exec capability no longer holds,
+  the caller is gone or proxd stops. The text reaches the command as a variable of that one
+  exec and is in no sandbox's spec or row. (Pinned by
+  `a_note_that_fails_never_fails_the_launch` and
+  `a_note_runs_after_the_setup_with_its_text_in_that_execs_env`.)
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
   `a_failed_create_revokes_the_launchs_pre_issues`,
   `a_failed_create_revokes_every_kind_of_pre_issue`,
@@ -2873,7 +2880,8 @@ See also `docs/architecture/sandboxing.md`,
   is a validation error. An `extra_env` literal can never carry a key past the placeholder
   — real keys go through the broker, and of those a recipe row (and a `recipe get` dump)
   holds only the credential's id. Text that the owner types into `extra_env`,
-  `setup_command`, `entrypoint` or the endpoint address is stored and shown as typed.
+  `setup_command`, `agent_note`, `entrypoint` or the endpoint address is stored and shown as
+  typed.
   proxd writes no literal environment variable into a sandbox's row, neither its name nor
   its value.
   (Pinned by the `launch.rs` four-corner precedence tests + the kernel
