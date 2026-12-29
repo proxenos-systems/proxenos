@@ -23,7 +23,7 @@ Three pieces, one build order:
 - `tools/test-assert-bounded-egress.sh` — the mutation harness proving that
   tripwire's checks 3 to 7 still fire; CI's `agent-hooks` job runs it.
 - `tools/test-archive-licences.sh` — the table over the licence page and the
-  archive check (licence texts, age capability, SDK), against fakes; macOS
+  archive check (licence texts and the age capability), against fakes; macOS
   only, not in CI.
 - `tools/simulator-tests.sh` — the app's unit tests on an iOS simulator with
   every environment-gated test armed. CI's `ios` lane runs it; so can you.
@@ -118,14 +118,12 @@ or any other team). It builds the xcframework, archives, and exports an
 then writes `archive-record.txt` beside it (ring, scheme, configuration,
 commit, version and build number, bundle id, Xcode, the `.ipa`'s SHA-256; no
 signing material). Before the export it refuses an archive whose app is not
-signed with the Declared Age Range capability, is not built with the SDK of
-iOS 27 or newer (an older one does not know two of Apple's errors), or does not
+signed with the Declared Age Range capability, or does not
 carry `NOTICE` and the licence texts this build generated, as files and in its
 Settings page, and it refuses the exported `.ipa` the same way, before the
 record. `ios/tools/archive.sh --check-archive PATH` makes only that check, on an
 `.xcarchive` or an `.ipa`, against what `ios/mesh-cert-ffi/target/` holds now.
-An archive made in Xcode itself is not checked: run that on it. (The code itself
-refuses a Beta or Release build by an Xcode older than 27.) `--print`
+An archive made in Xcode itself is not checked: run that on it. `--print`
 resolves and checks everything and prints the commands without building; it
 reports a team that is not the PBC team's id instead of refusing, so it still
 runs on such a project.

@@ -30,49 +30,6 @@ final class AgeCheck {
         case open
     }
 
-    /// What comes back for the question for the age.
-    enum Answer: Equatable {
-        /// The range starts at this age; at 0 where Apple names no lower bound,
-        /// which means under 18.
-        case from(Int)
-        case declined
-        case noNetwork
-        /// Any other error, as without an Apple account: it says nothing about
-        /// the person.
-        case unavailable
-
-        init(_ response: AgeRangeService.Response) {
-            if case .sharing(let range) = response {
-                self = .from(range.lowerBound ?? 0)
-            } else {
-                self = .declined
-            }
-        }
-
-        /// Below iOS 27 Apple has no error of its own for a network fault or for
-        /// somebody who declines at the introduction. A build with an SDK older
-        /// than iOS 27's (Swift 6.4) does not know those two on iOS 27 either:
-        /// the `#error` leaves only Debug to one, and `archive.sh` refuses it.
-        init(error: any Error) {
-            #if compiler(>=6.4)
-                if #available(iOS 27.0, *), let error = error as? AgeRangeService.Error {
-                    switch error {
-                    case .network:
-                        self = .noNetwork
-                        return
-                    case .declinedOnboarding:
-                        self = .declined
-                        return
-                    default: break
-                    }
-                }
-            #elseif !DEBUG
-                #error("A Beta or Release build needs Xcode 27: an older one opens the app on a network fault")
-            #endif
-            self = .unavailable
-        }
-    }
-
     private(set) var door = Door.asking
 
     /// Whether this phone has no root. It throws when that cannot be read, and
@@ -84,14 +41,6 @@ final class AgeCheck {
     /// start only a spinner is on the screen until then.
     private let limit: Duration
     private let isInFront: @MainActor () -> Bool
-    /// The questions for the age, counted, and the newest one that was answered
-    /// with an age under 18.
-    private var asked = 0
-    private var refused = 0
-    /// How many of them still wait for Apple.
-    private var waiting = 0
-    /// Whether one was answered with an age under 18 or declined.
-    private var saidNo = false
 
     init(
         holdsNoRoot: @escaping @MainActor () throws -> Bool = {
@@ -113,10 +62,11 @@ final class AgeCheck {
         self.isInFront = isInFront
     }
 
-    /// One run of the check. `askAge` asks Apple for the age range. Once open,
-    /// the app stays open: a root may be made while a further run waits for
-    /// Apple, and that run would then close the app over it.
-    func run(askAge: () async -> Answer) async {
+    /// One run of the check. `lowestAge` asks Apple for the age range and gives
+    /// its lower bound, or nil when Apple gives none. Once open, the
+    /// app stays open: a root may be made while a further run waits for Apple,
+    /// and that run would then close the app over it.
+    func run(lowestAge: () async throws -> Int?) async {
         guard door != .open else { return }
         guard (try? holdsNoRoot()) == true else {
             door = .open
@@ -137,29 +87,10 @@ final class AgeCheck {
             // it may never be answered.
             door = .closed
         }
-        // "Try again" may ask while an older question still waits for Apple. The
-        // older one's answer counts as well, unless a newer one's was an age
-        // under 18.
-        asked += 1
-        waiting += 1
-        let question = asked
-        let startedAlone = waiting == 1
-        let answer = await askAge()
-        waiting -= 1
-        guard !Task.isCancelled else { return }
-        switch answer {
-        case .from(..<18):
-            refused = max(refused, question)
-            saidNo = true
-        case .declined: saidNo = true
-        case .noNetwork: break
-        case .from: if question > refused { door = .open }
-        // An error says nothing about the person; an earlier no did. And it may
-        // come only because two questions were open at once, to either of them:
-        // it counts if this one was alone from its start to its end.
-        case .unavailable:
-            if startedAlone, question == asked, !saidNo { door = .open }
-        }
+        // An answer can only open the app, so each one counts: of an older
+        // question that is still open, and of a window that is gone.
+        guard let age = try? await lowestAge(), age >= 18 else { return }
+        door = .open
     }
 
     /// Apple's word that the check is required. An error, or no answer within
@@ -206,15 +137,15 @@ struct AgeGate<Content: View>: View {
 
     private func run() async {
         await check.run {
-            do { return .init(try await requestAgeRange(ageGates: 18)) } catch {
-                return .init(error: error)
-            }
+            guard case .sharing(let range) = try await requestAgeRange(ageGates: 18)
+            else { return nil }
+            return range.lowerBound
         }
     }
 }
 
-/// The one screen of a closed door. Its words are approved as they stand
-/// (2026-12-28).
+/// The one screen of a closed door: a check is required, and nothing has
+/// confirmed 18 or older. Its words are approved as they stand (2026-12-28).
 struct ForAdultsScreen: View {
     static let title = "LLM Root is for adults"
     static let reason =

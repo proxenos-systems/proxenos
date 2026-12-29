@@ -456,6 +456,10 @@ membership-binding) and its own keys, as today.
    subscription state for the product. *Never sees:* any root-derived
    value — the transaction↔root binding happens at the entitlement
    service; no `appAccountToken` or metadata carries mesh identity.
+   *Note 2026-12-29: until the phone holds a root, the app also asks Apple
+   through the system whether an age check is required, and then for the
+   person's age range (owed/release-readiness/t13/69). LLM Root stores no
+   answer, and no root-derived value goes to Apple with it.*
 4. **The seat.** *Holds:* its voucher (cached durably — seat-side custody
    is the seat's own; the voucher is non-secret by membership-binding)
    and everything it held before.

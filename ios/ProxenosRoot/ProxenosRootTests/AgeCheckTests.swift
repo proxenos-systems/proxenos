@@ -6,7 +6,6 @@
 // simulator without an Apple account says that a check is required, and answers
 // the question for the age with an error.
 
-import DeclaredAgeRange
 import SwiftUI
 import Testing
 
@@ -28,11 +27,12 @@ private final class Later<Value: Sendable>: Sendable {
 struct AgeCheckTests {
     enum Root { case none, stored, unreadable }
     enum Required { case yes, no, fault }
+    enum Age: Equatable { case from(Int), notShared, fault }
 
     struct Case: CustomTestStringConvertible {
         let root: Root
         let required: Required
-        let age: AgeCheck.Answer
+        let age: Age
         let door: AgeCheck.Door
         /// Whether Apple is asked if the check is required, and for the age.
         let asked: (required: Bool, age: Bool)
@@ -51,14 +51,12 @@ struct AgeCheckTests {
         // Required: 18 or older opens, whatever the range starts at.
         Case(root: .none, required: .yes, age: .from(18), door: .open, asked: (true, true)),
         Case(root: .none, required: .yes, age: .from(21), door: .open, asked: (true, true)),
-        // So does Apple when it cannot give an age.
-        Case(root: .none, required: .yes, age: .unavailable, door: .open, asked: (true, true)),
-        // Under 18, also without a lower bound; declined; without a network.
+        // Required and anything else: the law's own ranges, a range without a
+        // lower bound or a refusal to share, an error.
         Case(root: .none, required: .yes, age: .from(17), door: .closed, asked: (true, true)),
         Case(root: .none, required: .yes, age: .from(13), door: .closed, asked: (true, true)),
-        Case(root: .none, required: .yes, age: .from(0), door: .closed, asked: (true, true)),
-        Case(root: .none, required: .yes, age: .declined, door: .closed, asked: (true, true)),
-        Case(root: .none, required: .yes, age: .noNetwork, door: .closed, asked: (true, true)),
+        Case(root: .none, required: .yes, age: .notShared, door: .closed, asked: (true, true)),
+        Case(root: .none, required: .yes, age: .fault, door: .closed, asked: (true, true)),
     ]
 
     @Test(arguments: cases)
@@ -85,30 +83,15 @@ struct AgeCheckTests {
         await check.run {
             askedAge += 1
             #expect(check.door == .closed, "the screen is not there before Apple's question")
-            return row.age
+            switch row.age {
+            case .from(let age): return age
+            case .notShared: return nil
+            case .fault: throw Fault()
+            }
         }
         #expect(check.door == row.door)
         #expect(asks.total == (row.asked.required ? 1 : 0))
         #expect(askedAge == (row.asked.age ? 1 : 0))
-    }
-
-    /// Apple's own answers, but for an age range, which only Apple can make.
-    /// Three of the errors exist only from iOS 27 on: a build with an older SDK
-    /// or a run on an older system shows nothing about those.
-    @Test func whatApplesAnswersMean() {
-        #expect(AgeCheck.Answer(.declinedSharing) == .declined)
-        #expect(AgeCheck.Answer(error: AgeRangeService.Error.notAvailable) == .unavailable)
-        #expect(AgeCheck.Answer(error: AgeRangeService.Error.invalidRequest) == .unavailable)
-        #expect(AgeCheck.Answer(error: Fault()) == .unavailable)
-        #if compiler(>=6.4)
-            if #available(iOS 27.0, *) {
-                #expect(
-                    AgeCheck.Answer(error: AgeRangeService.Error.invalidAccount) == .unavailable)
-                #expect(
-                    AgeCheck.Answer(error: AgeRangeService.Error.declinedOnboarding) == .declined)
-                #expect(AgeCheck.Answer(error: AgeRangeService.Error.network) == .noNetwork)
-            }
-        #endif
     }
 
     /// The app opens after the limit, and an answer after it changes nothing.
@@ -117,7 +100,7 @@ struct AgeCheckTests {
         let check = AgeCheck(
             holdsNoRoot: { true }, isRequired: { try await required.answer() },
             limit: .milliseconds(50), isInFront: { true })
-        await check.run { .declined }
+        await check.run { nil }
         #expect(check.door == .open)
         required.send(true)
         try await Task.sleep(for: .milliseconds(100))
@@ -137,7 +120,7 @@ struct AgeCheckTests {
                 looks.count()
                 return inFront.isUp
             })
-        let run = Task { await check.run { .declined } }
+        let run = Task { await check.run { nil } }
         // Twice the slices that the limit has, or until the app opens too early.
         while looks.total < 100, check.door == .asking {
             try await Task.sleep(for: .milliseconds(5))
@@ -148,106 +131,34 @@ struct AgeCheckTests {
         #expect(check.door == .open)
     }
 
-    struct TwoQuestions: CustomTestStringConvertible {
-        /// The older question is 0, the newer one 1.
-        let first: Int
-        let firstAge, secondAge: AgeCheck.Answer
-        let door: AgeCheck.Door
-        var testDescription: String {
-            "question \(first): \(firstAge), then \(secondAge)"
-        }
-    }
-
     /// "Try again" while Apple's first question is still open: whichever of the
-    /// two brings 18 or older opens the app, also when the other brings no age.
-    /// Only an age under 18 to the newer one ends the older one. An error to
-    /// either opens nothing: it may come only because two were open.
-    @Test(arguments: [
-        TwoQuestions(first: 0, firstAge: .declined, secondAge: .from(18), door: .open),
-        TwoQuestions(first: 1, firstAge: .declined, secondAge: .from(18), door: .open),
-        TwoQuestions(first: 0, firstAge: .from(13), secondAge: .from(18), door: .open),
-        TwoQuestions(first: 1, firstAge: .from(13), secondAge: .from(18), door: .closed),
-        TwoQuestions(first: 0, firstAge: .from(13), secondAge: .unavailable, door: .closed),
-        TwoQuestions(first: 1, firstAge: .from(13), secondAge: .unavailable, door: .closed),
-        TwoQuestions(first: 0, firstAge: .declined, secondAge: .unavailable, door: .closed),
-        TwoQuestions(first: 1, firstAge: .declined, secondAge: .unavailable, door: .closed),
-        TwoQuestions(first: 0, firstAge: .unavailable, secondAge: .declined, door: .closed),
-        TwoQuestions(first: 1, firstAge: .unavailable, secondAge: .declined, door: .closed),
-        TwoQuestions(first: 0, firstAge: .unavailable, secondAge: .from(18), door: .open),
-        TwoQuestions(first: 1, firstAge: .unavailable, secondAge: .from(18), door: .open),
-        TwoQuestions(first: 0, firstAge: .unavailable, secondAge: .unavailable, door: .closed),
-        TwoQuestions(first: 1, firstAge: .unavailable, secondAge: .unavailable, door: .closed),
-    ])
-    func eachOpenQuestionsAnswerCounts(_ row: TwoQuestions) async {
+    /// two brings 18 or older opens the app, also when the other brings nothing.
+    @Test(arguments: [0, 1])
+    func eachOpenQuestionsAnswerCounts(_ adult: Int) async {
         let check = AgeCheck(
             holdsNoRoot: { true }, isRequired: { true }, limit: .seconds(60))
-        let ages = [Later<AgeCheck.Answer>(), Later<AgeCheck.Answer>()]
+        let ages = [Later<Int?>(), Later<Int?>()]
         var asked = 0
-        func start(_ later: Later<AgeCheck.Answer>) async -> Task<Void, Never> {
+        var ended = 0
+        func start(_ later: Later<Int?>) async -> Task<Void, Never> {
             let before = asked
             let run = Task {
                 await check.run {
                     asked += 1
-                    return (try? await later.answer()) ?? .declined
+                    return try await later.answer()
                 }
+                ended += 1
             }
-            while asked == before { await Task.yield() }
+            while asked == before, ended == 0 { await Task.yield() }
             return run
         }
         let runs = [await start(ages[0]), await start(ages[1])]
-        ages[row.first].send(row.firstAge)
-        await runs[row.first].value
         #expect(check.door == .closed)
-        ages[1 - row.first].send(row.secondAge)
-        await runs[1 - row.first].value
-        #expect(check.door == row.door)
-        // A later question starts afresh.
-        await check.run { .from(18) }
+        ages[adult].send(18)
+        await runs[adult].value
         #expect(check.door == .open)
-    }
-
-    /// One question after the other. After an age under 18 or a no, only 18 or
-    /// older opens the app; a network fault says nothing about the person.
-    @Test(arguments: [
-        (AgeCheck.Answer.from(13), AgeCheck.Door.closed), (.declined, .closed), (.noNetwork, .open),
-    ])
-    func anErrorAfterANoOpensNothing(_ first: AgeCheck.Answer, _ door: AgeCheck.Door) async {
-        let check = AgeCheck(
-            holdsNoRoot: { true }, isRequired: { true }, limit: .seconds(60))
-        await check.run { first }
-        #expect(check.door == .closed)
-        await check.run { .unavailable }
-        #expect(check.door == door)
-        await check.run { .from(18) }
-        #expect(check.door == .open)
-    }
-
-    /// Two questions at once, and one or both of them cancelled or answered with
-    /// an error: the next one is alone again, and its error opens the app.
-    @Test(arguments: [(false, false), (true, false), (false, true), (true, true)])
-    func anErrorOpensOnceItsQuestionIsAlone(_ olderEnds: Bool, _ newerEnds: Bool) async {
-        let check = AgeCheck(
-            holdsNoRoot: { true }, isRequired: { true }, limit: .seconds(60))
-        let ages = [Later<AgeCheck.Answer>(), Later<AgeCheck.Answer>()]
-        var asked = 0
-        var runs: [Task<Void, Never>] = []
-        for later in ages {
-            let before = asked
-            runs.append(
-                Task {
-                    await check.run {
-                        asked += 1
-                        return (try? await later.answer()) ?? .unavailable
-                    }
-                })
-            while asked == before { await Task.yield() }
-        }
-        for (number, isCancelled) in [(1, newerEnds), (0, olderEnds)] {
-            if isCancelled { runs[number].cancel() } else { ages[number].send(.unavailable) }
-            await runs[number].value
-            #expect(check.door == .closed)
-        }
-        await check.run { .unavailable }
+        ages[1 - adult].send(nil)
+        await runs[1 - adult].value
         #expect(check.door == .open)
     }
 
@@ -263,9 +174,9 @@ struct AgeCheckTests {
                 return try await required[number - 1].answer()
             },
             limit: .seconds(60))
-        let first = Task { await check.run { .declined } }
+        let first = Task { await check.run { nil } }
         while asks.total < 1 { await Task.yield() }
-        let second = Task { await check.run { .declined } }
+        let second = Task { await check.run { nil } }
         while asks.total < 2 { await Task.yield() }
         required[1].send(false)
         await second.value
@@ -287,9 +198,9 @@ struct AgeCheckTests {
                 return try await required[number - 1].answer()
             },
             limit: .seconds(60))
-        let first = Task { await check.run { .declined } }
+        let first = Task { await check.run { nil } }
         while asks.total < 1 { await Task.yield() }
-        let second = Task { await check.run { .declined } }
+        let second = Task { await check.run { nil } }
         while asks.total < 2 { await Task.yield() }
         required[1].send(true)
         await second.value
@@ -311,12 +222,12 @@ struct AgeCheckTests {
                 return false
             },
             isRequired: { true }, limit: .seconds(60))
-        await check.run { .declined }
+        await check.run { nil }
         #expect(check.door == .closed)
         var askedAge = false
         await check.run {
             askedAge = true
-            return .declined
+            return nil
         }
         #expect(check.door == .open)
         #expect(!askedAge)
@@ -333,12 +244,12 @@ struct AgeCheckTests {
                 return true
             },
             limit: .seconds(60))
-        await check.run { .declined }
+        await check.run { nil }
         #expect(check.door == .closed)
-        await check.run { .noNetwork }
+        await check.run { throw Fault() }
         #expect(check.door == .closed)
         #expect(asks.total == 1)
-        await check.run { .from(18) }
+        await check.run { 18 }
         #expect(check.door == .open)
     }
 
@@ -354,9 +265,9 @@ struct AgeCheckTests {
                 return try await required[number - 1].answer()
             },
             limit: .seconds(60))
-        let older = Task { await check.run { .from(18) } }
+        let older = Task { await check.run { 18 } }
         while asks.total < 1 { await Task.yield() }
-        let newer = Task { await check.run { .declined } }
+        let newer = Task { await check.run { nil } }
         while asks.total < 2 { await Task.yield() }
         newer.cancel()
         await newer.value
@@ -376,22 +287,22 @@ struct AgeCheckTests {
                 return true
             },
             limit: .seconds(60))
-        await check.run { .from(18) }
+        await check.run { 18 }
         #expect(check.door == .open)
         var askedAge = false
         await check.run {
             askedAge = true
-            return .declined
+            return nil
         }
         #expect(check.door == .open)
         #expect(asks.total == 1)
         #expect(!askedAge)
     }
 
-    /// A cancelled run leaves the door as it is: while it waits to hear whether
-    /// a check is required, and while it waits for the age. SwiftUI cancels only
-    /// the run that the gate starts, when the gate goes away.
-    @Test func aCancelledRunMovesNothing() async {
+    /// SwiftUI cancels a gate's own run when its window goes away. While it waits
+    /// to hear whether a check is required, it leaves the door as it is: the wait
+    /// ends without a word from Apple. An age that it brings counts.
+    @Test func aCancelledRunOpensOnlyWithAnAge() async {
         let asks = Asks()
         let never = Later<Bool>()
         let waiting = AgeCheck(
@@ -401,7 +312,7 @@ struct AgeCheckTests {
                 return try await never.answer()
             },
             limit: .seconds(60))
-        let run = Task { await waiting.run { .from(18) } }
+        let run = Task { await waiting.run { 18 } }
         while asks.total < 1 { await Task.yield() }
         run.cancel()
         await run.value
@@ -411,10 +322,10 @@ struct AgeCheckTests {
         await Task {
             await asked.run {
                 withUnsafeCurrentTask { $0?.cancel() }
-                return .from(18)
+                return 18
             }
         }.value
-        #expect(asked.door == .closed)
+        #expect(asked.door == .open)
     }
 
     /// The app's own window holds the gate, with all of the app inside it.
@@ -433,12 +344,12 @@ struct AgeCheckTests {
             AgeGate(check: check) { Text(verbatim: "the app") },
             AgeGate(check: check) { Text(verbatim: "the app") },
         ]
-        await check.run { .declined }
+        await check.run { nil }
         for window in windows {
             #expect(drawnLengths(of: window).contains(ForAdultsScreen.title.count))
         }
         stored.isUp = true
-        await check.run { .declined }
+        await check.run { nil }
         for window in windows {
             #expect(Set(drawnLengths(of: window)) == ["the app".count])
         }
@@ -468,7 +379,7 @@ struct AgeCheckTests {
             built += 1
             return Text(verbatim: "the app")
         }
-        await check.run { .declined }
+        await check.run { nil }
         let screen = Set(drawnLengths(of: gate))
         #expect(
             screen
@@ -478,7 +389,7 @@ struct AgeCheckTests {
                 ])
         #expect(built == 0)
 
-        await check.run { .from(18) }
+        await check.run { 18 }
         #expect(Set(drawnLengths(of: gate)) == ["the app".count])
         #expect(built > 0)
     }
