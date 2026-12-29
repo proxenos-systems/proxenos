@@ -4212,6 +4212,10 @@ async fn recipe_launch(
         proto::server_frame::Body::LaunchRecipe,
         r => Ok(r)
     )?;
+    // The launch succeeded all the same, so this changes no exit status.
+    if let Some(line) = note_failure_line(&launched) {
+        eprintln!("{line}");
+    }
     if driver.steps.is_empty() {
         return launch_response_to_json(&launched);
     }
@@ -4344,6 +4348,34 @@ fn unix_nanos() -> u64 {
         .unwrap_or(0)
 }
 
+/// Why the launch's note to the agent was not placed, in one line, or `None`
+/// when it ran or the recipe has none (`future/0214`). The end of the command's
+/// own output goes along, without characters that could steer a terminal.
+fn note_failure_line(r: &proto::LaunchRecipeResponse) -> Option<String> {
+    let note = r.agent_note_report.as_ref().filter(|n| n.result != "ran")?;
+    let printed = [&note.stderr, &note.stdout]
+        .into_iter()
+        .find_map(|out| {
+            let out = String::from_utf8_lossy(out);
+            let last = out.lines().rev().find(|l| !l.trim().is_empty())?;
+            Some(last.replace(char::is_control, " "))
+        })
+        .unwrap_or_default();
+    let why: Vec<String> = [
+        note.exit_code.map(|code| format!("exit code {code}")),
+        Some(note.detail.clone()),
+        Some(printed),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|s| !s.is_empty())
+    .collect();
+    Some(format!(
+        "The note to the agent was not placed: {}",
+        why.join(": ")
+    ))
+}
+
 /// The LaunchRecipeResponse JSON shape, shared by the sync door and a
 /// completed `recipe_launch` job's decoded result.
 fn launch_response_to_json(r: &proto::LaunchRecipeResponse) -> anyhow::Result<Value> {
@@ -4363,6 +4395,14 @@ fn launch_response_to_json(r: &proto::LaunchRecipeResponse) -> anyhow::Result<Va
         "exec_capability_id": r.exec_capability_id,
         "entrypoint": r.entrypoint,
         "setup_report": setup_report,
+        // null = the recipe has no note to the agent.
+        "agent_note_report": r.agent_note_report.as_ref().map(|n| json!({
+            "result": n.result,
+            "exit_code": n.exit_code,
+            "detail": n.detail,
+            "stdout_base64": B64.encode(&n.stdout),
+            "stderr_base64": B64.encode(&n.stderr),
+        })),
     }))
 }
 
@@ -4510,6 +4550,12 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             Ok(cap_proto::AgentApprovalProto::AgentApprovalPrompt) => "prompt",
             Err(_) => "<unknown rung>",
         },
+        // future/0214: null = no note to the agent; a null text in it = the
+        // default text of the proxd that launches, "" = none.
+        "agent_note": r.agent_note.as_ref().map(|n| json!({
+            "command": n.command,
+            "text": n.text,
+        })),
         // Handle REFS only — a credential id + target env var; a recipe row
         // (and so this dump) never holds key material.
         "credential_handles": r
@@ -5292,9 +5338,18 @@ mod register_approval_tests {
                     value: "C.UTF-8".into(),
                 },
             ],
+            agent_note: Some(recipesproto::AgentNoteProto {
+                command: "place it".into(),
+                text: None,
+            }),
             ..Default::default()
         };
         let j = recipe_summary_json(&r);
+        assert_eq!(
+            j["agent_note"],
+            json!({ "command": "place it", "text": null }),
+            "a null text is the default one"
+        );
         assert_eq!(
             j["limits"],
             json!({
@@ -5316,6 +5371,7 @@ mod register_approval_tests {
         let bare = recipe_summary_json(&recipesproto::HarnessRecipeProto::default());
         assert_eq!(bare["limits"], Value::Null);
         assert_eq!(bare["extra_env"], json!([]));
+        assert_eq!(bare["agent_note"], Value::Null);
     }
 
     #[test]
@@ -6552,6 +6608,50 @@ mod audit_payload_tests {
         assert_eq!(v["kind_requested"], "native_vm");
         assert_eq!(v["agent_note_result"], "failed");
         assert_eq!(v["agent_note_exit_code"], 0, "0 is a value, not an absence");
+    }
+
+    /// future/0214: `recipe launch` says on stderr why a note was not placed, and
+    /// nothing when it ran or there is none. What the command printed cannot
+    /// steer the terminal.
+    #[test]
+    fn a_note_that_was_not_placed_is_one_plain_line() {
+        let report =
+            |result: &str, exit_code, detail: &str, stderr: &[u8]| proto::LaunchRecipeResponse {
+                agent_note_report: Some(proto::AgentNoteReportProto {
+                    result: result.into(),
+                    exit_code,
+                    detail: detail.into(),
+                    stdout: Vec::new(),
+                    stderr: stderr.to_vec(),
+                }),
+                ..Default::default()
+            };
+        assert_eq!(
+            note_failure_line(&proto::LaunchRecipeResponse::default()),
+            None
+        );
+        assert_eq!(
+            note_failure_line(&report("ran", Some(0), "", b"hello")),
+            None
+        );
+        assert_eq!(
+            note_failure_line(&report(
+                "failed",
+                Some(1),
+                "",
+                b"first\nln: \x1b[2Jx: File exists\n\n"
+            ))
+            .as_deref(),
+            Some("The note to the agent was not placed: exit code 1: ln:  [2Jx: File exists")
+        );
+        assert_eq!(
+            note_failure_line(&report("wall_clock", None, "it took too long", b"")).as_deref(),
+            Some("The note to the agent was not placed: it took too long")
+        );
+        let json = launch_response_to_json(&report("failed", Some(1), "", b"no")).unwrap();
+        assert_eq!(json["agent_note_report"]["result"], "failed");
+        assert_eq!(json["agent_note_report"]["exit_code"], 1);
+        assert_eq!(json["agent_note_report"]["stderr_base64"], B64.encode("no"));
     }
 
     #[test]
