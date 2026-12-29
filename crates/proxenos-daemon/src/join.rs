@@ -8,12 +8,18 @@
 //!
 //! **`proxd join`, in its normative order:** the exclusion; its preconditions
 //! (both keys present, the trust paths their defaults (G1), no installed root
-//! (the two refusals), no destination occupied without a record); then
-//! verify the snapshot against the root it came with and refuse unless it
-//! names this machine's endpoint id AND capability key; then the root-key
-//! confirmation; then install with the record; then the printed config lines
-//! and, last, the join code. A refused confirmation writes nothing and sends
-//! nothing (this build sends nothing at all).
+//! but this machine's own finished join of the same one, no destination occupied
+//! without a record); then verify the snapshot against the root it came with and
+//! refuse unless it names this machine's endpoint id AND capability key; then the
+//! root-key confirmation; then the settings, checked against the list given, and
+//! the confirmation of an entitlement address of the person's own; then, on a
+//! re-join, the choice of the list (`rejoin.rs`), which refuses unless the list
+//! given is the one that stays installed, and comes after the last prompt so that
+//! a list written meanwhile counts; then install with the record; then the
+//! settings file, last of the writes; then what is left for the person to do and
+//! the join code. A refused confirmation writes nothing and sends nothing (this
+//! build sends nothing at all). Refused settings write no settings file: the trust
+//! files are installed, and a re-join can repair it.
 //!
 //! **The exclusion.** Daemon startup, `proxd join` and `proxd leave` share one
 //! exclusion over the state directory: [`proxenos_store::EarlyLock`], then the
@@ -29,8 +35,11 @@ mod config_lines;
 mod confirm;
 mod install;
 mod intake;
+mod rejoin;
 #[cfg(test)]
 mod rig;
+mod settings;
+mod terminal;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -38,6 +47,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 pub use intake::Input;
+pub use terminal::{stdin, terminal_prompt};
 
 /// The identity file's name under `<state_dir>/mesh/`. The `.proxid`
 /// extension is permanent: LLM Root opens files that end in it
@@ -320,39 +330,43 @@ fn write_identity_file(path: &Path, contents: &str) -> Result<()> {
 /// `Ok(None)` when there is no terminal to ask on.
 pub type Prompt<'a> = &'a mut dyn FnMut(&str) -> Result<Option<String>>;
 
-/// `proxd join`: see the module docs for its order. `root_fingerprint` is the
-/// unattended form of the confirmation; without it the person is asked on
-/// `prompt`.
+/// What the person gave beside the inputs. Without `root_fingerprint` or
+/// `confirm_entitlement_host`, the unattended forms of the two confirmations, the
+/// person is asked on the terminal.
+#[derive(Default)]
+pub struct Given<'a> {
+    pub root_fingerprint: Option<&'a str>,
+    pub entitlement_url: Option<&'a str>,
+    pub managed_suffix: Option<&'a str>,
+    pub confirm_entitlement_host: Option<&'a str>,
+}
+
+/// `proxd join`: see the module docs for its order.
 pub fn join(
     state_dir: &Path,
     inputs: &[Input<'_>],
-    root_fingerprint: Option<&str>,
+    given: &Given<'_>,
     stdin: &mut dyn std::io::Read,
     prompt: Prompt<'_>,
     out: &mut dyn Write,
 ) -> Result<()> {
-    install::Seams::real(|seams| {
-        join_with(
-            state_dir,
-            inputs,
-            root_fingerprint,
-            stdin,
-            prompt,
-            out,
-            seams,
-        )
-    })
+    install::Seams::real(|seams| join_with(state_dir, inputs, given, stdin, prompt, out, seams))
 }
 
 fn join_with(
     state_dir: &Path,
     inputs: &[Input<'_>],
-    root_fingerprint: Option<&str>,
+    given: &Given<'_>,
     stdin: &mut dyn std::io::Read,
     prompt: Prompt<'_>,
     out: &mut dyn Write,
     seams: &mut install::Seams<'_>,
 ) -> Result<()> {
+    let own_pair = match (given.entitlement_url, given.managed_suffix) {
+        (Some(url), Some(suffix)) => Some(settings::given_pair(url, suffix)?),
+        (None, None) if given.confirm_entitlement_host.is_none() => None,
+        _ => bail!("give --entitlement-url and --managed-suffix together, or neither"),
+    };
     // Held from the first check through the last change (choice E1); the
     // state directory is prepared under it before anything is read (c1).
     let _exclusion = exclude(state_dir)?;
@@ -365,7 +379,10 @@ fn join_with(
     let policy = policy(file.mesh.as_ref())?;
     let (endpoint_id, capability) = machine_keys(state_dir)?;
     let received = intake::receive(inputs, stdin)?;
-    install::check_destinations(&paths, &received.root_pub)?;
+    let rejoin = install::own_install(&paths, &received.root_pub, &endpoint_id)?;
+    if !rejoin {
+        install::check_destinations(&paths, &received.root_pub)?;
+    }
 
     let set = verify(&received, &endpoint_id, &capability, policy)?;
     writeln!(
@@ -373,7 +390,7 @@ fn join_with(
         "The snapshot verifies under the root key it came with, and names this machine."
     )?;
 
-    let typed = match root_fingerprint {
+    let typed = match given.root_fingerprint {
         Some(typed) => typed.to_string(),
         None => prompt(confirm::PROMPT)?.context(
             "there is no terminal to type the root key's 16 characters on: give them with \
@@ -389,46 +406,153 @@ fn join_with(
         confirm::fingerprint(&received.root_pub)
     )?;
 
-    install::install(
-        &paths,
-        &received.root_pub,
-        &received.snapshot,
-        &endpoint_id,
-        seams,
-    )?;
-
-    // Sorted by this machine's own `[mesh.entitlement]`, as the daemon's
-    // `config_from_file` resolves it, so the join and the daemon agree.
-    let entitlement = file.mesh.as_ref().and_then(|m| m.entitlement.as_ref());
-    let managed_suffixes = crate::entitlement::Settings::resolve(entitlement).managed_suffixes;
-    let lines = config_lines::printed(
+    // Checked against the list given, which is the one that stays installed:
+    // `select`, below, keeps another by refusing.
+    let mesh = file.mesh.as_ref();
+    let selection = mesh.and_then(|m| m.relay_selection.as_deref());
+    let settings = settings::resolve(
         &set,
         received.coordinator.as_ref(),
-        file.mesh
-            .as_ref()
-            .and_then(|m| m.relay_selection.as_deref()),
-        &managed_suffixes,
+        selection,
+        own_pair.as_ref(),
         &endpoint_id,
     );
-    writeln!(out)?;
-    writeln!(
-        out,
-        "Add these lines to {} (leave out any it already has), then start the daemon:",
-        state_dir.join("config.toml").display()
-    )?;
-    writeln!(out)?;
-    write!(out, "{}", lines.text)?;
-    if let Some(reason) = &lines.unresolved {
-        writeln!(out)?;
-        writeln!(
-            out,
-            "No coordinator entry is printed: {reason}. Until one is added, this machine \
-             will not learn of membership changes from a coordinator."
-        )?;
+    if let Ok(settings) = &settings
+        && let Some(pair) = &settings.entitlement
+        && *pair != crate::entitlement::built_in_pair()
+    {
+        confirm_host(pair, given.confirm_entitlement_host, prompt)?;
     }
-    if lines.ignored_hint {
-        writeln!(out)?;
-        writeln!(out, "{}", config_lines::IGNORED_HINT)?;
+
+    // After the last prompt: a newer list that a courier wrote while a person was
+    // typing is seen here, and stays.
+    let list = if rejoin {
+        let [file, kept] = install::lists(&paths)?;
+        let installed = rejoin::Installed {
+            file: file.as_deref(),
+            kept: kept.as_deref(),
+            settings: paths.settings.exists(),
+        };
+        rejoin::select(
+            &installed,
+            &received.snapshot,
+            &received.root_pub,
+            now_unix(),
+            policy,
+        )?
+    } else {
+        rejoin::Selected::Install
+    };
+    match list {
+        rejoin::Selected::Keep => {}
+        rejoin::Selected::Install if rejoin => {
+            install::replace_snapshot(&paths, &received.snapshot, seams)?;
+        }
+        rejoin::Selected::Install => install::install(
+            &paths,
+            &received.root_pub,
+            &received.snapshot,
+            &endpoint_id,
+            seams,
+        )?,
+    }
+
+    // Before anything more is printed: a closed output must not end the join between
+    // the installed root and the settings that turn the mesh on.
+    let settings = match settings {
+        Ok(settings) => {
+            let root = proxenos_mesh_cert::SnapshotHashes::root_of(&received.root_pub);
+            let written = crate::join_file::JoinFile {
+                root_sha256: proxenos_types::hex(&root),
+                coordinator: settings.coordinator,
+                entitlement: settings.entitlement,
+            };
+            install::write_settings(&paths, written.to_text()?.as_bytes(), seams).context(
+                "the root key and the snapshot are installed, but the settings file may not have \
+                 been written: run `proxd join` again; if it refuses, do what it says",
+            )?;
+            Ok(written)
+        }
+        Err(reason) => Err(reason),
+    };
+    writeln!(out)?;
+    match settings {
+        Ok(written) => {
+            writeln!(
+                out,
+                "This mesh's settings are in {}. The next join replaces that file, and `proxd \
+                 leave` removes it.",
+                paths.settings.display()
+            )?;
+            // What the daemon will ask vouchers for, by the rule of its own start.
+            let merged = crate::join_file::merge(file.mesh, Some(written.clone()));
+            let table = merged.mesh.as_ref().and_then(|m| m.entitlement.as_ref());
+            let in_force = crate::entitlement::Settings::resolve(table).managed_suffixes;
+            if set.relays().is_empty() {
+                writeln!(out)?;
+                print_no_relay_lines(state_dir, &set, &endpoint_id, out)?;
+            } else if let Some(coordinator) = &written.coordinator {
+                let relay = &coordinator.relay_url;
+                if proxenos_mesh::relay_url_is_managed(relay, &in_force) {
+                    // A voucher will be asked for: nothing to say.
+                } else if merged.entitlement_from == crate::join_file::Source::Config {
+                    writeln!(
+                        out,
+                        "No relay voucher will be asked for {relay}: the [mesh.entitlement] \
+                         settings in {} win over this join's, and they do not cover that relay. If \
+                         that relay needs a subscription, correct or remove those settings.",
+                        state_dir.join("config.toml").display()
+                    )?;
+                } else {
+                    writeln!(
+                        out,
+                        "No relay voucher will be asked for {relay}: it is outside this machine's \
+                         relay-subscription settings. If that relay needs a subscription, run \
+                         `proxd join` again with the --entitlement-url and --managed-suffix that \
+                         its notice gives (for the beta relays, the tester notice)."
+                    )?;
+                }
+                writeln!(out, "Start the daemon.")?;
+            } else {
+                writeln!(
+                    out,
+                    "The snapshot signs relays, but this machine's relay_selection selects none of \
+                     them, so the mesh is on without a relay."
+                )?;
+                writeln!(out, "Start the daemon.")?;
+            }
+        }
+        Err(reason) => {
+            let no_relay = set.relays().is_empty();
+            let config = state_dir.join("config.toml");
+            let pair = own_pair
+                .as_ref()
+                .map(|given| settings::unsaved_pair(&set, selection, given));
+            if paths.settings.exists() {
+                write!(
+                    out,
+                    "{}",
+                    config_lines::refused_beside(&reason, &paths.settings, &config, pair)
+                )?;
+            } else if no_relay {
+                print_no_relay_lines(state_dir, &set, &endpoint_id, out)?;
+                writeln!(out)?;
+                if received.coordinator.is_some() {
+                    writeln!(out, "{}", config_lines::IGNORED_HINT)?;
+                    if let Some(pair) = pair {
+                        write!(out, "{}", config_lines::pair_not_saved(pair, &config))?;
+                    }
+                } else {
+                    writeln!(out, "No settings file is written: {reason}.")?;
+                }
+            } else {
+                write!(
+                    out,
+                    "{}",
+                    config_lines::refused(&reason, &config, mesh.is_some(), pair)
+                )?;
+            }
+        }
     }
     writeln!(out)?;
     writeln!(
@@ -441,6 +565,57 @@ fn join_with(
         "    {}",
         code::join_code(&received.snapshot, &endpoint_id)
     )?;
+    Ok(())
+}
+
+/// A pair of the person's own decides where this mesh's root key is sent: shown
+/// whole, and taken only with its host typed back.
+fn confirm_host(
+    pair: &crate::join_file::Entitlement,
+    unattended: Option<&str>,
+    prompt: Prompt<'_>,
+) -> Result<()> {
+    let typed = match unattended {
+        Some(typed) => typed.to_string(),
+        None => prompt(&format!(
+            "This mesh's settings file will name {} for relay vouchers, for relays under {}. Unless \
+             config.toml has its own [mesh.entitlement] settings, which win, that host receives \
+             this mesh's root public key and this machine's network address.\nType the address's \
+             host name to go on: ",
+            pair.url,
+            pair.managed_suffixes.join(", ")
+        ))?
+        .context(
+            "there is no terminal to confirm the entitlement address on: give its host with \
+             --confirm-entitlement-host",
+        )?,
+    };
+    let url = url::Url::parse(&pair.url).context("the entitlement address")?;
+    if url.host_str() != Some(typed.trim().to_ascii_lowercase().as_str()) {
+        bail!(
+            "That is not the host of the entitlement address, so {}.",
+            install::NOTHING_INSTALLED_OR_REMOVED
+        );
+    }
+    Ok(())
+}
+
+/// The lines for a mesh with no relay, which only `config.toml` can hold.
+fn print_no_relay_lines(
+    state_dir: &Path,
+    set: &proxenos_mesh_cert::AuthorizedSet,
+    this_machine: &[u8; 32],
+    out: &mut dyn Write,
+) -> Result<()> {
+    writeln!(
+        out,
+        "Add these lines to {} (leave out any it already has), then start the daemon:",
+        state_dir.join("config.toml").display()
+    )?;
+    writeln!(out)?;
+    let is_mac = cfg!(target_os = "macos");
+    let lines = config_lines::no_relay_lines(set, this_machine, "[mesh]\n".into(), is_mac);
+    write!(out, "{lines}")?;
     Ok(())
 }
 
@@ -464,6 +639,32 @@ pub fn leave(state_dir: &Path, out: &mut dyn Write) -> Result<()> {
             out,
             "{} still has a [mesh] table: the daemon will not start until you remove it \
              (or join a mesh again). This machine's keys are kept.",
+            state_dir.join("config.toml").display()
+        )?;
+    }
+    let enforce = file.grants.as_ref().and_then(|g| g.enforce.as_deref());
+    let enforce = enforce.filter(|v| matches!(*v, "audit" | "on"));
+    let left = match (file.ssh_agent_forward_seat.is_some(), enforce) {
+        (false, None) => None,
+        (true, None) => Some((
+            "ssh_agent_forward_seat, which needs".to_string(),
+            "remove it",
+        )),
+        (false, Some(v)) => Some((
+            format!("[grants] enforce = {v:?}, which needs"),
+            "set it to \"off\"",
+        )),
+        (true, Some(v)) => Some((
+            format!("ssh_agent_forward_seat and [grants] enforce = {v:?}, which need"),
+            "remove the first and set the second to \"off\"",
+        )),
+    };
+    if let Some((settings, cure)) = left {
+        writeln!(out)?;
+        writeln!(
+            out,
+            "{} still sets {settings} the mesh: the daemon will not start until you {cure} \
+             (or join a mesh again).",
             state_dir.join("config.toml").display()
         )?;
     }
@@ -604,33 +805,13 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// The confirmation's terminal on this platform: the controlling terminal,
-/// never standard input (which may carry the pasted block). `Ok(None)` when
-/// there is none.
-pub fn terminal_prompt(prompt: &str) -> Result<Option<String>> {
-    use std::io::BufRead as _;
-    #[cfg(unix)]
-    let (input, output) = (Path::new("/dev/tty"), Path::new("/dev/tty"));
-    #[cfg(windows)]
-    let (input, output) = (Path::new("CONIN$"), Path::new("CONOUT$"));
-    let Ok(read) = std::fs::File::open(input) else {
-        return Ok(None);
-    };
-    let Ok(mut write) = std::fs::OpenOptions::new().write(true).open(output) else {
-        return Ok(None);
-    };
-    write.write_all(prompt.as_bytes())?;
-    write.flush()?;
-    let mut line = String::new();
-    std::io::BufReader::new(read)
-        .read_line(&mut line)
-        .context("read the terminal")?;
-    Ok(Some(line))
-}
-
 #[cfg(test)]
 #[path = "join/join_tests.rs"]
 mod join_tests;
+
+#[cfg(all(test, unix))]
+#[path = "join/terminal_tests.rs"]
+mod terminal_tests;
 
 #[cfg(test)]
 mod tests {

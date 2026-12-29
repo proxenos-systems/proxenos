@@ -199,6 +199,7 @@ async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat 
         root_pub_path,
         snapshot_path: snapshot_path.clone(),
         kept_list: None,
+        root_sha256: None,
         transport_key_path: dir.join("mesh/transport.key"),
         capability_key_path: dir.join("mesh/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,

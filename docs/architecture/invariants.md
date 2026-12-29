@@ -288,17 +288,20 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     entry carrying `OI` and `CI` with `NO_PROPAGATE` clear.
   - An existing directory out of custody is refused. Only an EMPTY one the
     account, SYSTEM or Administrators could have made is adopted.
-  - `state.db`, its `-wal`, `-shm` and `-journal`, and `config.toml` are
-    judged by the file rule before SQLite or the config layer uses them.
+  - `state.db`, its `-wal`, `-shm` and `-journal`, `config.toml` and the join's
+    settings file are judged by the file rule before SQLite or the config layer
+    uses them.
     Under the file rule, the owner is the account, SYSTEM or Administrators,
     and allow entries name only the account and SYSTEM.
-  - `config.toml`, the mesh root, the snapshot, the kept member list, the
+  - `config.toml`, the join's settings file, the mesh root, the snapshot, the
+    kept member list, the
     grant set, the kept grant set and `ssh\host-pins` are judged on the handle
     they are read through. The six mesh and ssh files' containing directory
     takes the file rule too (the kept list's and the kept set's is always the
     state directory's `mesh` folder),
     and for an absent one so does its first existing ancestor; `config.toml`'s
-    directory is the state directory, which `Store::open` then judges by the
+    and the join file's directory is the state directory, which `Store::open`
+    then judges by the
     directory rule.
   - Only NotFound is absent. In the store's check, a file that the first
     look found may be taken as absent afterwards only if it is `-wal` or
@@ -2712,7 +2715,14 @@ See also `docs/architecture/sandboxing.md`,
   capability's owner and the launching session; a revocation is unrecorded only
   under an audit-store fault, which the ERROR log names, `future/0156`). A failed setup
   leaves the created sandbox + an error carrying its id —
-  evidence over tidiness.
+  evidence over tidiness. A failed note to the agent (`agent_note`, `future/0214`) does not
+  fail a launch: the launch goes on, and `recipe.launched` says how the note ended, with an
+  append-only word and the exit code, never with the command's output. The launch still ends
+  if the sandbox has ended, its control channel is lost, the exec capability no longer holds,
+  the caller is gone or proxd stops. The text reaches the command as a variable of that one
+  exec and is in no sandbox's spec or row. (Pinned by
+  `a_note_that_fails_never_fails_the_launch` and
+  `a_note_runs_after_the_setup_with_its_text_in_that_execs_env`.)
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
   `a_failed_create_revokes_the_launchs_pre_issues`,
   `a_failed_create_revokes_every_kind_of_pre_issue`,
@@ -2873,7 +2883,8 @@ See also `docs/architecture/sandboxing.md`,
   is a validation error. An `extra_env` literal can never carry a key past the placeholder
   — real keys go through the broker, and of those a recipe row (and a `recipe get` dump)
   holds only the credential's id. Text that the owner types into `extra_env`,
-  `setup_command`, `entrypoint` or the endpoint address is stored and shown as typed.
+  `setup_command`, `agent_note`, `entrypoint` or the endpoint address is stored and shown as
+  typed.
   proxd writes no literal environment variable into a sandbox's row, neither its name nor
   its value.
   (Pinned by the `launch.rs` four-corner precedence tests + the kernel
@@ -3420,10 +3431,13 @@ Capabilities above; this section covers the app + the distribution build.)
   change and every other element is exactly where it was. The narrow exception
   is genuinely additive growth the user is watching (appending rows to a
   streaming list); spontaneous appear/disappear jolts are not.
-- **The daemon launch-defaults config file is the ONE sanctioned
-  daemon-behaviour addition outside 8.1/8.2 (v1.0/8.6).** `<state_dir>/config.toml`
+- **The daemon's launch defaults come from two files and no third: the config
+  file, which is the ONE sanctioned daemon-behaviour addition outside 8.1/8.2
+  (v1.0/8.6), and, under it, the join's own settings file (join-ceremony).**
+  `<state_dir>/config.toml`
   (beside `node-name`/`socket-path`/`state.db` — NOT a home dotfile, so it honours
-  `--state-dir`). Precedence is **flag ▸ env ▸ file ▸ default** (clap
+  `--state-dir`). Precedence is **flag ▸ env ▸ file ▸ join file ▸ default**
+  (clap
   `ArgMatches::value_source`: a `CommandLine`/`EnvVariable` source wins; a
   `DefaultValue` or unset `Option` lets the file supply it) — so the dev loop
   (flags + `PROXENOS_*` env) is byte-for-byte unchanged. Contents = launch
@@ -3434,7 +3448,8 @@ Capabilities above; this section covers the app + the distribution build.)
   `ssh_agent_forward_seat` (gortyn/4.4), `pool_probe_interval_secs`,
   `route_policy`, `log_level`, `backend`, `firecracker_binary` (byzantion/8.1,
   file ▸ env, no flag); and three file-only tables, `[mesh]` (presence IS
-  enablement), `[grants]` (presence is not) and `[approval]` (gortyn/phase-6:
+  enablement, as the join file's is, below), `[grants]` (presence is not) and
+  `[approval]` (gortyn/phase-6:
   `timeout_secs`, one of {15, 30, 60, 90}, default 30, any other value
   refusing with the set named; parsed on every platform; O7 dropped
   `steal_focus`; gortyn/phase-7: `prefer_factor`, one kind name, file-only,
@@ -3445,8 +3460,8 @@ Capabilities above; this section covers the app + the distribution build.)
   header lands inside that table and refuses.
   `ssh_agent_forward_seat` names the key-holding seat the HOST agent door
   forwards to and GRANTS NOTHING: unset ⇒ no door exists (on Unix a leftover
-  socket is unlinked); set ⇒ startup refuses on a non-canonical uuid, without
-  `[mesh]`, when it names THIS seat, and, on Unix, when the daemon's runtime
+  socket is unlinked); set ⇒ startup refuses on a non-canonical uuid, with the
+  mesh off, when it names THIS seat, and, on Unix, when the daemon's runtime
   directory is not a private real directory of its uid (the door binds beside
   the IPC socket), or when that runtime directory is lexically at or under
   `--state-dir`. Both directory refusals precede the store opening and sandbox
@@ -3507,20 +3522,73 @@ Capabilities above; this section covers the app + the distribution build.)
   never touches another key). All are launch-defaults semantics — "applies at daemon restart" is
   stated in the UI, and the daemon gains no write RPC and no config re-read
   (`future/0045` records the live-reload upgrade + its triggers). No new
-  authority, no audit kind. Join, leave and daemon startup share exclusion
+  authority, no audit kind. **The join's own settings file**
+  (`<state_dir>/join.toml`, a fixed path beside the config file) is the ONE
+  other source of launch defaults, and it sits UNDER the config file: flag ▸ env
+  ▸ `config.toml` ▸ the join file ▸ default. Only the join step writes it,
+  replacing it whole, and only the leave step deletes it; both are subcommands
+  of `proxd` that a person runs on the machine as the daemon's account, never
+  the running daemon and never the app. It holds at most ONE `[coordinator]`
+  (`endpoint_id`, `relay_url`) and at most ONE `[entitlement]` pair (`url` with
+  `managed_suffixes`, always both), and `root_sha256`, the SHA-256 of the root
+  key it was written for, and nothing else; an unknown key refuses startup. Its
+  presence IS enablement, as the `[mesh]` table's is: the mesh is on when either
+  exists, and the pinned root is then required as before. What a person typed
+  wins. A `[mesh.entitlement]` table that sets `url` or `managed_suffixes`
+  supplies the whole pair; the pair is never split across the two files. A
+  `[[mesh.coordinators]]` entry wins over the join's for the same `endpoint_id`,
+  and other typed entries are used beside it. The join step writes the file
+  LAST, after the root-key confirmation, the selected snapshot's verification
+  and the permitted trust files' install, and only values it has checked against
+  the snapshot that will remain installed: the coordinator's id is a member of
+  it and not this machine; its relay address is in that snapshot's signed relay
+  set; the entitlement pair is a built-in ring's, picked by that signed relay
+  address, or one the person typed to confirm. Mixed built-in rings in the
+  effective relay set, missing coordinates when effective relays exist, or
+  incomplete coordinates, a coordinator relay excluded by `relay_selection`, an
+  unlisted coordinator with a built-in ring elsewhere in the effective set, and
+  an argument pair that disagrees with the selected built-in ring refuse the
+  settings whole: no file is written. With no effective relays, no coordinates
+  and no entitlement arguments, an otherwise empty file is written, naming its
+  root, and enables the mesh. An absent file is ordinary. A file that is
+  unreadable, malformed, written for another root or (Windows) out of custody
+  refuses startup; it is never dropped. The daemon reads it once, at start, and
+  gains no write and no re-read. No new authority, no audit kind. Join, leave
+  and daemon startup share exclusion
   over the same state directory. Startup takes it before the first settings or
   trust read and any mutable state preparation, and holds it for the daemon's
   lifetime without a gap at store open. Join and leave hold it from their
   checks through their mutations. A busy refusal precedes every mutation; the
-  person stops the daemon before either command. The base join refuses ANY
-  installed root, including the same root, a kept member list and a kept grant
-  set, and writes no config keys. The commands refuse relative or non-default
+  person stops the daemon before either command. A first join refuses ANY
+  installed root, a kept member list and a kept grant set; a join on the root
+  that this machine's own finished join installed is a re-join. Neither writes
+  config keys. A same-root re-join verifies the installed and candidate
+  snapshots under one policy and refuses an older candidate before mutation. The
+  installed snapshot is the list that a daemon start would use: the newer of
+  `snapshot.bin` and the kept member list. At equal epoch it retains identical
+  signed bytes and permits settings repair; different bytes refuse. An
+  unreadable or unverifiable installed snapshot refuses; only NotFound is
+  absent. Every settings check uses the selected snapshot that will remain
+  installed, including its binding of this machine's own keys. A different root
+  still refuses. The final settings rename commits initial enablement only when
+  no typed mesh table or prior join file exists; it is not a transaction over
+  trust and settings together. If a join file exists and the selected snapshot
+  would change the installed bytes, the whole command refuses before mutation
+  and requires leave followed by a fresh join. An absent installed snapshot also
+  counts as a change while a join file exists; leave tolerates a proven-owned
+  snapshot already absent, subject to its other checks. An identical-snapshot
+  settings repair remains allowed. This refusal installs nothing. The commands
+  refuse relative or non-default
   root or snapshot paths, and the grant set's when the join places one. Leave
   removes only files proven installed by the join, config keys the join wrote,
   and the kept member list and the kept grant set, whose names are proxd's own
   (regular files only; a link or folder at either refuses the whole leave);
-  absent or ambiguous ownership evidence refuses
-  before deletion. A snapshot or grant set replaced at its recorded destination
+  absent or ambiguous ownership evidence refuses before deletion. The join's
+  record names the settings file before the join writes it, and that mark alone
+  is its evidence: leave removes the file also when it no longer reads, and
+  first of all. A settings file that no record names is never adopted, replaced
+  or deleted, and refuses the whole join or leave. A snapshot or grant set
+  replaced at its recorded destination
   stays the join's while it verifies under the recorded root; the root stays
   the join's only while its bytes are the recorded root's. A pre-existing
   operator-managed file is never adopted or deleted. The builder's ownership
@@ -3576,7 +3644,7 @@ Capabilities above; this section covers the app + the distribution build.)
   named the surface's shared gate; tag 98 is the tag-97 twin and the pane never
   consumes the tag-97 inventory) — with no new authority (Principle 17
   verbatim), polls on a fast fixed cadence (2.5 s, client-side; no daemon push
-  channel exists), and is ALWAYS in the nav — a daemon without `[mesh]` renders
+  channel exists), and is ALWAYS in the nav — a daemon with the mesh off renders
   the friendly empty state (runtime nav insertion is rejected under no-CLS).
   Its DTOs are codegen'd like every other command's.
 - **The Grants pane (gortyn/1.1) is an ordinary read surface, and it DECODES.**
@@ -5033,7 +5101,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `--workspace` gate IS the mesh gate). The compile opt-out is
   `--no-default-features` — iroh-free by construction — kept building and its
   `[mesh]`-config refusal arm tested by the ci.yml no-mesh check; runtime
-  enablement stays config-gated (`[mesh]` table presence = mesh on). Admission is the H1
+  enablement stays file-gated (the `[mesh]` table's presence, or the join
+  file's, = mesh on). Admission is the H1
   one-way door — a peer absent from the validated, unrevoked `AuthorizedSet` is
   rejected at `after_handshake` before any application byte; a dial that a relay
   attributes to a non-member goes unanswered before the handshake: the relay's
@@ -5269,9 +5338,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   audit per-event. Its envelope wraps `PoolManage` (the local pool-read
   gate's grant) at the SHORT per-op TTL (`FLEET_VIEW_ENVELOPE_TTL_SECS`);
   `PoolObserve` is the recorded org-tier split.
-  Mesh configuration is the `[mesh]` table in
-  `<state_dir>/config.toml` (file-only launch defaults; table presence =
-  mesh on; a mesh-less build refuses a `[mesh]` config loudly);
+  Mesh configuration is the `[mesh]` table in `<state_dir>/config.toml` and,
+  under it, the join's settings file (file-only launch defaults; the presence of
+  either = mesh on; a mesh-less build refuses either loudly);
   `verifier_policy` absent = `Production` (the explicit dev opt-in is
   `"allow-dev-software"`, WARN-logged; the startup line names the resolved
   policy). The transport secret is file-custodied
@@ -5816,20 +5885,30 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   raised inside it. A member's publish commits only into a slot still registered at
   that step, and one that came during the warming window of an empty slot may still
   fill it. For a filled slot the gate asks the cheap questions first: the same bytes are
-  "already current"; then the root's signature alone; then the epoch; and only a
-  newer list has its certificates verified. That pass runs off the runtime's
-  workers, one at a time for a mesh and on at most half of the cores for the box
-  (at least one), and holds its permits until it ends. The boot file's list is
+  "already current"; then, for a list that a member publishes, its size; then the root's
+  signature alone; then the epoch; then, for a member's list again, the number of its
+  certificates; and only a newer list has its certificates verified. That pass runs off
+  the runtime's workers, one at a time for a mesh and on at most half of the cores for
+  the box (at least one), and holds its permits until it ends. The boot file's list is
   asked no question first and takes no turn: the run loop verifies it itself, at
-  start-up and on SIGHUP. A publish waits at most
-  10 s for its turn, within a bound on the bytes that wait; past either it is
-  refused as busy and the seat sends again at its next poll. An offer at the
-  snapshot door waits for its turn in the same way; without one it gets the
-  door's one refusal. An early check can
-  only refuse or answer "already current"; nothing is installed on its word,
-  since the pass checks the root's signature again and the one step under the
-  lock asks the rest again, and a pass that ends after a newer install commits
-  nothing. A hosted
+  start-up and on SIGHUP. A list that a member publishes holds at most 2,048
+  certificates and 1 MiB; a larger one is refused without a pass, unless it is the list
+  that the slot holds already. A mesh has one place for a list that waits for its turn,
+  within a bound on the bytes that wait on the box. The list keeps that place whether or
+  not its publisher still waits; the publisher hears "busy" after 10 s if the pass has
+  not begun. Only a list with a higher epoch takes the place over, if there is room for
+  its bytes; any other list, but a copy of the one that waits, is refused as busy at
+  once. Once a mesh stands in the box's queue, its pass starts after at most one pass of
+  each other mesh. An empty slot is filled only if one of those who sent the list is a
+  member by it. If the last published list that failed its pass for a fault of its own
+  is published again, it is refused with the same reason, without another pass, for at
+  most 10 minutes; the snapshot door neither asks nor fills this memory. An offer at the
+  snapshot door waits at most 10 s and keeps no place; without a turn it gets the door's
+  one refusal. An early check can only refuse or answer "already current"; nothing is
+  installed on its word, since the pass checks the root's signature again and the one
+  step under the lock asks again what can have changed (the bytes that the slot holds,
+  the epoch, the floor, and whether the slot is still registered), and a pass that ends
+  after a newer install commits nothing. A hosted
   relay may also run the **snapshot door** (ADR 0028's door amendment): a second
   endpoint, under its own key and a member of no mesh, that admits NOBODY. A paid
   voucher plus a root-signed, strictly newer snapshot that names the
@@ -6616,8 +6695,7 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   alike, on ssh admission and peer signing both, with no refusal row and one
   WARN per connection (coordinator-roles part 1, corrected 2026-12-16,
   `rr-coord-roles-refusal-log-1`).
-  `enforce !=
-  "off"` with no `[mesh]` table REFUSES STARTUP (the
+  `enforce != "off"` with the mesh off REFUSES STARTUP (the
   `refuse_mesh_config_if_unbuilt` precedent): ADR 0029 decision 3 makes current
   fleet enrollment a precondition for every class, so arming without it could
   only ever deny. Honour the intent or refuse it loudly; never accept it and do

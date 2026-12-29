@@ -245,6 +245,19 @@ setting changes them. The journal line `mesh_at_capacity` says that a member's
 connection was refused at one of them; it comes at most once a minute for each
 mesh, with the number refused since the last such line and no name.
 
+One list that a member publishes may hold 2,048 certificates and 1 MiB. A larger
+one is refused, and the relay goes on with the list it has: it relays no machine
+that only the new list names, and still relays one that the new list has removed.
+After a restart the relay has no list. It then relays no machine of such a mesh,
+but for the short time in which it waits for a list, until the list is smaller, or
+until a machine brings an older list that fits: the relay then goes on with that one.
+The list of the boot file has no such bound. The journal has a `snapshot_rejected`
+line whose reason starts with `too large`, at most once a minute for each mesh, with
+the number refused since the last such line. A line whose reason starts with `busy`
+means that a list had to wait, found no place to wait in, lost its place to a newer
+one, or that its check broke off, as when the relay stops. A mesh can have one list
+waiting, and it keeps its place in the queue unless a newer one takes it.
+
 ## The hosted coordinator's endpoint is replaced
 
 A hosted relay closes its coordinator's endpoint and binds a new one under the

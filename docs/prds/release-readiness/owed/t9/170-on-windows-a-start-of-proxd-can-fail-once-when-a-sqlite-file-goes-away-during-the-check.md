@@ -37,6 +37,8 @@ The cost, accepted with it: a start still fails once when one of the two goes aw
 
 **Update, 2026-12-22: fixed by #1032.** `unless_gone` in `crates/proxenos-store/src/lib.rs` holds the rule, and a table tests it on every platform. A Windows test removes each of the five files between the two steps; two must open and three must refuse with error 2.
 
+**Update, 2026-12-29: a sixth file, by #1172.** The check now also covers `join.toml`, the settings file that `proxd join` writes. If it goes away between the two steps, the start is refused, as for `config.toml`. The Windows test has a row for it: two of the six must open and four must refuse.
+
 **The proof,** on a Windows machine without admin rights, at `e13fb1c5276ae605b9dad24ff30ea45994a7e9cd`, suite `discriminate-package` on that one test. The predictions were written before the run, and nothing differed from them. All 43 tests of the crate passed there first.
 
 - Control, the code as it is: `20261223-065304Z-25480-000000`, VIOLATED, 1 run, 1 passed.

@@ -577,6 +577,19 @@ fn default_agent_approval() -> String {
     "deny".to_owned()
 }
 
+/// A recipe's note to the agent (`future/0214`): the command that puts it in
+/// place, and its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AgentNoteView {
+    /// Run in the sandbox at every launch, after the setup command.
+    pub command: String,
+    /// `None` = the default text of the proxd that launches; `""` = no text;
+    /// anything else is the user's own.
+    #[ts(type = "string | null")]
+    pub text: Option<String>,
+}
+
 /// One harness recipe, projected for the recipes pane (v1.0/8.5) —
 /// the FULL descriptor, both a command result and a command input
 /// (the editor round-trips it through the canonical domain
@@ -632,6 +645,10 @@ pub struct RecipeView {
     /// rides verbatim, never narrowed.
     #[serde(default = "default_agent_approval")]
     pub agent_approval: String,
+    /// The note to the agent; `None` = the recipe has no note step. Carried
+    /// through a save unchanged: the editor has no control for it yet.
+    #[serde(default)]
+    pub agent_note: Option<AgentNoteView>,
     pub credential_handles: Vec<CredentialHandleRefView>,
     pub endpoint_config: EndpointConfigView,
     /// `"session"` | `"one_shot"` (canonical `lifetime_str` set).
@@ -1024,7 +1041,7 @@ pub struct FleetMergeRefusalsView {
 
 /// The seat's own mesh report (byzantion/6.2) — the tag-98 read
 /// projected for the Fleet pane. `enabled = false` means no mesh on
-/// this daemon (no `[mesh]` config, a mesh-less build, or the pre-wire
+/// this daemon (not set up for one, a mesh-less build, or the pre-wire
 /// startup window) — a state, never an error; every other field is
 /// then its empty default and the pane renders the mesh-off state
 /// without touching them. RAM-only advisory throughout (presence/path/

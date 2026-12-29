@@ -98,6 +98,13 @@ pub(crate) async fn launch_recipe_operation(
                 exec_capability_id: outcome.exec_capability_id.0.to_string(),
                 entrypoint: outcome.entrypoint,
                 setup_report_payload,
+                agent_note_report: outcome.agent_note.map(|n| proto::AgentNoteReportProto {
+                    result: n.result.as_str().to_string(),
+                    exit_code: n.exit_code,
+                    detail: n.detail,
+                    stdout: n.stdout,
+                    stderr: n.stderr,
+                }),
             }))
         }
         Err(e) => Ok(Err(recipe_launch_error_wire_code(&e).into())),

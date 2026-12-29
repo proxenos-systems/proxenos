@@ -149,18 +149,18 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `(actor_user, …)` tuple + the typed `Requestor` enum; no path collapses
   attribution to "the local operator" or assumes one user. `UserId` is the
   seat abstraction; multi-seat is additive, zero-migration.
-- `<state_dir>/config.toml` is the ONE sanctioned daemon-behaviour addition
-  (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's config
-  write surface is KEY-SCOPED and enumerated: `http_listen`, `http_listen_require_key`
-  + `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
-- Join, leave and daemon startup share exclusion before reads or mutations;
-  base join refuses installed roots and uses default trust paths; leave
-  removes only proven join-owned files and proxd's own kept member list and
-  kept grant set.
-- Windows state-dir custody: the state dir and store files (by name), and
-  `config.toml`, the mesh trust chain, `ssh\host-pins` and `http-listen.key` (on
-  the read handle) are judged (owner + DACL) before use; only NotFound is
-  absent; a loose relay voucher cache is replaced or deleted, never refused.
+- Daemon launch defaults live in exactly TWO files: `<state_dir>/config.toml` (flag ▸
+  env ▸ file ▸ join file ▸ default; the app core its only program writer, KEY-SCOPED:
+  `http_listen`, `http_listen_require_key` + `[mesh].relay_selection`) and, UNDER it,
+  the join's own `join.toml` (one coordinator + the entitlement pair).
+- Join, leave and daemon startup share exclusion before reads or mutations; a join
+  refuses any installed root but its own finished join's, and uses default trust
+  paths; leave removes only proven join-owned files (`join.toml` by the record's
+  mark) and proxd's own kept member list and kept grant set.
+- Windows state-dir custody: the state dir and store files (by name), and `config.toml`,
+  the join file, the mesh trust chain, `ssh\host-pins` and `http-listen.key` (on the
+  read handle) are judged (owner + DACL) before use; only NotFound is absent; a loose
+  relay voucher cache is replaced or deleted, never refused.
 - Only the account proxd runs as creates an empty store's owner; a proxd that
   runs as LocalSystem creates none, and any other peer is only looked up
   (`future/0301`).
@@ -353,6 +353,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   grants — never an unbounded factory; the 4 `recipe.*` kinds are append-only;
   a recipe's id is stable for its life (an edit is an in-place `UpdateRecipe`,
   CAS on the loaded content hash); the default seed is silent + sentinel-gated.
+- A failed note to the agent does not fail a recipe launch; `recipe.launched` says how it
+  ended, never what the command printed (`future/0214`).
 - Tier-aware role mounts are per-ROLE; every builder requests the VM.
 - On Firecracker and HCS the harness role is the recipe's harness image (guest
   tmpfs when the lifecycle lacks `allow_writable_binds`).

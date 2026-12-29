@@ -8,7 +8,7 @@
      the 6.3 relay-selection editor — the app's ONE write surface,
      `[mesh].relay_selection` in the CONNECTED daemon's config.toml),
      and Coordinator (serving + the seat's own client-side targets).
-     Always in the nav (ledger entry 4): a daemon without [mesh]
+     Always in the nav (ledger entry 4): a daemon without the mesh
      renders the friendly mesh-off state. Freshness is a FIXED 2.5 s
      poll (ledger entry 5 — the route-decided-feed precedent, NOT the
      refreshMs ladder); transient states fill reserved slots (no-CLS).
@@ -442,11 +442,9 @@
     </button>
   {:else if status && !status.enabled}
     <p class="muted">
-      Mesh isn't enabled on this daemon — there is no
-      <span class="mono">[mesh]</span> section in its
-      <span class="mono">config.toml</span>. See
-      <span class="mono">docs/prds/byzantion/README.md</span> for how a
-      seat joins a fleet.
+      Mesh isn't enabled on this daemon. To add this machine to a mesh with
+      <span class="mono">proxd join</span>, see
+      <span class="mono">docs/user/adding-a-machine.md</span>.
     </p>
   {:else if status}
     <dl class="facts">

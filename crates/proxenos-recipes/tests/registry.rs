@@ -161,6 +161,7 @@ fn sample_recipe(name: &str) -> HarnessRecipe {
         agent_brokering: false,
         agent_forward_target: None,
         agent_approval: proxenos_capabilities::AgentApproval::Deny,
+        agent_note: None,
         credential_handles: vec![CredentialHandleRef {
             credential_id: CredentialId(Uuid::from_u128(0x22)),
             operation: CredentialOperation::EnvInject("GIT_TOKEN".into()),
@@ -851,25 +852,25 @@ async fn a_stale_load_is_refused_with_no_write() {
 /// A client whose decode DROPPED a field it does not know (prost keeps no
 /// unknown fields) computes another hash and cannot write back the
 /// descriptor it saw — so a version-skewed client never silently resets a
-/// field (design §3.1).
+/// field (design §3.1). The field is 100, far above any that `recipes.proto` uses.
 #[tokio::test]
 async fn a_client_that_dropped_an_unknown_field_cannot_update() {
     let (_tmp, store, audit, reg, actor) = open_registry().await;
     let loaded = registered(&reg, actor, "cc").await;
-    // A newer writer's field 28 (varint, value 2), appended to the stored row.
+    // A newer writer's field 100 (varint, value 2), appended to the stored row.
     let mut blob: Vec<u8> = sqlx::query_scalar("SELECT descriptor_blob FROM recipes WHERE id = ?")
         .bind(loaded.id.0.to_string())
         .fetch_one(store.pool())
         .await
         .unwrap();
-    blob.extend_from_slice(&[0xE0, 0x01, 0x02]);
+    blob.extend_from_slice(&[0xA0, 0x06, 0x02]);
     sqlx::query("UPDATE recipes SET descriptor_blob = ? WHERE id = ?")
         .bind(&blob)
         .bind(loaded.id.0.to_string())
         .execute(store.pool())
         .await
         .unwrap();
-    // The client decodes (dropping field 28) and hashes what it decoded.
+    // The client decodes (dropping field 100) and hashes what it decoded.
     let seen = reg.get_recipe(&loaded.id).await.unwrap().unwrap();
     assert_eq!(seen, loaded, "the unknown field is invisible to this build");
     let seen_hash = proxenos_recipes::content_hash(&seen).unwrap();

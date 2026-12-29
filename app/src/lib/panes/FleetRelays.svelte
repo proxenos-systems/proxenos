@@ -153,7 +153,7 @@
       return `The config file did not parse, so nothing can be saved: ${s.parse_error}`;
     }
     if (!s.mesh_present) {
-      return `No [mesh] table in ${s.config_path}; the running daemon read a different config.`;
+      return `${s.config_path} has no [mesh] table, so relays can't be chosen here. A machine set up by proxd join uses all of its mesh's relays. To choose some, add a [mesh] table to that file by hand.`;
     }
     return "";
   });

@@ -532,6 +532,15 @@ message RecipeLaunchedPayload {
   // release-readiness T13 (0268): the launched recipe's declared kind
   // (`kind_request_str`). Legacy events decode empty.
   string kind_requested = 9;
+  // future/0214: how the recipe's note to the agent ended. Append-only words:
+  // "ran" (exit code 0), "failed", "wall_clock" (not done at its time limit).
+  // Empty = the recipe has no note, or an event from before the field. Never
+  // the command's output, which can hold a secret.
+  string agent_note_result = 10;
+  // The note command's exit code, where it has one: absent after a signal, at
+  // the time limit, with its output lost, and when it never ran; -1 if the guest
+  // could not start it.
+  optional int32 agent_note_exit_code = 11;
 }
 
 // v1.0/phase-6 routing — the route-alias registry kinds (6.1). Both carry the

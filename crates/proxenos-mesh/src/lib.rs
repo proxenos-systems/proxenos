@@ -202,6 +202,7 @@ pub use supervisor::{
     CoordinatorPeer, GrantSweepClient, HostResumeClient, KeepaliveConfig, KeptList, MeshConfig,
     MeshEvent, MeshStartError, MeshStatusClient, MeshSupervisor, PeerStatus, PeerStatusClient,
     REJECTION_ROWS_PER_SOURCE_PER_TICK, RelayAuthClient, SavedList, StaticPeer, path_kind_str,
+    start_list,
 };
 
 /// The presence ALPN — always bound by the supervisor (see the crate-level

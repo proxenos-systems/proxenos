@@ -370,7 +370,7 @@
 
 <!-- owed/release-readiness/t9/183: unfiled -->
 
-**[184](./184-the-windows-guest-has-not-run-since-its-start-program-lost-the-container-s-way-in.md)** The Windows guest has not run since its start program lost the container's way in — Owed · hardening · cost.
+**[184](./184-the-windows-guest-has-not-run-since-its-start-program-lost-the-container-s-way-in.md)** The Windows guest has not run since its start program lost the container's way in — Fixed · hardening · cost. Fixed: PR #1173 (2026-12-29) — shipped crates/proxenos-sandbox/tests/integration/native_windows_vm.rs::vm_create_exec_destroy_round_trip; deviation the run was made on 2026-12-28 with a guest built from main at f5fc10b7 and tests from an earlier state of this PR's branch, and the live tests cover the sandbox crate and not a recipe launch by proxd; pin none the item is one owed run and no fix, the tests that ran exist, and no CI lane has a Windows host with HCS to run them; run none; applies when the Windows guest is built from a tree without the container's code
 
 **[185](./185-proxd-s-warning-about-a-shared-daemon-folder-says-more-than-can-happen-on-linux-and-macos.md)** proxd's warning about a shared daemon folder says more than can happen on Linux and macOS — Owed · limitation · cost.
 
@@ -380,7 +380,7 @@
 
 **[188](./188-the-provenance-records-of-the-dmg-and-the-appimage-have-not-been-made-by-a-release-run.md)** The provenance records of the DMG and the AppImage have not been made by a release run — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/189: unfiled -->
+**[189](./189-a-seat-sends-a-refused-member-list-again-at-every-poll.md)** A seat sends a refused member list again at every poll — Owed · hardening · low · later-phase.
 
 <!-- owed/release-readiness/t9/190: unfiled -->
 

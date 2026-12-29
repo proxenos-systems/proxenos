@@ -21,9 +21,9 @@ path = "src/main.rs"
 # gate. The compile-time opt-out is `--no-default-features` (iroh-free by
 # construction — proxenos-mesh is an optional dep); the no-mesh CI check in
 # ci.yml keeps that build compiling and its refusal arm tested. A mesh-less
-# proxd REFUSES a config.toml with a `[mesh]` table (loudly, at startup)
-# rather than silently ignoring operator intent; runtime enablement stays
-# config-gated either way ([mesh] table presence = mesh on).
+# proxd REFUSES a config.toml with a `[mesh]` table, and a join.toml (loudly,
+# at startup), rather than silently ignoring operator intent; at runtime either
+# one turns the mesh on.
 [features]
 default = ["mesh"]
 mesh = [
@@ -154,7 +154,8 @@ base64.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-rustix.workspace = true
+# `termios`: `proxd join -` reads the pasted block with the terminal's line mode off.
+rustix = { workspace = true, features = ["termios"] }
 # byzantion/4.2: the fleet puller stamps fetched_at on view ingest.
 time.workspace = true
 uuid.workspace = true
@@ -174,6 +175,8 @@ proxenos-hcs-helper.workspace = true
 windows-service.workspace = true
 
 [dev-dependencies]
+# `pty`: the join tests' own terminal.
+rustix = { workspace = true, features = ["pty"] }
 proxenos-ssh-agent-broker = { workspace = true, features = ["generators"] }
 # gortyn/8.2: the key-holding seat's suites stand a process-owned pipe in for
 # the operator's agent on the Windows lane; the helper exists only behind this

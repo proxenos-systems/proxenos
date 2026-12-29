@@ -38,9 +38,9 @@ only cross-cutting rules.
   authoritative ONLY via a phone-rooted-chain signature — the coordinator
   publishes, never signs.
 - Transport is iroh behind the `MeshTransport` seam — the `mesh` feature ON by
-  default, runtime `[mesh]`-table-gated; the membership gate applies
-  symmetrically (dial-side too); a dial a relay attributes to a non-member goes
-  unanswered before the handshake; relays are self-hosted only.
+  default, on at runtime by the `[mesh]` table or the join file; the membership
+  gate applies symmetrically (dial-side too); a dial a relay attributes to a
+  non-member goes unanswered before the handshake; relays are self-hosted only.
 - A seat's 64 handshake slots are shared out before the handshake: at most 32 to
   unproven direct addresses, then QUIC Retry; at most 8 per proven source (an
   IPv4 address, an IPv6 /48); at most 32 relayed ones per endpoint id, then
@@ -69,8 +69,9 @@ only cross-cutting rules.
   strictness-only.
 - The supervisor sweeps revoked live connections every tick; the ALPN registry
   is append-only (`proxenos/ssh/1`'s sweep clause is guarded at the
-  admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
-  file-only, `verifier_policy` absent = Production.
+  admitted-services WRITE site, not by conn-kind scoping); mesh config is
+  file-only (`[mesh]`, and under it the join file), `verifier_policy` absent =
+  Production.
 - A member with no capability key (an empty slot in the installed snapshot) is
   refused at every door a seat serves, `proxenos/coord/1` included, and dialled
   for `proxenos/coord/1` only; a keyless seat itself dials for that only, and
@@ -146,7 +147,9 @@ only cross-cutting rules.
   endpoint (its oldest is closed), 640 and 16 with those marked for closing. A
   certificate pass, except the boot file's, runs off the workers, one at a time
   for a mesh; the checks ahead of it can only refuse or answer "already
-  current".
+  current". A published list (at most 2,048 certificates, 1 MiB) keeps the
+  mesh's one place in the queue after its publisher heard "busy"; only a higher
+  epoch that finds room takes it over.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
   `FleetPeer` attribution); the host listener gained nothing.
 - A FIRST bind on the Apple rail confirms liveness with the App Store Server
@@ -191,7 +194,7 @@ only cross-cutting rules.
   needing no private key.
 
 ### Factor-signed grant plane (gortyn/phase-1, ADR 0029)
-- Enforcement is `off`/`audit`/`on`, default off; arming without `[mesh]`
+- Enforcement is `off`/`audit`/`on`, default off; arming with the mesh off
   refuses startup.
 - An unreadable mesh snapshot, kept member list, grant set or kept grant set
   refuses start on every OS (only NotFound is absent), and so does a kept grant

@@ -178,6 +178,10 @@ tag 98.
   table presence); the pane's mesh-off empty state points at the docs,
   it does not write the table. Trigger: onboarding feedback, or the org
   tier.
+
+  **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of its
+  own, `join.toml`, which stands under `config.toml` and turns the mesh on as a
+  `[mesh]` table does.
 - **A Windows app** — standing non-goal (`linux-packaging.md`); the
   Windows seat story is the daemon's (`future/0036`), not the app's.
 

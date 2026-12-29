@@ -12,7 +12,7 @@ use proxenos_capabilities::{
 };
 use proxenos_recipes::diff::{FieldChange, FieldClass, RecipeDiff, VOCABULARY, diff, member};
 use proxenos_recipes::{
-    ApiFlavor, CredentialHandleRef, CredentialId, HarnessRecipe, Lifetime, MountRole,
+    AgentNote, ApiFlavor, CredentialHandleRef, CredentialId, HarnessRecipe, Lifetime, MountRole,
     RecipeEnvEntry, RecipeMount, SandboxKindRequest, claude_code_broker_recipe,
 };
 use std::collections::BTreeSet;
@@ -353,6 +353,34 @@ fn each_changed_only_field_records_its_name_alone() {
     }
 }
 
+/// The note's two parts are named apart, never with their content: a user can
+/// paste anything into them, and the audit chain cannot be edited.
+#[test]
+fn the_notes_command_and_text_record_their_names_alone() {
+    let noted = |command: &str, text: Option<&str>| {
+        edited(|r| {
+            r.agent_note = Some(AgentNote {
+                command: command.into(),
+                text: text.map(Into::into),
+            });
+        })
+    };
+    let default_text = noted("a", None);
+    changed_only(
+        &diff(&default_text, &noted("b", None)),
+        "agent_note.command",
+    );
+    for text in ["", "sk-live-do-not-record"] {
+        let d = diff(&default_text, &noted("a", Some(text)));
+        changed_only(&d, "agent_note.text");
+        assert!(!format!("{d:?}").contains("sk-live"));
+    }
+    changed_only(
+        &diff(&noted("a", Some("")), &noted("a", Some("mine"))),
+        "agent_note.text",
+    );
+}
+
 #[test]
 fn extra_env_records_names_never_values() {
     // A value-only change: the name, no change entry.
@@ -424,7 +452,7 @@ fn every_sub_message_compares_whole() {
 #[test]
 fn every_descriptor_field_is_classified() {
     use proxenos_proto::capabilities::NetworkPolicyProto;
-    use proxenos_proto::recipes::{EndpointConfigProto, HarnessRecipeProto};
+    use proxenos_proto::recipes::{AgentNoteProto, EndpointConfigProto, HarnessRecipeProto};
     let HarnessRecipeProto {
         id: _,
         name: _,
@@ -443,7 +471,12 @@ fn every_descriptor_field_is_classified() {
         agent_brokering: _,
         agent_forward_target: _,
         agent_approval: _,
+        agent_note: _,
     } = HarnessRecipeProto::default();
+    let AgentNoteProto {
+        command: _,
+        text: _,
+    } = AgentNoteProto::default();
     let NetworkPolicyProto {
         allowed_destinations: _,
         allow_http: _,
@@ -477,6 +510,8 @@ fn every_descriptor_field_is_classified() {
         "agent_brokering",
         "agent_forward_target",
         "agent_approval",
+        "agent_note.command",
+        "agent_note.text",
     ]
     .into_iter()
     .collect();
@@ -513,6 +548,10 @@ fn a_changed_field_carries_a_change_entry_iff_value_recorded() {
         r.agent_brokering = true;
         r.agent_forward_target = Some("0b5c2d3e-1111-4222-8333-444455556666".into());
         r.agent_approval = AgentApproval::Prompt;
+        r.agent_note = Some(AgentNote {
+            command: "a-command".into(),
+            text: Some("a text".into()),
+        });
         r.endpoint_config.base_url = "http://localhost:1".into();
         r.endpoint_config.api_flavor = ApiFlavor::OpenAiCompatible;
         r.endpoint_config.model_override = None;

@@ -67,6 +67,8 @@ pub mod replace;
 pub mod slots;
 #[cfg(feature = "mesh")]
 pub mod store;
+#[cfg(feature = "mesh")]
+mod waiting;
 
 #[cfg(feature = "mesh")]
 pub use access::MeshAccessControl;

@@ -818,6 +818,7 @@ async fn seat(
         root_pub_path,
         snapshot_path,
         kept_list: None,
+        root_sha256: None,
         transport_key_path: dir.path().join("mesh/transport.key"),
         capability_key_path: dir.path().join("mesh/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,

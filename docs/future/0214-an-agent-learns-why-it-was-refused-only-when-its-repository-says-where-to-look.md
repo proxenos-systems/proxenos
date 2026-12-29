@@ -156,13 +156,22 @@ through the workspace.
 - The seeded recipes carry it by default.
 - Harness-specific placement lives in the recipe, which is the adapter
   shim, so dispatch stays harness-neutral (Principle 17).
-- It is never written into the workspace, where it would show in `git
-  status` or be committed. It is never written into a mounted config
-  directory either, because the subscription-auth mount pattern mounts the
-  user's own.
+- The note is put in place only by the command that stands in the recipe and
+  that the app shows. The commands that Proxenos ships write a file or value of
+  our own, never over the user's text and never in the workspace. A command that
+  the user writes is theirs. *(2026-12-28; before, no settings folder that may be
+  the user's own was written to at all.)* In the workspace it would show in `git
+  status` or be committed.
 
 Layer 2 may be unnecessary. The glosses already say "do not retry without
 asking your user". The acceptance below is built to find out.
+
+*2026-12-28: built, first of two parts. A recipe has a note to the agent
+(recipe field 28): a text, and the command that puts it in place at each launch.
+The four recipes for Claude Code, OpenCode, Pi and Hermes have one. The second
+part shows it in the app's recipe editor. Whether an agent behaves better with
+it is open until the scored runs with Layer 2, so this entry stays open and
+keeps its gate.*
 
 ## The tie to `0096` piece 2
 
