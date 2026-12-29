@@ -818,15 +818,17 @@ it. A compaction at that number was not tested.
   window of 131,072 tokens. For a smaller model it is too high: set the entry to
   the model's own window, which the app's list of pools shows in short form
   (`128k` is 131,072; enter the full number). For a larger one Claude Code
-  compacts earlier than it must.
+  compacts earlier than it must. A brokered recipe that you register with `--model`
+  has the same number, whatever model that name reaches.
 - **LM Studio:** the list of pools shows the largest window that the model can have.
   A loaded model can have a smaller one, so take the number from LM Studio itself.
 - **Recipes that are already stored do not get the entry**, nor does a new one that you
   start from the editor's blank form. Add it in the editor. It takes about 54 bytes of
   the guest's kernel command line.
 - **A recipe that goes straight to a provider** (`recipe register --base-url`) does
-  not have the entry. If you change the base URL in the editor instead, remove the
-  entry yourself.
+  not have the entry. If Claude Code may not know the model there, for example on a
+  server of your own, add the entry with that model's window. If you change the base
+  URL in the editor instead, remove the entry yourself.
 - **oMLX can still refuse a prompt when the Mac is short of memory**, before the
   window is full. Its message begins with "oMLX prefill memory guard rejected this
   prompt". For a refusal in words it does not know, Claude Code's docs give this
