@@ -49,7 +49,7 @@
 
 <!-- owed/release-readiness/t4/23: unfiled -->
 
-<!-- owed/release-readiness/t4/24: unfiled -->
+**[24](./24-opencode-and-hermes-get-a-broken-config-from-a-recipe-without-a-model.md)** OpenCode and Hermes get a broken config from a recipe without a model — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t4/25: unfiled -->
 

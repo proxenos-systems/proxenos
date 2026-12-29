@@ -1172,11 +1172,11 @@ only until the next launch (or longer while npm cannot be reached).
   moves with it.
 - **Recipes that are already stored keep their text** (§"The seeded defaults"),
   and with it the old versions, the old check for exactly one version and the
-  start on an OpenAI model. Pi's default can be chosen once with `/model`. For
-  the rest, register the recipe again under a new name; it starts with an empty
-  agent home, since the home belongs to the recipe's id. **Do not update the
-  agent by hand under such a recipe:** the next launch puts Pi 0.80.2 back over
-  data that the newer Pi wrote.
+  start on an OpenAI model. Pi's default can be chosen once with `/model` (in
+  that Pi, 0.80.2, Enter saves it). For the rest, register the recipe again
+  under a new name; it starts with an empty agent home, since the home belongs
+  to the recipe's id. **Do not update the agent by hand under such a recipe:**
+  the next launch puts Pi 0.80.2 back over data that the newer Pi wrote.
 
 ### Pi (`pi`) — seeded
 
@@ -1203,11 +1203,11 @@ under provider `proxenos`.
   set, and `--model <id>` selects among them; route aliases work as ids, and the
   endpoint's alias rewrite is visible in Pi's `responseModel`. `model_override`
   stays `proxenos/default`.
-- **The default model stands in `~/.pi/agent/settings.json`.** A bare `pi` takes
-  a built-in provider's model before ours when that provider counts as signed
-  in, and the placeholder in `OPENAI_API_KEY` signs OpenAI in. So the setup
-  writes `enabledModels` with `proxenos/**` there, but only when the file does
-  not exist or is empty: Pi keeps the user's own settings in it, and the setup
+- **`~/.pi/agent/settings.json` limits the start to our models.** A bare `pi`
+  takes a built-in provider's model before ours when that provider counts as
+  signed in, and the placeholder in `OPENAI_API_KEY` signs OpenAI in. So the
+  setup writes `enabledModels` with `proxenos/**` there, but only when the file
+  does not exist or is empty: Pi keeps the user's own settings in it, and the setup
   never edits them. Pi then starts on the default that you saved, else on the
   first model of `models.json`, the recipe's; a change of the recipe's model
   works at the next launch. In `/model`, Ctrl+S saves a default, and Enter picks
@@ -1221,7 +1221,9 @@ under provider `proxenos`.
   falls back to the single `$OPENAI_MODEL` entry, which is byte-identical to the
   pre-enumeration config. A failed fetch degrades the model list; it never fails
   the launch. A one-entry `models.json` is therefore the signature of the
-  fallback arm having fired.
+  fallback arm having fired. A recipe whose model was cleared has no
+  `$OPENAI_MODEL`: its `models.json` holds only what the endpoint lists, and
+  after a failure no model at all, so relaunch once the endpoint answers.
 - **A launch-time snapshot, not a live view.** The list is whatever the broker
   routed at setup; the sandbox is `Lifetime::Session`, so it never refreshes.
   Two consequences seen live: a Pi launched within the fleet-view warmup window
