@@ -519,7 +519,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0243](./0243-the-pr-review-posts-no-findings-when-the-session-leaves-the-json-unfenced.md)** The PR review posts no findings when the session leaves the JSON unfenced — Resolved · defect · minor. none. The findings are not lost: the status comment carries the session's final message as prose, array included. They are just not posted inline, so no finding has a thread or a marker to reply to.
 
-**[0244](./0244-pre-release-dependency-refresh.md)** Pre-release dependency refresh — Open · deferred-refinement. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md). Every pinned, vendored and lagging dependency this note lists gets its bump before the public release (operator direction 2026-10-12, relayed by the release-readiness coordinator), but not in the T9 advisory wave unless an advisory forces it.
+**[0244](./0244-pre-release-dependency-refresh.md)** Pre-release dependency refresh — Resolved · deferred-refinement. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md). Every pinned, vendored and lagging dependency this note lists gets its bump before the public release (operator direction 2026-10-12, relayed by the release-readiness coordinator), but not in the T9 advisory wave unless an advisory forces it.
 
 <!-- future/0245: unfiled -->
 

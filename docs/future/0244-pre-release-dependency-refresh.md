@@ -1,6 +1,10 @@
 # future/0244 — Pre-release dependency refresh
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness (2026-12-28) — every row below is updated or says why not, the last two with #1166 (the
+> dialog plugin) and the move to `ssh-key` 0.7.1. The masks were judged again on the updated tree: RUSTSEC-2023-0071 and
+> RUSTSEC-2026-0387 are out, RUSTSEC-2026-0620 and RUSTSEC-2026-0543 stay as accepted risks (the advisory table in
+> `docs/release-engineering-followups.md`). What is left of RUSTSEC-2026-0620 is `owed/release-readiness/t9/142`.
 > **Kind:** deferred-refinement
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md). Every pinned, vendored and
@@ -40,9 +44,6 @@ list. Re-check both at the refresh.
 | Tauri family | `tauri` 2.13.1, `wry` 0.58.2, `tao` 0.38.0 (2026-12-26, forced by RUSTSEC-2024-0429 in `glib` 0.18), `tauri-plugin-updater` 2.14.1 (#791, forced by GHSA-m665-v7pm-7grj), `tauri-plugin-dialog` 2.9.0 and `tauri-plugin-fs` 2.8.0 (2026-12-28, with npm's plugin-dialog 2.9.0 and plugin-updater 2.14.1), `tauri-plugin-process` 2.4.0 (#791, to match npm's minor) | done: each is the newest 2.x on 2026-12-28 | a reviewed `cargo update` (the edge rule in the follow-ups doc); the app lanes | nothing masked: `tauri-utils` 2.10.1 already cleared RUSTSEC-2025-{0075,0080,0081,0098,0100} in T9 (operator ruling 2026-10-12) | RUSTSEC-2024-0370 (`glib-macros`/`gtk3-macros` 0.18) cleared with `tauri` 2.13.1, whose wry left gtk-rs 0.18. #791 cleared the duplicates the `tauri-utils` 2.10.1 move left, except syn 2/3 and synstructure 0.13/0.14, which unify only when the syn-2 ecosystem moves (syn 3 arrives through urlpattern 0.6's icu derives and `cssparser-macros` 0.7). Moving a Tauri crate past npm's minor, or npm past Rust's, stops `tauri build` on any host with npm, while CI's own build passes (`owed/release-readiness/t9/27`), so move both sides together. This refresh's `cargo update` re-rolls the hand-rebound edges (listed in the follow-ups doc); rebind them again |
 | `rsa` (via `ssh-key`) | `ssh-key` 0.7.1 and `rsa` 0.10.0 (2026-12-28). The `sqlx` half: 0.9.1 (2026-12-28) took `rsa` out of the `ee/` and `spikes/iroh-mesh` lockfiles | done | the broker's verification path: `ssh-key` 0.7 itself accepts 1024 to 8192 bits, so the broker's own check holds 2048 to 4096 (`future/0106`) | RUSTSEC-2023-0071 and RUSTSEC-2026-0387 (`owed/release-readiness/t9/30`), both masks removed | the broker verifies host-key signatures only; it is on `ed25519-dalek` 3 now, `proxenos-mesh-cert` still on 2 (`owed/release-readiness/t9/142`) |
 | `netwatch` (via iroh) | 0.20.3, on `netlink-packet-core` 0.9.0 (2026-12-23) | done: it came with iroh 1.7.0 | none of ours | its half of RUSTSEC-2024-0436 (0.9.0 drops `paste`). The other half went with `libcontainer` (ADR 0039, 2026-12-27) | `iroh` row |
-
-The guest's start program (`proxenos-agent-entrypoint`) still has its old mode `<cmd> [args]`,
-which only the former container used. It goes with the next change of that program.
 
 ## What done means
 

@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-0244-564-yes-1 | 2026-12-28 | Spent. Operator: the line that a sandbox reads for `bind_signature_unsupported` names an RSA key outside 2048 to 4096 bits as a cause too. What is refused does not change. |
+| rr-0244-563-yes-1 | 2026-12-28 | Spent. Operator: the release blocker `future/0244` closes with the move to `ssh-key` 0.7.1; the accepted advisories RUSTSEC-2026-0620 and RUSTSEC-2026-0543 stay accepted. |
 | rr-0244-545-yes-1 | 2026-12-28 | Operator: the SSH broker keeps accepting RSA server keys of 2048 to 4096 bits, now by a check of its own, and `ssh-key` 0.7 comes in with the crates it needs. [§](#rr-0244-545-yes-1--which-rsa-server-keys-the-ssh-broker-accepts) |
 
 ### rr-0244-545-yes-1 — which RSA server keys the SSH broker accepts
