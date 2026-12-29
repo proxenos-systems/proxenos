@@ -87,8 +87,9 @@ only cross-cutting rules.
 - The member-cert ceiling is remaining-life (90 d + 1 d at `verify_cert`,
   the last check) and DROPS a cert, never refuses a snapshot; seats and
   relays heal a ceiling drop (a clock that was behind) inside the install
-  gate, on the SAME installed bytes at the same epoch (`source=reevaluate`),
-  never re-verifying otherwise; an expired drop stays sticky.
+  gate, on the SAME installed bytes at the same epoch (`source=reevaluate`; a
+  hosted slot at most once in 60 s), never re-verifying otherwise; an expired
+  drop stays sticky.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
   RAM-only ZDR state, verify-on-ingest, install-iff-greater, the directory
   advisory-only.

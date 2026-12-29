@@ -80,10 +80,22 @@ const PHASE1_BIND_DEADLINE: Duration = Duration::from_secs(30);
 /// never serves it), and in the hosted loop the entitlement bound
 /// `PHASE2_ADMISSION_RECHECK` claims does not hold for it.
 ///
+/// It does not cover the request's own work between the two: a hosted publish
+/// that waits for its turn parks the other arms meanwhile (see [`PUBLISH_LIMIT`]).
+///
 /// The limit covers the whole frame, not progress on it: a frame at
 /// `MAX_FRAME_LEN` needs about 1.1 Mbit/s to arrive in time. A slower peer is
 /// dropped, redials, and starts that frame again.
 pub(crate) const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
+
+/// How long a [`CoordInstallSink`] may take over one publish, its waiting
+/// included. The publishing seat gives the exchange up after its own limit, which
+/// leaves this much beside one `REQUEST_EXCHANGE_DEADLINE` to read the request
+/// and one to write the answer. Nothing here cuts a sink off. A hosted slot's
+/// waits at most 10 s for its turn, which leaves 3 s for the pass: the figure for
+/// a list of the largest size that was measured, on one machine. The sinks of a
+/// seat and of a relay for one mesh have no limit of their own.
+pub const PUBLISH_LIMIT: Duration = Duration::from_secs(13);
 
 /// How often a BOUND hosted coord session re-evaluates its admission
 /// ([`serve_conn_routed`] Phase 2).
@@ -94,7 +106,9 @@ pub(crate) const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
 /// into a teardown, and it makes the coord plane's entitlement bound
 /// `sweep_slack_secs + PHASE2_ADMISSION_RECHECK` (the relay plane's bound is
 /// `sweep_slack_secs` alone, since the registry sweep can reach a relay
-/// connection directly).
+/// connection directly). The tick stands still while a request is served, a
+/// publish that waits for its turn included, so a lapse in that time ends the
+/// session only after it.
 ///
 /// A module const rather than config: a configurable value would cost a field
 /// on `ResolvedSlot` and let a tenant-facing knob move a payment bound.

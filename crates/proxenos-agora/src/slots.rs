@@ -41,7 +41,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 use iroh::EndpointId;
 use iroh_relay::server::ConnectionId;
@@ -49,11 +49,14 @@ use iroh_relay::server::clients::Clients;
 use proxenos_ipc::{ConnSide, KeylessAnswer, MembershipView, MeshId};
 use proxenos_mesh::coord_server::{CoordInstallSink, CoordServerState, InstallDisposition};
 use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy, root_pub_hash};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
+use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::events::EventLog;
+use crate::passes::{BoxPasses, MeshPasses, Turn, ran};
 use crate::store::{
-    AgoraState, DoorDecision, IngestSource, InstallOutcome, Intake, SLOT_DETACHED_REASON, SlotFence,
+    AgoraState, DoorDecision, IngestSource, InstallOutcome, Intake, SLOT_DETACHED_REASON,
+    SlotFence, rejected,
 };
 
 /// Slack past a slot's entitlement horizon before it is eligible for pruning
@@ -120,6 +123,13 @@ pub const WARMING_MAX_CONCURRENT: usize = 2;
 /// different decision with a different threat model.
 pub const WARMING_MAX_LIVE_CONNS: usize = WARMING_MAX_CONCURRENT * 2;
 
+/// The least time between two heals of one slot, in seconds.
+const HEAL_EVERY_SECS: u64 = 60;
+
+/// Why a publish was refused that got no turn for its certificate pass, found no
+/// room to wait for one, or had its turn while agora was stopping.
+const BUSY_REASON: &str = "busy: the coordinator has no room for this list now";
+
 /// The key that relayed dials are counted under when no slot can place their
 /// endpoint. No root key hashes to it.
 const UNPLACED: [u8; 32] = [0; 32];
@@ -127,6 +137,8 @@ const UNPLACED: [u8; 32] = [0; 32];
 /// One tenant's slot: a per-root install gate + serving state, its entitlement
 /// horizon, and its live relay connections. See the module docs.
 pub struct MeshSlot {
+    /// Itself, for the passes that run beside the runtime's workers.
+    me: Weak<MeshSlot>,
     root_pub_hash: [u8; 32],
     /// The per-slot install gate + coordinator serving state, pinned to this
     /// slot's root. THE isolation unit — its install verifies against this root.
@@ -143,6 +155,12 @@ pub struct MeshSlot {
     boot_seeded: bool,
     /// This slot's live relay connections: connection id → endpoint.
     live: Mutex<HashMap<ConnectionId, [u8; 32]>>,
+    /// Whose turn it is to verify a list for this mesh.
+    passes: MeshPasses,
+    /// When the last heal's pass started ([`HEAL_EVERY_SECS`]).
+    last_heal: AtomicU64,
+    /// One place, for the heal that waits for its turn or runs.
+    heal: Arc<Semaphore>,
     /// Set by [`SlotRegistry::prune`] when this slot leaves the registry map,
     /// under the SAME `live` lock the admission recorders take. A pruned slot
     /// survives only as an `Arc` some racing caller already resolved; the
@@ -178,13 +196,14 @@ impl MeshSlot {
         root_pub_sec1: Vec<u8>,
         now: u64,
         boot_seeded: bool,
-    ) -> Self {
+    ) -> Arc<Self> {
         let state = Arc::new(AgoraState::new(
             root_pub_sec1,
             registry.policy,
             Arc::new(RwLock::new(AuthorizedSet::default())),
         ));
-        Self {
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
             root_pub_hash,
             state,
             horizon: AtomicU64::new(0),
@@ -192,12 +211,15 @@ impl MeshSlot {
             warming_secs: registry.warming_secs,
             boot_seeded,
             live: Mutex::new(HashMap::new()),
+            passes: MeshPasses::new(registry.passes.clone()),
+            last_heal: AtomicU64::new(0),
+            heal: Arc::new(Semaphore::new(1)),
             detached: AtomicBool::new(false),
             prune_pending: AtomicBool::new(false),
             events: registry.events.clone(),
             wake: registry.wake.clone(),
             epoch_floors: registry.epoch_floors.clone(),
-        }
+        })
     }
 
     /// This slot's key (`SHA-256(root_pub_sec1)`).
@@ -386,6 +408,85 @@ impl MeshSlot {
         self.install_by(Intake::Reevaluate, None, now)
     }
 
+    /// Whether a heal at `now` would verify anything, and none started in the
+    /// last [`HEAL_EVERY_SECS`]. Asking costs no certificate pass.
+    fn heal_due(&self, now: u64) -> bool {
+        // `abs_diff`: a clock set back must not put the next heal off for good.
+        self.state.heal_due(now)
+            && now.abs_diff(self.last_heal.load(Ordering::Acquire)) >= HEAL_EVERY_SECS
+    }
+
+    /// Start this slot's heal beside the runtime's workers, if one is due at
+    /// `now` and none waits or runs. It takes its turn in the order of asking, as
+    /// a publish does, and asks everything again then, at `clock`'s time: a newer
+    /// list may have settled it, or a tick may have marked the slot for reclaim.
+    /// A heal that installs wakes the sweep, as every install does.
+    ///
+    /// It holds no list, so its wait has no limit of its own. The order bounds
+    /// it: ahead of it in the box's queue is one pass of each other mesh at most.
+    /// Prune keeps the slot for as long as it waits.
+    fn start_heal(
+        &self,
+        now: u64,
+        clock: impl Fn() -> u64 + Send + 'static,
+    ) -> Option<JoinHandle<InstallOutcome>> {
+        if self.refused_detached(now).is_some() || !self.heal_due(now) {
+            return None;
+        }
+        let slot = self.me.upgrade()?;
+        let only = self.heal.clone().try_acquire_owned().ok()?;
+        Some(tokio::spawn(async move {
+            let turn = slot.passes.next().await;
+            let now = clock();
+            if let Some(refused) = slot.refused_detached(now) {
+                return refused;
+            }
+            if turn.is_none() || !slot.heal_due(now) {
+                return InstallOutcome::AlreadyCurrent {
+                    epoch: slot.state.epoch(),
+                };
+            }
+            slot.last_heal.store(now, Ordering::Release);
+            let epoch = slot.state.epoch();
+            let pass = spawn_blocking(move || {
+                let _held = (turn, only);
+                slot.reevaluate(now)
+            });
+            ran(pass.await).unwrap_or(InstallOutcome::AlreadyCurrent { epoch })
+        }))
+    }
+
+    /// The refusal of a slot that prune has dropped, or marked for it.
+    fn refused_detached(&self, now: u64) -> Option<InstallOutcome> {
+        (self.detached() || self.reclaim_pending(now)).then(|| InstallOutcome::Invalid {
+            reason: SLOT_DETACHED_REASON.to_string(),
+        })
+    }
+
+    /// What can be said about a member's list before its certificate pass.
+    fn publish_early(&self, bytes: &[u8], now: u64) -> Option<InstallOutcome> {
+        self.refused_detached(now).or_else(|| {
+            self.state
+                .offer_early(bytes, IngestSource::Publish, &self.fence())
+        })
+    }
+
+    /// A member's list, with its turn held: the cheap questions once more, since
+    /// another copy or a newer list may have been installed while this one
+    /// waited, then the gate.
+    fn publish_in_turn(&self, peer: [u8; 32], bytes: &[u8]) -> InstallOutcome {
+        let now = crate::boot::now_unix();
+        self.publish_early(bytes, now).unwrap_or_else(|| {
+            let source = IngestSource::Publish;
+            self.install_by(Intake::Offer { bytes, source }, Some(peer), now)
+        })
+    }
+
+    /// Wait for a turn to verify a list of `bytes` ([`MeshPasses::wait`]).
+    pub(crate) async fn turn(&self, bytes: usize) -> Option<Turn> {
+        self.passes.wait(bytes).await
+    }
+
     /// The slot's ONE gate entrance — [`install`](Self::install),
     /// [`reevaluate`](Self::reevaluate) and an inbound publish all land here —
     /// attributing an offered candidate to its publisher.
@@ -413,10 +514,8 @@ impl MeshSlot {
         // This check is early and cheap; the exact one is the gate's, under
         // the decision lock prune also takes (the fence), which also reads
         // and advances the floor.
-        if self.detached() || self.reclaim_pending(now) {
-            return InstallOutcome::Invalid {
-                reason: SLOT_DETACHED_REASON.to_string(),
-            };
+        if let Some(refused) = self.refused_detached(now) {
+            return refused;
         }
         let was_empty = self.state.membership_is_empty();
         let outcome = self
@@ -442,6 +541,22 @@ impl MeshSlot {
             floors: &self.epoch_floors,
             key: self.root_pub_hash,
         }
+    }
+
+    /// The door's steps 5 to 7 alone ([`AgoraState::door_early`]): its answer if
+    /// they have one, `None` if the offer needs the certificate pass.
+    pub(crate) fn door_early(
+        &self,
+        bytes: &[u8],
+        submitter: [u8; 32],
+        now: u64,
+    ) -> Option<DoorDecision> {
+        if self.reclaim_pending(now) {
+            return Some(DoorDecision::Refused(
+                crate::door::DoorRefusal::SlotDetached,
+            ));
+        }
+        self.state.door_early(bytes, submitter, &self.fence()).err()
     }
 
     /// The door's offer into this slot ([`AgoraState::door_gate`]): an
@@ -476,14 +591,31 @@ impl CoordInstallSink for MeshSlot {
         // router bound this connection on the warming relaxation rather than
         // on membership, and only the snapshot itself can say whether this
         // peer belongs (H3, byzantion/10.5.0).
-        match self.install_by(
-            Intake::Offer {
-                bytes: &bytes,
-                source: IngestSource::Publish,
+        //
+        // The certificate pass runs beside the runtime's workers, with its turn
+        // moved into it: a publisher who goes away meanwhile takes nothing back
+        // from it (owed t9/95).
+        let early = self.publish_early(&bytes, crate::boot::now_unix());
+        let outcome = match (early, self.me.upgrade()) {
+            (Some(decided), _) => decided,
+            (None, None) => InstallOutcome::Invalid {
+                reason: SLOT_DETACHED_REASON.to_string(),
             },
-            Some(peer),
-            crate::boot::now_unix(),
-        ) {
+            (None, Some(slot)) => {
+                let decided = match self.turn(bytes.len()).await {
+                    None => None,
+                    Some(turn) => {
+                        let pass = spawn_blocking(move || {
+                            let _turn = turn;
+                            slot.publish_in_turn(peer, &bytes)
+                        });
+                        ran(pass.await)
+                    }
+                };
+                decided.unwrap_or_else(|| rejected(IngestSource::Publish, BUSY_REASON.to_string()))
+            }
+        };
+        match outcome {
             InstallOutcome::Installed { epoch, .. } => InstallDisposition::Installed { epoch },
             InstallOutcome::AlreadyCurrent { epoch } => {
                 InstallDisposition::AlreadyCurrent { epoch }
@@ -535,6 +667,8 @@ pub struct SlotRegistry {
     /// cost); the SEAT's own admission, not the relay's, is the security
     /// boundary.
     epoch_floors: Arc<Mutex<HashMap<[u8; 32], u64>>>,
+    /// The box's share of certificate passes, over all slots.
+    passes: BoxPasses,
 }
 
 impl std::fmt::Debug for SlotRegistry {
@@ -568,6 +702,7 @@ impl SlotRegistry {
             events,
             wake: Arc::new(Notify::new()),
             epoch_floors: Arc::new(Mutex::new(HashMap::new())),
+            passes: BoxPasses::for_this_box(),
         }
     }
 
@@ -606,7 +741,7 @@ impl SlotRegistry {
             match w.get(&key) {
                 Some(s) => (s.clone(), false),
                 None => {
-                    let s = Arc::new(MeshSlot::new(self, key, root_pub_sec1.to_vec(), now, false));
+                    let s = MeshSlot::new(self, key, root_pub_sec1.to_vec(), now, false);
                     w.insert(key, s.clone());
                     (s, true)
                 }
@@ -635,7 +770,7 @@ impl SlotRegistry {
             match w.get(&key) {
                 Some(s) => (s.clone(), false),
                 None => {
-                    let s = Arc::new(MeshSlot::new(self, key, root_pub_sec1.to_vec(), now, true));
+                    let s = MeshSlot::new(self, key, root_pub_sec1.to_vec(), now, true);
                     w.insert(key, s.clone());
                     (s, true)
                 }
@@ -648,9 +783,21 @@ impl SlotRegistry {
         slot.install(boot_bytes, IngestSource::Boot)
     }
 
-    /// Run the same-bytes re-evaluate on every registered slot at `now` — the
-    /// hosted tick's ceiling heal. Returns how many slots healed.
-    pub fn reevaluate(&self, now: u64) -> usize {
+    /// The hosted tick's ceiling heal: start the same-bytes re-evaluate of every
+    /// registered slot that is due one at `now`, each beside the runtime's workers
+    /// (`MeshSlot::start_heal`). The tick does not wait for them; the handles
+    /// are for a caller that does.
+    pub fn reevaluate(&self, now: u64) -> Vec<JoinHandle<InstallOutcome>> {
+        self.start_heals(now, crate::boot::now_unix)
+    }
+
+    /// [`reevaluate`](Self::reevaluate), with the clock that each heal reads when
+    /// it has its turn.
+    fn start_heals(
+        &self,
+        now: u64,
+        clock: impl Fn() -> u64 + Clone + Send + 'static,
+    ) -> Vec<JoinHandle<InstallOutcome>> {
         let slots: Vec<Arc<MeshSlot>> = self
             .slots
             .read()
@@ -660,8 +807,8 @@ impl SlotRegistry {
             .collect();
         slots
             .iter()
-            .filter(|slot| matches!(slot.reevaluate(now), InstallOutcome::Installed { .. }))
-            .count()
+            .filter_map(|slot| slot.start_heal(now, clock.clone()))
+            .collect()
     }
 
     /// Resolve a slot by its key (never creates — the coordinator router).
@@ -953,11 +1100,18 @@ impl SlotRegistry {
                 // holds this registry write lock against every other
                 // tenant's admission.
                 //
+                // The mesh's turn is taken with it, in the same way: a slot whose
+                // certificate pass runs or waits is kept, so that no new slot of
+                // its root runs a second one beside it. It is held through the
+                // detach, and a pass that has its turn after that is refused.
+                //
                 // Kept, a slot due for reclaim is marked (owed t9/47): new
                 // intakes then refuse before taking the lock, so it cannot be
                 // held busy at every tick. Read outside the lock, the mark is
                 // only a hint; the detach below decides under it.
-                let Some(_decision) = slot.state.try_decision_lock() else {
+                let (Some(_turn), Some(_decision)) =
+                    (slot.passes.try_own(), slot.state.try_decision_lock())
+                else {
                     slot.prune_pending
                         .store(slot.due_for_reclaim(now), Ordering::Release);
                     return true;
@@ -1037,6 +1191,7 @@ mod tests {
 
     use super::*;
     use prost::Message;
+    use proxenos_mesh::coord_server::FetchOutcome;
     use proxenos_mesh_cert::{CertPayload, MeshRoot};
 
     /// The real clock, sampled once per test process: membership is judged
@@ -2219,7 +2374,12 @@ mod tests {
             .await
             .expect("the installs woke the sweep");
 
-        assert_eq!(reg.reevaluate(crate::boot::now_unix()), 1);
+        let mut healing = reg.reevaluate(crate::boot::now_unix());
+        assert_eq!(healing.len(), 1);
+        assert!(matches!(
+            healing.pop().unwrap().await.unwrap(),
+            InstallOutcome::Installed { members: 2, .. }
+        ));
         assert!(a.is_member(&idv[0]) && a.is_member(&idv[1]), "healed");
         assert!(!b.is_member(&idv[0]), "a detached slot is not re-evaluated");
         tokio::time::timeout(std::time::Duration::from_secs(1), wake.notified())
@@ -3339,6 +3499,855 @@ mod tests {
                 matches!(offered, DoorDecision::Installed { .. }),
                 "a door offer to a slot no longer due was refused: {offered:?}"
             );
+        }
+    }
+
+    /// Which lists reach the certificate pass, when it runs, and whose turn it is
+    /// (owed t9/95).
+    mod turns {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use super::*;
+        use crate::store::Stage;
+
+        const A: &str = "00000000-0000-4000-8000-0000000000a1";
+        const B: &str = "00000000-0000-4000-8000-0000000000a2";
+
+        /// Count the certificate passes of `slot`.
+        fn count_passes(slot: &MeshSlot) -> Arc<AtomicUsize> {
+            let passes = Arc::new(AtomicUsize::new(0));
+            let counted = passes.clone();
+            slot.state.set_stage_hook(Some(Arc::new(move |stage| {
+                if stage == Stage::Pass {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+            })));
+            passes
+        }
+
+        /// Hold the first arrival at `at` until the sender is used or dropped. The
+        /// receiver hears of it.
+        fn hold_first(slot: &MeshSlot, at: Stage) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+            let (arrived_tx, arrived) = mpsc::channel();
+            let (release, released) = mpsc::channel::<()>();
+            let held = Mutex::new(Some((arrived_tx, released)));
+            slot.state.set_stage_hook(Some(Arc::new(move |stage| {
+                if stage != at {
+                    return;
+                }
+                let first = held.lock().unwrap().take();
+                if let Some((arrived, released)) = first {
+                    arrived.send(()).unwrap();
+                    let _ = released.recv();
+                }
+            })));
+            (arrived, release)
+        }
+
+        /// A slot filled at `epoch` with two members, and their ids.
+        fn filled(reg: &SlotRegistry, epoch: u64) -> (MeshRoot, Arc<MeshSlot>, Vec<[u8; 32]>) {
+            let root = MeshRoot::generate();
+            let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+            let idv = ids(3);
+            let bytes = snapshot_bytes(&root, epoch, &[(idv[0], A), (idv[1], B)], &[]);
+            assert!(matches!(
+                slot.install(&bytes, IngestSource::Boot),
+                InstallOutcome::Installed { members: 2, .. }
+            ));
+            (root, slot, idv)
+        }
+
+        fn refusal(answer: InstallDisposition) -> String {
+            match answer {
+                InstallDisposition::Invalid { reason } => reason,
+                other => panic!("not refused: {other:?}"),
+            }
+        }
+
+        fn refusal_of(outcome: InstallOutcome) -> String {
+            match outcome {
+                InstallOutcome::Invalid { reason } => reason,
+                other => panic!("not refused: {other:?}"),
+            }
+        }
+
+        /// A member's list is asked for its bytes, the root's signature and its
+        /// epoch, in this order, before its certificates are verified.
+        #[tokio::test]
+        async fn a_publish_reaches_the_pass_only_with_a_newer_signed_list() {
+            use InstallDisposition as D;
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 5);
+            let passes = count_passes(&slot);
+            let me = idv[0];
+            let good = |epoch| snapshot_bytes(&root, epoch, &[(me, A), (idv[2], B)], &[]);
+            // One endpoint under two names: the root signed it, and the pass refuses it.
+            let broken = |epoch| snapshot_bytes(&root, epoch, &[(me, A), (me, B)], &[]);
+            let installed = slot.state.coord_state().fetch(&root.root_public_sec1(), 0);
+            let FetchOutcome::Newer { snapshot: held } = installed else {
+                panic!("the slot serves its list: {installed:?}");
+            };
+            let mut unsigned = proxenos_mesh_cert::SignedSnapshot::decode(&*good(6)).unwrap();
+            unsigned.root_sig[10] ^= 1;
+            let rollback = |current, candidate| D::RollbackRefused { current, candidate };
+
+            for (what, bytes, want, cost) in [
+                (
+                    "the installed bytes",
+                    held,
+                    D::AlreadyCurrent { epoch: 5 },
+                    0,
+                ),
+                ("an older list", good(4), rollback(5, 4), 0),
+                ("an equal epoch in other bytes", good(5), rollback(5, 5), 0),
+                ("an older and broken list", broken(4), rollback(5, 4), 0),
+            ] {
+                assert_eq!(slot.publish(me, bytes).await, want, "{what}");
+                assert_eq!(passes.swap(0, Ordering::SeqCst), cost, "{what}: passes");
+            }
+            let said = refusal(slot.publish(me, unsigned.encode_to_vec()).await);
+            assert!(said.starts_with("verify: "), "{said}");
+            let said = refusal(slot.publish(me, b"no list".to_vec()).await);
+            assert!(said.starts_with("decode: "), "{said}");
+            assert_eq!(passes.swap(0, Ordering::SeqCst), 0, "neither is signed");
+
+            let said = refusal(slot.publish(me, broken(6)).await);
+            assert!(said.starts_with("verify: "), "{said}");
+            assert_eq!(passes.swap(0, Ordering::SeqCst), 1, "newer and broken");
+
+            // Below the root's floor, although above what this slot holds.
+            slot.fence().advance(9);
+            assert_eq!(slot.publish(me, good(7)).await, rollback(9, 7));
+            assert_eq!(passes.swap(0, Ordering::SeqCst), 0, "below the floor");
+            assert_eq!(slot.publish(me, good(9)).await, D::Installed { epoch: 9 });
+            assert_eq!(passes.load(Ordering::SeqCst), 1, "newer");
+        }
+
+        /// An empty slot tells a publisher whom the list does not name nothing of
+        /// the floor: it hears of the list alone, as before.
+        #[tokio::test]
+        async fn an_empty_slot_says_nothing_of_its_floor_to_a_stranger() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+            slot.fence().advance(9);
+            let idv = ids(2);
+            let old = snapshot_bytes(&root, 3, &[(idv[0], A)], &[]);
+            let said = refusal(slot.publish(idv[1], old.clone()).await);
+            assert!(said.contains("publisher not included"), "{said}");
+            assert_eq!(
+                slot.publish(idv[0], old).await,
+                InstallDisposition::RollbackRefused {
+                    current: 9,
+                    candidate: 3
+                }
+            );
+        }
+
+        /// Machines hand each other a new list, so all of them send it at about the
+        /// same time. It is verified once.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn one_new_list_from_twenty_machines_costs_one_pass() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let passes = count_passes(&slot);
+            let list = snapshot_bytes(&root, 2, &[(idv[0], A), (idv[1], B)], &[]);
+            let sent: Vec<_> = (0..20)
+                .map(|_| {
+                    let (slot, me, list) = (slot.clone(), idv[0], list.clone());
+                    tokio::spawn(async move { slot.publish(me, list).await })
+                })
+                .collect();
+            let mut installed = 0;
+            for answer in sent {
+                match answer.await.unwrap() {
+                    InstallDisposition::Installed { epoch: 2 } => installed += 1,
+                    InstallDisposition::AlreadyCurrent { epoch: 2 } => {}
+                    other => panic!("{other:?}"),
+                }
+            }
+            assert_eq!((installed, passes.load(Ordering::SeqCst)), (1, 1));
+        }
+
+        /// Two lists of one mesh, the first held in its pass, leave both of the
+        /// runtime's workers to the others: another mesh is answered meanwhile.
+        #[test]
+        fn a_held_pass_leaves_the_workers_to_other_meshes() {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let (_, other, _) = filled(&reg, 1);
+            let (arrived, release) = hold_first(&slot, Stage::Pass);
+            let me = idv[0];
+            let publish = |epoch| {
+                let list = snapshot_bytes(&root, epoch, &[(me, A), (idv[1], B)], &[]);
+                let slot = slot.clone();
+                runtime.spawn(async move { slot.publish(me, list).await })
+            };
+            let first = publish(2);
+            arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+            let second = publish(3);
+
+            // Both workers must be free at once: each of the two holds one until
+            // the other is there.
+            let (met_tx, met) = mpsc::channel();
+            let meeting = Arc::new(std::sync::Barrier::new(2));
+            for _ in 0..2 {
+                let (met_tx, meeting, other) = (met_tx.clone(), meeting.clone(), other.clone());
+                runtime.spawn(async move {
+                    meeting.wait();
+                    met_tx.send(other.is_member(&me)).unwrap();
+                });
+            }
+            for _ in 0..2 {
+                let answered = met.recv_timeout(Duration::from_secs(10));
+                assert_eq!(answered, Ok(true), "the other mesh is answered");
+            }
+            assert!(!first.is_finished() && !second.is_finished());
+            release.send(()).unwrap();
+            runtime.block_on(async {
+                assert!(first.await.unwrap().installed());
+                assert!(second.await.unwrap().installed());
+            });
+        }
+
+        /// The turn belongs to the pass: a publisher who goes away does not give it
+        /// back, and the list it left is installed all the same. The pass's end
+        /// does, after a panic too.
+        #[tokio::test]
+        async fn a_turn_is_given_back_by_the_end_of_the_pass() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let me = idv[0];
+            let list = |epoch| snapshot_bytes(&root, epoch, &[(me, A), (idv[1], B)], &[]);
+            let publish = |epoch| {
+                let (slot, list) = (slot.clone(), list(epoch));
+                tokio::spawn(async move { slot.publish(me, list).await })
+            };
+            let (arrived, release) = hold_first(&slot, Stage::Pass);
+            let left = publish(2);
+            let arrived = tokio::task::spawn_blocking(move || arrived.recv());
+            arrived.await.unwrap().unwrap();
+            left.abort();
+            assert!(left.await.unwrap_err().is_cancelled());
+            assert!(slot.passes.try_now().is_none(), "the pass still runs");
+            release.send(()).unwrap();
+            drop(slot.passes.wait(0).await.expect("the pass ended"));
+            assert_eq!(slot.state.epoch(), 2);
+
+            slot.state.set_stage_hook(Some(Arc::new(|stage| {
+                assert_ne!(stage, Stage::Pass, "a pass that panics");
+            })));
+            assert!(publish(3).await.unwrap_err().is_panic());
+            assert!(slot.passes.try_now().is_some(), "after a panic");
+            slot.state.set_stage_hook(None);
+            assert!(publish(4).await.unwrap().installed());
+        }
+
+        /// A list whose turn comes when the runtime is stopping gets no pass. That is
+        /// no panic: its sender hears "busy".
+        #[test]
+        fn a_pass_that_a_stop_keeps_from_running_is_no_panic() {
+            use std::task::{Context, Poll, Waker};
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let reg = Arc::new(registry());
+            let (root, slot, idv) = filled(&reg, 1);
+            let passes = count_passes(&slot);
+            let (door, request) = door_to(&reg, &root);
+            let list = snapshot_bytes(&root, 2, &[(idv[0], A), (idv[2], B)], &[]);
+            let handle = runtime.handle().clone();
+            drop(runtime);
+            let _stopped = handle.enter();
+            let mut cx = Context::from_waker(Waker::noop());
+
+            let mut publish = slot.publish(idv[0], list.clone());
+            let Poll::Ready(answer) = publish.as_mut().poll(&mut cx) else {
+                panic!("a publish waits for a pass that never runs");
+            };
+            assert_eq!(refusal(answer), BUSY_REASON);
+            let mut offer = Box::pin(door.decide_in_turn(idv[2], request(list)));
+            let Poll::Ready(answer) = offer.as_mut().poll(&mut cx) else {
+                panic!("an offer waits for a pass that never runs");
+            };
+            let key = Some(slot.root_pub_hash());
+            assert_eq!(answer, (key, Err(crate::door::DoorRefusal::Busy)));
+            assert_eq!(passes.load(Ordering::SeqCst), 0);
+            assert!(slot.passes.try_now().is_some(), "both turns are back");
+        }
+
+        /// A list that waits for its turn goes with its connection, when the
+        /// coordinator's endpoint is replaced and when it stops. It leaves no place
+        /// taken and gets no pass; the slot, and whoever has the turn, stay.
+        #[tokio::test]
+        async fn a_list_that_waits_goes_with_the_endpoint_it_came_by() {
+            use proxenos_ipc::{
+                AdmissionHook, BindAddr, IrohTransport, MeshConn, RegistrationExemption, SourceCap,
+            };
+            use proxenos_mesh::COORD_ALPN;
+            use proxenos_mesh::coord::{
+                CoordRequest, CoordResponse, FetchRequest, PublishRequest,
+                coord_request::Body as Ask, read_frame, write_frame,
+            };
+            const PATIENCE: Duration = Duration::from_secs(30);
+
+            async fn comes(what: &str, done: impl Fn() -> bool) {
+                let polled = async {
+                    while !done() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                };
+                tokio::time::timeout(PATIENCE, polled).await.expect(what);
+            }
+
+            let reg = Arc::new(registry());
+            let (root, slot, idv) = filled(&reg, 1);
+            let passes = count_passes(&slot);
+            let me = idv[0];
+            let list = snapshot_bytes(&root, 2, &[(me, A), (idv[1], B)], &[]);
+
+            // The coordinator, as `run_hosted` serves it, on loopback and no relay.
+            let own = iroh::SecretKey::from_bytes(&[0xC0; 32]);
+            let own_id = *own.public().as_bytes();
+            let bound = Arc::new(Mutex::new(Vec::<Arc<IrohTransport>>::new()));
+            let bind = {
+                let (reg, bound) = (reg.clone(), bound.clone());
+                move || {
+                    let view: Arc<dyn MembershipView> = reg.clone();
+                    let (own, bound) = (own.clone(), bound.clone());
+                    async move {
+                        let endpoint = IrohTransport::bind_exempt(
+                            RegistrationExemption::HostedCoordinator,
+                            own,
+                            iroh::RelayMode::Disabled,
+                            view,
+                            BindAddr::LoopbackOnly,
+                            None,
+                            SourceCap::off(),
+                        )
+                        .await?;
+                        bound.lock().unwrap().push(endpoint.transport().clone());
+                        Ok(endpoint)
+                    }
+                }
+            };
+            let gate = crate::access::MeshAccessControl::with_entitlement(
+                events(),
+                reg.clone(),
+                vec![],
+                WARMING,
+                own_id,
+            );
+            let stop = tokio_util::sync::CancellationToken::new();
+            let serving = tokio::spawn(crate::replace::serve_hosted(
+                reg.clone(),
+                Arc::new(gate),
+                Clients::default(),
+                bind().await.unwrap(),
+                bind,
+                crate::replace::Policy {
+                    after_arrivals: 2,
+                    min_gap: Duration::ZERO,
+                    old_endpoint_out: Duration::from_secs(2),
+                    on_own_relay: None,
+                },
+                stop.clone(),
+            ));
+
+            let (member, _registrar) = IrohTransport::bind(
+                iroh::SecretKey::from_bytes(&[1; 32]),
+                vec![COORD_ALPN.to_vec()],
+                iroh::RelayMode::Disabled,
+                AdmissionHook::with_view(Arc::new(crate::door::AdmitAny)),
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+            let dial = async || -> Arc<dyn MeshConn> {
+                let at = bound.lock().unwrap().last().unwrap().bound_sockets();
+                let dialed = member.dial_for_test(own_id, &at, COORD_ALPN).await;
+                dialed.expect("the coordinator lets its member in")
+            };
+            // Bind the session to the slot, then send the list and leave it waiting.
+            let send = async || {
+                let conn = dial().await;
+                let mut stream = conn.open_stream().await.unwrap();
+                let fetch = Ask::Fetch(FetchRequest {
+                    authority_key_sec1: root.root_public_sec1(),
+                    installed_epoch: 1,
+                });
+                let fetch = CoordRequest { body: Some(fetch) };
+                write_frame(&mut stream, &fetch).await.unwrap();
+                read_frame::<_, CoordResponse>(&mut stream).await.unwrap();
+                let mut stream = conn.open_stream().await.unwrap();
+                let publish = Ask::Publish(PublishRequest {
+                    snapshot: list.clone(),
+                });
+                let publish = CoordRequest {
+                    body: Some(publish),
+                };
+                write_frame(&mut stream, &publish).await.unwrap();
+                comes("the list waits", || slot.passes.somebody_waits()).await;
+                (conn, stream)
+            };
+
+            let turn = slot.passes.try_now().unwrap();
+            let _first = send().await;
+            let _second_arrival = dial().await;
+            comes("a new endpoint", || bound.lock().unwrap().len() == 2).await;
+            assert!(!slot.passes.somebody_waits(), "gone with the old endpoint");
+
+            let _at_the_new_one = send().await;
+            stop.cancel();
+            let stopped = tokio::time::timeout(PATIENCE, serving).await;
+            stopped.expect("the stop does not wait for a turn").unwrap();
+            assert!(!slot.passes.somebody_waits(), "gone with the stop");
+
+            assert_eq!(passes.load(Ordering::SeqCst), 0, "neither had a pass");
+            drop(turn);
+            assert!(slot.publish(me, list.clone()).await.installed());
+        }
+
+        /// A list that gets no turn is refused after 10 s, and only then: the seat
+        /// sends it again at its next poll. A list that needs no pass never waits.
+        #[tokio::test(start_paused = true)]
+        async fn a_list_waits_ten_seconds_for_its_turn() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 5);
+            let me = idv[0];
+            let list = |epoch| snapshot_bytes(&root, epoch, &[(me, A), (idv[1], B)], &[]);
+            let journal = tempfile::NamedTempFile::new().unwrap();
+            let sink = journal.reopen().unwrap();
+            let _guard =
+                tracing::subscriber::set_default(crate::logging::subscriber(None, move || {
+                    sink.try_clone().unwrap()
+                }));
+            let turn = slot.passes.try_now().unwrap();
+            let asked = tokio::time::Instant::now();
+            assert!(matches!(
+                slot.publish(me, list(4)).await,
+                InstallDisposition::RollbackRefused { .. }
+            ));
+            assert_eq!(asked.elapsed(), Duration::ZERO, "an older list");
+            assert_eq!(
+                refusal(slot.publish(me, list(6)).await),
+                "busy: the coordinator has no room for this list now"
+            );
+            assert_eq!(asked.elapsed().as_secs(), 10);
+            let journal = std::fs::read_to_string(journal.path()).unwrap();
+            let busy = journal.lines().filter(|l| l.contains("busy: "));
+            assert_eq!(
+                busy.count(),
+                1,
+                "the relay's operator hears of it: {journal}"
+            );
+            drop(turn);
+            assert!(slot.publish(me, list(6)).await.installed());
+        }
+
+        /// A door to `reg`, and what makes the request that offers it a list of
+        /// `root`.
+        fn door_to(
+            reg: &Arc<SlotRegistry>,
+            root: &MeshRoot,
+        ) -> (
+            Arc<crate::door::SnapshotDoor>,
+            impl Fn(Vec<u8>) -> Vec<u8> + use<>,
+        ) {
+            use proxenos_mesh_cert::{
+                RelayVoucherPayload, VOUCHER_TIER_PREMIUM, VoucherIssuerKey, encode_token,
+                mint_voucher,
+            };
+            let issuer = VoucherIssuerKey::from_seed(&[7; 32]).unwrap();
+            let claims = RelayVoucherPayload {
+                format_version: 0, // stamped by mint
+                root_pub_sec1: root.root_public_sec1(),
+                tier: VOUCHER_TIER_PREMIUM,
+                issued_at_unix: *NOW - 60,
+                expires_at_unix: *NOW + 3600,
+                issuer_key_id: vec![], // stamped by mint
+            };
+            let token = encode_token(&mint_voucher(&issuer, claims).unwrap());
+            let door = crate::door::SnapshotDoor::new(
+                reg.clone(),
+                vec![issuer.public_sec1()],
+                crate::door::DoorBounds::PROVISIONAL,
+                Arc::new(crate::boot::now_unix),
+            );
+            let request = move |list: Vec<u8>| {
+                let mut body = (token.len() as u16).to_be_bytes().to_vec();
+                body.extend(token.as_bytes());
+                body.extend(list);
+                body
+            };
+            (door, request)
+        }
+
+        /// The door's pass leaves the runtime's one worker free, and the turn
+        /// belongs to the pass here too: a submitter who goes away does not give it
+        /// back.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+        async fn a_door_offers_turn_ends_with_its_pass() {
+            let reg = Arc::new(registry());
+            let (root, slot, idv) = filled(&reg, 5);
+            let (door, request) = door_to(&reg, &root);
+            let list = snapshot_bytes(&root, 6, &[(idv[0], A), (idv[2], B)], &[]);
+            let (arrived, release) = hold_first(&slot, Stage::Pass);
+            let left = tokio::spawn(door.decide_in_turn(idv[2], request(list)));
+            arrived.recv_timeout(Duration::from_secs(10)).unwrap();
+            let (free_tx, free) = mpsc::channel();
+            tokio::spawn(async move { free_tx.send(()).unwrap() });
+            let worker = free.recv_timeout(Duration::from_secs(10));
+            assert_eq!(worker, Ok(()), "the worker is free");
+            left.abort();
+            assert!(left.await.unwrap_err().is_cancelled());
+            assert!(slot.passes.try_now().is_none(), "the pass still runs");
+            release.send(()).unwrap();
+            drop(slot.passes.wait(0).await.expect("the pass ended"));
+            assert_eq!(slot.state.epoch(), 6);
+        }
+
+        /// The door's offers take their turns beside the members' lists. What the
+        /// steps before the certificate pass can answer never waits; an offer that
+        /// gets no turn in 10 s is refused and counted as `busy`.
+        #[tokio::test(start_paused = true)]
+        async fn a_door_offer_waits_ten_seconds_for_its_turn() {
+            use crate::door::{ANSWER_ALREADY_CURRENT, ANSWER_INSTALLED, DoorRefusal};
+            let reg = Arc::new(registry());
+            let (root, slot, idv) = filled(&reg, 5);
+            let passes = count_passes(&slot);
+            let (door, request) = door_to(&reg, &root);
+            let key = Some(slot.root_pub_hash());
+            let offer = |epoch| {
+                let list = snapshot_bytes(&root, epoch, &[(idv[0], A), (idv[2], B)], &[]);
+                door.clone().decide_in_turn(idv[2], request(list))
+            };
+            let turn = slot.passes.try_now().unwrap();
+            let asked = tokio::time::Instant::now();
+            assert_eq!(offer(4).await, (key, Err(DoorRefusal::EarlyEpoch)));
+            assert_eq!(asked.elapsed(), Duration::ZERO, "an older list");
+            assert_eq!(offer(6).await, (key, Err(DoorRefusal::Busy)));
+            assert_eq!(asked.elapsed().as_secs(), 10);
+            assert_eq!(passes.load(Ordering::SeqCst), 0);
+            drop(turn);
+            assert_eq!(offer(6).await, (key, Ok(ANSWER_INSTALLED)));
+            let turn = slot.passes.try_now().expect("the pass gave its turn back");
+            assert_eq!(offer(6).await, (key, Ok(ANSWER_ALREADY_CURRENT)));
+            assert_eq!(passes.load(Ordering::SeqCst), 1);
+            drop(turn);
+        }
+
+        /// What a list waited for may have changed by its turn: a newer list that
+        /// came in meanwhile stands, for a publish and for a heal.
+        #[tokio::test]
+        async fn a_pass_that_ends_after_a_newer_list_installs_nothing() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let me = idv[0];
+            let list = |epoch| snapshot_bytes(&root, epoch, &[(me, A), (idv[1], B)], &[]);
+            let (arrived, release) = hold_first(&slot, Stage::BeforeDecision);
+            let publish = {
+                let (slot, list) = (slot.clone(), list(2));
+                tokio::spawn(async move { slot.publish(me, list).await })
+            };
+            let arrived = tokio::task::spawn_blocking(move || arrived.recv());
+            arrived.await.unwrap().unwrap();
+            assert!(matches!(
+                slot.install(&list(3), IngestSource::Boot),
+                InstallOutcome::Installed { epoch: 3, .. }
+            ));
+            release.send(()).unwrap();
+            assert_eq!(
+                publish.await.unwrap(),
+                InstallDisposition::RollbackRefused {
+                    current: 3,
+                    candidate: 2
+                }
+            );
+
+            // A list whose second certificate this clock does not admit yet.
+            let (root, slot, _) = with_due_dates(&reg, 1);
+            let (arrived, release) = hold_first(&slot, Stage::BeforeDecision);
+            let mut healing = heals_at(&reg, *NOW + 1);
+            assert_eq!(healing.len(), 1);
+            let arrived = tokio::task::spawn_blocking(move || arrived.recv());
+            arrived.await.unwrap().unwrap();
+            let newer = snapshot_bytes(&root, 2, &[(me, A)], &[]);
+            assert!(matches!(
+                slot.install(&newer, IngestSource::Boot),
+                InstallOutcome::Installed { epoch: 2, .. }
+            ));
+            release.send(()).unwrap();
+            assert!(matches!(
+                healing.pop().unwrap().await.unwrap(),
+                InstallOutcome::AlreadyCurrent { epoch: 2 }
+            ));
+        }
+
+        /// A slot installed at [`NOW`] with one good member and `n` whose
+        /// certificates this box's clock admits only later, one more each second.
+        fn with_due_dates(reg: &SlotRegistry, n: u64) -> (MeshRoot, Arc<MeshSlot>, usize) {
+            const CEILING_SECS: u64 = proxenos_mesh_cert::MEMBER_CERT_MAX_REMAINING_LIFE_SECS
+                + proxenos_mesh_cert::MEMBER_CERT_CLOCK_SKEW_SECS;
+            let root = MeshRoot::generate();
+            let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+            let certs: Vec<_> = (0..=n)
+                .map(|i| {
+                    let id = *iroh::SecretKey::from_bytes(&[i as u8 + 1; 32])
+                        .public()
+                        .as_bytes();
+                    let mut p = payload(id, &format!("00000000-0000-4000-8000-{i:012}"));
+                    if i > 0 {
+                        p.not_after_unix = *NOW + CEILING_SECS + i;
+                    }
+                    root.mint(p).unwrap()
+                })
+                .collect();
+            let bytes = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+            let intake = Intake::Offer {
+                bytes: &bytes,
+                source: IngestSource::Boot,
+            };
+            assert!(matches!(
+                slot.install_by(intake, None, *NOW),
+                InstallOutcome::Installed { members: 1, .. }
+            ));
+            (root, slot, certs.len())
+        }
+
+        /// Twenty certificates that become good one after another are twenty reasons
+        /// to verify the whole list again. It is done at most once a minute.
+        #[tokio::test]
+        async fn a_slot_heals_at_most_once_a_minute() {
+            let reg = registry();
+            let (_, slot, members) = with_due_dates(&reg, 20);
+            let passes = count_passes(&slot);
+            for tick in 1..=20 {
+                for heal in heals_at(&reg, *NOW + tick) {
+                    heal.await.unwrap();
+                }
+            }
+            assert_eq!(passes.load(Ordering::SeqCst), 1, "twenty ticks");
+            assert!(heals_at(&reg, *NOW + 60).is_empty(), "59 s after the first");
+            for heal in heals_at(&reg, *NOW + 61) {
+                heal.await.unwrap();
+            }
+            assert_eq!(passes.load(Ordering::SeqCst), 2, "a minute later");
+            let set = slot.state.coord_state();
+            let all = (1..=members as u8).filter(|&i| {
+                let id = iroh::SecretKey::from_bytes(&[i; 32]).public();
+                set.is_member(id.as_bytes())
+            });
+            assert_eq!(all.count(), members, "everybody is in");
+        }
+
+        /// The heals that a tick at `at` starts, on a clock that stands still.
+        fn heals_at(reg: &SlotRegistry, at: u64) -> Vec<JoinHandle<InstallOutcome>> {
+            reg.start_heals(at, move || at)
+        }
+
+        /// A registry on a box with one turn.
+        fn with_one_turn() -> SlotRegistry {
+            let mut reg = registry();
+            reg.passes = BoxPasses::new(1, 1 << 20);
+            reg
+        }
+
+        /// Two other meshes hand the box's one turn to each other without a pause, so
+        /// that it is never free. A heal has its turn between them.
+        #[tokio::test]
+        async fn a_heal_has_its_turn_while_other_meshes_keep_the_box_busy() {
+            let reg = with_one_turn();
+            let (_, slot, _) = with_due_dates(&reg, 1);
+            let others: Vec<_> = (0..2)
+                .map(|_| {
+                    let (_, other, _) = filled(&reg, 1);
+                    tokio::spawn(async move {
+                        loop {
+                            let turn = other.passes.next().await;
+                            tokio::task::yield_now().await;
+                            drop(turn);
+                        }
+                    })
+                })
+                .collect();
+            let mut healed = 0;
+            for tick in 1..=20 {
+                tokio::task::yield_now().await;
+                assert!(slot.passes.try_now().is_none(), "the box is busy");
+                for heal in heals_at(&reg, *NOW + tick) {
+                    let heal = tokio::time::timeout(Duration::from_secs(10), heal);
+                    let outcome = heal.await.expect("it has its turn").unwrap();
+                    assert!(matches!(
+                        outcome,
+                        InstallOutcome::Installed { members: 2, .. }
+                    ));
+                    healed += 1;
+                }
+            }
+            others.iter().for_each(JoinHandle::abort);
+            assert_eq!(healed, 1);
+        }
+
+        /// One heal of a mesh waits or runs, and no second one beside it. The place is
+        /// free again when it is cancelled while it waits, and when its pass panics.
+        #[tokio::test]
+        async fn one_heal_of_a_mesh_waits_at_a_time() {
+            let reg = registry();
+            let (_, slot, _) = with_due_dates(&reg, 1);
+            let turn = slot.passes.try_now().unwrap();
+            let waits = heals_at(&reg, *NOW + 1).pop().expect("it waits");
+            tokio::task::yield_now().await;
+            assert!(heals_at(&reg, *NOW + 2).is_empty(), "one waits already");
+            waits.abort();
+            assert!(waits.await.unwrap_err().is_cancelled());
+
+            let waits = heals_at(&reg, *NOW + 3).pop().expect("the place is free");
+            slot.state.set_stage_hook(Some(Arc::new(|stage| {
+                assert_ne!(stage, Stage::Pass, "a pass that panics");
+            })));
+            drop(turn);
+            assert!(waits.await.unwrap_err().is_panic());
+            slot.state.set_stage_hook(None);
+            let again = heals_at(&reg, *NOW + 63).pop().expect("after a panic");
+            assert!(matches!(
+                again.await.unwrap(),
+                InstallOutcome::Installed { members: 2, .. }
+            ));
+        }
+
+        /// What a heal waited for may be settled by its turn. It asks again then, on
+        /// the clock of that moment, and runs no pass for nothing.
+        #[tokio::test]
+        async fn a_heal_asks_again_when_it_has_its_turn() {
+            let reg = registry();
+            let (root, slot, _) = with_due_dates(&reg, 1);
+            let passes = count_passes(&slot);
+            let turn = slot.passes.try_now().unwrap();
+            let waits = reg.start_heals(*NOW + 1, || *NOW).pop().unwrap();
+            drop(turn);
+            assert!(matches!(
+                waits.await.unwrap(),
+                InstallOutcome::AlreadyCurrent { epoch: 1 }
+            ));
+            assert_eq!(passes.load(Ordering::SeqCst), 0, "the clock was set back");
+
+            let turn = slot.passes.try_now().unwrap();
+            let waits = heals_at(&reg, *NOW + 2).pop().expect("it was not counted");
+            let newer = snapshot_bytes(&root, 2, &[(ids(1)[0], A)], &[]);
+            assert!(matches!(
+                slot.install(&newer, IngestSource::Boot),
+                InstallOutcome::Installed { epoch: 2, .. }
+            ));
+            assert_eq!(passes.swap(0, Ordering::SeqCst), 1, "the newer list's own");
+            drop(turn);
+            assert!(matches!(
+                waits.await.unwrap(),
+                InstallOutcome::AlreadyCurrent { epoch: 2 }
+            ));
+            assert_eq!(passes.load(Ordering::SeqCst), 0, "settled by a newer list");
+        }
+
+        /// Prune keeps a slot while its heal waits, and marks it. The heal then does
+        /// nothing at its turn, and the slot goes at the tick after. No heal starts
+        /// on a slot with the mark.
+        #[tokio::test]
+        async fn a_slot_goes_at_the_tick_after_its_heal_has_waited() {
+            let reg = with_one_turn();
+            let (_, slot, _) = with_due_dates(&reg, 1);
+            let (_, other, _) = filled(&reg, 1);
+            let passes = count_passes(&slot);
+            let turn = other.passes.try_now().unwrap();
+            let waits = heals_at(&reg, *NOW + 1).pop().unwrap();
+            tokio::task::yield_now().await;
+            gate_pins::prunable(&slot);
+            assert!(reg.prune(*NOW + 2).is_empty(), "its heal waits");
+            assert!(!slot.detached());
+            waits.abort();
+            assert!(waits.await.unwrap_err().is_cancelled());
+            assert!(heals_at(&reg, *NOW + 2).is_empty(), "it has the mark");
+
+            slot.prune_pending.store(false, Ordering::Release);
+            let waits = heals_at(&reg, *NOW + 3).pop().unwrap();
+            tokio::task::yield_now().await;
+            assert!(reg.prune(*NOW + 4).is_empty(), "the next heal waits");
+            drop(turn);
+            assert_eq!(
+                refusal_of(waits.await.unwrap()),
+                SLOT_DETACHED_REASON,
+                "the mark"
+            );
+            assert_eq!(passes.load(Ordering::SeqCst), 0);
+            assert_eq!(reg.prune(*NOW + 5), [slot.root_pub_hash()]);
+            let gone = Arc::downgrade(&slot);
+            slot.state.set_stage_hook(None);
+            drop(slot);
+            assert!(gone.upgrade().is_none(), "nothing holds it");
+        }
+
+        /// A slot with a certificate pass in progress is kept, so its root has no new
+        /// slot that could run a second one. It takes no list meanwhile, and goes at
+        /// the tick after the pass.
+        #[tokio::test]
+        async fn prune_keeps_a_slot_whose_pass_runs() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let slot = reg.get_or_create(&root.root_public_sec1(), *NOW - WARMING);
+            let idv = ids(3);
+            let publish = |epoch| {
+                let list = snapshot_bytes(&root, epoch, &[(idv[0], A), (idv[1], B)], &[]);
+                let (slot, stranger) = (slot.clone(), idv[2]);
+                tokio::spawn(async move { slot.publish(stranger, list).await })
+            };
+            let (arrived, release) = hold_first(&slot, Stage::Pass);
+            let first = publish(1);
+            let arrived = tokio::task::spawn_blocking(move || arrived.recv());
+            arrived.await.unwrap().unwrap();
+            assert!(reg.prune(*NOW).is_empty(), "its pass runs");
+            assert!(!slot.detached());
+            assert_eq!(refusal(publish(2).await.unwrap()), SLOT_DETACHED_REASON);
+            release.send(()).unwrap();
+            let said = refusal(first.await.unwrap());
+            assert!(said.contains("publisher not included"), "{said}");
+            assert_eq!(reg.prune(*NOW), [slot.root_pub_hash()]);
+            assert!(slot.detached());
+        }
+
+        /// An offer whose slot was dropped before it had its turn runs no pass, also
+        /// when the root has a new slot by then: the turn is not that one's.
+        #[tokio::test]
+        async fn a_door_offer_runs_no_pass_on_the_turn_of_a_dropped_slot() {
+            let reg = Arc::new(registry());
+            let (root, slot, idv) = filled(&reg, 5);
+            let (door, request) = door_to(&reg, &root);
+            let list = |epoch| snapshot_bytes(&root, epoch, &[(idv[0], A), (idv[2], B)], &[]);
+            let turn = slot.passes.try_now().unwrap();
+            let waits = tokio::spawn(door.decide_in_turn(idv[2], request(list(6))));
+            tokio::task::yield_now().await;
+            let key = slot.root_pub_hash();
+            reg.slots.write().unwrap().remove(&key);
+            slot.detached.store(true, Ordering::Release);
+            let new = reg.get_or_create(&root.root_public_sec1(), *NOW);
+            assert!(matches!(
+                new.install(&list(5), IngestSource::Boot),
+                InstallOutcome::Installed { epoch: 5, .. }
+            ));
+            let passes = count_passes(&new);
+            drop(turn);
+            assert_eq!(
+                waits.await.unwrap(),
+                (Some(key), Err(crate::door::DoorRefusal::SlotDetached))
+            );
+            assert_eq!(passes.load(Ordering::SeqCst), 0);
         }
     }
 }

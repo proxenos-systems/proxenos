@@ -5729,9 +5729,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   over `proxenos/coord/1`. It verifies on ingest against its pinned anchor
   and applies the caller-owned install-iff-greater, with the seat's one
   same-epoch exception, the same-bytes ceiling re-evaluate (release-readiness
-  T8 D2(b)): every sweep tick (single-mesh, and each hosted slot) re-verifies
-  the installed bytes once this box's clock admits a ceiling-dropped cert,
-  and pushes the unchanged epoch so coord connections re-check membership —
+  T8 D2(b)): once this box's clock admits a ceiling-dropped cert, the sweep tick
+  re-verifies the installed bytes (a hosted slot at most once in 60 s, and
+  beside the run loop), and pushes the unchanged epoch so coord connections
+  re-check membership —
   hygiene, not trust:
   consumers ALWAYS re-verify against their own pinned root under their own
   explicit policy (H9). Any member may publish (the artifact is
@@ -5812,7 +5813,22 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   one entrance, serialized with installs, re-evaluation and slot pruning; pruning
   detaches a slot only under that step's lock, and the epoch floor is read and
   raised inside it. A member's publish commits only into a slot still registered at
-  that step, and may still fill an empty one during its warming window. A hosted
+  that step, and one that came during the warming window of an empty slot may still
+  fill it. For a filled slot the gate asks the cheap questions first: the same bytes are
+  "already current"; then the root's signature alone; then the epoch; and only a
+  newer list has its certificates verified. That pass runs off the runtime's
+  workers, one at a time for a mesh and on at most half of the cores for the box
+  (at least one), and holds its permits until it ends. The boot file's list is
+  asked no question first and takes no turn: the run loop verifies it itself, at
+  start-up and on SIGHUP. A publish waits at most
+  10 s for its turn, within a bound on the bytes that wait; past either it is
+  refused as busy and the seat sends again at its next poll. An offer at the
+  snapshot door waits for its turn in the same way; without one it gets the
+  door's one refusal. An early check can
+  only refuse or answer "already current"; nothing is installed on its word,
+  since the pass checks the root's signature again and the one step under the
+  lock asks the rest again, and a pass that ends after a newer install commits
+  nothing. A hosted
   relay may also run the **snapshot door** (ADR 0028's door amendment): a second
   endpoint, under its own key and a member of no mesh, that admits NOBODY. A paid
   voucher plus a root-signed, strictly newer snapshot that names the

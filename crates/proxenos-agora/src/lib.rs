@@ -58,6 +58,8 @@ pub mod events;
 #[cfg(feature = "mesh")]
 pub mod logging;
 #[cfg(feature = "mesh")]
+mod passes;
+#[cfg(feature = "mesh")]
 pub mod relay;
 #[cfg(feature = "mesh")]
 pub mod replace;
@@ -762,8 +764,10 @@ mod run_loop {
                 }
                 due = tick_or_install(&mut tick, &wake) => if due == Due::Tick {
                     let now = crate::boot::now_unix();
-                    // The ceiling heal first, per slot, so a member it removes
-                    // is swept by this tick (release-readiness T8 D2(b)).
+                    // The ceiling heal first, per slot (release-readiness T8
+                    // D2(b)). It runs beside this loop, which does not wait for
+                    // it: a member it removes is swept when its install wakes
+                    // the sweep, or by this tick if it has ended by then.
                     registry.reevaluate(now);
                     let swept = registry.sweep(relay_service.clients(), now);
                     if swept.iter().any(|s| s.found) {

@@ -1961,7 +1961,11 @@ fn to_id32(v: &[u8]) -> Option<[u8; 32]> {
 /// deny-all until the first snapshot installs.
 #[derive(Clone, Default, Debug)]
 pub struct AuthorizedSet {
-    ids: HashSet<[u8; 32]>,
+    /// Each member's `EndpointId`, with the last second its certificate is good
+    /// for ([`MemberRecord::not_after_unix`]). A gate asks for the membership of
+    /// every connection it judges, and this map answers without a walk over
+    /// `members`.
+    ids: HashMap<[u8; 32], u64>,
     /// Per-member cert facts the envelope verifier resolves against
     /// (byzantion/3.1): device UUID → the cert-bound `EndpointId` + the tag-9
     /// capability key. Retained from the same decode pass that builds `ids`
@@ -2093,7 +2097,8 @@ impl AuthorizedSet {
             let rev = verify_revocation(list, root_public_sec1)?;
             revoked_devices.extend(rev.revoked_device_uuids);
         }
-        let mut ids = HashSet::new();
+        let mut ids = HashMap::new();
+        let mut capability_keys: HashSet<Vec<u8>> = HashSet::new();
         let mut members: HashMap<String, MemberRecord> = HashMap::new();
         let mut ceiling_dropped_not_after = Vec::new();
         for cert in &payload.certs {
@@ -2168,32 +2173,30 @@ impl AuthorizedSet {
             // collision is the signer's bug and failing to the
             // previous epoch is the safe state. An EMPTY capability
             // slot means "no key" and never collides.
-            if let Some(holder) = members
-                .iter()
-                .find(|(_, m)| m.endpoint_id == id)
-                .map(|(uuid, _)| uuid)
-            {
+            // The holder is looked for only to name it in the refusal.
+            let holder_of = |held: &dyn Fn(&MemberRecord) -> bool| {
+                let holder = members.iter().find(|(_, m)| held(m));
+                holder.map_or("", |(uuid, _)| uuid.as_str())
+            };
+            if ids.contains_key(&id) {
                 tracing::error!(
                     device_uuid = %cert_payload.device_uuid,
-                    bound_to = %holder,
+                    bound_to = %holder_of(&|m| m.endpoint_id == id),
                     "snapshot refused: one EndpointId under two device_uuids"
                 );
                 return Err(CertError::DuplicateEndpointBinding);
             }
             if !cert_payload.capability_pubkey.is_empty()
-                && let Some(holder) = members
-                    .iter()
-                    .find(|(_, m)| m.capability_pubkey == cert_payload.capability_pubkey)
-                    .map(|(uuid, _)| uuid)
+                && !capability_keys.insert(cert_payload.capability_pubkey.clone())
             {
                 tracing::error!(
                     device_uuid = %cert_payload.device_uuid,
-                    bound_to = %holder,
+                    bound_to = %holder_of(&|m| m.capability_pubkey == cert_payload.capability_pubkey),
                     "snapshot refused: one capability key under two device_uuids"
                 );
                 return Err(CertError::DuplicateCapabilityBinding);
             }
-            ids.insert(id);
+            ids.insert(id, cert_payload.not_after_unix);
             members.insert(
                 cert_payload.device_uuid,
                 MemberRecord {
@@ -2319,7 +2322,7 @@ impl AuthorizedSet {
 
     /// Whether `id` presented a valid, in-window cert for an unrevoked device.
     pub fn contains(&self, id: &[u8; 32]) -> bool {
-        self.ids.contains(id)
+        self.ids.contains_key(id)
     }
 
     /// Whether `id` is a member AT `now_unix`: in the set, and the cert that
@@ -2335,11 +2338,9 @@ impl AuthorizedSet {
     /// ahead drops a member early by its skew; a clock stepped backwards
     /// re-admits until it passes the instant again.
     pub fn contains_at(&self, id: &[u8; 32], now_unix: u64) -> bool {
-        self.ids.contains(id)
-            && self
-                .members
-                .values()
-                .any(|m| &m.endpoint_id == id && now_unix <= m.not_after_unix)
+        self.ids
+            .get(id)
+            .is_some_and(|&not_after| now_unix <= not_after)
     }
 
     /// Whether `endpoint_id` is a *keyless member*: a member whose installed
@@ -2395,7 +2396,7 @@ impl AuthorizedSet {
     /// (drop non-members on epoch advance) and the daemon's
     /// once-per-peer-per-epoch removal diff (`mesh.peer_removed`).
     pub fn member_ids(&self) -> impl Iterator<Item = &[u8; 32]> {
-        self.ids.iter()
+        self.ids.keys()
     }
 }
 
@@ -2733,7 +2734,7 @@ mod tests {
             );
         }
         let set = AuthorizedSet {
-            ids: HashSet::from([shared]),
+            ids: HashMap::from([(shared, 0)]),
             members,
             epoch: 1,
             relay_entries: Vec::new(),
