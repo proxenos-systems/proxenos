@@ -22,7 +22,7 @@
 
 **[09](./09-the-desktop-app-must-name-the-way-to-subscribe-again-when-a-sale-starts.md)** the desktop app must name the way to subscribe again when a sale starts — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t14/10: unfiled -->
+**[10](./10-tester-builds-of-llm-root-still-sign-a-request-file-that-adds-a-machine-or-changes-a-machine-s-keys.md)** Tester builds of LLM Root still sign a request file that adds a machine or changes a machine's keys — Owed · deferred-feature · later-phase.
 
 <!-- owed/release-readiness/t14/11: unfiled -->
 
@@ -43,5 +43,25 @@
 <!-- owed/release-readiness/t14/19: unfiled -->
 
 <!-- owed/release-readiness/t14/20: unfiled -->
+
+<!-- owed/release-readiness/t14/21: unfiled -->
+
+<!-- owed/release-readiness/t14/22: unfiled -->
+
+<!-- owed/release-readiness/t14/23: unfiled -->
+
+<!-- owed/release-readiness/t14/24: unfiled -->
+
+<!-- owed/release-readiness/t14/25: unfiled -->
+
+<!-- owed/release-readiness/t14/26: unfiled -->
+
+<!-- owed/release-readiness/t14/27: unfiled -->
+
+<!-- owed/release-readiness/t14/28: unfiled -->
+
+<!-- owed/release-readiness/t14/29: unfiled -->
+
+<!-- owed/release-readiness/t14/30: unfiled -->
 
 <!-- tracker:index:end -->

@@ -13,10 +13,14 @@ struct PendingAdd: Codable, Equatable, Identifiable {
     /// The first signed list that names it.
     let epoch: UInt64
     /// The code for that list and for each later one: a machine can join with
-    /// any of them that names its key, and the code covers the list's exact
-    /// bytes. After a change of the key, the lists from before it get a code
-    /// too. No machine can show that one, so it does no harm. All stay here so
-    /// that a code still counts when the files are gone.
+    /// any of them that names its keys, and the code covers the list's exact
+    /// bytes. After a change of the endpoint id, the lists from before it get a
+    /// code for the new one too, whether they name it or not. That does no
+    /// harm: `proxd join` shows a code only after it installed a list that names
+    /// the machine's keys. After a change of the capability key alone, the codes
+    /// from before it stay, and a machine that joined with such a list can still
+    /// show its code. All stay here so that a code still counts when the files
+    /// are gone.
     var codes: [UInt64: String] = [:]
 
     var id: String { uuid }
