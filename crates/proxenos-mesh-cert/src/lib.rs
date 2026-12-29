@@ -2016,12 +2016,27 @@ pub(crate) struct MemberRecord {
     pub(crate) not_after_unix: u64,
 }
 
-/// The root's signature over a snapshot, and nothing more: the payload
-/// decodes, its version is v3, its authority claim is `root_public_sec1`, and
-/// the root's signature verifies over the RECEIVED payload bytes. No member
-/// certificate, revocation list or binding rule is checked, and no clock is
-/// read. Returns the decoded payload, so a caller can compare its epoch only
-/// after the root has signed it.
+/// What [`verify_snapshot_root_signature`] reads of a [`SnapshotPayload`] ahead of
+/// the signature: the same tags and types, and no other field. prost steps over the
+/// rest without decoding it.
+#[derive(Clone, PartialEq, Message)]
+struct SnapshotHead {
+    #[prost(uint32, tag = "1")]
+    format_version: u32,
+    #[prost(bytes = "vec", tag = "3")]
+    authority_key_sec1: Vec<u8>,
+}
+
+/// The root's signature over a snapshot, and nothing more. Asked in this order:
+/// the payload's version is v3, its authority claim is `root_public_sec1`, the
+/// root's signature verifies over the RECEIVED payload bytes, and the payload
+/// decodes. No member certificate, revocation list or binding rule is checked,
+/// and no clock is read. Returns the decoded payload, so a caller can compare its
+/// epoch only after the root has signed it.
+///
+/// [`CertError::BadPayload`] says that the payload's own fields cannot be told
+/// apart (one runs past the end, say), that its version or its authority is of
+/// another type, or that a payload with a good signature does not decode.
 ///
 /// [`AuthorizedSet::from_snapshot`] runs exactly this first, so the two can
 /// never disagree on what a root-signed snapshot is. The relay's snapshot
@@ -2031,15 +2046,15 @@ pub fn verify_snapshot_root_signature(
     snapshot: &SignedSnapshot,
     root_public_sec1: &[u8],
 ) -> Result<SnapshotPayload, CertError> {
-    let payload =
-        SnapshotPayload::decode(snapshot.payload.as_slice()).map_err(|_| CertError::BadPayload)?;
+    let head =
+        SnapshotHead::decode(snapshot.payload.as_slice()).map_err(|_| CertError::BadPayload)?;
     // Version gate BEFORE the signature check — a v1 snapshot refuses
     // loudly BY NAME (see the same ordering note in [`verify_cert`]).
-    if payload.format_version != SNAPSHOT_FORMAT_VERSION {
+    if head.format_version != SNAPSHOT_FORMAT_VERSION {
         return Err(CertError::UnsupportedSnapshotFormatVersion);
     }
     let anchor = parse_root(root_public_sec1)?;
-    if payload.authority_key_sec1.as_slice() != root_public_sec1 {
+    if head.authority_key_sec1.as_slice() != root_public_sec1 {
         return Err(CertError::SnapshotAuthorityMismatch);
     }
     verify_sig(
@@ -2047,7 +2062,7 @@ pub fn verify_snapshot_root_signature(
         &labeled(SNAPSHOT_DOMAIN_LABEL_V3, &snapshot.payload),
         &snapshot.root_sig,
     )?;
-    Ok(payload)
+    SnapshotPayload::decode(snapshot.payload.as_slice()).map_err(|_| CertError::BadPayload)
 }
 
 impl AuthorizedSet {

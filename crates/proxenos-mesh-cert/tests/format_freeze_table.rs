@@ -3477,6 +3477,93 @@ fn snapshot_root_signature_alone_table() {
     );
 }
 
+/// One more certificate at the end of a snapshot's payload, cut short: its tag 1
+/// claims five bytes, and one is there. The payload's own fields can still be told
+/// apart, but the payload does not decode.
+const CUT_CERT: &[u8] = &[0x22, 0x03, 0x0a, 0x05, 0x78];
+
+/// The order of the check: version, authority, signature, and the whole payload
+/// last.
+#[test]
+fn a_snapshot_is_decoded_whole_after_its_signature_table() {
+    use proxenos_mesh_cert::SnapshotPayload;
+    let (root, other) = (RawRoot::generate(), RawRoot::generate());
+    let pk = root.public_sec1();
+    let old = SNAPSHOT_FORMAT_VERSION - 1;
+    // Version, whose authority claim, a cut certificate at the end, signed by the root.
+    type Case = (u32, bool, bool, bool, Result<u64, CertError>);
+    let cases: &[Case] = &[
+        (SNAPSHOT_FORMAT_VERSION, true, false, true, Ok(5)),
+        (
+            SNAPSHOT_FORMAT_VERSION,
+            true,
+            true,
+            true,
+            Err(CertError::BadPayload),
+        ),
+        (
+            SNAPSHOT_FORMAT_VERSION,
+            true,
+            true,
+            false,
+            Err(CertError::BadSignature),
+        ),
+        (
+            SNAPSHOT_FORMAT_VERSION,
+            false,
+            true,
+            false,
+            Err(CertError::SnapshotAuthorityMismatch),
+        ),
+        (
+            old,
+            false,
+            true,
+            false,
+            Err(CertError::UnsupportedSnapshotFormatVersion),
+        ),
+    ];
+    for (format_version, own, cut, signed, want) in cases {
+        let mut payload = SnapshotPayload {
+            format_version: *format_version,
+            epoch: 5,
+            authority_key_sec1: if *own {
+                pk.clone()
+            } else {
+                other.public_sec1()
+            },
+            certs: vec![],
+            revocation: None,
+            relays: vec![],
+        }
+        .encode_to_vec();
+        if *cut {
+            payload.extend_from_slice(CUT_CERT);
+        }
+        let key = if *signed { &root } else { &other };
+        let sig: Signature = key
+            .signing
+            .sign(&labeled(SNAPSHOT_DOMAIN_LABEL_V3, &payload));
+        let snapshot = SignedSnapshot {
+            payload,
+            root_sig: sig.to_bytes().to_vec(),
+        };
+        let case = format!("version {format_version}, own {own}, cut {cut}, signed {signed}");
+        assert_eq!(
+            &verify_snapshot_root_signature(&snapshot, &pk).map(|p| p.epoch),
+            want,
+            "{case}"
+        );
+        assert_eq!(
+            AuthorizedSet::from_snapshot(&snapshot, &pk, NOW, VerifierPolicy::AllowDevSoftware)
+                .err()
+                .as_ref(),
+            want.as_ref().err(),
+            "{case}: from_snapshot"
+        );
+    }
+}
+
 // =============================================================================
 // The relay-entry input rule (release-readiness rr-relay-host-profile-2,
 // rr-relay-host-length-2, rr-relay-host-hyphen-2, rr-relay-suggestion-2,

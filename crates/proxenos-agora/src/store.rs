@@ -1016,9 +1016,10 @@ impl AgoraState {
         let Ok(snapshot) = SignedSnapshot::decode(bytes) else {
             return Err(DoorDecision::Refused(R::Decode));
         };
-        // The payload is decoded before any signature is checked, so bytes
-        // no key signed that do not decode are a decode refusal, not a
-        // signature one.
+        // The payload's version and authority are read before the signature is
+        // checked, the rest after it. So bytes no key signed are a decode
+        // refusal only if the payload's own fields cannot be told apart or
+        // one of those two is of another type, else a signature one.
         let payload = match proxenos_mesh_cert::verify_snapshot_root_signature(
             &snapshot,
             self.coord.authority(),
