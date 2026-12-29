@@ -41,7 +41,8 @@ So every build script and build tool in those two steps runs beside those secret
 **The smaller step, 2026-12-22** (#1034): the signing became steps of its own, after the build.
 **The split, 2026-12-23** (operator ruling rr-signing-split-2): `build-app-macos` and `appimage-linux` build and hold no
 secret and no id-token. `release` and `sign-appimage` hold the secrets and build nothing: they fetch the finished files,
-sign them and upload them. `attest-proxd` makes the attestation and does nothing else. "The gap" describes the time before.
+sign them and upload them. `attest-proxd` (named `attest` since 2026-12-28) makes the attestation and does nothing else.
+"The gap" describes the time before.
 
 What the split does not give stands in the close line above; against a commit that changes the signing scripts stand the
 approval and `tag-policy`. Only a tag runs these jobs, so none of this has run on GitHub.
