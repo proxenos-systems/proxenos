@@ -11,34 +11,33 @@
 
 `live_guest_init_reaps_drops_caps_and_bounds_exec_pids` (`crates/proxenos-sandbox/tests/integration/firecracker.rs`)
 starts 200 background processes in a live Firecracker guest whose limit is 32, and wants the shell to report a refused
-fork. Twice that command ran into its own 15 s limit first: "a fork past pids.max must fail; exit None stderr """.
+fork. Now and then that command runs into its own 15 s limit first: "a fork past pids.max must fail; exit None stderr """.
 
-In the 60 newest `linux` jobs that ran the test (2026-12-22, 03:57 to 11:18 UTC), 2 have it: job 157589339556 (hlin-1,
-the merge queue's run for #1008) and job 157598737539 (eir-1, #1015). Both passed on the second try, so no job went red.
+Three counts of finished `linux` jobs that ran the test: 2 of 60 (2026-12-22, 03:57 to 11:18 UTC), 6 of 108 (runs started
+from 2026-12-22 05:38 to 2026-12-23 10:12 UTC), and 10 of 518 (created from 2026-12-21 to 2026-12-28 UTC): 156628316874,
+157125426351, 157589339556, 157598737539, 158124358925, 158264391916, 158361447597, 158494630179, 158887481843 and
+159309836511. The last of them began on 2026-12-24 at 08:36 UTC. None of the 235 jobs that began after it has one; in 44
+of them the test took over 12 s.
 
 A failed try shows neither that the limit broke nor that it worked. Earlier steps had read the right limit, but
 no refused fork was reported, and the test stopped before it read the guest's own count of them.
-
-2026-12-22, a third case, outside that count: job 158124358925 (hlin-1, #1019), 23.9 s, then a pass in 13.8 s. A second
-count: 6 of the 108 finished `linux` jobs whose runs started from 2026-12-22 05:38 to 2026-12-23 10:12 UTC have it,
-these three and 158264391916, 158361447597, 158494630179. All passed on the second try.
 
 2026-12-23, the first red job: 158887481843 (gna-1, #1042). A new form: no answer came at all, "timed out after 25s
 (guest not responding)", which is the command's 15 s and 10 s more. The second try missed the handshake (t13/199).
 
 ## Bounds
 
-- The cause is not known. All but 6.1 s and 7.7 s of the two failed tries went to that one command; the whole test usually
-  takes about 7.8 s (the median of the 60 passing tries). By reading, the shell should stop at its first refused fork. So
-  either about 30 process starts did not finish in 15 s, or the shell's end was not reported.
-- It got slower during the count: over 12 s in 1 of the 28 jobs started before 06:00 UTC and 15 of the 32 after it (both
-  cuts chosen after the fact). Two versions of the sandbox crate, guest entrypoint and `assets/` ran on both sides:
-  three before (6.6 to 6.7 s), two after (10.8 and 18.0 s); seven before (6.4 to 7.7 s), one after (18.4 s). That points
-  at the machines more than the code, not proven: a PR's job tests its head merged into its base; only heads were read.
-- On 2026-12-23 the same test ran 100 times on a Linux machine that is not nested. The loop took at most 0.02 s each
-  time, against its limit of 15 s. That fits CI's nested machines as the cause and does not prove it.
-- `live_fc_share_link_semantics_and_installers` is often slow in the same jobs: over 40 s in 12 of the 16 jobs where
-  this test took over 12 s, and in 9 of the other 44. It took 99.5 s in the third case above.
+- The cause is not known. By reading, the shell should stop at its first refused fork. The whole test usually takes about
+  7.8 s (the median of the 60 passing tries of the first count).
+- In job 159309836511, the one failed try whose log has the guest's console and the figures of the VM's threads, the guest
+  kernel's line at a first refused fork is not there: the loop never reached the limit, so about 30 process starts did
+  not finish in 15 s. The VM's CPU threads did not wait for a CPU in those 17 s.
+- It got slower during the first count: over 12 s in 1 of the 28 jobs started before 06:00 UTC and in 15 of the 32 after
+  it (cuts chosen after the fact). Two versions of the sandbox crate, guest entrypoint and `assets/` ran on both sides
+  and were slower after it. That points at the machines more than the code, not proven.
+- On 2026-12-23 it ran 100 times on a Linux machine that is not nested. The loop took at most 0.02 s each time.
+- `live_fc_share_link_semantics_and_installers` is often slow in the same jobs: over 40 s in 12 of the 16 jobs where this
+  test took over 12 s, and in 9 of the other 44.
 - `retries = 1` in `.config/nextest.toml` hides it: two such tries in a row would fail the job.
 
 ## Candidate fix

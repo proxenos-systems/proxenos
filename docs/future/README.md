@@ -705,9 +705,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0336](./0336-the-app-learns-only-after-90-days-that-updates-are-withheld.md)** The app learns only after 90 days that updates are being withheld — Open · hardening. None.
 
-<!-- future/0337: unfiled -->
+**[0337](./0337-one-health-check-that-says-what-is-wrong-and-how-to-fix-it.md)** One health check that says what is wrong and how to fix it — Open · deferred-feature. Not blocking. An idea, not a plan. Trigger: testers other than the operator meet a Proxenos that does not start or cannot launch a sandbox, and cannot tell why.
 
-<!-- future/0338: unfiled -->
+**[0338](./0338-the-recipe-editor-shows-the-setup-script-on-one-line.md)** The recipe editor shows the setup script on one line, and it cannot be edited there — Open · deferred-refinement. Not blocking. Nothing fails; a user cannot easily see what a recipe's setup does. The operator asked for the item on 2026-12-28.
 
 <!-- future/0339: unfiled -->
 

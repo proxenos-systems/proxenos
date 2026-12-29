@@ -47,7 +47,7 @@
 
 <!-- owed/release-readiness/t4/22: unfiled -->
 
-<!-- owed/release-readiness/t4/23: unfiled -->
+**[23](./23-what-happens-to-saved-recipes-after-an-update-of-proxenos.md)** What happens to saved recipes after an update of Proxenos — Owed · design-input · later-phase.
 
 <!-- owed/release-readiness/t4/24: unfiled -->
 

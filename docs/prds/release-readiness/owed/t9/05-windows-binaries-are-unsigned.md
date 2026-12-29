@@ -64,9 +64,11 @@ unsigned builds (operator ruling, 2026-10-22). `gortyn/results/M8.5-real-fleet.m
     (the certificates last about 3 days).
   - A maintainer can also sign locally (`signtool` with the signing library on Windows, or a
     cross-platform signer such as jsign) for testing; those builds are never published.
-  - **Check eligibility first:** organizations in the US, Canada, the EU and the UK. One
-    secondary source says an organization also needs a verifiable history of three years or
-    more, which the PBC may not meet yet. Confirm on Microsoft's eligibility page.
+  - **Eligibility** (Microsoft's pages, read 2026-12-28): the service's setup page lists
+    organizations in the US, Canada, the EU, the UK and eight more countries, and names no
+    minimum age. Microsoft's MSIX signing page still asks for a verifiable tax history of three
+    years or more, which the PBC may not meet yet; a Microsoft employee wrote on its public Q&A
+    site (2026-08-17) that there is no minimum age. Only an application settles it.
   - The fallback is an OV or EV certificate from a certificate authority, with a hardware token or
     cloud key storage.
 - **False positives:** for a release that is flagged, submit it through Microsoft's security
