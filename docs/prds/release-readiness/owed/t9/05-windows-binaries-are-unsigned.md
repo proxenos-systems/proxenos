@@ -77,16 +77,24 @@ unsigned builds (operator ruling, 2026-10-22). `gortyn/results/M8.5-real-fleet.m
   (`scripts/test-check-windows-signatures.ps1`, 36 rows) runs in `windows-signature-check.yml`, which does not block a merge yet.
   - Twenty-six copies of the check with one fault each were run against the table on a Windows 11 machine, by hand, in
     PowerShell 7 (no panoptest run): each time exactly the predicted rows turned red. Without a fault none did but the row
-    in the next point, in PowerShell 7 and in Windows PowerShell 5.1.
+    in the next point, in PowerShell 7 and in Windows PowerShell 5.1. By this repository's rule that is no proof yet: it is
+    still owed before this item closes.
   - The row on a signature that Windows keeps in a catalog did not run there: that session, without administrator rights, was
-    shown no such program. It is left to CI, where it is its own proof: the row runs only if Windows reads the program as
-    `Valid, Catalog`, and then only the condition on the kind of signature can refuse it as `signature`.
+    shown no such program. In CI (run 52465637850) it ran for the first time and was refused as predicted, in both PowerShells.
+    It runs only if Windows reads the program as `Valid, Catalog`, and then only the condition on the kind of signature can
+    refuse it as `signature`; a copy without that condition was never run against it.
   - Not shown apart: on a test certificate, the chain's flag. A certificate that has already ended might show it; that was not
     tried. signtool's exit code and Windows' own status are each shown alone, for a release and on a test certificate.
   - Not shown at all: a pass with a test certificate, and a damaged timestamp on a file with a test certificate. Both need a
     signing service. Nor that the table goes on with the other certificates when one cannot be removed.
   - The check does not say which of our programs, or which build, stands under a name. The release has to take the hashes of
     the unsigned programs from the build's own output, right before signing.
+  - Open until a release calls the check, and to be mended before the first run that does (review of #1169). Both refuse too
+    much, neither lets a wrong program pass:
+    - With `-Mode test` the chain is built from our certificate alone. If Windows finds none of those above it, the flag is not
+      the unknown root, and a good test signature is refused. The unknown root stays the only flag allowed.
+    - A PowerShell 7 caller with `$PSNativeCommandUseErrorActionPreference` set to true gets `FAULTS: stopped` as soon as
+      signtool does not exit with 0, and not the faults' names.
 - **False positives:** for a release that is flagged, submit it through Microsoft's security
   intelligence portal (the software developer form). Record the steps in the release runbook.
 - **Developers:** state in the Windows build-from-source notes that Defender may flag a local
