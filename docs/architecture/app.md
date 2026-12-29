@@ -199,5 +199,6 @@ analysis and the revisit rule are in [`landscape.md`](landscape.md).
   lockfile is committed, `bun audit` runs in the scheduled advisories lane.
 - The daemon helper ships with the app — one version, one bundle — and
   the app never restarts a running one unasked.
-- `config.toml` is the only sanctioned daemon-behaviour addition outside
-  8.1/8.2; the codesign self-probe is startup-logging only.
+- `config.toml`, and under it the join's own `join.toml`, are the only
+  sanctioned daemon-behaviour additions outside 8.1/8.2; the codesign self-probe
+  is startup-logging only.

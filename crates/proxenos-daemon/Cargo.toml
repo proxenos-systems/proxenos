@@ -21,9 +21,9 @@ path = "src/main.rs"
 # gate. The compile-time opt-out is `--no-default-features` (iroh-free by
 # construction — proxenos-mesh is an optional dep); the no-mesh CI check in
 # ci.yml keeps that build compiling and its refusal arm tested. A mesh-less
-# proxd REFUSES a config.toml with a `[mesh]` table (loudly, at startup)
-# rather than silently ignoring operator intent; runtime enablement stays
-# config-gated either way ([mesh] table presence = mesh on).
+# proxd REFUSES a config.toml with a `[mesh]` table, and a join.toml (loudly,
+# at startup), rather than silently ignoring operator intent; at runtime either
+# one turns the mesh on.
 [features]
 default = ["mesh"]
 mesh = [

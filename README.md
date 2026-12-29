@@ -498,8 +498,8 @@ served by another seat's local engine, in both directions, Windows included.
 The `mesh` cargo feature is **ON by default** (since 2026-08-07 — the ADR 0015
 addendum; `cargo build -p proxenos-daemon --no-default-features` builds an iroh-free
 proxd for those who want the opt-out), and a mesh-capable daemon starts its mesh half
-only when a `[mesh]` table is present in its config file. Standing a fleet up today has two
-operational prerequisites: an iPhone with a Secure Enclave running the **LLM Root** app
+only when a `[mesh]` table is present in its config file or `proxd join` has written its
+settings. Standing a fleet up today has two operational prerequisites: an iPhone with a Secure Enclave running the **LLM Root** app
 (built from [`ios/`](ios/) with Xcode; not in the App Store yet), and, for fleets that
 cross networks, a relay — your own `iroh-relay`, or the relays Proxenos runs, which are
 being tested now and will be free for testers. Adding a machine is
