@@ -38,7 +38,8 @@
 //! Length-prefixed prost over one [`MeshStream`](proxenos_ipc::MeshStream):
 //! a `u32` big-endian byte length, then the encoded message.
 //! [`MAX_FRAME_LEN`] bounds the read (fail-closed on an oversized claim —
-//! a frame cap, not a trust decision).
+//! a frame cap, not a trust decision). A request has a second bound,
+//! [`MAX_REQUEST_BESIDE_SNAPSHOT`], asked before the message is decoded.
 
 use prost::Message;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -46,6 +47,12 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// Upper bound on one coord frame (covers a large fleet's snapshot with
 /// room; an honest frame is far smaller).
 pub const MAX_FRAME_LEN: u32 = 4 * 1024 * 1024;
+
+/// The most bytes that a request may hold beside those of the snapshot it
+/// publishes. The largest request without a snapshot is a member's own directory
+/// entry, and the serving side takes none over 1,024 bytes: twice that, so that an
+/// entry a little too large still hears why it is refused.
+pub const MAX_REQUEST_BESIDE_SNAPSHOT: usize = 2 * 1024;
 
 /// A client request — exactly one per client-opened stream.
 #[derive(Clone, PartialEq, Message)]
@@ -273,6 +280,15 @@ pub enum FrameError {
         /// The claimed length.
         claimed: u32,
     },
+    /// A request with more than [`MAX_REQUEST_BESIDE_SNAPSHOT`] bytes that are not
+    /// its snapshot's.
+    #[error(
+        "coord request holds {bytes} bytes beside its snapshot, over {MAX_REQUEST_BESIDE_SNAPSHOT}"
+    )]
+    TooMuchBesideSnapshot {
+        /// How many it holds.
+        bytes: usize,
+    },
     /// The frame bytes are not a valid message of the expected type.
     #[error("coord frame decode: {0}")]
     Decode(#[from] prost::DecodeError),
@@ -301,6 +317,49 @@ where
     S: AsyncRead + Unpin + ?Sized,
     M: Message + Default,
 {
+    Ok(M::decode(read_frame_bytes(stream).await?.as_slice())?)
+}
+
+/// What [`read_request`] reads of a [`CoordRequest`] ahead of the whole: the
+/// publish arm alone, under the same tag. prost steps over the other arms without
+/// decoding them.
+#[derive(Clone, PartialEq, Message)]
+struct RequestSnapshot {
+    #[prost(message, optional, tag = "2")]
+    publish: Option<PublishRequest>,
+}
+
+/// Read one client request: a frame that holds at most
+/// [`MAX_REQUEST_BESIDE_SNAPSHOT`] bytes beside its snapshot's. That is asked before
+/// the request is decoded, and then of the request itself: an arm that follows a
+/// publish takes its place, and the snapshot in it is no longer the request's.
+pub async fn read_request<S>(stream: &mut S) -> Result<CoordRequest, FrameError>
+where
+    S: AsyncRead + Unpin + ?Sized,
+{
+    let frame = read_frame_bytes(stream).await?;
+    let ask = |snapshot: usize| {
+        let bytes = frame.len() - snapshot;
+        if bytes > MAX_REQUEST_BESIDE_SNAPSHOT {
+            return Err(FrameError::TooMuchBesideSnapshot { bytes });
+        }
+        Ok(())
+    };
+    let ahead = RequestSnapshot::decode(frame.as_slice())?;
+    ask(ahead.publish.map_or(0, |publish| publish.snapshot.len()))?;
+    let request = CoordRequest::decode(frame.as_slice())?;
+    ask(match &request.body {
+        Some(coord_request::Body::Publish(publish)) => publish.snapshot.len(),
+        _ => 0,
+    })?;
+    Ok(request)
+}
+
+/// The bytes of one frame, without their length.
+async fn read_frame_bytes<S>(stream: &mut S) -> Result<Vec<u8>, FrameError>
+where
+    S: AsyncRead + Unpin + ?Sized,
+{
     let mut len_bytes = [0u8; 4];
     stream.read_exact(&mut len_bytes).await?;
     let len = u32::from_be_bytes(len_bytes);
@@ -309,11 +368,13 @@ where
     }
     let mut buf = vec![0u8; len as usize];
     stream.read_exact(&mut buf).await?;
-    Ok(M::decode(buf.as_slice())?)
+    Ok(buf)
 }
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     /// Round-trip every request/response arm through the codec over an
@@ -418,6 +479,158 @@ mod tests {
             .unwrap();
         let err = read_frame::<_, CoordRequest>(&mut b).await.unwrap_err();
         assert!(matches!(err, FrameError::TooLarge { claimed } if claimed == MAX_FRAME_LEN + 1));
+    }
+
+    /// One request read from a frame that holds `bytes`.
+    async fn request_of(bytes: &[u8]) -> Result<CoordRequest, FrameError> {
+        let len = u32::try_from(bytes.len()).unwrap().to_be_bytes();
+        read_request(&mut [&len, bytes].concat().as_slice()).await
+    }
+
+    fn publish_of(snapshot: usize) -> Vec<u8> {
+        let snapshot = vec![9; snapshot];
+        let body = Some(coord_request::Body::Publish(PublishRequest { snapshot }));
+        CoordRequest { body }.encode_to_vec()
+    }
+
+    /// A directory entry with a relay address of `address` bytes.
+    fn entry_with(address: usize) -> Vec<u8> {
+        let entry = Some(NodeAddr {
+            relay_url: Some("a".repeat(address)),
+            ..NodeAddr::default()
+        });
+        let body = Some(coord_request::Body::DirPublish(DirectoryPublish { entry }));
+        CoordRequest { body }.encode_to_vec()
+    }
+
+    #[tokio::test]
+    async fn a_request_holds_at_most_two_kib_beside_its_snapshot() {
+        assert_eq!(MAX_REQUEST_BESIDE_SNAPSHOT, 2048);
+        // The tags and lengths around the address take nine bytes.
+        let most = entry_with(MAX_REQUEST_BESIDE_SNAPSHOT - 9);
+        assert_eq!(most.len(), MAX_REQUEST_BESIDE_SNAPSHOT);
+        let over = entry_with(MAX_REQUEST_BESIDE_SNAPSHOT - 8);
+        let whole = |snapshot| [publish_of(snapshot), publish_of(7)].concat();
+        let query = CoordRequest {
+            body: Some(coord_request::Body::DirQuery(DirectoryQuery {})),
+        }
+        .encode_to_vec();
+        let replaced = [publish_of(5000), query].concat();
+        let empty_after = [replaced.clone(), publish_of(0)].concat();
+        for (row, bytes, beside) in [
+            ("an entry of the most bytes", most.clone(), None),
+            ("a snapshot of 1 MiB", publish_of(1 << 20), None),
+            ("one that fills the frame", publish_of((4 << 20) - 10), None),
+            ("a snapshot that a later one replaces", whole(2000), None),
+            ("an entry over it", over.clone(), Some(over.len())),
+            (
+                "a snapshot, and an entry over it",
+                [publish_of(5000), over.clone()].concat(),
+                Some(publish_of(5000).len() - 5000 + over.len()),
+            ),
+            (
+                "a longer one that a later one replaces",
+                whole(3000),
+                Some(whole(3000).len() - 7),
+            ),
+            (
+                "a snapshot whose publish a query replaces",
+                replaced.clone(),
+                Some(replaced.len()),
+            ),
+            (
+                "the same, and an empty publish after it",
+                empty_after.clone(),
+                Some(empty_after.len()),
+            ),
+        ] {
+            let read = request_of(&bytes).await;
+            match beside {
+                None => assert_eq!(
+                    read.unwrap(),
+                    CoordRequest::decode(bytes.as_slice()).unwrap(),
+                    "{row}"
+                ),
+                Some(want) => assert!(
+                    matches!(read, Err(FrameError::TooMuchBesideSnapshot { bytes }) if bytes == want),
+                    "{row}: {want} bytes, {:?}",
+                    read.map(|_| "read")
+                ),
+            }
+        }
+    }
+
+    /// One arm on its own on the wire; a publish with the length of its snapshot.
+    fn arm() -> impl Strategy<Value = (Vec<u8>, Option<usize>)> {
+        prop_oneof![
+            (0usize..5000).prop_map(|n| (publish_of(n), Some(n))),
+            Just((publish_of(0), Some(0))),
+            (0usize..2400).prop_map(|address| (entry_with(address), None)),
+            (0usize..2200).prop_map(|key| {
+                let fetch = coord_request::Body::Fetch(FetchRequest {
+                    authority_key_sec1: vec![4; key],
+                    installed_epoch: 1,
+                });
+                (CoordRequest { body: Some(fetch) }.encode_to_vec(), None)
+            }),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        /// Whatever arms a request's bytes hold, and however often.
+        #[test]
+        fn a_request_is_read_by_what_it_holds_beside_its_snapshot(
+            arms in prop::collection::vec(arm(), 0..4),
+        ) {
+            let bytes: Vec<u8> = arms.iter().flat_map(|(arm, _)| arm.clone()).collect();
+            // A later snapshot replaces an earlier one; an empty one is not on the wire.
+            let last = |arms: &[(Vec<u8>, Option<usize>)]| {
+                arms.iter().rev().filter_map(|(_, n)| *n).find(|n| *n > 0).unwrap_or(0)
+            };
+            // The request's own is one with no other arm after it.
+            let own = arms.iter().rposition(|(_, n)| n.is_none()).map_or(0, |other| other + 1);
+            let beside = [last(&arms), last(&arms[own..])].map(|snapshot| bytes.len() - snapshot);
+            let refused = beside.into_iter().find(|bytes| *bytes > MAX_REQUEST_BESIDE_SNAPSHOT);
+            let read = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(request_of(&bytes));
+            match read {
+                Ok(request) => {
+                    prop_assert_eq!(refused, None, "it was read");
+                    prop_assert_eq!(request, CoordRequest::decode(bytes.as_slice()).unwrap());
+                }
+                Err(FrameError::TooMuchBesideSnapshot { bytes }) => {
+                    prop_assert_eq!(refused, Some(bytes));
+                }
+                Err(other) => prop_assert!(false, "{}", other),
+            }
+        }
+    }
+
+    /// An entry that does not decode: over the bound it is refused for its size, so
+    /// the bound was asked first.
+    #[tokio::test]
+    async fn a_requests_size_is_asked_before_the_request_is_decoded() {
+        let broken = |bytes: usize| {
+            let mut entry = vec![0xff; bytes];
+            // Tag 3, the directory publish, and its length in two bytes.
+            entry.splice(
+                0..0,
+                [0x1a, (bytes & 0x7f) as u8 | 0x80, (bytes >> 7) as u8],
+            );
+            entry
+        };
+        assert!(matches!(
+            request_of(&broken(2000)).await,
+            Err(FrameError::Decode(_))
+        ));
+        assert!(matches!(
+            request_of(&broken(3000)).await,
+            Err(FrameError::TooMuchBesideSnapshot { bytes: 3003 })
+        ));
     }
 
     #[tokio::test]

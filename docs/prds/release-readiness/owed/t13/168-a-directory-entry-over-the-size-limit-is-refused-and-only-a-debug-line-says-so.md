@@ -28,7 +28,12 @@ to about a minute. A serving seat's refusal of its own entry, and the missing li
 - Only a relay address with a very long path. A seat's entry takes about 110 bytes today, and under 350 with a relay
   address that has no path.
 - The address comes from the relay set the mesh's root signed, or from the seat's own config before a set is installed.
-- An earlier entry the coordinator still holds stays. The seat's membership and its snapshot fetches do not change.
+- An earlier entry the coordinator still holds stays. The seat's membership does not change, nor do its snapshot
+  fetches, unless the next point applies.
+- A request that holds more than 2 KiB beside a snapshot ends the session without an answer (rr-operator-3469-2). So a
+  client seat whose entry is that long has no refusal to log: its log says `coordinator_disconnected`, and it dials again
+  after waits that grow. It still fetches the snapshot with each new connection, but learns of a new one later than
+  before.
 
 ## Candidate fix
 
