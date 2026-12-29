@@ -20,6 +20,12 @@ while it dials. The test stops one seat and then the coordinator, which may be d
 
 What would show it: the log of a slow run, or a run with that dial held.
 
+**Five more tests (2026-12-28, read, not run)** took just over 5 s now and then, on Linux or macOS, and the one above once
+on Linux. The same wait fits: `g5_a_self_targeted_door_never_dials`, `a2a_two_seat_end_to_end`,
+`two_supervisors_sustain_up_and_graceful_shutdown_carries_the_cause`, and two whose seats also exchange lists,
+`two_seats_that_dial_each_other_at_once_both_finish` and `one_exchange_brings_the_newer_list_whichever_side_dialed`.
+One run of the test above, 6.290 s on Windows, fits less well and is not explained.
+
 ## Candidate fix
 
 Unverified: future/0137 names the same wait for `proxd`. A cure there cures this one. No limit is raised for the test.

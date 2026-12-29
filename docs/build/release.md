@@ -88,9 +88,9 @@ that names another version is not expected: read it.
 - **Production, `vX.Y.Z`:** its commit must be on `main`. CI enforces this: the `tag-policy`
   job fails the run, before the review is requested and before any secret is read. Only a
   production tag is ever published.
-- **Pre-release, `vX.Y.Z-rc.N`:** a rehearsal from a release branch (today
-  `release-readiness/beta-2`). CI checks only the shape; its branch is your check in §1. Its
-  draft is checked like any other (§2), then left unpublished.
+- **Pre-release, `vX.Y.Z-rc.N`:** a rehearsal, from `main` or from a release branch. CI checks
+  only the shape; its branch is your check in §1. Its draft is checked like any other (§2), then
+  left unpublished.
 - Any other shape (build metadata, a two-part version) fails `tag-policy`.
 - Either kind must be exactly `v<the tagged tree's Cargo.toml version>`, or `tag-policy` fails
   it. So a pre-release tag needs that pre-release version (for example `0.32.0-rc.1`) committed
@@ -136,7 +136,7 @@ the unsigned macOS app is kept no longer (§3), and the other build can end hour
 
     git fetch -q --force --tags origin
     git merge-base --is-ancestor <sha> origin/main && echo "on main"
-    git merge-base --is-ancestor <sha> origin/release-readiness/beta-2 && echo "on beta-2"
+    git merge-base --is-ancestor <sha> origin/<release branch> && echo "on the release branch"
     git merge-base --is-ancestor <release-env merge sha> <sha> && echo "has the release-env merge"
     git merge-base --is-ancestor 56cede7186c0fca58fe9bbc3c8451eacd6565d76 <sha> && echo "has the signing split"
     [ "$(git rev-parse 'v<X.Y.Z>^{commit}')" = <sha> ] && echo "the tag points at it"
@@ -152,7 +152,8 @@ reads only the tag's name. Reject it.
 
 Approve only if the last three lines print, and:
 - for a production tag, `on main` prints (CI has already checked this; it's re-checked here);
-- for a pre-release tag, `on main` or `on beta-2` prints.
+- for a pre-release tag, `on main` or `on the release branch` prints. Leave the second line out when
+  there is no release branch.
 
 Otherwise reject the deployment in the run's "Review deployments" panel.
 
