@@ -3098,9 +3098,9 @@ mod tests {
             assert_eq!(slot.state.epoch(), 2);
         }
 
-        /// A wrapper that decodes around a payload that does not: the payload
-        /// is decoded before any signature is checked, so no key signed these
-        /// bytes, and the door counts a decode refusal, not a signature one.
+        /// A wrapper that decodes around a payload whose own fields cannot be told
+        /// apart: its version and authority cannot be read, and that is asked before
+        /// the signature, so the door counts a decode refusal, not a signature one.
         #[test]
         fn a_payload_that_does_not_decode_is_a_decode_refusal() {
             use prost::Message as _;
@@ -3118,6 +3118,30 @@ mod tests {
             assert_eq!(
                 slot.door_offer(&junk.encode_to_vec(), sub, T0),
                 DoorDecision::Refused(R::Decode)
+            );
+            assert_eq!(slot.state.epoch(), 1);
+        }
+
+        /// A payload whose version and authority can be read, with a certificate
+        /// that does not decode, signed by no key: a signature refusal.
+        #[test]
+        fn an_unsigned_payload_with_a_cut_certificate_is_a_signature_refusal() {
+            use prost::Message as _;
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let mut cut = proxenos_mesh_cert::SignedSnapshot::decode(
+                snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]).as_slice(),
+            )
+            .unwrap();
+            // One more certificate, cut short: tag 1 claims five bytes, one is there.
+            cut.payload
+                .extend_from_slice(&[0x22, 0x03, 0x0a, 0x05, 0x78]);
+            assert_eq!(
+                slot.door_offer(&cut.encode_to_vec(), sub, T0),
+                DoorDecision::Refused(R::Signature)
             );
             assert_eq!(slot.state.epoch(), 1);
         }

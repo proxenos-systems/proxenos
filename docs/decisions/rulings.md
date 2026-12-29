@@ -1697,7 +1697,7 @@ Field meanings:
 
 - **Date:** 2026-12-17
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3469-2
 - **Question:** How large may one member's directory entry be, and what happens to a larger one?
 - **Decision:** At most 1,024 bytes encoded, and at most 16 service names. A larger entry is refused with the existing refusal, in fixed words and the limit's number, and the member's earlier entry stays. The coordinator stores an exact-size copy of an accepted entry.
 - **Why:** A seat's entry takes about 110 bytes today, and under 350 with every service a seat publishes and the longest host name in a relay address with no path, so the limit leaves room for more services. A relay address with a very long path can still take an honest entry over the limit. The count is there because a short name takes more memory than bytes.
