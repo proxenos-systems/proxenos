@@ -380,7 +380,7 @@
 
 **[188](./188-the-provenance-records-of-the-dmg-and-the-appimage-have-not-been-made-by-a-release-run.md)** The provenance records of the DMG and the AppImage have not been made by a release run — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/189: unfiled -->
+**[189](./189-a-seat-sends-a-refused-member-list-again-at-every-poll.md)** A seat sends a refused member list again at every poll — Owed · hardening · low · later-phase.
 
 <!-- owed/release-readiness/t9/190: unfiled -->
 

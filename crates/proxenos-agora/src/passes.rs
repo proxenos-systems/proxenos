@@ -21,7 +21,8 @@ use proxenos_mesh::coord_server::PUBLISH_LIMIT;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 use tokio::task::JoinError;
 
-/// How long a list waits for its turn before it is refused as busy. With
+/// How long whoever sent a list waits for its turn before the answer is "busy". A
+/// published list keeps its place after that ([`crate::waiting`]). With
 /// [`LARGEST_PASS`] it keeps to [`PUBLISH_LIMIT`], so the seat still hears the
 /// answer.
 pub(crate) const TURN_WAIT: Duration = Duration::from_secs(10);
@@ -82,6 +83,13 @@ pub(crate) struct MeshPasses {
     all: BoxPasses,
 }
 
+/// Room for the bytes of a list that waits, given back when it is dropped.
+#[derive(Debug)]
+pub(crate) struct Room {
+    mesh: OwnedSemaphorePermit,
+    all: OwnedSemaphorePermit,
+}
+
 /// The right to run one pass. It is moved into the pass, so that its places are
 /// given back when the pass ends and not when the caller does.
 #[derive(Debug)]
@@ -102,15 +110,39 @@ impl MeshPasses {
     /// Wait for the [`next`](Self::next) turn with a list of `bytes`. `None` if
     /// there is no room to wait, or no turn within [`TURN_WAIT`].
     pub(crate) async fn wait(&self, bytes: usize) -> Option<Turn> {
-        let bytes = u32::try_from(bytes).ok()?;
-        let _mesh_room = self.room.clone().try_acquire_many_owned(bytes).ok()?;
-        let _box_room = self.all.room.clone().try_acquire_many_owned(bytes).ok()?;
+        let _room = self.room(bytes)?;
         tokio::time::timeout(TURN_WAIT, self.next()).await.ok()?
+    }
+
+    /// Room for a list of `bytes` to wait in, if there is any now.
+    pub(crate) fn room(&self, bytes: usize) -> Option<Room> {
+        let bytes = u32::try_from(bytes).ok()?;
+        Some(Room {
+            mesh: self.room.clone().try_acquire_many_owned(bytes).ok()?,
+            all: self.all.room.clone().try_acquire_many_owned(bytes).ok()?,
+        })
+    }
+
+    /// Make `room` fit a list of `bytes`. `false`: there is not that much, and
+    /// `room` is as it was.
+    pub(crate) fn resize(&self, room: &mut Room, bytes: usize) -> bool {
+        let held = room.all.num_permits();
+        if bytes <= held {
+            drop((room.mesh.split(held - bytes), room.all.split(held - bytes)));
+            return true;
+        }
+        let Some(more) = self.room(bytes - held) else {
+            return false;
+        };
+        room.mesh.merge(more.mesh);
+        room.all.merge(more.all);
+        true
     }
 
     /// The next turn, first come first served, however long that takes: the
     /// mesh's own place first, then the box's. So a mesh has one place at most
-    /// among those that wait for the box. For a caller that holds no list.
+    /// among those that wait for the box. It asks for no room: a caller whose list
+    /// waits has that already.
     pub(crate) async fn next(&self) -> Option<Turn> {
         Some(Turn {
             _mesh: self.turn.clone().acquire_owned().await.ok()?,

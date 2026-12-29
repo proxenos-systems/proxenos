@@ -49,9 +49,10 @@ use proxenos_mesh::coord::NodeAddr;
 use proxenos_mesh::coord_server::{
     CoordInstallSink, CoordServerState, InstallDisposition, InstalledSnapshot,
 };
-use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, VerifierPolicy};
+use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, SnapshotPayload, VerifierPolicy};
 
 use crate::door::DoorRefusal;
+use crate::slots::{MAX_LIST_BYTES, too_large};
 
 pub use proxenos_mesh::coord_server::FetchOutcome;
 
@@ -202,6 +203,21 @@ impl SlotFence<'_> {
 /// The refusal an [`Intake::Offer`] gets when the slot was pruned. One string
 /// for the early check and the serialized one.
 pub(crate) const SLOT_DETACHED_REASON: &str = "slot no longer registered (pruned); reconnect";
+
+/// The refusal of a list that would fill an empty slot and does not name its
+/// publisher. One string for the look before the wait and the decision's.
+pub(crate) const NOT_INCLUDED_REASON: &str =
+    "publisher not included in the snapshot filling an empty set";
+
+/// [`NOT_INCLUDED_REASON`] with its one log line.
+pub(crate) fn not_included(source: IngestSource, epoch: u64) -> InstallOutcome {
+    // No `peer`: an endpoint id at `warn` reaches the journal under
+    // the default filter (future/0188).
+    tracing::warn!(target: "agora", source = %source, epoch, "snapshot_rejected");
+    InstallOutcome::Invalid {
+        reason: NOT_INCLUDED_REASON.to_string(),
+    }
+}
 
 /// The decision's refusal of a door intake on a slot emptied since its early
 /// check. Internal only: the door's wire carries the one refusal.
@@ -407,10 +423,11 @@ impl AgoraState {
 
     /// The cheap questions about a list that a member publishes, in the door's
     /// order, asked before the certificate pass and never in its place. A slot
-    /// with members answers "already current" for the bytes it holds; then the
-    /// root's signature alone is checked; then the epoch. `None`: only the pass
-    /// can say. An EMPTY slot is asked for the signature only, so a stranger in
-    /// a warming window learns nothing about the floor.
+    /// with members answers "already current" for the bytes it holds; then the size
+    /// is asked, before the list is decoded; then the root's signature alone is
+    /// checked; then the epoch. `Ok`: only the pass can say; it holds what the root
+    /// signed, and its hash. An EMPTY slot asks for the size and the signature only,
+    /// so a stranger in a warming window learns nothing about the floor.
     ///
     /// Nothing is installed on this answer's word: [`gate_fenced`](Self::gate_fenced)
     /// checks the signature again in its pass, and asks what can change (the bytes,
@@ -420,7 +437,7 @@ impl AgoraState {
         bytes: &[u8],
         source: IngestSource,
         fence: &SlotFence<'_>,
-    ) -> Option<InstallOutcome> {
+    ) -> Result<(SnapshotPayload, [u8; 32]), InstallOutcome> {
         // The installed bytes and their epoch are one pair, read in one hold.
         let held = |bytes: &[u8]| {
             let installed = self
@@ -432,23 +449,26 @@ impl AgoraState {
         };
         let filled = !self.membership_is_empty();
         if filled && let (true, epoch) = held(bytes) {
-            return Some(InstallOutcome::AlreadyCurrent { epoch });
+            return Err(InstallOutcome::AlreadyCurrent { epoch });
         }
-        let payload = match crate::boot::root_signed_payload(self.coord.authority(), bytes) {
-            Ok(payload) => payload,
-            Err(e) => return Some(rejected(source, e.to_string())),
-        };
+        if bytes.len() > MAX_LIST_BYTES {
+            return Err(too_large());
+        }
+        let signed = crate::boot::root_signed_payload(self.coord.authority(), bytes)
+            .map_err(|e| rejected(source, e.to_string()))?;
         if !filled {
-            return None;
+            return Ok(signed);
         }
         // Another member's copy of the same list may have been installed since.
         let (same, epoch) = held(bytes);
         if same {
-            return Some(InstallOutcome::AlreadyCurrent { epoch });
+            return Err(InstallOutcome::AlreadyCurrent { epoch });
         }
-        let floor = fence.floor();
-        (payload.epoch < floor || payload.epoch <= epoch)
-            .then(|| rollback_refused(source, epoch, floor, payload.epoch))
+        let (floor, offered) = (fence.floor(), signed.0.epoch);
+        if offered < floor || offered <= epoch {
+            return Err(rollback_refused(source, epoch, floor, offered));
+        }
+        Ok(signed)
     }
 
     /// The composed serving state — the accept loop hands it to the shared
@@ -545,10 +565,11 @@ impl AgoraState {
     ///
     /// A hosted slot asks who may publish (membership, the warming window, the
     /// entitlement) before a publish waits for its turn, and not again after it.
-    /// So for the length of that wait at most, a list may come from a publisher
-    /// who was removed meanwhile, fill an empty slot whose window has just ended,
-    /// or be checked for a mesh that has just lapsed. It still needs the root's
-    /// signature and a newer epoch, and names its publisher where it fills.
+    /// So until its turn comes, also after its publisher heard "busy", a list may
+    /// come from a publisher who was removed meanwhile, fill an empty slot whose
+    /// window has ended, or be checked for a mesh that has lapsed. It still needs the
+    /// root's signature and a newer epoch, and holds one of its publishers where it
+    /// fills.
     ///
     /// The refusal reuses `Invalid` rather than adding a variant:
     /// [`InstallDisposition`]
@@ -565,7 +586,7 @@ impl AgoraState {
         self.gate(
             Intake::Offer { bytes, source },
             floor,
-            require_self_included,
+            require_self_included.as_ref().map(std::slice::from_ref),
             crate::boot::now_unix(),
         )
     }
@@ -599,7 +620,7 @@ impl AgoraState {
         &self,
         intake: Intake<'_>,
         floor: u64,
-        require_self_included: Option<[u8; 32]>,
+        require_self_included: Option<&[[u8; 32]]>,
         now: u64,
     ) -> InstallOutcome {
         self.gate_fenced(intake, floor, None, require_self_included, now)
@@ -609,12 +630,15 @@ impl AgoraState {
     /// (under the `install` mutex) refuses a slot prune has detached, reads
     /// the root's floor in place of `floor`, and the commit advances that
     /// floor, all inside the same hold. See [`SlotFence`].
+    ///
+    /// `require_self_included` holds everybody who published this very list: to
+    /// fill an empty slot, one of them in the verified set is enough.
     pub(crate) fn gate_fenced(
         &self,
         intake: Intake<'_>,
         floor: u64,
         fence: Option<&SlotFence<'_>>,
-        require_self_included: Option<[u8; 32]>,
+        require_self_included: Option<&[[u8; 32]]>,
         now: u64,
     ) -> InstallOutcome {
         // `heal_epoch` is the epoch a re-evaluate found heal-due; its bytes are
@@ -752,24 +776,14 @@ impl AgoraState {
 
         // H3's self-inclusion clause (byzantion/10.5.0) — only while the slot
         // is empty; see the method docs.
-        if let Some(peer) = require_self_included {
+        if let Some(peers) = require_self_included {
             let empty = self
                 .shared
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .is_empty();
-            if empty && !candidate.contains(&peer) {
-                let reason =
-                    "publisher not included in the snapshot filling an empty set".to_string();
-                // No `peer`: an endpoint id at `warn` reaches the journal under
-                // the default filter (future/0188).
-                tracing::warn!(
-                    target: "agora",
-                    source = %source,
-                    epoch = candidate.epoch(),
-                    "snapshot_rejected"
-                );
-                return InstallOutcome::Invalid { reason };
+            if empty && !peers.iter().any(|peer| candidate.contains(peer)) {
+                return not_included(source, candidate.epoch());
             }
         }
 

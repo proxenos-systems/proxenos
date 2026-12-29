@@ -48,16 +48,19 @@ use iroh_relay::server::ConnectionId;
 use iroh_relay::server::clients::Clients;
 use proxenos_ipc::{ConnSide, KeylessAnswer, MembershipView, MeshId};
 use proxenos_mesh::coord_server::{CoordInstallSink, CoordServerState, InstallDisposition};
-use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy, root_pub_hash};
+use proxenos_mesh_cert::{
+    AuthorizedSet, CertPayload, SnapshotPayload, VerifierPolicy, root_pub_hash,
+};
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::events::EventLog;
 use crate::passes::{BoxPasses, MeshPasses, Turn, ran};
 use crate::store::{
-    AgoraState, DoorDecision, IngestSource, InstallOutcome, Intake, SLOT_DETACHED_REASON,
-    SlotFence, rejected,
+    AgoraState, DoorDecision, IngestSource, InstallOutcome, Intake, NOT_INCLUDED_REASON,
+    SLOT_DETACHED_REASON, SlotFence, not_included, rejected,
 };
+use crate::waiting::{Offer, Said, WaitingList};
 
 /// Slack past a slot's entitlement horizon before it is eligible for pruning
 /// while idle — the RAM-reclaim bound, not a security bound. A never-filled
@@ -142,12 +145,27 @@ pub const ENDPOINT_HARD_CONNS: usize = 2 * ENDPOINT_MAX_CONNS;
 /// The least time between two heals of one slot, in seconds.
 const HEAL_EVERY_SECS: u64 = 60;
 
-/// The least time between two lines on one mesh at its ceiling, in seconds.
-const CEILING_LINE_SECS: u64 = 60;
+/// The least time between two lines of one kind on one mesh, in seconds: on its
+/// ceiling, and on its lists that are too large.
+const MESH_LINE_SECS: u64 = 60;
 
-/// Why a publish was refused that got no turn for its certificate pass, found no
-/// room to wait for one, or had its turn while agora was stopping.
+/// Why a publish has no answer yet or no place: its certificate pass had no turn in
+/// time (the list stays in the queue, [`crate::waiting`]), a newer list took its
+/// place, a list of its mesh waits already, there is no room to wait, its pass
+/// panicked, or agora is stopping.
 const BUSY_REASON: &str = "busy: the coordinator has no room for this list now";
+
+/// Certificates in one list that a member publishes to a hosted slot. A pass takes
+/// its time by their number.
+pub const MAX_LIST_CERTS: usize = 2048;
+
+/// Bytes of one list that a member publishes to a hosted slot. Asked before the list
+/// is decoded.
+pub const MAX_LIST_BYTES: usize = 1024 * 1024;
+
+/// Why a publish was refused for good that is past either bound.
+pub(crate) const TOO_LARGE_REASON: &str =
+    "too large: a hosted relay takes a list of at most 2048 certificates and 1 MiB";
 
 /// The key that relayed dials are counted under when no slot can place their
 /// endpoint. No root key hashes to it.
@@ -190,8 +208,12 @@ pub struct MeshSlot {
     /// When the last line on this mesh's ceiling was written, and how often the
     /// ceiling was met since.
     ceiling_line: Mutex<(u64, u64)>,
+    /// The same for its lists that were too large.
+    too_large_line: Mutex<(u64, u64)>,
     /// Whose turn it is to verify a list for this mesh.
     passes: MeshPasses,
+    /// The published list that waits for its turn.
+    waiting: WaitingList,
     /// When the last heal's pass started ([`HEAL_EVERY_SECS`]).
     last_heal: AtomicU64,
     /// One place, for the heal that waits for its turn or runs.
@@ -248,7 +270,9 @@ impl MeshSlot {
             live: Mutex::new(HashMap::new()),
             next_seat: AtomicU64::new(0),
             ceiling_line: Mutex::new((0, 0)),
+            too_large_line: Mutex::new((0, 0)),
             passes: MeshPasses::new(registry.passes.clone()),
+            waiting: WaitingList::default(),
             last_heal: AtomicU64::new(0),
             heal: Arc::new(Semaphore::new(1)),
             detached: AtomicBool::new(false),
@@ -318,22 +342,13 @@ impl MeshSlot {
     }
 
     /// Say that this mesh refused a member's connection for its ceiling: a line
-    /// the first time, then at most one in [`CEILING_LINE_SECS`], with the count
+    /// the first time, then at most one in [`MESH_LINE_SECS`], with the count
     /// since the last. No endpoint and no mesh is named (the event stream has
     /// both).
     pub(crate) fn log_ceiling(&self, now: u64) {
-        let count = {
-            let mut line = self
-                .ceiling_line
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            line.1 += 1;
-            if now.abs_diff(line.0) < CEILING_LINE_SECS {
-                return;
-            }
-            std::mem::replace(&mut *line, (now, 0)).1
-        };
-        tracing::warn!(target: "agora", count, "mesh_at_capacity");
+        if let Some(count) = line_due(&self.ceiling_line, now) {
+            tracing::warn!(target: "agora", count, "mesh_at_capacity");
+        }
     }
 
     /// The warming predicate: not boot-seeded, membership still empty, and
@@ -528,23 +543,103 @@ impl MeshSlot {
         })
     }
 
-    /// What can be said about a member's list before its certificate pass.
-    fn publish_early(&self, bytes: &[u8], now: u64) -> Option<InstallOutcome> {
-        self.refused_detached(now).or_else(|| {
-            self.state
-                .offer_early(bytes, IngestSource::Publish, &self.fence())
+    /// What can be said about a member's list before its certificate pass. `Ok`:
+    /// only the pass can say; what the root signed, and its hash.
+    fn publish_early(
+        &self,
+        bytes: &[u8],
+        now: u64,
+    ) -> Result<(SnapshotPayload, [u8; 32]), InstallOutcome> {
+        if let Some(refused) = self.refused_detached(now) {
+            return Err(refused);
+        }
+        self.state
+            .offer_early(bytes, IngestSource::Publish, &self.fence())
+    }
+
+    /// Whether a member's list may wait for its turn: the cheap questions, its size
+    /// among them, then the number of its certificates, then whether this list has
+    /// failed its pass just now. An empty slot has one place too, so a list that does
+    /// not name its publisher never takes it; the gate's own look at the verified
+    /// list is the one that counts.
+    fn publish_offer(
+        &self,
+        publisher: [u8; 32],
+        bytes: Vec<u8>,
+        now: u64,
+    ) -> Result<Offer, InstallOutcome> {
+        let early = match self.publish_early(&bytes, now) {
+            Ok((signed, _)) if signed.certs.len() > MAX_LIST_CERTS => Err(too_large()),
+            early => early,
+        };
+        // Every machine that has such a list sends it again at each of its polls.
+        if let Err(InstallOutcome::Invalid { reason }) = &early
+            && reason == TOO_LARGE_REASON
+            && let Some(count) = line_due(&self.too_large_line, now)
+        {
+            let source = IngestSource::Publish;
+            tracing::warn!(target: "agora", source = %source, reason = %reason, count, "snapshot_rejected");
+        }
+        let (signed, payload) = early?;
+        if self.state.membership_is_empty() && !names(&signed, &publisher) {
+            return Err(not_included(IngestSource::Publish, signed.epoch));
+        }
+        if let Some(reason) = self.waiting.failed_before(&payload) {
+            return Err(InstallOutcome::Invalid { reason });
+        }
+        Ok(Offer {
+            payload,
+            epoch: signed.epoch,
+            publishers: vec![publisher],
+            bytes,
         })
+    }
+
+    /// Queue for this mesh's turn with whatever list has the mesh's place then. The
+    /// pass runs beside the runtime's workers with its turn moved into it (owed
+    /// t9/95), and needs no publisher that still waits.
+    fn queue_for_a_turn(self: Arc<Self>) {
+        let place = Place(Some(self.clone()));
+        tokio::spawn(async move {
+            let turn = self.passes.next().await;
+            let (Some((offer, said)), Some(turn)) = (place.take(), turn) else {
+                return;
+            };
+            let pass = spawn_blocking(move || {
+                let outcome = {
+                    let _turn = turn;
+                    self.publish_in_turn(&offer, crate::boot::now_unix())
+                };
+                said.send_replace(Some(disposition(outcome)));
+            });
+            if let Err(e) = pass.await
+                && e.is_panic()
+            {
+                tracing::warn!(target: "agora", error = %e, "coord task panicked");
+            }
+        });
     }
 
     /// A member's list, with its turn held: the cheap questions once more, since
     /// another copy or a newer list may have been installed while this one
-    /// waited, then the gate.
-    fn publish_in_turn(&self, peer: [u8; 32], bytes: &[u8]) -> InstallOutcome {
-        let now = crate::boot::now_unix();
-        self.publish_early(bytes, now).unwrap_or_else(|| {
-            let source = IngestSource::Publish;
-            self.install_by(Intake::Offer { bytes, source }, Some(peer), now)
-        })
+    /// waited, or a copy may have failed its pass; then the gate.
+    fn publish_in_turn(&self, offer: &Offer, now: u64) -> InstallOutcome {
+        if let Err(decided) = self.publish_early(&offer.bytes, now) {
+            return decided;
+        }
+        if let Some(reason) = self.waiting.failed_before(&offer.payload) {
+            return InstallOutcome::Invalid { reason };
+        }
+        let (bytes, source) = (&offer.bytes[..], IngestSource::Publish);
+        let publishers = Some(&offer.publishers[..]);
+        let outcome = self.install_by(Intake::Offer { bytes, source }, publishers, now);
+        // Only what is wrong with the list itself holds for its next publisher too.
+        if let InstallOutcome::Invalid { reason } = &outcome
+            && ![SLOT_DETACHED_REASON, NOT_INCLUDED_REASON].contains(&reason.as_str())
+        {
+            self.waiting.remember_failed(offer.payload, reason.clone());
+        }
+        outcome
     }
 
     /// Wait for a turn to verify a list of `bytes` ([`MeshPasses::wait`]).
@@ -554,18 +649,18 @@ impl MeshSlot {
 
     /// The slot's ONE gate entrance — [`install`](Self::install),
     /// [`reevaluate`](Self::reevaluate) and an inbound publish all land here —
-    /// attributing an offered candidate to its publisher.
+    /// attributing an offered candidate to its publishers.
     ///
-    /// `publisher` is `Some` only for an inbound coord `Publish`, and carries
+    /// `publishers` is `Some` only for an inbound coord `Publish`, and carries
     /// H3's self-inclusion requirement into the gate: while this slot's
-    /// membership is EMPTY, a publisher absent from the snapshot it is
-    /// installing is refused (byzantion/10.5.0). The boot seed and any
+    /// membership is EMPTY, a snapshot that holds none of those who sent it is
+    /// refused (byzantion/10.5.0). The boot seed and any
     /// internal path pass `None` — a slot pre-filled by the operator has no
     /// publisher to include.
     fn install_by(
         &self,
         intake: Intake<'_>,
-        publisher: Option<[u8; 32]>,
+        publishers: Option<&[[u8; 32]]>,
         now: u64,
     ) -> InstallOutcome {
         // A detached slot takes no installs. `epoch_floors` is SHARED across
@@ -585,12 +680,13 @@ impl MeshSlot {
         let was_empty = self.state.membership_is_empty();
         let outcome = self
             .state
-            .gate_fenced(intake, 0, Some(&self.fence()), publisher, now);
+            .gate_fenced(intake, 0, Some(&self.fence()), publishers, now);
         if let InstallOutcome::Installed { .. } = &outcome {
             if was_empty && !self.state.membership_is_empty() {
                 self.events
                     .emit_slot("slot_filled", None, None, Some(self.root_pub_hash), None);
             }
+            self.waiting.forget_failed();
             self.wake.notify_one();
         }
         outcome
@@ -640,6 +736,7 @@ impl MeshSlot {
         // counted once, as `SlotDetached`.
         let decision = self.state.door_gate(bytes, submitter, &self.fence(), now);
         if matches!(decision, DoorDecision::Installed { .. }) {
+            self.waiting.forget_failed();
             self.wake.notify_one();
         }
         decision
@@ -656,40 +753,90 @@ impl CoordInstallSink for MeshSlot {
         // router bound this connection on the warming relaxation rather than
         // on membership, and only the snapshot itself can say whether this
         // peer belongs (H3, byzantion/10.5.0).
-        //
-        // The certificate pass runs beside the runtime's workers, with its turn
-        // moved into it: a publisher who goes away meanwhile takes nothing back
-        // from it (owed t9/95).
-        let early = self.publish_early(&bytes, crate::boot::now_unix());
-        let outcome = match (early, self.me.upgrade()) {
-            (Some(decided), _) => decided,
-            (None, None) => InstallOutcome::Invalid {
-                reason: SLOT_DETACHED_REASON.to_string(),
-            },
-            (None, Some(slot)) => {
-                let decided = match self.turn(bytes.len()).await {
-                    None => None,
-                    Some(turn) => {
-                        let pass = spawn_blocking(move || {
-                            let _turn = turn;
-                            slot.publish_in_turn(peer, &bytes)
-                        });
-                        ran(pass.await)
-                    }
-                };
-                decided.unwrap_or_else(|| rejected(IngestSource::Publish, BUSY_REASON.to_string()))
-            }
+        let offer = match self.publish_offer(peer, bytes, crate::boot::now_unix()) {
+            Ok(offer) => offer,
+            Err(decided) => return disposition(decided),
         };
-        match outcome {
-            InstallOutcome::Installed { epoch, .. } => InstallDisposition::Installed { epoch },
-            InstallOutcome::AlreadyCurrent { epoch } => {
+        let Some(slot) = self.me.upgrade() else {
+            return InstallDisposition::Invalid {
+                reason: SLOT_DETACHED_REASON.to_string(),
+            };
+        };
+        let busy = || disposition(rejected(IngestSource::Publish, BUSY_REASON.to_string()));
+        let Some(entered) = self.waiting.enter(offer, &self.passes) else {
+            return busy();
+        };
+        if entered.queue {
+            slot.queue_for_a_turn();
+        }
+        let first = entered.heard.first;
+        match self.waiting.answer(entered.heard).await {
+            // The list was installed once, for the one who brought it.
+            Some(InstallDisposition::Installed { epoch }) if !first => {
                 InstallDisposition::AlreadyCurrent { epoch }
             }
-            InstallOutcome::RollbackRefused { current, candidate } => {
-                InstallDisposition::RollbackRefused { current, candidate }
-            }
-            InstallOutcome::Invalid { reason } => InstallDisposition::Invalid { reason },
+            Some(said) => said,
+            None => busy(),
         }
+    }
+}
+
+/// The queue's hold on a mesh's place. A runtime that is stopping drops the queue
+/// before the turn came, or without running it at all: that gives the place up, and
+/// the list's publishers hear "busy".
+struct Place(Option<Arc<MeshSlot>>);
+
+impl Place {
+    fn take(mut self) -> Option<(Offer, Said)> {
+        // Not left to the drop: the next list may have the place by then.
+        self.0.take()?.waiting.take()
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        if let Some(slot) = self.0.take() {
+            slot.waiting.take();
+        }
+    }
+}
+
+/// Count one more reason for a line. `Some`: the line is due, with the count since
+/// the last one.
+fn line_due(line: &Mutex<(u64, u64)>, now: u64) -> Option<u64> {
+    let mut line = line.lock().unwrap_or_else(PoisonError::into_inner);
+    line.1 += 1;
+    if now.abs_diff(line.0) < MESH_LINE_SECS {
+        return None;
+    }
+    Some(std::mem::replace(&mut *line, (now, 0)).1)
+}
+
+/// The refusal of a list past either bound. The slot writes its line.
+pub(crate) fn too_large() -> InstallOutcome {
+    InstallOutcome::Invalid {
+        reason: TOO_LARGE_REASON.to_string(),
+    }
+}
+
+/// Whether a list holds a certificate for `id`, by its own words: nothing of the
+/// certificate is verified.
+fn names(list: &SnapshotPayload, id: &[u8; 32]) -> bool {
+    use prost::Message as _;
+    let certs = list.certs.iter();
+    certs
+        .filter_map(|cert| CertPayload::decode(&*cert.payload).ok())
+        .any(|cert| cert.endpoint_id == id)
+}
+
+fn disposition(outcome: InstallOutcome) -> InstallDisposition {
+    match outcome {
+        InstallOutcome::Installed { epoch, .. } => InstallDisposition::Installed { epoch },
+        InstallOutcome::AlreadyCurrent { epoch } => InstallDisposition::AlreadyCurrent { epoch },
+        InstallOutcome::RollbackRefused { current, candidate } => {
+            InstallDisposition::RollbackRefused { current, candidate }
+        }
+        InstallOutcome::Invalid { reason } => InstallDisposition::Invalid { reason },
     }
 }
 
@@ -1253,13 +1400,18 @@ impl SlotRegistry {
                 // its root runs a second one beside it. It is held through the
                 // detach, and a pass that has its turn after that is refused.
                 //
+                // A list that waits keeps the slot too, also in the moment before it
+                // stands in the queue.
+                //
                 // Kept, a slot due for reclaim is marked (owed t9/47): new
                 // intakes then refuse before taking the lock, so it cannot be
                 // held busy at every tick. Read outside the lock, the mark is
                 // only a hint; the detach below decides under it.
-                let (Some(_turn), Some(_decision)) =
-                    (slot.passes.try_own(), slot.state.try_decision_lock())
-                else {
+                let (false, Some(_turn), Some(_decision)) = (
+                    slot.waiting.occupied(),
+                    slot.passes.try_own(),
+                    slot.state.try_decision_lock(),
+                ) else {
                     slot.prune_pending
                         .store(slot.due_for_reclaim(now), Ordering::Release);
                     return true;
@@ -1376,7 +1528,7 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: crate::boot::now_unix() + 30 * 86_400,
+            not_after_unix: *NOW + 30 * 86_400,
             format_version: 0,
             capability_pubkey: vec![],
             transport_key_kind: 0,
@@ -2691,7 +2843,7 @@ mod tests {
                     bytes: &bytes,
                     source: IngestSource::Publish,
                 },
-                Some(other),
+                Some(&[other]),
                 T0,
             ) {
                 InstallOutcome::Invalid { reason } => assert_eq!(reason, SLOT_DETACHED_REASON),
@@ -2723,7 +2875,7 @@ mod tests {
                         bytes: &bytes,
                         source: IngestSource::Publish,
                     },
-                    Some(other),
+                    Some(&[other]),
                     T0,
                 ),
                 InstallOutcome::Installed { epoch: 2, .. }
@@ -2746,7 +2898,7 @@ mod tests {
                             bytes: &bytes,
                             source: IngestSource::Publish,
                         },
-                        Some(other),
+                        Some(&[other]),
                         T0,
                     ),
                     InstallOutcome::Installed { epoch: 2, .. }
@@ -2784,7 +2936,7 @@ mod tests {
                         bytes: &bytes,
                         source: IngestSource::Publish,
                     },
-                    Some(member),
+                    Some(&[member]),
                     T0,
                 ),
                 InstallOutcome::Installed { epoch: 2, .. }
@@ -3369,7 +3521,7 @@ mod tests {
                         bytes: &bytes,
                         source: IngestSource::Publish,
                     },
-                    Some(other),
+                    Some(&[other]),
                     T0,
                 );
                 slot.state.set_stage_hook(None);
@@ -3409,7 +3561,7 @@ mod tests {
                     bytes: &fill,
                     source: IngestSource::Publish,
                 },
-                Some(other),
+                Some(&[other]),
                 past_window,
             );
             slot.state.set_stage_hook(None);
@@ -3444,7 +3596,7 @@ mod tests {
                     bytes: &publish,
                     source: IngestSource::Publish,
                 },
-                Some(other),
+                Some(&[other]),
                 T0,
             );
             slot.state.set_stage_hook(None);
@@ -3526,7 +3678,7 @@ mod tests {
                     bytes: &publish,
                     source: IngestSource::Publish,
                 },
-                Some(other),
+                Some(&[other]),
                 past_window,
             );
             racer
@@ -3568,7 +3720,7 @@ mod tests {
                             bytes: &same,
                             source: IngestSource::Publish,
                         },
-                        Some(other),
+                        Some(&[other]),
                         T0,
                     ),
                     InstallOutcome::Installed { epoch: 2, .. }
@@ -3630,7 +3782,7 @@ mod tests {
                     bytes: &publish,
                     source: IngestSource::Publish,
                 },
-                Some(other),
+                Some(&[other]),
                 now,
             );
             assert!(
@@ -3865,11 +4017,27 @@ mod tests {
             });
         }
 
+        const PATIENCE: Duration = Duration::from_secs(30);
+
+        async fn comes(what: &str, done: impl Fn() -> bool) {
+            let polled = async {
+                while !done() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            tokio::time::timeout(PATIENCE, polled).await.expect(what);
+        }
+
         /// The turn belongs to the pass: a publisher who goes away does not give it
         /// back, and the list it left is installed all the same. The pass's end
-        /// does, after a panic too.
+        /// does, after a panic too, whose publisher hears "busy" and which has its line
+        /// in the journal.
         #[tokio::test]
         async fn a_turn_is_given_back_by_the_end_of_the_pass() {
+            let journal = tempfile::NamedTempFile::new().unwrap();
+            let sink = journal.reopen().unwrap();
+            let log = crate::logging::subscriber(None, move || sink.try_clone().unwrap());
+            let _here = tracing::dispatcher::set_default(&tracing::Dispatch::new(log));
             let reg = registry();
             let (root, slot, idv) = filled(&reg, 1);
             let me = idv[0];
@@ -3892,8 +4060,13 @@ mod tests {
             slot.state.set_stage_hook(Some(Arc::new(|stage| {
                 assert_ne!(stage, Stage::Pass, "a pass that panics");
             })));
-            assert!(publish(3).await.unwrap_err().is_panic());
+            assert_eq!(refusal(publish(3).await.unwrap()), BUSY_REASON);
             assert!(slot.passes.try_now().is_some(), "after a panic");
+            comes("the panic's line", || {
+                let journal = std::fs::read_to_string(journal.path()).unwrap();
+                journal.contains("coord task panicked")
+            })
+            .await;
             slot.state.set_stage_hook(None);
             assert!(publish(4).await.unwrap().installed());
         }
@@ -3932,11 +4105,11 @@ mod tests {
             assert!(slot.passes.try_now().is_some(), "both turns are back");
         }
 
-        /// A list that waits for its turn goes with its connection, when the
-        /// coordinator's endpoint is replaced and when it stops. It leaves no place
-        /// taken and gets no pass; the slot, and whoever has the turn, stay.
+        /// A list that waits for its turn stays when its connection goes, with the
+        /// coordinator's old endpoint and with a stop. It has its pass when its turn
+        /// comes, and one is enough for both times it was sent.
         #[tokio::test]
-        async fn a_list_that_waits_goes_with_the_endpoint_it_came_by() {
+        async fn a_list_that_waits_outlives_the_endpoint_it_came_by() {
             use proxenos_ipc::{
                 AdmissionHook, BindAddr, IrohTransport, MeshConn, RegistrationExemption, SourceCap,
             };
@@ -3945,16 +4118,6 @@ mod tests {
                 CoordRequest, CoordResponse, FetchRequest, PublishRequest,
                 coord_request::Body as Ask, read_frame, write_frame,
             };
-            const PATIENCE: Duration = Duration::from_secs(30);
-
-            async fn comes(what: &str, done: impl Fn() -> bool) {
-                let polled = async {
-                    while !done() {
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                    }
-                };
-                tokio::time::timeout(PATIENCE, polled).await.expect(what);
-            }
 
             let reg = Arc::new(registry());
             let (root, slot, idv) = filled(&reg, 1);
@@ -4044,7 +4207,7 @@ mod tests {
                     body: Some(publish),
                 };
                 write_frame(&mut stream, &publish).await.unwrap();
-                comes("the list waits", || slot.passes.somebody_waits()).await;
+                comes("its sender waits", || slot.waiting.heard_by() == 1).await;
                 (conn, stream)
             };
 
@@ -4052,21 +4215,24 @@ mod tests {
             let _first = send().await;
             let _second_arrival = dial().await;
             comes("a new endpoint", || bound.lock().unwrap().len() == 2).await;
-            assert!(!slot.passes.somebody_waits(), "gone with the old endpoint");
+            comes("its sender is gone", || slot.waiting.heard_by() == 0).await;
+            assert!(slot.waiting.occupied(), "it outlives the old endpoint");
 
             let _at_the_new_one = send().await;
             stop.cancel();
             let stopped = tokio::time::timeout(PATIENCE, serving).await;
             stopped.expect("the stop does not wait for a turn").unwrap();
-            assert!(!slot.passes.somebody_waits(), "gone with the stop");
+            assert!(slot.waiting.occupied(), "it outlives the service");
 
-            assert_eq!(passes.load(Ordering::SeqCst), 0, "neither had a pass");
+            assert_eq!(passes.load(Ordering::SeqCst), 0, "no turn yet");
             drop(turn);
-            assert!(slot.publish(me, list.clone()).await.installed());
+            comes("the list is installed", || slot.state.epoch() == 2).await;
+            assert_eq!(passes.load(Ordering::SeqCst), 1);
+            assert!(!slot.passes.somebody_waits(), "its room is free");
         }
 
-        /// A list that gets no turn is refused after 10 s, and only then: the seat
-        /// sends it again at its next poll. A list that needs no pass never waits.
+        /// A publisher whose list gets no turn hears "busy" after 10 s, and only then.
+        /// The list keeps its place. A list that needs no pass never waits.
         #[tokio::test(start_paused = true)]
         async fn a_list_waits_ten_seconds_for_its_turn() {
             let reg = registry();
@@ -4098,8 +4264,514 @@ mod tests {
                 1,
                 "the relay's operator hears of it: {journal}"
             );
+            assert!(slot.waiting.occupied(), "the list keeps its place");
             drop(turn);
-            assert!(slot.publish(me, list(6)).await.installed());
+            installed_at(&slot, 6).await;
+        }
+
+        /// A publisher whose list has its pass waits for the end of it, after the 10 s
+        /// too: it hears the pass's answer and not "busy".
+        #[tokio::test(start_paused = true)]
+        async fn a_pass_that_has_begun_is_waited_for_after_ten_seconds() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let (arrived, release) = hold_first(&slot, Stage::Pass);
+            let list = snapshot_bytes(&root, 2, &[(idv[0], A)], &[]);
+            let sent = sends(&slot, idv[0], &list).await;
+            let arrived = tokio::task::spawn_blocking(move || arrived.recv());
+            arrived.await.unwrap().unwrap();
+            tokio::time::advance(Duration::from_secs(11)).await;
+            tokio::task::yield_now().await;
+            assert!(!sent.is_finished(), "an answer before the pass has ended");
+            release.send(()).unwrap();
+            assert!(sent.await.unwrap().installed());
+            assert_eq!(slot.state.epoch(), 2);
+        }
+
+        /// Until the slot holds `epoch`. The slot is asked, since a push that came
+        /// before the subscription is not kept. The test's own limit ends a wait in vain.
+        async fn installed_at(slot: &MeshSlot, epoch: u64) {
+            let mut pushes = slot.state.subscribe();
+            while slot.state.epoch() < epoch {
+                pushes.changed().await.unwrap();
+            }
+            assert_eq!(slot.state.epoch(), epoch);
+        }
+
+        /// Publish on a task of its own, and let it get as far as it can.
+        async fn sends(
+            slot: &Arc<MeshSlot>,
+            me: [u8; 32],
+            list: &[u8],
+        ) -> JoinHandle<InstallDisposition> {
+            let (slot, list) = (slot.clone(), list.to_vec());
+            let sent = tokio::spawn(async move { slot.publish(me, list).await });
+            tokio::task::yield_now().await;
+            sent
+        }
+
+        /// Four meshes send a new list as soon as their last one is settled, on a box
+        /// with one turn. A fifth mesh's list still has its pass, after one of each at
+        /// most, although its publisher heard "busy" and never came back.
+        #[tokio::test(start_paused = true)]
+        async fn a_list_has_its_turn_while_four_meshes_send_without_end() {
+            const FIFTH: usize = 4;
+            let reg = with_one_turn();
+            let meshes: Vec<_> = (0..5).map(|_| filled(&reg, 1)).collect();
+            let passes = Arc::new(Mutex::new(Vec::new()));
+            for (n, (_, slot, _)) in meshes.iter().enumerate() {
+                let passes = passes.clone();
+                slot.state.set_stage_hook(Some(Arc::new(move |stage| {
+                    if stage == Stage::Pass {
+                        passes.lock().unwrap().push(n);
+                    }
+                })));
+            }
+            let (_, busy, _) = filled(&reg, 1);
+            let turn = busy.passes.try_now().unwrap();
+
+            let mut others = Vec::new();
+            let mut meshes = meshes.into_iter();
+            for (root, slot, idv) in meshes.by_ref().take(FIFTH) {
+                others.push(tokio::spawn(async move {
+                    for epoch in 2..=u64::MAX {
+                        let list = snapshot_bytes(&root, epoch, &[(idv[0], A)], &[]);
+                        let mut sent = 0;
+                        while slot.state.epoch() < epoch {
+                            // Refusals at once, without end, would keep the paused clock
+                            // from moving.
+                            assert!(sent < 100, "epoch {epoch} is never settled");
+                            slot.publish(idv[0], list.clone()).await;
+                            sent += 1;
+                        }
+                    }
+                }));
+                tokio::task::yield_now().await;
+            }
+            let (root, slot, idv) = meshes.next().unwrap();
+            let list = snapshot_bytes(&root, 2, &[(idv[0], A)], &[]);
+            assert_eq!(refusal(slot.publish(idv[0], list).await), BUSY_REASON);
+            drop(turn);
+            let began = std::time::Instant::now();
+            let ahead = loop {
+                assert!(began.elapsed() < Duration::from_secs(30), "no pass for it");
+                let so_far = passes.lock().unwrap().clone();
+                if let Some(ahead) = so_far.iter().position(|n| *n == FIFTH) {
+                    break ahead;
+                }
+                assert!(so_far.len() < 40, "never its turn: {so_far:?}");
+                tokio::task::yield_now().await;
+            };
+            assert!(ahead <= 4, "{ahead} passes before it");
+            installed_at(&slot, 2).await;
+            for other in others {
+                assert!(!other.is_finished(), "it sends to the end");
+                other.abort();
+            }
+        }
+
+        /// A mesh has one place. A newer list takes it from the one that waits, whose
+        /// publisher hears "busy" at once; an older one does not.
+        #[tokio::test(start_paused = true)]
+        async fn a_newer_list_takes_the_place_of_the_one_that_waits() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let passes = count_passes(&slot);
+            let list = |epoch| snapshot_bytes(&root, epoch, &[(idv[0], A)], &[]);
+            let turn = slot.passes.try_now().unwrap();
+            let asked = tokio::time::Instant::now();
+            let third = sends(&slot, idv[0], &list(3)).await;
+            let fourth = sends(&slot, idv[0], &list(4)).await;
+            assert_eq!(refusal(third.await.unwrap()), BUSY_REASON);
+            assert_eq!(refusal(slot.publish(idv[0], list(2)).await), BUSY_REASON);
+            assert_eq!(asked.elapsed(), Duration::ZERO);
+            drop(turn);
+            assert_eq!(
+                fourth.await.unwrap(),
+                InstallDisposition::Installed { epoch: 4 }
+            );
+            assert_eq!(passes.load(Ordering::SeqCst), 1);
+            assert!(!slot.passes.somebody_waits(), "the room of both is free");
+        }
+
+        /// Copies of the list that waits hear its answer, after one pass. Another list
+        /// with the same epoch hears "busy" at once, and the first one stays.
+        #[tokio::test(start_paused = true)]
+        async fn copies_of_a_list_wait_with_it() {
+            use InstallDisposition as D;
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let passes = count_passes(&slot);
+            let list = snapshot_bytes(&root, 2, &[(idv[0], A), (idv[1], B)], &[]);
+            let other = snapshot_bytes(&root, 2, &[(idv[0], A)], &[]);
+            let turn = slot.passes.try_now().unwrap();
+            let asked = tokio::time::Instant::now();
+            let first = sends(&slot, idv[0], &list).await;
+            let second = sends(&slot, idv[1], &list).await;
+            let third = sends(&slot, idv[1], &rewrapped(&list)).await;
+            assert_eq!(refusal(slot.publish(idv[0], other).await), BUSY_REASON);
+            assert_eq!(asked.elapsed(), Duration::ZERO);
+            drop(turn);
+            assert_eq!(first.await.unwrap(), D::Installed { epoch: 2 });
+            assert_eq!(second.await.unwrap(), D::AlreadyCurrent { epoch: 2 });
+            assert_eq!(third.await.unwrap(), D::AlreadyCurrent { epoch: 2 });
+            assert_eq!(passes.load(Ordering::SeqCst), 1);
+            assert!(slot.is_member(&idv[1]), "the list that came first");
+        }
+
+        /// The same signed list in other bytes: an unknown field beside it, which the
+        /// signature does not cover.
+        fn rewrapped(list: &[u8]) -> Vec<u8> {
+            [list, &[0x18, 1]].concat()
+        }
+
+        /// `list` in `bytes` bytes: an unknown field of zeros beside it.
+        fn filled_up(mut list: Vec<u8>, bytes: usize) -> Vec<u8> {
+            let zeros = bytes - list.len() - 4;
+            assert!((1 << 14..1 << 21).contains(&zeros), "a length of 3 bytes");
+            let length = [
+                zeros as u8 | 0x80,
+                (zeros >> 7) as u8 | 0x80,
+                (zeros >> 14) as u8,
+            ];
+            list.push(0x1a);
+            list.extend(length);
+            list.resize(bytes, 0);
+            list
+        }
+
+        /// The size of a list is asked before its signature, in an empty slot too.
+        #[tokio::test]
+        async fn the_size_of_a_list_is_asked_before_its_signature() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let list = snapshot_bytes(&root, 2, &[(idv[0], A)], &[]);
+            let mut forged = proxenos_mesh_cert::SignedSnapshot::decode(&*list).unwrap();
+            forged.root_sig[10] ^= 1;
+            let forged = |bytes| filled_up(forged.encode_to_vec(), bytes);
+            let empty = reg.get_or_create(&MeshRoot::generate().root_public_sec1(), *NOW);
+            for slot in [&slot, &empty] {
+                let said = refusal(slot.publish(idv[0], forged(MAX_LIST_BYTES + 1)).await);
+                assert_eq!(said, TOO_LARGE_REASON);
+                let said = refusal(slot.publish(idv[0], forged(MAX_LIST_BYTES)).await);
+                assert!(said.starts_with("verify: "), "{said}");
+            }
+        }
+
+        /// The bytes that the slot holds are "already current" whatever their size: a
+        /// boot file has no such bound.
+        #[tokio::test]
+        async fn an_installed_list_past_the_bound_is_already_current() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let list = snapshot_bytes(&root, 2, &[(idv[0], A)], &[]);
+            let list = filled_up(list, MAX_LIST_BYTES + 1);
+            slot.install(&list, IngestSource::Boot);
+            assert_eq!(
+                slot.publish(idv[0], list).await,
+                InstallDisposition::AlreadyCurrent { epoch: 2 }
+            );
+        }
+
+        /// The bounds on one list are exact, and they come before the wait. Past
+        /// either the answer is not "busy", which would ask for the list again.
+        #[tokio::test(start_paused = true)]
+        async fn a_list_past_a_bound_is_refused_without_a_pass() {
+            assert_eq!((MAX_LIST_CERTS, MAX_LIST_BYTES), (2_048, 1_048_576));
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let passes = count_passes(&slot);
+            // Certificates that do not verify count too: each costs its look.
+            let good = root.mint(payload(idv[0], A)).unwrap();
+            let bad = proxenos_mesh_cert::DeviceCert {
+                payload: vec![],
+                root_sig: vec![],
+            };
+            let list = |epoch, certs: usize| {
+                let mut all = vec![bad.clone(); certs];
+                all[0] = good.clone();
+                let list = root.sign_snapshot(epoch, &all, &[]).unwrap();
+                list.encode_to_vec()
+            };
+            let long = |epoch, bytes| filled_up(list(epoch, 1), bytes);
+            let turn = slot.passes.try_now().unwrap();
+            let asked = tokio::time::Instant::now();
+            for past in [list(2, MAX_LIST_CERTS + 1), long(2, MAX_LIST_BYTES + 1)] {
+                assert_eq!(refusal(slot.publish(idv[0], past).await), TOO_LARGE_REASON);
+            }
+            assert_eq!(asked.elapsed(), Duration::ZERO);
+            assert!(!slot.waiting.occupied());
+            drop(turn);
+            assert_eq!(passes.load(Ordering::SeqCst), 0);
+            assert!(TOO_LARGE_REASON.contains(&format!("{MAX_LIST_CERTS} certificates")));
+            assert!(TOO_LARGE_REASON.contains(&format!("{} MiB", MAX_LIST_BYTES >> 20)));
+
+            for at in [list(2, MAX_LIST_CERTS), long(3, MAX_LIST_BYTES)] {
+                assert!(slot.publish(idv[0], at).await.installed());
+            }
+        }
+
+        /// The lists of a mesh that are too large share one line a minute, with their
+        /// number, whichever bound they are past. Another mesh has a line of its own.
+        #[tokio::test]
+        async fn lists_past_a_bound_share_a_line_a_minute() {
+            let journal = tempfile::NamedTempFile::new().unwrap();
+            let sink = journal.reopen().unwrap();
+            let _guard =
+                tracing::subscriber::set_default(crate::logging::subscriber(None, move || {
+                    sink.try_clone().unwrap()
+                }));
+            let reg = registry();
+            let sends = |(root, slot, idv): &(MeshRoot, Arc<MeshSlot>, Vec<[u8; 32]>), after| {
+                let cert = root.mint(payload(idv[0], A)).unwrap();
+                let list = root.sign_snapshot(2, &vec![cert; MAX_LIST_CERTS + 1], &[]);
+                let many = list.unwrap().encode_to_vec();
+                assert!(many.len() < MAX_LIST_BYTES);
+                let long = snapshot_bytes(root, 2, &[(idv[0], A)], &[]);
+                let long = filled_up(long, MAX_LIST_BYTES + 1);
+                for list in [many, long] {
+                    let refused = slot.publish_offer(idv[0], list, *NOW + after);
+                    assert_eq!(refusal_of(refused.unwrap_err()), TOO_LARGE_REASON);
+                }
+            };
+            let (mesh, other) = (filled(&reg, 1), filled(&reg, 1));
+            for after in [0, 59, 60] {
+                sends(&mesh, after);
+            }
+            sends(&other, 60);
+            let journal = std::fs::read_to_string(journal.path()).unwrap();
+            let lines: Vec<_> = journal
+                .lines()
+                .filter(|l| l.contains("too large: "))
+                .collect();
+            let counts = ["count=1", "count=4", "count=1"];
+            assert_eq!(lines.len(), counts.len(), "{journal}");
+            for (line, count) in lines.iter().zip(counts) {
+                assert!(
+                    line.contains("snapshot_rejected") && line.contains(count),
+                    "{line}"
+                );
+            }
+        }
+
+        /// Prune keeps a slot whose list waits, also before the list stands in the
+        /// queue, and marks it. The list then finds the mark, and the slot goes.
+        #[tokio::test]
+        async fn prune_keeps_a_slot_whose_list_waits() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            gate_pins::prunable(&slot);
+            let list = snapshot_bytes(&root, 2, &[(idv[0], A)], &[]);
+            let offer = |list: &[u8]| slot.publish_offer(idv[0], list.to_vec(), *NOW).unwrap();
+            let entered = slot.waiting.enter(offer(&list), &slot.passes).unwrap();
+            assert!(entered.queue);
+            assert!(reg.prune(*NOW).is_empty(), "a list has the place");
+            assert!(!slot.detached());
+            slot.clone().queue_for_a_turn();
+            assert_eq!(
+                slot.waiting.answer(entered.heard).await.map(refusal),
+                Some(SLOT_DETACHED_REASON.to_string()),
+                "the mark"
+            );
+            assert!(!slot.passes.somebody_waits());
+            assert_eq!(reg.prune(*NOW), [slot.root_pub_hash()]);
+        }
+
+        /// A list that fails its pass after its publisher heard "busy" is not checked
+        /// again: its next publisher hears why at once, whatever the bytes around the
+        /// signed part. The journal has it once. A newer list is not held up.
+        #[tokio::test(start_paused = true)]
+        async fn a_list_that_failed_its_pass_is_answered_from_memory() {
+            let journal = tempfile::NamedTempFile::new().unwrap();
+            let sink = journal.reopen().unwrap();
+            let log = crate::logging::subscriber(None, move || sink.try_clone().unwrap());
+            let log = tracing::Dispatch::new(log);
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let passes = Arc::new(AtomicUsize::new(0));
+            {
+                // The pass runs on a thread of its own, which needs the journal too.
+                let (passes, log) = (passes.clone(), log.clone());
+                slot.state.set_stage_hook(Some(Arc::new(move |stage| {
+                    if stage == Stage::Pass {
+                        passes.fetch_add(1, Ordering::SeqCst);
+                        KEPT.with(|kept| {
+                            *kept.borrow_mut() = Some(tracing::dispatcher::set_default(&log));
+                        });
+                    }
+                })));
+            }
+            let _here = tracing::dispatcher::set_default(&log);
+            let broken = snapshot_bytes(&root, 2, &[(idv[0], A), (idv[0], B)], &[]);
+            let turn = slot.passes.try_now().unwrap();
+            assert_eq!(
+                refusal(slot.publish(idv[0], broken.clone()).await),
+                BUSY_REASON
+            );
+            drop(turn);
+            drop(slot.passes.next().await);
+            assert_eq!(passes.load(Ordering::SeqCst), 1);
+            for again in [broken.clone(), rewrapped(&broken)] {
+                let said = refusal(slot.publish(idv[1], again).await);
+                assert!(said.starts_with("verify: "), "{said}");
+            }
+            assert_eq!(passes.load(Ordering::SeqCst), 1, "no second pass");
+            let journal = std::fs::read_to_string(journal.path()).unwrap();
+            let lines = journal.lines().filter(|l| l.contains("reason=verify: "));
+            assert_eq!(lines.count(), 1, "{journal}");
+
+            let newer = snapshot_bytes(&root, 3, &[(idv[0], A)], &[]);
+            assert!(slot.publish(idv[0], newer).await.installed());
+            assert_eq!(passes.load(Ordering::SeqCst), 2);
+        }
+
+        /// A copy that comes while the list has its pass takes the place, since that is
+        /// free again. If the pass fails, the copy hears why at its turn, without a
+        /// pass of its own.
+        #[tokio::test]
+        async fn a_copy_that_comes_during_a_failing_pass_has_none_of_its_own() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let passes = Arc::new(AtomicUsize::new(0));
+            let (arrived_tx, arrived) = mpsc::channel();
+            let (release, released) = mpsc::channel::<()>();
+            let (counted, released) = (passes.clone(), Mutex::new(released));
+            slot.state.set_stage_hook(Some(Arc::new(move |stage| {
+                if stage == Stage::Pass && counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                    arrived_tx.send(()).unwrap();
+                    let _ = released.lock().unwrap().recv();
+                }
+            })));
+            let broken = snapshot_bytes(&root, 2, &[(idv[0], A), (idv[0], B)], &[]);
+            let first = sends(&slot, idv[0], &broken).await;
+            let arrived = tokio::task::spawn_blocking(move || arrived.recv());
+            arrived.await.unwrap().unwrap();
+            let copy = sends(&slot, idv[1], &broken).await;
+            assert!(slot.waiting.occupied(), "the copy waits for a turn");
+            release.send(()).unwrap();
+            let said = refusal(first.await.unwrap());
+            assert!(said.starts_with("verify: "), "{said}");
+            assert_eq!(refusal(copy.await.unwrap()), said);
+            assert_eq!(passes.load(Ordering::SeqCst), 1);
+        }
+
+        thread_local! {
+            /// The journal of a pass's thread, for as long as the thread lives.
+            static KEPT: std::cell::RefCell<Option<tracing::dispatcher::DefaultGuard>> =
+                const { std::cell::RefCell::new(None) };
+        }
+
+        /// The memory of a failed list ends after 10 minutes, and with an install.
+        /// What made the list fail can have lapsed by then.
+        #[tokio::test(start_paused = true)]
+        async fn a_failed_list_has_a_pass_again_after_ten_minutes() {
+            let reg = registry();
+            let (root, slot, idv) = filled(&reg, 1);
+            let lapses = *NOW + 60;
+            let mut second = payload(idv[0], B);
+            second.not_after_unix = lapses;
+            let certs = [
+                root.mint(payload(idv[0], A)).unwrap(),
+                root.mint(second).unwrap(),
+            ];
+            let list = root.sign_snapshot(2, &certs, &[]).unwrap().encode_to_vec();
+            let offer = slot.publish_offer(idv[0], list.clone(), *NOW).unwrap();
+            let said = refusal_of(slot.publish_in_turn(&offer, *NOW));
+            assert!(said.starts_with("verify: "), "{said}");
+
+            let asked = |at| slot.publish_offer(idv[0], list.clone(), at);
+            tokio::time::advance(Duration::from_secs(599)).await;
+            assert_eq!(refusal_of(asked(lapses + 1).unwrap_err()), said);
+            tokio::time::advance(Duration::from_secs(1)).await;
+            let offer = asked(lapses + 1).unwrap();
+            assert!(matches!(
+                slot.publish_in_turn(&offer, lapses + 1),
+                InstallOutcome::Installed { epoch: 2, .. }
+            ));
+
+            slot.waiting.remember_failed([7; 32], "why".to_string());
+            assert_eq!(slot.waiting.failed_before(&[7; 32]).unwrap(), "why");
+            let newer = snapshot_bytes(&root, 3, &[(idv[0], A)], &[]);
+            slot.install(&newer, IngestSource::Boot);
+            assert!(slot.waiting.failed_before(&[7; 32]).is_none());
+
+            slot.waiting.remember_failed([7; 32], "why".to_string());
+            let newest = snapshot_bytes(&root, 4, &[(idv[0], A)], &[]);
+            let at_the_door = slot.door_offer(&newest, idv[0], *NOW);
+            assert!(matches!(
+                at_the_door,
+                DoorDecision::Installed { epoch: 4, .. }
+            ));
+            assert!(slot.waiting.failed_before(&[7; 32]).is_none());
+        }
+
+        /// An empty slot has one place too. A publisher whom the list does not name is
+        /// refused before the wait and takes none.
+        #[tokio::test(start_paused = true)]
+        async fn a_stranger_takes_no_place_in_an_empty_slot() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+            let idv = ids(2);
+            let list = snapshot_bytes(&root, 1, &[(idv[0], A)], &[]);
+            let turn = slot.passes.try_now().unwrap();
+            let asked = tokio::time::Instant::now();
+            assert_eq!(
+                refusal(slot.publish(idv[1], list.clone()).await),
+                NOT_INCLUDED_REASON
+            );
+            assert_eq!(asked.elapsed(), Duration::ZERO);
+            assert!(!slot.waiting.occupied());
+            let named = sends(&slot, idv[0], &list).await;
+            drop(turn);
+            assert!(named.await.unwrap().installed());
+        }
+
+        /// An empty slot, and a list of two members, the first of them lapsed.
+        fn half_lapsed(reg: &SlotRegistry) -> (Arc<MeshSlot>, Vec<[u8; 32]>, Vec<u8>) {
+            let root = MeshRoot::generate();
+            let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+            let idv = ids(2);
+            let mut lapsed = payload(idv[0], A);
+            lapsed.not_after_unix = *NOW - 60;
+            let certs = [
+                root.mint(lapsed).unwrap(),
+                root.mint(payload(idv[1], B)).unwrap(),
+            ];
+            let list = root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec();
+            (slot, idv, list)
+        }
+
+        /// A list that waits for an empty slot is installed when one of those who sent
+        /// it is a member by it, whoever came first.
+        #[tokio::test(start_paused = true)]
+        async fn one_member_among_its_publishers_is_enough_for_an_empty_slot() {
+            use InstallDisposition as D;
+            let reg = registry();
+            let (slot, idv, list) = half_lapsed(&reg);
+            let passes = count_passes(&slot);
+            let turn = slot.passes.try_now().unwrap();
+            let lapsed = sends(&slot, idv[0], &list).await;
+            let member = sends(&slot, idv[1], &list).await;
+            drop(turn);
+            assert_eq!(lapsed.await.unwrap(), D::Installed { epoch: 1 });
+            assert_eq!(member.await.unwrap(), D::AlreadyCurrent { epoch: 1 });
+            assert_eq!(passes.load(Ordering::SeqCst), 1);
+            assert!(slot.is_member(&idv[1]) && !slot.is_member(&idv[0]));
+        }
+
+        /// A publisher whose own certificate has lapsed fills no slot. That says
+        /// nothing against the list: it is not remembered as failed, and a member's
+        /// copy has its pass.
+        #[tokio::test]
+        async fn a_list_refused_for_its_publisher_is_not_remembered() {
+            let reg = registry();
+            let (slot, idv, list) = half_lapsed(&reg);
+            let passes = count_passes(&slot);
+            let said = refusal(slot.publish(idv[0], list.clone()).await);
+            assert_eq!(said, NOT_INCLUDED_REASON);
+            assert_eq!(passes.load(Ordering::SeqCst), 1, "only the pass can say");
+            assert!(slot.publish(idv[1], list).await.installed());
         }
 
         /// A door to `reg`, and what makes the request that offers it a list of
@@ -4451,10 +5123,11 @@ mod tests {
             let root = MeshRoot::generate();
             let slot = reg.get_or_create(&root.root_public_sec1(), *NOW - WARMING);
             let idv = ids(3);
+            // One endpoint under two names: the pass refuses it, and the slot stays empty.
             let publish = |epoch| {
-                let list = snapshot_bytes(&root, epoch, &[(idv[0], A), (idv[1], B)], &[]);
-                let (slot, stranger) = (slot.clone(), idv[2]);
-                tokio::spawn(async move { slot.publish(stranger, list).await })
+                let list = snapshot_bytes(&root, epoch, &[(idv[0], A), (idv[0], B)], &[]);
+                let (slot, me) = (slot.clone(), idv[0]);
+                tokio::spawn(async move { slot.publish(me, list).await })
             };
             let (arrived, release) = hold_first(&slot, Stage::Pass);
             let first = publish(1);
@@ -4465,7 +5138,7 @@ mod tests {
             assert_eq!(refusal(publish(2).await.unwrap()), SLOT_DETACHED_REASON);
             release.send(()).unwrap();
             let said = refusal(first.await.unwrap());
-            assert!(said.contains("publisher not included"), "{said}");
+            assert!(said.starts_with("verify: "), "{said}");
             assert_eq!(reg.prune(*NOW), [slot.root_pub_hash()]);
             assert!(slot.detached());
         }
