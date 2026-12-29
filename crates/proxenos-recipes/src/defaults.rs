@@ -499,15 +499,18 @@ const PI_NPM_BEFORE: &str = "2026-12-12";
 /// takes a built-in provider's model first when that provider counts as signed
 /// in, and the placeholder in `OPENAI_API_KEY` signs OpenAI in. So the program
 /// also writes `settings.json` with `enabledModels` set to our provider's: Pi
-/// then starts on the default that the user saved, if it is one of them, else on
-/// the first of them, which is the recipe's model of this launch. It is written
+/// then starts on the default that the user saved (Pi adds another provider's to
+/// the list when it saves it), else on the first of the list, the recipe's model
+/// of this launch. The file is written
 /// only where there is none: Pi keeps the user's own settings in it. An empty
 /// file counts as none, and the new one is moved into place whole: a sandbox
 /// killed in the middle of the write must not leave a file that every later
-/// launch takes for the user's. A link stays a link, one that leads nowhere too,
-/// and the file behind it keeps its mode. A settings file that cannot be read or
-/// written does not end the launch; the reason goes to stderr, without the
-/// file's text.
+/// launch takes for the user's. Until then it has a random name, opened with
+/// `wx`: a fixed one could be a file or a link of the user's. A link stays a
+/// link, one that leads nowhere too, and the file behind it keeps its mode. Only
+/// a regular file is replaced: `/dev/null` reads as empty too. A settings file
+/// that cannot be read or written does not end the launch; the reason goes to
+/// stderr, without the file's text.
 ///
 /// The fetch is bounded by a 10s `AbortSignal.timeout`. Unbounded, a broker that
 /// accepts the connection but never answers would stall every launch for
@@ -534,12 +537,15 @@ const PI_MODELS_JS: &str = concat!(
     "apiKey:key,models:ids.map(id=>({id}))}}}));",
     "const put=(f,o)=>{let m;try{f=fs.realpathSync(f);m=fs.statSync(f).mode;}",
     "catch(e){if(e.code!==\"ENOENT\")throw e;}",
-    "const t=f+\".tmp\",d=fs.openSync(t,\"w\");if(m)fs.fchmodSync(d,m&4095);",
+    "const t=f+\".\"+require(\"crypto\").randomUUID()+\".tmp\",d=fs.openSync(t,\"wx\");",
+    "try{if(m)fs.fchmodSync(d,m&4095);",
     "fs.writeFileSync(d,JSON.stringify(o));fs.fsyncSync(d);fs.closeSync(d);",
-    "fs.renameSync(t,f);};",
+    "fs.renameSync(t,f);}catch(e){fs.rmSync(t,{force:true});throw e;}};",
     "const sf=process.env.HOME+\"/.pi/agent/settings.json\";",
     "try{const there=fs.lstatSync(sf,{throwIfNoEntry:false}),",
-    "cur=fs.existsSync(sf)?fs.readFileSync(sf,\"utf8\"):there?null:\"\";",
+    "s=there&&fs.statSync(sf,{throwIfNoEntry:false});",
+    "if(s&&!s.isFile())throw{code:\"not a regular file\"};",
+    "const cur=s?fs.readFileSync(sf,\"utf8\"):there?null:\"\";",
     "if(cur===\"\")put(sf,{enabledModels:[\"proxenos/**\"]});",
     "}catch(e){console.error(\"proxenos: Pi settings left as they are: \"+(e.code||e.name));}",
     "fetch(base+\"/models\",{signal:AbortSignal.timeout(10000)})",
@@ -1150,7 +1156,8 @@ mod tests {
     /// Run a seeded recipe's whole setup in a throwaway home, with the real
     /// `node`, a stand-in `npm` that writes down its arguments, and `harness`
     /// as the body of a stand-in `bin` (`None`: not installed). Returns npm's
-    /// calls. No broker answers, so Pi takes its fallback model list.
+    /// calls; the setup's stderr stands in `<home>/setup-stderr`. No broker
+    /// answers, so Pi takes its fallback model list.
     #[cfg(unix)]
     fn run_setup(
         recipe: HarnessRecipe,
@@ -1187,9 +1194,11 @@ mod tests {
                 "OPENAI_MODEL",
                 recipe.endpoint_config.model_override.unwrap(),
             )
+            .stderr(std::fs::File::create(home.join("setup-stderr")).unwrap())
             .status()
             .unwrap();
-        assert!(status.success(), "{script}");
+        let stderr = std::fs::read_to_string(home.join("setup-stderr")).unwrap();
+        assert!(status.success(), "{script}\n{stderr}");
         let calls = std::fs::read_to_string(calls).unwrap();
         Some(calls.lines().map(str::to_owned).collect())
     }
@@ -1315,8 +1324,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), theirs);
     }
 
-    /// An empty file is what a sandbox killed during the write can leave. It
-    /// holds nobody's settings, so the next launch writes the default.
+    /// An empty file, as a write in place leaves it when it is cut off, holds
+    /// nobody's settings, so the next launch writes the default. Nothing else
+    /// stays behind in the folder.
     #[cfg(unix)]
     #[test]
     fn an_empty_pi_settings_file_gets_the_default() {
@@ -1331,7 +1341,56 @@ mod tests {
             std::fs::read_to_string(agent.join("settings.json")).unwrap(),
             r#"{"enabledModels":["proxenos/**"]}"#
         );
-        assert!(!agent.join("settings.json.tmp").exists());
+        let mut names: Vec<_> = std::fs::read_dir(&agent)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["models.json", "settings.json"]);
+    }
+
+    /// A user's link named `settings.json.tmp` is not written through or moved:
+    /// the setup's own temporary file must not have a name that can be taken.
+    #[cfg(unix)]
+    #[test]
+    fn the_pi_setup_leaves_a_users_tmp_link_alone() {
+        let home = tempfile::TempDir::new().unwrap();
+        let agent = home.path().join(".pi/agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        let (link, theirs) = (agent.join("settings.json.tmp"), home.path().join("notes"));
+        std::fs::write(&theirs, "theirs").unwrap();
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert_eq!(std::fs::read_link(&link).unwrap(), theirs);
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs");
+        assert_eq!(
+            std::fs::read_to_string(agent.join("settings.json")).unwrap(),
+            r#"{"enabledModels":["proxenos/**"]}"#
+        );
+    }
+
+    /// Settings that cannot be read do not end the launch: `run_setup` asserts
+    /// that the setup succeeds. A folder in the file's place is such a case for
+    /// every user, root too. The report's words show that the check for a regular
+    /// file stopped it, the one that also keeps a link to `/dev/null` safe.
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_pi_settings_do_not_end_the_launch() {
+        let home = tempfile::TempDir::new().unwrap();
+        let settings = home.path().join(".pi/agent/settings.json");
+        std::fs::create_dir_all(&settings).unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert!(settings.is_dir());
+        assert!(home.path().join(".pi/agent/models.json").is_file());
+        let stderr = std::fs::read_to_string(home.path().join("setup-stderr")).unwrap();
+        assert!(
+            stderr.contains("Pi settings left as they are: not a regular file"),
+            "{stderr}"
+        );
     }
 
     /// The settings file may be a link into a folder of the user's: the setup
