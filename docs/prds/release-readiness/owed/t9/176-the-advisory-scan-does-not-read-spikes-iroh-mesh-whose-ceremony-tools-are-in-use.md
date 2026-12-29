@@ -35,6 +35,8 @@ which of the others the ceremony tools can reach; the lock also serves the spike
   the new lock. All five say `"op":"none"` for grants, so a request with grants was not compared.)*
 - *(Note, 2026-12-28: with `sqlx` 0.9.1 the lock holds `libsqlite3-sys` 0.40.0, which clears its finding. The root no longer
   accepts RUSTSEC-2026-0459, so the `deny.toml` below needs two entries, not three.)*
+- *(Note, 2026-12-28: the lock holds `curve25519-dalek` 4.1.4 and 5.1.0, in place of 4.1.3 and 5.0.0-rc.0. The advisory
+  still lists 4.1.4, so its entry stays: `owed/release-readiness/t9/142`.)*
 
 ## Candidate fix
 
