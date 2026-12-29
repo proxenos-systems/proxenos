@@ -103,6 +103,9 @@ const CLAUDE_CODE_BROKER_RECIPE_ID: u128 = 0xC1A0_DEC0_DE00_4000_8000_0000_0000_
 /// stored value.
 const SEEDED_PIDS_MAX: u32 = 4096;
 
+/// The variable that tells Claude Code how many tokens the model's window has.
+const CLAUDE_CODE_WINDOW_VAR: &str = "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
+
 /// The seeded **`claude-code`** recipe — THE v1.0 default (and the only
 /// seeded one; see the module doc). Brokered inference via `proxenos://broker`
 /// (translated at launch to the in-guest pump address — see `endpoint.md`)
@@ -220,6 +223,14 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
                 name: "PATH".into(),
                 value: "/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
             },
+            // Claude Code does not know the name `proxenos/default` and would
+            // assume a window of 1M tokens, so it would compact too late for a
+            // local model. The number is a claim the recipe makes, like
+            // Hermes's `context_length` (`future/0343`).
+            RecipeEnvEntry {
+                name: CLAUDE_CODE_WINDOW_VAR.into(),
+                value: "131072".into(),
+            },
         ],
         enabled: true,
     }
@@ -317,6 +328,9 @@ pub fn claude_code_variant(
         let (host, port) = split_base_url(base)?;
         r.endpoint_config.base_url = base.into();
         r.endpoint_config.model_override = None;
+        // The window speaks of the broker's local models, not of this
+        // endpoint's.
+        r.extra_env.retain(|e| e.name != CLAUDE_CODE_WINDOW_VAR);
         let mut dests = harness_egress_destinations();
         dests.push(AllowedDestination::new(
             DnsHostPattern::parse(&host)?,
@@ -1612,6 +1626,12 @@ mod tests {
                 env_name: "ANTHROPIC_API_KEY".into(),
             }]
         );
+        assert!(
+            !r.extra_env
+                .iter()
+                .any(|e| e.name == "CLAUDE_CODE_MAX_CONTEXT_TOKENS"),
+            "the local window is not claimed for a provider's models"
+        );
     }
 
     /// The three brokered SEEDS and both registered variants request the VM,
@@ -1679,6 +1699,17 @@ mod tests {
             r.id,
             RecipeId(Uuid::from_u128(CLAUDE_CODE_BROKER_RECIPE_ID)),
             "the brokered seed carries its stable id"
+        );
+        let window: Vec<_> = r
+            .extra_env
+            .iter()
+            .filter(|e| e.name == "CLAUDE_CODE_MAX_CONTEXT_TOKENS")
+            .map(|e| e.value.as_str())
+            .collect();
+        assert_eq!(
+            window,
+            ["131072"],
+            "the recipe itself holds the window, where its owner can see it"
         );
         let bytes = encode_recipe(&r).expect("encode");
         assert_eq!(decode_recipe(&bytes).expect("decode"), r);
@@ -1880,6 +1911,11 @@ mod tests {
                 .any(|d| d.host_pattern.matches("127.0.0.1")),
             "no derived inference destination for the broker sentinel"
         );
+        assert_eq!(
+            r.extra_env,
+            claude_code_broker_recipe().extra_env,
+            "a brokered variant keeps the built-in recipe's entries, the window too"
+        );
         assert!(matches!(
             claude_code_variant(
                 "cc-broker",
@@ -1908,6 +1944,11 @@ mod tests {
             r.endpoint_config.model_override.as_deref(),
             Some("proxenos/default"),
             "inference stays brokered to a local pool via the Any alias"
+        );
+        assert_eq!(
+            r.extra_env,
+            claude_code_broker_recipe().extra_env,
+            "a brokered variant keeps the built-in recipe's entries, the window too"
         );
         // The two hardcoded startup-preflight hosts are allowed (HTTPS:443) on
         // top of the npm + github.com base.
