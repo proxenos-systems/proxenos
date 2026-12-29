@@ -22,7 +22,7 @@
 
 - **Date:** 2026-12-28
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3412
 - **Question:** Opened in a terminal, both agents start on an OpenAI model and give no answer. May their setups name the user's own local model as the default?
 - **Decision:** Yes, for both, in the change that brings the new versions, with one repeat of the local terminal test. Not part of it: recipes that are already stored.
 - **Why:** None given beyond the decision.
@@ -32,7 +32,7 @@
 
 - **Date:** 2026-12-28
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3336
 - **Question:** With a placeholder in `ANTHROPIC_AUTH_TOKEN`, Claude Code started in a terminal and answered from a local model without a key. May the built-in recipe set it?
 - **Decision:** Yes, with the placeholder that Proxenos already uses, as a commit of its own, with a test that it never enters a recipe with a real key and one round of Claude Code in the next terminal test. Not part of it: recipes that are already stored.
 - **Why:** None given beyond the decision.

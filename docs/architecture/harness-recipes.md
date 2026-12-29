@@ -799,7 +799,9 @@ npm's newest version, so a later one can change it.
   placeholder. A value of your own for `ANTHROPIC_AUTH_TOKEN` in `extra_env`
   always wins.
 - **Recipes that are already stored get it too**, at their next launch: the
-  recipe itself does not hold it.
+  recipe itself does not hold it. It takes about 60 bytes of the guest's kernel
+  command line; a recipe of yours that was that close to the limit is refused
+  with a message that names `extra_env`.
 
 ### `claude-code-interactive-broker` (the operator runbook)
 
@@ -1204,11 +1206,17 @@ under provider `proxenos`.
 - **The default model stands in `~/.pi/agent/settings.json`.** A bare `pi` takes
   a built-in provider's model before ours when that provider counts as signed
   in, and the placeholder in `OPENAI_API_KEY` signs OpenAI in. So the setup
-  writes `defaultProvider` and `defaultModel` there, but only when the file does
-  not exist: Pi keeps the user's own settings in it, and the setup never edits
-  them. In a home that already has the file, pick the model once with `/model`;
-  Pi saves the choice. If a saved model is gone, Pi falls back to its own order,
-  so to OpenAI again: pick another one.
+  writes `enabledModels` with `proxenos/**` there, but only when the file does
+  not exist or is empty: Pi keeps the user's own settings in it, and the setup
+  never edits them. Pi then starts on the default that you saved, else on the
+  first model of `models.json`, the recipe's; a change of the recipe's model
+  works at the next launch. In `/model`, Ctrl+S saves a default, and Enter picks
+  a model for that session only. The picker opens on our models, and Tab shows
+  the other providers'. `pi -c` into a session whose model is gone goes to
+  another provider's model, so to OpenAI, unless a default is saved: pick one
+  with `/model`. An id with a path part that starts with a dot is left out of the
+  list. Seen with Pi 1.10.0 on a Mac, outside a sandbox (2026-12-28). In a home
+  that already has a settings file, save the default once with Ctrl+S.
 - **Fail-soft.** Any failure — endpoint unreachable, non-JSON body, empty list —
   falls back to the single `$OPENAI_MODEL` entry, which is byte-identical to the
   pre-enumeration config. A failed fetch degrades the model list; it never fails

@@ -3124,7 +3124,9 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   newer one stays. The first and the third test above went with the exact pin;
   `a_newer_harness_stays_and_an_older_one_is_replaced`,
   `opencode_1_is_removed_before_opencode_2_is_installed` and
-  `the_claude_code_setup_checks_before_it_installs` stand in their place.*
+  `the_claude_code_setup_checks_before_it_installs` stand in their place. The
+  first two need `node` and npm's `semver`. CI's macOS job requires them; the
+  Linux job passes without them, and checks nothing then.*
 - **Q10 — the image is not encrypted in this build (design ruling Q10)**
   Shipped: plaintext ext4 blocks, disclosed in the custody table and the
   changelog; owed `t4/04`. No pin.
