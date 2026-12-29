@@ -89,8 +89,11 @@ pub struct TestKey {
 impl TestKey {
     /// Generate a key from the OS RNG.
     pub fn generate(algorithm: KeyAlgorithm) -> Self {
-        let private = PrivateKey::random(&mut ssh_key::rand_core::OsRng, algorithm.ssh_key())
-            .expect("key generation for a supported algorithm");
+        let private = PrivateKey::random(
+            &mut ssh_key::rand_core::UnwrapErr(ssh_key::getrandom::SysRng),
+            algorithm.ssh_key(),
+        )
+        .expect("key generation for a supported algorithm");
         Self { private, algorithm }
     }
 
@@ -100,8 +103,8 @@ impl TestKey {
     /// and the RustCrypto ECDSA signers (RFC 6979) are deterministic too, so
     /// a signature over a fixed message replays with the key.
     pub fn from_seed(algorithm: KeyAlgorithm, seed: [u8; 32]) -> Self {
-        use rand_chacha::rand_core::SeedableRng as _;
-        let mut rng = rand_chacha::ChaCha20Rng::from_seed(seed);
+        use ssh_key::rand_core::SeedableRng as _;
+        let mut rng = chacha20::ChaCha20Rng::from_seed(seed);
         let private = PrivateKey::random(&mut rng, algorithm.ssh_key())
             .expect("key generation for a supported algorithm");
         Self { private, algorithm }

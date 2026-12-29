@@ -18,7 +18,8 @@
 //! Two refusal classes are kept apart on purpose: "this broker cannot check
 //! that" ([`VerifyError::UnsupportedSignatureAlgorithm`]) and "that is not
 //! this key's signature" ([`VerifyError::Invalid`]). An audit line must tell a
-//! forged or replayed bind from a hash this build does not verify.
+//! forged or replayed bind from a hash or a key size this build does not
+//! verify.
 
 use ed25519_dalek::ed25519::signature::Verifier;
 use ssh_key::public::EcdsaPublicKey;
@@ -120,7 +121,8 @@ pub enum VerifyError {
     /// The signature names a different key class or curve than the key.
     #[error("signature algorithm does not match the host key")]
     AlgorithmMismatch,
-    /// A signature algorithm this broker does not check: `ssh-rsa` (SHA-1).
+    /// A signature this broker does not check: `ssh-rsa` (SHA-1), or any by an
+    /// RSA key outside 2048 to 4096 bits.
     #[error("unsupported signature algorithm")]
     UnsupportedSignatureAlgorithm,
     /// The signature is well-formed for this key and does not verify.
@@ -255,6 +257,14 @@ impl HostKey {
             }
             _ => return Err(VerifyError::AlgorithmMismatch),
         };
+        // `ssh-key` would verify 1024- to 8192-bit keys; this broker vouches
+        // for 2048 to 4096 only. `key_size` counts whole bytes, so a 2047-bit
+        // modulus is in.
+        if let Some(rsa) = self.key.key_data().rsa()
+            && !(2048..=4096).contains(&rsa.key_size())
+        {
+            return Err(VerifyError::UnsupportedSignatureAlgorithm);
+        }
         let signature =
             Signature::new(algorithm, data).map_err(|_| VerifyError::MalformedSignature)?;
         match self.key.key_data().ed25519() {
