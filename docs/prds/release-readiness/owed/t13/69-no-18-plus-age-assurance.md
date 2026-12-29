@@ -12,10 +12,12 @@
 
 - **The Declared Age Range check, where a law requires it.** Texas SB 2420 requires it now;
   California from 2027-01-01; Alabama from 2027-01-01, not enforced before its rules; Utah from
-  2027-05-06; Louisiana from 2027-07-01.
+  2027-05-06, moved from 2026 by its HB 498 of 2026; Louisiana from 2027-07-01, moved from 2026 by
+  its HB 977 of 2026.
 - **Until the phone holds a root**, the app opens only if no check is required, if Apple cannot
   say so, or if Apple reports 18 or older. A phone with a root is never asked, so that its owner
-  can always remove a stolen machine.
+  can always remove a stolen machine. A phone whose keychain cannot say whether a root is there is
+  not asked either, and the app opens: the root may be there.
 - **The App Store age rating is overridden to 18+.**
 
 ## What is built
@@ -37,12 +39,20 @@ seconds.
    root; and that a root made by a build without the capability still signs in a build with it.
    If the phone gives no answer either, the change does not merge. No build with the capability
    goes over a real root before that.
-3. The age rating, at the App Store submission.
+3. With that change, two things that the check does not settle yet. The 5 seconds may go on while
+   iOS has the app suspended, so somebody who leaves the app at the start and comes back may find it
+   open before Apple has answered: only time in front of the person should count, and the attended
+   run tries it. And the bounded-egress rule in `docs/architecture/invariants.md`, and criterion 8
+   of byzantion/phase-10 by a dated note, have to name Apple's age query, a system query like
+   StoreKit's.
+4. The age rating, at the App Store submission.
 
 ## Bounds
 
 - The premise that TestFlight is outside SB 2420 is unconfirmed until counsel's review
   (`owed/release-readiness/t13/71`). Counsel is also asked whether a check until the root exists is
-  enough, given Texas' "each user" and California's request at launch.
+  enough, given Texas' "each user" and California's request at launch, and whether starting the
+  relay sale is a "significant change" that needs a notice in the app
+  (`owed/release-readiness/t14/09`).
 - Somebody under 18 who sets the app up while Apple cannot answer is not asked again.
 - The dates are as of 2026-12-28. Re-check them when the capability is added.

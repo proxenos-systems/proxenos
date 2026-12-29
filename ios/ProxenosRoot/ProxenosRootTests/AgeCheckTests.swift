@@ -105,13 +105,15 @@ struct AgeCheckTests {
         #expect(check.door == .open)
     }
 
-    /// "Try again" while Apple's first question is still open: only the newer
-    /// one's answer opens the app.
-    @Test func onlyTheNewestQuestionCounts() async {
-        let check = AgeCheck(holdsNoRoot: { true }, isRequired: { true })
-        let ages = [Later<Int>(), Later<Int>()]
+    /// "Try again" while Apple's first question is still open: whichever of the
+    /// two brings 18 or older opens the app, also when the other brings no age.
+    @Test(arguments: [0, 1])
+    func eachOpenQuestionsAnswerCounts(_ adult: Int) async {
+        let check = AgeCheck(
+            holdsNoRoot: { true }, isRequired: { true }, limit: .seconds(60))
+        let ages = [Later<Int?>(), Later<Int?>()]
         var asked = 0
-        func start(_ later: Later<Int>) async -> Task<Void, Never> {
+        func start(_ later: Later<Int?>) async -> Task<Void, Never> {
             let before = asked
             let run = Task {
                 await check.run {
@@ -122,13 +124,12 @@ struct AgeCheckTests {
             while asked == before { await Task.yield() }
             return run
         }
-        let first = await start(ages[0])
-        let second = await start(ages[1])
-        ages[0].send(18)
-        await first.value
+        let runs = [await start(ages[0]), await start(ages[1])]
+        ages[1 - adult].send(nil)
+        await runs[1 - adult].value
         #expect(check.door == .closed)
-        ages[1].send(18)
-        await second.value
+        ages[adult].send(18)
+        await runs[adult].value
         #expect(check.door == .open)
     }
 

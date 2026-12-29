@@ -38,9 +38,6 @@ final class AgeCheck {
     /// How long that may take. At the start only a spinner is on the screen
     /// until then.
     private let limit: Duration
-    /// Only the newest question for the age counts: "Try again" starts another
-    /// one while an older one may still be waiting for Apple.
-    private var newest = 0
 
     init(
         holdsNoRoot: @escaping @MainActor () throws -> Bool = {
@@ -83,10 +80,10 @@ final class AgeCheck {
             // it may never be answered.
             door = .closed
         }
-        newest += 1
-        let question = newest
+        // "Try again" may ask while an older question still waits for Apple. An
+        // answer can only open the app, so the older one's counts as well.
         let age = try? await lowestAge()
-        guard question == newest, !Task.isCancelled, let age, age >= 18 else { return }
+        guard !Task.isCancelled, let age, age >= 18 else { return }
         door = .open
     }
 
