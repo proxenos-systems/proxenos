@@ -7268,6 +7268,8 @@ only.)*
     *Note (2026-12-27, ADR 0039): the base image is no longer in proxd, and this test went with
     it. `a_test_daemon_links_the_shared_guest_image_and_keeps_it_across_a_restart` checks the same
     of the Firecracker guest's image. The recorded runs stand.*
+    *Note (2026-12-28, PR #1151): no build makes that image any more, so the two CI steps that set
+    `PROXENOS_TEST_BASE_IMAGE_DIR` are gone too, with the variable. The recorded runs stand.*
   - **The guest run, kept green** (CI run 48463496810 at e703326c, the `linux` job 148871764502 on
     the guest syn-1, with no test-thread cap): nextest 4321 run, 4321 passed, 49 skipped, no unpack
     failure; the Firecracker live tier 14 of 14. The sampler's `/tmp` peak, the whole mount, sampled

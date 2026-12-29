@@ -67,8 +67,8 @@ artifacts carry them, each with its license texts:
             usr/share/licenses/firecracker/ in the AppImage)
   Linux proxd bundles and the AppImage carry it unmodified.
 
-- the sandbox guest images  (assets/base-image, assets/firecracker-guest,
-  assets/macos-guest, assets/windows-guest)
+- the sandbox guest images  (assets/firecracker-guest, assets/macos-guest,
+  assets/windows-guest)
   Debian packages, a Linux kernel, Node.js and Bun, embedded in proxd, and the
   musl C library, linked into the guest agent.
   License:  each component's own, several of them under the GNU GPL or LGPL

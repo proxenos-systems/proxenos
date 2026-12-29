@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# Build-time trust check, shared by every guest image: assets/base-image,
+# Build-time trust check, shared by every guest image:
 # assets/macos-guest, assets/firecracker-guest and assets/windows-guest. Each
 # build.sh stages this file into its build context; each Containerfile runs it
 # in the shipped stage after the Node and Bun COPYs. A non-zero exit fails the

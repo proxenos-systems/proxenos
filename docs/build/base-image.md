@@ -1,52 +1,50 @@
-# Base image build
+# Guest image builds
 
-How `proxenos-base-image.tar.zst` is produced: the root filesystem of the
-Linux container, which proxd no longer has
-([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)). The
-build still makes the image, but no proxd embeds, unpacks or mounts it.
+How the images are made that every sandbox boots, and that `proxd` carries: the
+macOS guest (AVF), the Firecracker guest (Linux) and the Windows guest (HCS).
+
+The file is named after an image that is gone. `proxenos-base-image.tar.zst`, the
+root filesystem of the Linux container, was built until `proxd` had no container
+any more ([ADR 0039](../decisions/0039-every-sandbox-is-a-virtual-machine.md)).
+Below it is called the Linux rootfs, and only measurements and hashes of it are left.
+
 Maintainers reach this doc when they need to:
 
 - Bump the pinned Debian digest (security update, breaking package
   change).
-- Bump the package set (e.g., add a tool that should always be in
+- Bump a guest's package set (e.g., add a tool that should always be in
   the rootfs).
 - Verify a rebuild produces the same hash as an earlier build.
-- Diagnose a base-image build failure on a new host.
+- Diagnose an image build failure on a new host.
 
 ## Where the pieces live
 
 | Path | Purpose |
 |---|---|
-| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; Node LTS + Bun donor stages; cleanup; entrypoint COPY; `mkdir /run/proxenos`. The VM-guest twins (`assets/macos-guest/`, `assets/firecracker-guest/`) carry the same OpenSSH client + `ssh_config.d` drop-in since gortyn/3.3, plus a `/usr/local/bin/proxenos-agent-entrypoint` symlink to their `/sbin` install. |
-| `assets/base-image/build.sh` | The build pipeline `proxenos-sandbox`'s `build.rs` invokes. Stages the entrypoint, runs `podman build`, exports the rootfs, re-tars deterministically, zstd-compresses. |
-| `crates/proxenos-agent-entrypoint/` | The Rust binary that lives at `/usr/local/bin/proxenos-agent-entrypoint` inside the rootfs. Statically linked against musl. |
-| `crates/proxenos-sandbox/build.rs` | Cargo build hook. On Linux: invokes `build.sh`, drops the artifact in `OUT_DIR`. On non-Linux: writes an empty placeholder. |
+| `assets/macos-guest/`, `assets/firecracker-guest/`, `assets/windows-guest/` | One `Containerfile` and one `build.sh` for each guest: pinned digests, Node LTS + Bun donor stages, the packages, the entrypoint COPY; then the root disk and the archive. The Firecracker and the Windows guest also have a `build-kernel.sh`. |
+| `assets/guest-*.sh`, `assets/guest-snapshot`, `assets/guest-tools/` | What the three share: the trust check, and the release mode ("Rebuilding a guest image", below). |
+| `crates/proxenos-agent-entrypoint/` | The Rust binary at `/sbin/proxenos-agent-entrypoint` in every guest. Statically linked against musl. |
+| `crates/proxenos-sandbox/build.rs` | Cargo build hook. On macOS it runs `assets/macos-guest/build.sh`. It never builds the other two: it copies the archive that `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` or `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` names, else it writes an empty placeholder. |
 
 ## What's in the rootfs
 
-The base image is a stripped Debian-slim: glibc, dpkg, apt, bash,
-coreutils, ca-certificates, curl, wget, Git and OpenSSH clients, plus Node.js
+Every guest is a Debian-slim with ca-certificates, curl, Git, e2fsprogs, Node.js
 LTS (with npm/npx/corepack;
 `COPY --from` a digest-pinned `node:24-trixie-slim` donor stage —
 v1.0/phase-4 design-notes decision 4, every first-class harness is
 Node; the layering refinement is `docs/future/0015`), Bun (the `bun`
 binary `COPY --from` a digest-pinned `oven/bun:1.4.4-debian` donor — the
 in-repo offload CLI prefers it over Node, and it links only glibc so no
-extra packages are needed), and the entrypoint binary. The
-cleanup pass removes documentation, man pages, info pages, all
-locales except `en`/`en@boldquot`/`en@quot`/`en_US`/`en_US.UTF-8`,
-and apt's package-list / archive caches.
+extra packages are needed), and the entrypoint binary. The macOS and the
+Firecracker guest also have the OpenSSH client, tmux and `ncurses-term`; the macOS
+guest has Debian's cloud kernel and `kmod`. Each `Containerfile` says why a package
+is there.
 
 `openssh-client` supplies `ssh` for Git-over-SSH and `ssh-keygen` for Git's
 SSHSIG commit signing. Recipes that enable agent brokering use the daemon's
 `SSH_AUTH_SOCK`; signing grants and destination network policy still govern
 their requests. The package is included at image build time, so workloads
 do not need to install it themselves.
-
-Tenants can `apt update && apt install <package>` from inside their
-sandbox at runtime; the rootfs ships with apt's bootstrap state
-intact. Whether networking permits the install is governed by the
-sandbox spec's `NetworkingMode`, not the rootfs.
 
 ## Why Debian Trixie
 
@@ -66,11 +64,11 @@ May 2026. Reasoning for picking it over alternatives:
 
 Not Alpine: musl breaks too many prebuilt language binaries.
 Not Fedora: ~3× larger and uncommon as a container base.
-Not Distroless: forecloses tenant-driven `apt install` workflows.
+Not Distroless: it has no shell and no package manager.
 
 ## Pinned digest
 
-Current pins (in `assets/base-image/Containerfile`):
+Current pins, the same in all three `Containerfile`s:
 
 ```
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
@@ -86,11 +84,11 @@ imagetools inspect node:24-trixie-slim` (was Node v24.22.1, `43b9ba11…`,
 captured 2026-10-21; 24.22.1 is the eMudhra-distrust floor). Bun donor digest (multi-arch
 index; Bun 1.4.4, matching `.bun-version`) captured 2026-11-17 via
 `docker buildx imagetools inspect oven/bun:1.4.4-debian` (was Bun 1.4.2,
-`4f6e31d1…`, captured 2026-10-01). The same three digests (Debian +
+`4f6e31d1…`, captured 2026-10-01). The three digests (Debian +
 Node + Bun) are pinned in `assets/macos-guest/Containerfile`,
 `assets/windows-guest/Containerfile`, and
 `assets/firecracker-guest/Containerfile` — bump each pin in lockstep across
-all four files. The Debian digest is also the build container of
+all three files. The Debian digest is also the build container of
 `assets/firecracker-guest/build-kernel.sh` and
 `assets/windows-guest/build-kernel.sh`; bump it there too (that moves the CI
 kernel-cache keys, so the next `main` run of each job rebuilds its kernel once),
@@ -104,20 +102,19 @@ To bump:
 
 ```bash
 skopeo inspect docker://debian:trixie-slim | jq -r .Digest
-# Update the FROM line in Containerfile.
-# Re-run a build (next `cargo build` of proxenos-sandbox does this).
-# The artifact's hash changes. Document the new hash below.
+# Update the FROM line in the three Containerfiles, and the places named above.
+# Build each guest again ("Building locally").
+# The archives' hashes change. Document the new ones below.
 ```
 
 ## Building locally
 
-The build runs automatically as part of `cargo build -p proxenos-daemon`
-or `cargo build -p proxenos-sandbox`. Cargo caches the artifact in
-`target/<profile>/build/proxenos-sandbox-<hash>/out/` and only
-re-runs `build.sh` when one of these inputs changes:
+**The macOS guest** is built by cargo, on a Mac, as part of
+`cargo build -p proxenos-daemon` or `cargo build -p proxenos-sandbox`. Cargo caches
+the archive in `target/<profile>/build/proxenos-sandbox-<hash>/out/` and runs
+`build.sh` again when one of these inputs changes:
 
-- `assets/base-image/Containerfile`
-- `assets/base-image/build.sh`
+- `assets/macos-guest/Containerfile` and `build.sh`
 - `crates/proxenos-agent-entrypoint/src/` (the whole directory — watching
   only `main.rs` would silently ship a stale entrypoint)
 - `crates/proxenos-agent-entrypoint/Cargo.toml`
@@ -125,20 +122,26 @@ re-runs `build.sh` when one of these inputs changes:
   which the entrypoint compiles
 - `Cargo.lock` and the root `Cargo.toml` (most changes to these do not reach
   the entrypoint, and rebuild the image all the same)
-- `assets/guest-trust-check.sh` (the trust check all four guest images run)
+- `assets/guest-trust-check.sh` (the trust check all three guests run)
 - `assets/guest-release.sh`, `assets/guest-apt-snapshot.sh`,
   `assets/guest-snapshot`, `assets/guest-tools/Containerfile`,
   `rust-toolchain.toml` and the variable `PROXENOS_GUEST_RELEASE` (the release
-  mode that the other three guests share; a change rebuilds this image all the same)
+  mode)
 - `tools/licences/guest-licences.sh` and `.mjs`, `components.json` and
   `texts/` (the packages and licence texts, below)
 
-Cold build (first time, or after touching one of those inputs):
-3–5 minutes. Every cached build after that: milliseconds.
+It also runs again when a file of another guest changes, since `build.rs` watches
+those too. With `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` set, cargo copies that archive
+and builds nothing.
+
+**The Firecracker and the Windows guest** are never built by cargo, because each
+compiles a Linux kernel. Their `build.sh` runs by hand on Linux ("Manual run",
+below) or in a CI job of its own. On Linux and Windows `cargo build` needs no
+container engine.
 
 ### Packages and licence texts
 
-Each of the four guests' `build.sh` writes two files beside its archive, never
+Each guest's `build.sh` writes two files beside its archive, never
 into the image:
 
 - `<archive name>-packages.jsonl`: one JSON object for each Debian package, with
@@ -163,10 +166,7 @@ In a run that builds a bundle (a dispatch, or a release tag), the job that build
 image also packs the sources of its packages and its kernel, with
 `tools/licences/source-archive.sh`, and uploads them before the image:
 
-- `source-linux-guests`: the base image and the Firecracker guest. Both are built in
-  `guest-image-firecracker` there, and the bundle's job gives the base image to its build
-  through `PROXENOS_PREBUILT_BASE_IMAGE`; `build.rs` builds it everywhere else. `proxd` does
-  not hold it any more (ADR 0039);
+- `source-linux-guests`: the Firecracker guest;
 - `source-macos-guest`;
 - `source-windows-guest`, on a dispatch only, because no release has a Windows file.
 
@@ -182,39 +182,38 @@ A dispatch's archives are kept 3 days, like its bundles. A release carries its o
 
 The build host needs:
 
-- `podman` or `docker` on `PATH`. Aurora/Fedora ship podman by
-  default; Debian/Ubuntu hosts: `sudo apt install podman` or
-  `docker.io`.
-- The `x86_64-unknown-linux-musl` rust-std target. Install with
-  `rustup target add x86_64-unknown-linux-musl`.
+- A container engine on `PATH`. On a Mac: Docker Desktop, or
+  `brew install colima docker && colima start`. On Linux: `podman` or `docker`
+  (Aurora/Fedora ship podman by default; Debian/Ubuntu hosts: `sudo apt install
+  podman` or `docker.io`).
+- The musl rust-std target of the entrypoint: `aarch64-unknown-linux-musl` for the
+  macOS guest, `x86_64-unknown-linux-musl` for the other two.
+  `rust-toolchain.toml` names both, so rustup installs them.
 - `rust-lld`, which links the entrypoint: rustup's toolchain carries it (no
   distro toolchain was tried).
-- `tar`, `zstd`, `bash` (universally present).
+- `tar`, `zstd`, `bash`.
 
-`build.rs` checks for podman/docker and the musl target before
+On a Mac `build.rs` checks for the engine and the musl target before
 invoking the script and panics with a friendly install hint if
 either is missing.
 
 ### Manual run (debugging)
 
-To run the pipeline outside cargo:
+To run a guest's pipeline outside cargo (`macos-guest`, `firecracker-guest` or
+`windows-guest`):
 
 ```bash
-OUT_DIR=$(mktemp -d) \
-WORKSPACE_DIR=/path/to/project-proxenos \
-bash assets/base-image/build.sh
-ls -la $OUT_DIR/proxenos-base-image.tar.zst
-sha256sum $OUT_DIR/proxenos-base-image.tar.zst
+OUT_DIR=$(mktemp -d)
+OUT_DIR=$OUT_DIR WORKSPACE_DIR=/path/to/project-proxenos \
+bash assets/firecracker-guest/build.sh
+ls -la $OUT_DIR
+sha256sum $OUT_DIR/proxenos-firecracker-guest.tar.zst
 ```
 
-To inspect the resulting rootfs:
+To list what the archive holds (a kernel and a root disk):
 
 ```bash
-tar -I zstd -tvf $OUT_DIR/proxenos-base-image.tar.zst | head -20
-mkdir /tmp/rootfs && tar -I zstd -xf $OUT_DIR/proxenos-base-image.tar.zst -C /tmp/rootfs
-du -sh /tmp/rootfs
-ls -la /tmp/rootfs/usr/local/bin/proxenos-agent-entrypoint
-/tmp/rootfs/usr/local/bin/proxenos-agent-entrypoint /bin/echo it-runs
+tar -I zstd -tvf $OUT_DIR/proxenos-firecracker-guest.tar.zst
 ```
 
 ## Firecracker micro-VM guest (byzantion/8.2)
@@ -233,8 +232,8 @@ cargo time** (the kernel compile is minutes); `build.rs` supplies it via the
 hosted runner. The Linux bundle producers (`proxd-artifact-linux`, and
 `appimage-linux` in `release.yml`) point the hatch at it, so every Linux proxd
 bundle — and the release AppImage's proxd — embeds the real guest. Only the runs
-that build a bundle upload it, together with the base image, as the
-`linux-guest-images` artifact: a dispatch, or a release tag. On a pull request, a
+that build a bundle upload it, as the `linux-guest-images` artifact: a dispatch, or
+a release tag. On a pull request, a
 queue entry or a push the job shows that the guest builds.
 
 The self-hosted `linux` lane (the KVM guests, never hosted) builds its own copy
@@ -345,7 +344,7 @@ has measurements of its own ("Rebuilding a guest image" below).
 | Firecracker guest | hosted CI (`guest-image-firecracker`) | archive `d869c867…` in all 6 runs of 3 commits (2026-10-16), cold every run |
 | Firecracker guest | Odin (SELinux, rootless podman), layer cache warm | rootdisk + archive identical in three builds, with `no_copy_xattrs` (without it, every build differed) |
 | Windows HCS guest | Odin, layer cache warm | raw ext4 identical in three builds, with `no_copy_xattrs`; `.vhdx` and archive per-capture (qemu-img GUIDs) |
-| Linux rootfs | Odin, layer cache warm | archive identical in three builds |
+| Linux rootfs (no longer built) | Odin, layer cache warm | archive identical in three builds |
 | macOS AVF guest | thor (Docker Desktop, native arm64) | cache-warm pair identical; a `--no-cache` pair identical too with the recipe of `c059d1e9` (the 2026-12-21 block under "Verifying a rebuild"). With the recipe before it a cold pair differs in `/etc/machine-id` and the initrd's cpio inode numbers |
 
 The rows for the Linux-built images are T9's, on the recipe before `1a057c92`
@@ -364,7 +363,7 @@ The linker fix is shown on one pair, built the same evening with equal package
 versions: the Firecracker guest CI built for #1005 and an Odin build of the
 same commit are byte-identical, archive included. The kernel in Odin's was a
 copy of a CI artifact, so the pair shows nothing new about the kernel. Ordinary
-builds of the Linux rootfs and the Windows guest are not compared across hosts.
+builds of the Windows guest are not compared across hosts.
 The other fixed cause, an empty `/etc/hosts` that some container engines add on
 export, is scrubbed.
 
@@ -392,37 +391,38 @@ Reproducibility levers:
   build-to-build (parallel-codegen ordering + leaked absolute paths) and
   by itself defeats reproducibility. It is linked with the pinned
   toolchain's `rust-lld`, so the host's `cc` does not decide its layout.
-  The comment block in `build.sh` explains why each piece is needed.
+  The comment block in `assets/firecracker-guest/build.sh` explains why each
+  piece is needed.
 - **Artifact scrub** — `/var/log/**` and `/var/cache/ldconfig/aux-cache`
-  are removed from the staged rootfs before the re-tar; they carry apt
-  install timestamps and host-specific scan ordering. (The Containerfile's
-  `/var/log/*.log` glob does not recurse into the `apt/` subdir, so those
-  logs would otherwise leak through.) The macOS guest also loses
+  are removed from the staged rootfs before it is packed; they carry apt
+  install timestamps and host-specific scan ordering. The macOS guest also loses
   `/etc/machine-id`, a random ID the systemd package writes when it is
-  installed. The Linux-built images also lose the empty `/etc/hosts` that
+  installed. The two Linux-built guests also lose the empty `/etc/hosts` that
   some container engines add on export.
-- **No copied xattrs** (the macOS, Firecracker and Windows rootdisks) —
+- **No copied xattrs** —
   `mkfs.ext4 -E no_copy_xattrs`. On an SELinux host every file in the
   builder's staging folder carries the container's label, whose MCS categories are
   random per run, and `mkfs.ext4 -d` would copy it into every inode
   (`future/0183`). `tar -xf` restores no xattrs, so the label is the only one
   there is to copy.
-- **`SOURCE_DATE_EPOCH=1`** — fixes mtimes in the deterministic
-  re-tar step. The macOS guest's Containerfile also sets it for the apt
+- **`SOURCE_DATE_EPOCH=1`** — fixes the mtimes in the root disk and in
+  the macOS guest's archive; the other two archives have them at 0.
+  The macOS guest's Containerfile also sets it for the apt
   install: `mkinitramfs` then writes a reproducible initrd, and the account
   systemd creates carries no build day in `/etc/shadow`.
 - **`tar --sort=name --owner=0 --group=0 --numeric-owner`** —
   byte-stable directory ordering, no host-uid metadata.
 - **PAX header tweak** (`exthdr.name=...delete=atime,delete=ctime`)
-  — deletes access/change times that vary across rebuilds.
-- **`zstd --ultra -22 --long=27`** — deterministic given identical
-  input.
+  — in the macOS guest's archive alone: deletes access/change times that vary
+  across rebuilds.
+- **A fixed `zstd` level** — deterministic given identical input and the
+  same number of threads. The macOS guest's ordinary build uses one thread for
+  each core.
 
-For the guest images the daemon's startup hash check is the regression net:
+The daemon's startup hash check is the regression net:
 if a future rebuild produces a different artifact, the embedded hash changes,
 the on-disk `.hash` mismatches, and the daemon re-unpacks. Drift surfaces
-immediately on next daemon start. No daemon holds the base image any more
-(ADR 0039), so only the hash recorded below shows its drift.
+immediately on next daemon start.
 
 ### Rebuilding a guest image
 
@@ -433,7 +433,7 @@ machines before there is a draft, and lists their hashes in the release's
 `guest-images.sha256`; no tag has run so yet (`owed/release-readiness/t9/163`). Each
 Monday `guest-rebuild.yml` rebuilds those of the newest release, and main's Windows
 guest, which no release carries. Every other build, a dev bundle's included, is an
-ordinary one, so do not expect it to match. The Linux container image has no such mode.
+ordinary one, so do not expect it to match.
 
 ```bash
 git clone https://github.com/proxenos-systems/proxenos && cd proxenos
@@ -509,8 +509,8 @@ long as its downloads are still served, and nobody promises that for all of them
 
 ### Verifying a rebuild
 
-The current artifact's expected SHA-256 (refresh whenever the inputs
-change):
+The recorded SHA-256 sums (add a block when an input changes). The lines on the Linux
+rootfs, `proxenos-base-image.tar.zst`, are kept as a record: it is not built any more.
 
 ```
 # A newer Debian image and Node.js 24.24.0 (2026-12-22): `faa19aad…` in place of
@@ -1054,8 +1054,8 @@ change):
 #     2026-07-21: a real Firecracker micro-VM with a writable host Bind served
 #     as a 9p share round-trips both directions (guest writes /workspace ->
 #     host observes; host writes -> guest reads) and execve's a binary out of
-#     the cache=mmap 9p mount (the S8 probe: node v24.16.0 from the share, and
-#     an npm-installed native esbuild) — firecracker::live_fc_writable_bind_roundtrip.
+#     the cache=mmap 9p mount (the S8 probe: node v24.16.0 from the share; an
+#     npm-installed esbuild was descoped from the test) — firecracker::live_fc_writable_bind_roundtrip.
 #     The 2026-07-17 in-guest-MAC flagship (live_boot_handshake_exec_and_mac_stack)
 #     stands unchanged. Doc baselines only (the runtime net is the .hash sentinel).
 #
@@ -1095,26 +1095,27 @@ change):
 #   ec85ee13afa073bebebd175cef2e45572998835450a6aab16bd6fad50f5509fd  proxenos-base-image.tar.zst
 ```
 
-The hash is regenerated on every input change. The build is
-byte-reproducible on one host within one mirror state (§Reproducibility), so
-this value is a baseline future PRs can diff against: a same-host rebuild that
+An image's hash changes with every input. The build is
+byte-reproducible on one host within one mirror state (§Reproducibility; of the
+Windows guest only `rootdisk.raw` and the kernel, not the archive), so
+a recorded hash is a baseline future PRs can diff against: a same-host rebuild that
 differs means one of the inputs (Containerfile digest, entrypoint sources,
 package set, or a toolchain version) changed, or the mirror moved. A build on
 another host can differ (`owed/release-readiness/t9/03`).
 
 ## Why this isn't committed to the repo
 
-The artifact lives in the cargo build cache, not git. Tradeoffs we
+An archive lives in the build's output folder, not git. Tradeoffs we
 considered:
 
-- **Commit `.tar.zst` directly**: simplest, but every base-image
-  patch adds ~20 MB to git history (zstd blobs don't deltify).
+- **Commit `.tar.zst` directly**: simplest, but every patch of an image
+  adds a whole archive to git history (zstd blobs don't deltify).
 - **Git LFS**: keeps history clean but adds operational overhead
   (LFS install on every contributor's machine + CI).
 - **Generate at build time** (current choice): no binary in git,
-  no LFS, source-of-truth is the inputs. Cost: cold build pays
-  ~3–5 min once per input change. CI pays this on a fresh runner
-  but caches across pushes via `Swatinem/rust-cache@v2`.
+  no LFS, source-of-truth is the inputs. Cost: a Mac's cargo build
+  makes the macOS guest again after an input change, and CI has a job for
+  each guest.
 
 If churn becomes painful (CVE rebuilds every 2 weeks, e.g.), we can
 revisit. The build pipeline stays the source of truth either way;
@@ -1122,12 +1123,11 @@ only the `include_bytes!` source path changes.
 
 ## Future maintenance ritual
 
-At each phase close (4.10, 5.10, etc.) and any time the rootfs
+At each phase close (4.10, 5.10, etc.) and any time a guest's
 recipe changes:
 
-1. Run `cargo build -p proxenos-sandbox` to materialize the
-   artifact.
-2. `sha256sum` the artifact; record the hash and date in this doc
+1. Build the guest ("Building locally").
+2. `sha256sum` the archive; record the hash and date in this doc
    under "Verifying a rebuild".
-3. Check that the archive contains the updated content. (No daemon
-   unpacks it since ADR 0039, so there is no log line to look for.)
+3. Start a `proxd` that embeds it, and check that the `.hash` file in the
+   guest's folder of the state dir holds the new hash.

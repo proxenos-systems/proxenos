@@ -38,7 +38,7 @@
 #
 # Pipeline:
 #   1. Cross-compile proxenos-agent-entrypoint -> x86_64-unknown-linux-musl
-#      (static; deterministic flags mirror assets/base-image/build.sh).
+#      (static; deterministic flags mirror assets/firecracker-guest/build.sh).
 #   2. podman/docker build the `rootfs` + `builder` Containerfile stages, and
 #      record the rootfs's packages and licence texts
 #      (tools/licences/guest-licences.sh).
@@ -92,7 +92,7 @@ sha256() {
 # ---- 1. Cross-compile the entrypoint (x86_64-musl, static, deterministic) ----
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
 log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
-# Deterministic build (see assets/base-image/build.sh for the full rationale):
+# Deterministic build (see assets/firecracker-guest/build.sh for the full rationale):
 # -Ccodegen-units=1 removes codegen-order nondeterminism; --remap-path-prefix
 # (literal + realpath form) scrubs absolute build paths; env -u of the outer
 # cargo's rustc-wrapper vars keeps the bytes identical under build/test/clippy;

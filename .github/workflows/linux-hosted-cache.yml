@@ -103,9 +103,9 @@ jobs:
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
         with:
           tool: cargo-nextest
-      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
+      - name: Install protoc + libdbus-1-dev + libz3-dev
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libdbus-1-dev libz3-dev pkg-config
       # The lane's hosted cargo builds, minus running anything: the same
       # commands, flags and feature sets, so the dependency builds match
       # (the gate table holds the two lists together).

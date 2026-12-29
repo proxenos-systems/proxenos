@@ -24,8 +24,7 @@
 #       passed and the evidence exists, the sidecar installed last.
 #       Knobs (recorded): PROXENOS_BASELINE_SAMPLES (default 30);
 #       PROXENOS_BASELINE_HEAD / _TREE_CLEAN / _DIRTY for a tree without
-#       .git (the FULL sha — the validator refuses an abbreviated head);
-#       PROXENOS_PREBUILT_BASE_IMAGE passes through.
+#       .git (the FULL sha — the validator refuses an abbreviated head).
 #
 #   tools/gortyn-m34/run-m34.sh seat --leg <thor|odin> --test-client PATH
 #       --state-dir DIR --since SEQ --until SEQ --head SHA --proxd-current SHORT

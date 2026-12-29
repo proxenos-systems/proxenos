@@ -62,21 +62,11 @@ jobs:
         # Named explicitly and driven via `+beta` below, so rust-toolchain.toml
         # keeps pinning every other lane rather than being edited for this one.
         run: rustup toolchain install beta --profile minimal --component clippy
-      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev + libpcsclite-dev
+      - name: Install protoc + libdbus-1-dev + libz3-dev + libpcsclite-dev
         # The `linux` job's list verbatim: the -sys crates run their pkg-config
         # probes from build scripts even under clippy, so a missing dev package
         # would fail the canary for a reason that has nothing to do with beta.
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev libpcsclite-dev pkg-config
-      - name: Provide empty prebuilt base image
-        # The linux-app-build idiom: build.rs copies the empty file and
-        # include_bytes! yields &[], skipping the podman rootfs build AND the
-        # musl entrypoint cross-compile. That is what lets this lane skip
-        # installing a musl target for beta — rustup installs targets PER
-        # toolchain, and rust-toolchain.toml's attach to the pinned one.
-        run: |
-          img="$RUNNER_TEMP/empty-base-image.tar.zst"
-          touch "$img"
-          echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libdbus-1-dev libz3-dev libpcsclite-dev pkg-config
       - name: clippy (workspace, beta)
         run: cargo +beta clippy --workspace --features proxenos-prover/smt --all-targets -- -D warnings
       - name: clippy (ee/, beta)

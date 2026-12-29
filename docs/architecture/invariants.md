@@ -3681,14 +3681,6 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   alias that moves with `current`). The pin
   stays inside `FIRECRACKER_PINNED_VERSION_LINE` (checked by tests in the
   daemon and the doctor). `/dev/kvm` stays the seat's.
-- **A release's container-tier image is built in the Firecracker guest's job
-  (2026-12-22).** `guest-image-firecracker` in `release.yml` builds
-  `proxenos-base-image.tar.zst` beside the guest, and `appimage-linux` gives both to its build
-  through `PROXENOS_PREBUILT_BASE_IMAGE` and
-  `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`, and refuses a missing or empty one; `proxd`
-  itself holds only the guest (ADR 0039). So the
-  image's package manifest reaches `source-linux-guests`, and the job that holds the
-  updater key builds no image.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
   tauri/linuxdeploy bundle the build host's `libwayland-*`/`libepoxy` as transitive
   GTK/WebKit deps; against a newer host Mesa the webkit web process aborts with
@@ -4428,15 +4420,15 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   `proxenos-ipc` — so the helper itself contains no `unsafe`.
 
 - **macOS AVF guest image is a multi-stage Debian-trixie Containerfile.**
-  `assets/macos-guest/{Containerfile,build.sh}` matches the Linux base-image's pin
-  convention (`debian:trixie-slim` by index digest — the same digest as
-  `assets/base-image/`, "same userland in both backends" per PRD line 374). The two
+  `assets/macos-guest/{Containerfile,build.sh}` pins `debian:trixie-slim` by index
+  digest, the same digest as the Firecracker and Windows guests, so that every guest
+  has the same base userland. The two
   stages: `rootfs` (production — trixie-slim + `linux-image-cloud-arm64` + the
   static-pie aarch64-musl `proxenos-agent-entrypoint` + e2fsprogs (the guest
   entrypoint formats and fscks the recipe's harness image; the Firecracker and Windows
   guests carry it the same way)) and `builder` (rootfs as the build-time tool image for
   `mkfs.ext4 -d`). Pinning by index digest is load-bearing for reproducibility — bumps to a
-  newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
+  newer trixie-slim should bump the macOS, Firecracker and Windows guests' Containerfiles in
   lockstep. A release build of a guest image (`PROXENOS_GUEST_RELEASE=1`; macOS,
   Firecracker, Windows) takes every Debian package it installs from the one date in
   `assets/guest-snapshot` and compiles the guest agent in `assets/guest-tools`; it

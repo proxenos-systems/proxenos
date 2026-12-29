@@ -54,7 +54,7 @@ tauri = { workspace = true, optional = true }
 # relaunches into the new version. Permissions are the explicit
 # `updater:default` + `process:default` lines in capabilities/default.json.
 # The production endpoint + pinned pubkey config (plugins.updater in
-# tauri.conf.json) + the signed manifest are the founder's keygen-bound
+# tauri.conf.json) + the signed update files are the founder's keygen-bound
 # release step — see docs/build/updater.md.
 # The floor: 2.14.1 is the first updater on `zip` ^9 (GHSA-m665-v7pm-7grj; the
 # `zip` floor itself is the Windows table below). `system-proxy`, on by default

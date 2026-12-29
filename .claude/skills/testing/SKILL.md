@@ -447,10 +447,9 @@ before the first `/review`; operator, standing, 2026-10-29):
    (the box env exports 8) for a diff in any crate that `cargo tree -i
    proxenos-sandbox --workspace --target all` names, or one that owns a
    `serial-sandboxes` test (`.config/nextest.toml`), on every box (mac-dev
-   too, over its 2–3: there the build script builds the macOS guest image):
-   the sandbox build script runs a podman image build in every mutant tree (the
-   2026-08-19 sweep beside two gates took odin to load 109, `sshd` unable to
-   fork, ~35 min unreachable: `tools/fleet/README.md`), and
+   too, over its 2–3): on a Mac the sandbox build script builds the macOS guest
+   image in every mutant tree (what image builds in every tree do to a box:
+   `tools/fleet/README.md`, the 2026-08-19 sweep on odin), and
    `serial-sandboxes` serializes within one nextest process only, so parallel
    scratch trees would start micro-VMs concurrently (`docs/future/0009`).
    Parallel jobs only outside that set (capabilities, grants, types and the

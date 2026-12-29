@@ -3,7 +3,7 @@
 # packed as proxenos-firecracker-guest.tar.zst) for the Linux micro-VM backend
 # (byzantion/8.2, ADR 0023).
 #
-# Like the Windows guest (and unlike the base image), this never runs at cargo
+# Like the Windows guest (and unlike the macOS guest), this never runs at cargo
 # time: the kernel compile does not belong in a `cargo build`. CI's
 # guest-image-firecracker job runs it on a hosted runner, and the Linux proxd
 # bundle producers embed that archive through the
@@ -30,7 +30,7 @@
 #
 # Pipeline:
 #   1. Cross-compile proxenos-agent-entrypoint -> x86_64-unknown-linux-musl
-#      (static; deterministic flags mirror assets/base-image/build.sh).
+#      (static; the deterministic flags are explained at step 1 below).
 #   2. podman/docker build the `rootfs` + `builder` Containerfile stages, and
 #      record the rootfs's packages and licence texts
 #      (tools/licences/guest-licences.sh).
@@ -70,11 +70,30 @@ guest_release_check
 # ---- 1. Cross-compile the entrypoint (x86_64-musl, static, deterministic) ----
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
 log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
-# Deterministic build (see assets/base-image/build.sh for the full rationale):
-# -Ccodegen-units=1 removes codegen-order nondeterminism; --remap-path-prefix
-# (literal + realpath form) scrubs absolute build paths; env -u of the outer
-# cargo's rustc-wrapper vars keeps the bytes identical under build/test/clippy;
-# rust-lld (from the pinned toolchain) keeps the host's cc out of the layout.
+# Deterministic entrypoint build; the Windows and macOS guests' build.sh do the
+# same and point here for the reasons. Without this, two builds of the same
+# sources produce byte-different binaries, which alone makes the image
+# non-reproducible. Four things are required:
+#
+#   1. -Ccodegen-units=1 -- removes parallel-codegen ordering nondeterminism.
+#   2. --remap-path-prefix -- scrubs absolute build paths, so the binary does
+#      not depend on where it was built: the workspace, the cargo home, the
+#      rustc sysroot and the target dir. Each prefix is remapped in BOTH its
+#      literal and realpath form: on distros where /home is a symlink to
+#      /var/home (Fedora Atomic), cargo and rustc disagree on which form they
+#      embed, so a single-form remap misses half the paths.
+#   3. env -u of an outer cargo's rustc-invocation vars. When a build.sh runs
+#      as a cargo build script (the macOS guest's does), the OUTER command
+#      leaks environment that changes the inner build: CARGO_ENCODED_RUSTFLAGS
+#      takes precedence over RUSTFLAGS (silently dropping every flag above),
+#      and RUSTC_WORKSPACE_WRAPPER / RUSTC_WRAPPER (set by `cargo clippy`,
+#      sccache, etc.) swap rustc for a wrapper that emits a byte-different
+#      binary. Clearing all three makes the entrypoint identical under
+#      `cargo build`, `cargo test` and `cargo clippy`.
+#   4. linker=rust-lld -- it ships with the pinned toolchain. The target's
+#      default is the host's cc, and two hosts' linkers lay the same code
+#      out differently. Set here because cargo looks for .cargo/config.toml
+#      from the current directory, so the entrypoint crate's is not read.
 if [[ -n "$GUEST_RELEASE" ]]; then
     trap guest_release_cleanup EXIT  # until `cleanup` below, which calls it too
     guest_release_compile x86_64-unknown-linux-musl entrypoint-build/x86_64-unknown-linux-musl/release

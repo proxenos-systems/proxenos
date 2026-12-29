@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Builds image artifacts, most of which the daemon ships in its
+//! Builds or copies the guest images that the daemon ships in its
 //! binary via `include_bytes!`:
 //!
-//! 1. **Linux base-image rootfs** (`proxenos-base-image.tar.zst`) —
-//!    the former container tier's image (ADR 0039). Still built when
-//!    `CARGO_CFG_TARGET_OS == "linux"`, but nothing embeds it. See
-//!    `assets/base-image/{Containerfile,build.sh}` for the recipe.
-//! 2. **macOS AVF guest image** (`proxenos-macos-guest.tar.zst`)
+//! 1. **macOS AVF guest image** (`proxenos-macos-guest.tar.zst`)
 //!    containing `vmlinuz` + `initrd.img` + `rootdisk.raw` — consumed
 //!    by the macOS AVF backend; built only when `CARGO_CFG_TARGET_OS
 //!    == "macos"`. See `assets/macos-guest/{Containerfile,build.sh}`
 //!    for the recipe.
-//! 3. **Windows HCS guest image** (`proxenos-windows-guest.tar.zst`)
-//!    containing `bzImage` + `initrd.img` — consumed by the Windows HCS
+//! 2. **Windows HCS guest image** (`proxenos-windows-guest.tar.zst`)
+//!    containing `bzImage` + `rootdisk.vhdx` — consumed by the Windows HCS
 //!    backend. **Never built at cargo time** (the Linux kernel +
-//!    initramfs are unbuildable on a Windows host); supplied via the
+//!    root disk are unbuildable on a Windows host); supplied via the
 //!    `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` hatch from the out-of-band
 //!    Odin build (`assets/windows-guest/build.sh`), else an empty
 //!    placeholder.
+//! 3. **Linux Firecracker guest image** (`proxenos-firecracker-guest.tar.zst`)
+//!    containing `vmlinux` + `rootdisk.ext4` — consumed by the Linux
+//!    micro-VM backend. **Never built at cargo time** either; supplied via
+//!    `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`, else an empty placeholder.
 //!
 //! For each artifact, on the *other* platform we write an empty
 //! placeholder file at `OUT_DIR/<name>` so the `include_bytes!` in
-//! `src/{macos,windows}_guest_image.rs` succeeds even when the
+//! `src/{macos,windows,firecracker}_guest_image.rs` succeeds even when the
 //! target-platform cfg gate is wide. The corresponding const is
 //! cfg-gated to its real target, so the placeholder bytes never
 //! reach a runtime that would try to use them.
@@ -31,8 +31,8 @@
 //! Each artifact has a `PROXENOS_PREBUILT_<NAME>` env-var escape
 //! hatch — if the variable points at an existing file, that file is
 //! copied into `OUT_DIR` and the per-platform build is skipped.
-//! Useful inside toolbox containers, CI runners without rootless
-//! podman/Colima, and bisect runs on hosts where the asset hasn't
+//! Useful on a Mac without a container engine, on CI runners, and for
+//! bisect runs on hosts where the asset hasn't
 //! changed since a known-good build. Runtime hash checks
 //! (`unpack_if_needed`) are the regression net either way — drift
 //! surfaces on the next daemon start.
@@ -89,10 +89,9 @@ fn main() {
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR must be set by cargo"));
 
-    // Shared rerun: whatever the entrypoint is built from affects both
-    // images, since both archives bundle the same `proxenos-agent-entrypoint`
-    // binary (cross-compiled to x86_64-musl for Linux, aarch64-musl
-    // for macOS).
+    // Whatever the entrypoint is built from affects the macOS guest, the one
+    // image built here: it holds a `proxenos-agent-entrypoint` cross-compiled
+    // to aarch64-musl.
     for input in ENTRYPOINT_INPUTS {
         println!(
             "cargo:rerun-if-changed={}",
@@ -134,72 +133,9 @@ fn main() {
     }
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    build_linux_base_image(&workspace_dir, &out_dir, &target_os);
     build_macos_guest_image(&workspace_dir, &out_dir, &target_os);
     build_windows_guest_image(&workspace_dir, &out_dir, &target_os);
     build_firecracker_guest_image(&workspace_dir, &out_dir, &target_os);
-}
-
-/// Build (or placeholder-skip) the `proxenos-base-image.tar.zst`
-/// artifact, which nothing embeds since ADR 0039. Behavior:
-///
-/// - `PROXENOS_PREBUILT_BASE_IMAGE` env-var set → copy the named file
-///   into `OUT_DIR` and skip the in-script build.
-/// - target_os != linux → write an empty placeholder.
-/// - target_os == linux → preflight (podman/docker + musl rust-std),
-///   then invoke `assets/base-image/build.sh`.
-fn build_linux_base_image(workspace_dir: &Path, out_dir: &Path, target_os: &str) {
-    let asset_dir = workspace_dir.join("assets").join("base-image");
-    println!(
-        "cargo:rerun-if-changed={}",
-        asset_dir.join("Containerfile").display()
-    );
-    println!(
-        "cargo:rerun-if-changed={}",
-        asset_dir.join("build.sh").display()
-    );
-
-    let artifact = "proxenos-base-image.tar.zst";
-
-    // If `PROXENOS_PREBUILT_BASE_IMAGE` points at an existing
-    // `.tar.zst`, copy it into OUT_DIR and skip the podman build. The
-    // Linux jobs that ship proxd build the image in a step of their own
-    // and pass it in here, to keep the licence texts written beside it
-    // (owed/release-readiness/t13/72). Only existence is checked, and an
-    // empty file does as well: proxd does not hold the image.
-    println!("cargo:rerun-if-env-changed=PROXENOS_PREBUILT_BASE_IMAGE");
-    if let Ok(prebuilt) = std::env::var("PROXENOS_PREBUILT_BASE_IMAGE") {
-        copy_prebuilt(&prebuilt, out_dir, artifact);
-        return;
-    }
-
-    if target_os != "linux" {
-        // Nothing reads it; written so that the file exists at
-        // `OUT_DIR/<artifact>` on every target.
-        write_placeholder(out_dir, artifact);
-        return;
-    }
-
-    // Preflight: container engine present?
-    if which("podman").is_none() && which("docker").is_none() {
-        panic!(
-            "neither `podman` nor `docker` found in PATH, and this build still \
-             makes the former container tier's base image, which proxd no longer \
-             uses. Point `PROXENOS_PREBUILT_BASE_IMAGE` at an empty file to skip \
-             it, or install one of the two."
-        );
-    }
-
-    // Preflight: x86_64-musl rust-std installed? Cargo's host-target
-    // build doesn't need this, but the entrypoint's static-pie
-    // compile inside the rootfs build does.
-    require_musl_target(
-        "x86_64-unknown-linux-musl",
-        "Linux base-image rootfs",
-        "the rootfs build's recursive cargo invocation",
-    );
-
-    invoke_build_script(&asset_dir, workspace_dir, out_dir, artifact, "base-image");
 }
 
 /// Build (or placeholder-skip) the `proxenos-macos-guest.tar.zst`
@@ -259,7 +195,7 @@ fn build_macos_guest_image(workspace_dir: &Path, out_dir: &Path, target_os: &str
 /// Stage (or placeholder-skip) the `proxenos-windows-guest.tar.zst`
 /// artifact the Windows HCS backend embeds (`bzImage` + `rootdisk.vhdx`).
 ///
-/// **Never built at cargo time**, unlike the Linux/macOS images: the
+/// **Never built at cargo time**, unlike the macOS image: the
 /// guest is a Linux kernel + ext4-in-VHDX rootdisk, unbuildable on a Windows
 /// host (no podman). The hosted Linux `guest-image-windows` job produces it
 /// for the hosted Windows bundle producer; supported manual Linux builds use
@@ -300,7 +236,7 @@ fn build_windows_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &
 /// `rootdisk.ext4`).
 ///
 /// **Never built at cargo time** (like the Windows guest, unlike the
-/// Linux/macOS images): building it compiles a Linux kernel (~80 s on Odin's
+/// macOS image): building it compiles a Linux kernel (~80 s on Odin's
 /// 32 cores, several times that on a 4-core CI runner), which does not belong
 /// in a `cargo build`. `assets/firecracker-guest/build.sh` produces it
 /// out-of-band and the prebuilt env hatch supplies it:

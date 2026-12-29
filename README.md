@@ -267,8 +267,9 @@ There are no published builds yet (no Homebrew Cask, AppImage download or signed
 so a clone and a source build is the way in. Roughly:
 
 1. **Install the build prerequisites** for your platform
-   ([Building from source](#building-from-source), below), including a container engine:
-   the sandbox guest images are built with one.
+   ([Building from source](#building-from-source), below). On macOS they include a container
+   engine, which builds the sandbox guest image. On Linux you need one only to build the
+   guest image yourself.
 2. **Build:** `cargo build --workspace`. On macOS, sign `proxd` with the virtualization
    entitlement before you run it ([`scripts/codesign-proxd-macos.sh`](scripts/codesign-proxd-macos.sh);
    an ad-hoc signature is enough). On Linux, every sandbox also needs the
@@ -338,10 +339,10 @@ be free for testers); a signed, notarized app or published bundles; and the
   Ubuntu 22.04's `protobuf-compiler` (3.12) — there, install a release binary
   from [protobuf releases](https://github.com/protocolbuffers/protobuf/releases)
   instead (CI's 22.04 app-build lane does the same).
-- **A container engine** — Podman or Docker on Linux; Docker, Podman or Colima on
-  macOS — for the sandbox guest images the `proxenos-sandbox` build script builds
-  ([Sandbox images](#sandbox-images)). The musl targets those builds need come with the
-  pinned toolchain.
+- **A container engine** (macOS only: Docker, Podman or Colima) — for the sandbox guest
+  image the `proxenos-sandbox` build script builds there
+  ([Sandbox images](#sandbox-images)). On Linux you need one only to build a guest image
+  by hand. The musl targets those builds need come with the pinned toolchain.
 - **`libdbus-1` + `pkg-config`** — for the `proxenos-credentials` keyring backend
   (Linux only; macOS uses the `Security` framework and Windows the Credential Manager
   directly).
@@ -408,8 +409,6 @@ on Fedora); without it the ask proceeds with no banner.
 Each sandbox tier runs a Linux guest image that ships inside `proxd`:
 
 - **macOS** (the AVF guest): built by `cargo build` itself, through the container engine.
-  On Linux `cargo build` still builds the former container's base image the same way;
-  nothing uses it any more.
 - **Firecracker** (Linux): never built by cargo, because it compiles a kernel. Build it
   with [`assets/firecracker-guest/build.sh`](assets/firecracker-guest/build.sh) on a
   Linux machine with Podman and point `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` at the
@@ -472,9 +471,9 @@ Distribution is, by design, a signed + notarized **DMG** (macOS) and a self-cont
 **AppImage** (Linux — the sole Linux vehicle; Flatpak is a structural non-goal because
 `proxd` would need the host's folders, `/dev/kvm` and the session bus, so little of its
 sandbox would be left), both with in-app
-updates (`tauri-plugin-updater`) over one signed endpoint — wired up in `release.yml`
-but not yet published; until the first packaged release, build locally with the scripts
-below.
+updates (`tauri-plugin-updater`) over one endpoint, each update file signed — wired up
+in `release.yml` but not yet published; until the first packaged release, build locally
+with the scripts below.
 
 - Dev loop + frontend conventions: [`app/README.md`](app/README.md).
 - Architecture: [`docs/architecture/app.md`](docs/architecture/app.md); Linux packaging:

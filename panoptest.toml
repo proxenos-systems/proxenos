@@ -222,7 +222,7 @@ cmd = ["scripts/test-source-archive.sh"]
 parser = "declared"
 expect = "pass"
 timeout = "2m"
-description = "source-archive.py refuses an archive that lacks a source"
+description = "source-archive.py refuses an archive that lacks a source; source-archive.sh, a missing or a wrongly empty file"
 
 [suite.discriminate-source-archive]
 cmd = ["scripts/test-source-archive.sh"]

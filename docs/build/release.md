@@ -27,11 +27,10 @@ A DMG or AppImage built by hand with the local scripts (`scripts/build-app-dmg-m
     cargo install --locked cargo-about --version 0.9.3 --features cli
 
 A notarized DMG (`NOTARIZE=1`) and every AppImage refuse to build without it. They also refuse
-without the licence texts of the guest images in `proxd`. Each guest's `build.sh` writes those beside
+without the licence texts of the guest image in `proxd`. Each guest's `build.sh` writes those beside
 its archive, so build the guest first (`OUT_DIR=<dir> WORKSPACE_DIR=<repo> assets/<guest>/build.sh`)
 and name the archive: `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` for the DMG,
-`PROXENOS_PREBUILT_BASE_IMAGE` and `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` for the AppImage. An
-AppImage also records which Ubuntu package each bundled library came from, so it needs Ubuntu 22.04
+`PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` for the AppImage. An AppImage also records which Ubuntu package each bundled library came from, so it needs Ubuntu 22.04
 with `python3-apt`.
 
 Give each of these builds the time of the commit it is built from, or the app can never say that it
@@ -229,8 +228,7 @@ The first line must print exactly one release, with `isDraft` true.
    must print the sha256 that `guest-images.sha256` gives for `proxenos-firecracker-guest.tar.zst`. Then, in
    `$CHECKOUT`:
 
-       : > "$G/empty"
-       PROXENOS_PREBUILT_BASE_IMAGE="$G/empty" PROXENOS_LIVE_FIRECRACKER_TESTS=1 PROXENOS_REQUIRE_LIVE_SANDBOX=1 PROXENOS_LIVE_INTERNET_TESTS=1 \
+       PROXENOS_LIVE_FIRECRACKER_TESTS=1 PROXENOS_REQUIRE_LIVE_SANDBOX=1 PROXENOS_LIVE_INTERNET_TESTS=1 \
        PROXENOS_FIRECRACKER_BINARY="$G/bundle/firecracker" \
        PROXENOS_FIRECRACKER_GUEST_KERNEL="$G/state/firecracker-guest/vmlinux" \
        PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$G/state/firecracker-guest/rootdisk.ext4" \

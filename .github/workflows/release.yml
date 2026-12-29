@@ -12,9 +12,9 @@
 # macOS job via artifact;
 # the macOS job points PROXENOS_PREBUILT_MACOS_GUEST_IMAGE at it, so the
 # released proxd embeds the real image. The Linux twin: guest-image-firecracker
-# builds the Firecracker guest and the base image and appimage-linux points
-# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE and PROXENOS_PREBUILT_BASE_IMAGE at
-# them, so the AppImage's proxd and the standalone Linux proxd bundle offer the
+# builds the Firecracker guest and appimage-linux points
+# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE at it, so the AppImage's proxd and
+# the standalone Linux proxd bundle offer the
 # micro-VM tier; both also carry the pinned firecracker VMM beside proxd
 # (assets/firecracker-vmm/fetch.sh). The empty-file escape hatch in ci.yml is
 # CI-TEST-ONLY and is never used here.
@@ -278,12 +278,10 @@ jobs:
   guest-image-firecracker:
     # Every job waits on the tag policy, so a refused tag fails in seconds.
     needs: [tag-policy, source-runtimes]
-    name: Build Firecracker guest image + base image (Linux)
-    # The Linux twin of `guest-image`: appimage-linux embeds both images, so the
+    name: Build Firecracker guest image (Linux)
+    # The Linux twin of `guest-image`: appimage-linux embeds the image, so the
     # released AppImage's proxd and the standalone proxd bundle offer the
-    # micro-VM tier (ci.yml's guest-image-firecracker carries the full WHY) and
-    # the container tier. One job for the two, because one archive holds the
-    # sources of both.
+    # micro-VM tier (ci.yml's guest-image-firecracker carries the full WHY).
     # Unlike there, the kernel is always built, never restored ("No build
     # cache" above).
     runs-on: ubuntu-latest
@@ -296,7 +294,6 @@ jobs:
       FCGUEST_VMLINUX_SHA256: 6a4285ad31ca4ef9c917471d413887c4791a59e2a46effa4992e2bc6c588391b
     outputs:
       guest-sha256: ${{ steps.sum.outputs.guest }}
-      base-sha256: ${{ steps.sum.outputs.base }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sources-artifact-id: ${{ steps.sources.outputs.artifact-id }}
     steps:
@@ -313,16 +310,6 @@ jobs:
         with:
           # Build scripts run below: leave no token in .git/config.
           persist-credentials: false
-      - name: Rust toolchain (rust-toolchain.toml)
-        shell: bash
-        run: |
-          rustup --version
-          rustup show active-toolchain || rustup toolchain install
-          rustc -vV
-      - name: Install zstd + protoc
-        # For the base image, as is the toolchain above: protoc for the
-        # entrypoint's proxenos-proto build.rs. The guest needs neither.
-        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
       - name: Register binfmt handlers (arm64 emulation)
         # The compiler container of the release mode is always linux/arm64 and this
         # runner is x86_64.
@@ -351,41 +338,17 @@ jobs:
         run: |
           echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c \
             || { echo "::error::built vmlinux does not match FCGUEST_VMLINUX_SHA256 (docs/build/base-image.md, \"A new kernel sum\")"; exit 1; }
-      - name: Build the base image
-        # Not in build.rs: its licence texts and package list then lie beside the
-        # archive at a known path, and the bundle carries them (owed
-        # release-readiness t13/72). build.rs copies the archive through the
-        # hatch. -s, not -f: an empty archive would ship a proxd with no
-        # container image.
-        env:
-          OUT_DIR: ${{ runner.temp }}/base-image
-          WORKSPACE_DIR: ${{ github.workspace }}
-          # Max-compression base image for SHIPPED artifacts only. build.sh
-          # defaults to level 12 (~7s) because that cost is paid on every cold
-          # dev + CI build; 22 costs ~4 min more but is paid once per release
-          # and keeps user-facing downloads at their current size — the tar is
-          # include_bytes!'d into proxd, so it rides in the AppImage and in
-          # every signed updater package built from it.
-          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
-        run: |
-          mkdir -p "$OUT_DIR"
-          assets/base-image/build.sh
-          img="${OUT_DIR}/proxenos-base-image.tar.zst"
-          [ -s "$img" ] || { echo "base image missing or empty: $img"; exit 1; }
-      - name: Hash both archives for guest-images.sha256 and the draft's text
+      - name: Hash the archive for guest-images.sha256
         id: sum
         run: |
           set -euo pipefail
           guest="$(sha256sum < "${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst")"
-          base="$(sha256sum < "${RUNNER_TEMP}/base-image/proxenos-base-image.tar.zst")"
-          { echo "guest=${guest%% *}"; echo "base=${base%% *}"; } >> "$GITHUB_OUTPUT"
-      - name: Fetch, pack and check the sources of both images
+          echo "guest=${guest%% *}" >> "$GITHUB_OUTPUT"
+      - name: Fetch, pack and check the sources of the image
         timeout-minutes: 30
         run: |
           mkdir "${RUNNER_TEMP}/sources"
           tools/licences/source-archive.sh source-linux-guests "${RUNNER_TEMP}/sources" \
-            --manifest "${RUNNER_TEMP}/base-image/proxenos-base-image-packages.jsonl" \
-            --image "${RUNNER_TEMP}/base-image/proxenos-base-image.tar.zst" \
             --manifest "${RUNNER_TEMP}/guest/proxenos-firecracker-guest-packages.jsonl" \
             --image "${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst" \
             --build assets/firecracker-guest/build-kernel.sh \
@@ -407,14 +370,10 @@ jobs:
         id: upload
         with:
           name: linux-guest-images
-          # In the artifact: guest/ and base-image/.
           path: |
             ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
             ${{ runner.temp }}/guest/proxenos-firecracker-guest-LICENSES.txt
             ${{ runner.temp }}/guest/proxenos-firecracker-guest-packages.jsonl
-            ${{ runner.temp }}/base-image/proxenos-base-image.tar.zst
-            ${{ runner.temp }}/base-image/proxenos-base-image-LICENSES.txt
-            ${{ runner.temp }}/base-image/proxenos-base-image-packages.jsonl
           retention-days: 1
           if-no-files-found: error
 
@@ -533,17 +492,6 @@ jobs:
           PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/dmg.txt
           PROXENOS_REQUIRE_LICENCES: "1"
           PROXENOS_REQUIRE_RELEASE_TIME: "1"
-          # INERT TODAY, deliberately set: build.rs short-circuits the Linux
-          # base image on a non-Linux target, so this macOS job never invokes
-          # assets/base-image/build.sh and the level has nothing to act on.
-          # It is pinned anyway so the release path does not silently start
-          # shipping the fast-default (level 12, +13.5 MB) artifact if that
-          # short-circuit ever changes — a shipped-artifact size regression is
-          # exactly the kind of thing that would go unnoticed.
-          # NOTE: this does NOT govern the AVF guest image
-          # (assets/macos-guest/build.sh has its own zstd invocation, built in
-          # the separate `guest-image` job).
-          PROXENOS_BASE_IMAGE_ZSTD_LEVEL: "22"
           # app-frontend's build, so tauri builds none of its own.
           PROXENOS_PREBUILT_APP_DIST: ${{ runner.temp }}/app-frontend/dist
           # Keeps the dev-only Critic pane out of any frontend this step would build.
@@ -847,6 +795,9 @@ jobs:
           done
           # For source-runtimes: the crates whose source we publish, each once.
           LC_ALL=C sort -u "$crates"/* >"$out/mpl-crates.jsonl"
+          # The packing accepts an empty list (a proxd bundle links no such crate); the app links some.
+          [ -s "$out/mpl-crates.jsonl" ] \
+            || { echo "::error::mpl-crates.jsonl is empty, but the desktop app links crates under the MPL-2.0"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
@@ -907,7 +858,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
-            librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
+            librsvg2-dev patchelf libdbus-1-dev \
             libz3-dev libpcsclite-dev pkg-config zstd python3-apt
       - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
         uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
@@ -922,11 +873,11 @@ jobs:
           FRONTEND: ${{ needs.app-frontend.outputs.artifact-id }}
           SBOM: ${{ needs.bundle-sbom.outputs.artifact-id }}
         run: ': "${GUEST:?}" "${LICENCES:?}" "${FRONTEND:?}" "${SBOM:?}"'
-      - name: Fetch the real Firecracker guest image and the base image
+      - name: Fetch the real Firecracker guest image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.guest-image-firecracker.outputs.artifact-id }}
-          path: ${{ runner.temp }}/guests
+          path: ${{ runner.temp }}/guest
       - name: Point the prebuilt hatch at the image
         # -s, not -f: an empty file would embed the placeholder and ship a
         # proxd whose micro-VM tier is ABSENT. Exported job-wide so the AppImage
@@ -934,13 +885,9 @@ jobs:
         # flip between them reruns proxenos-sandbox's build script); this job
         # runs no tests, so the ENOSPC trap is out of reach.
         run: |
-          guest="${RUNNER_TEMP}/guests/guest/proxenos-firecracker-guest.tar.zst"
-          base="${RUNNER_TEMP}/guests/base-image/proxenos-base-image.tar.zst"
-          for img in "$guest" "$base"; do
-            [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
-          done
+          guest="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
+          [ -s "$guest" ] || { echo "guest image artifact missing or empty: $guest"; exit 1; }
           echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$guest" >> "$GITHUB_ENV"
-          echo "PROXENOS_PREBUILT_BASE_IMAGE=$base" >> "$GITHUB_ENV"
       - name: Fetch the pinned Firecracker VMM
         # The AppImage carries it beside proxd (usr/bin/firecracker) and so
         # does the standalone bundle (ADR 0023 decision 7, as built
@@ -966,9 +913,7 @@ jobs:
         run: |
           git log -1 --format='release time: %ct (%cI)'
           echo "PROXENOS_RELEASE_TIME=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-      - name: Build the AppImage (real embedded base image + Firecracker guest)
-        # The base image is the real one, from guest-image-firecracker, so the
-        # bundled proxd can create sandboxes.
+      - name: Build the AppImage (real embedded Firecracker guest)
         env:
           # The AppImage's third-party licence texts, from licence-texts (no
           # cargo-about in a job that builds what we sign).
@@ -1010,7 +955,7 @@ jobs:
           path: ${{ runner.temp }}/bundle-sbom
       - name: Package the standalone proxd bundle
         # The AppImage build already produced a release-profile proxd with the
-        # REAL level-22 base image embedded, at target/release/proxd, and then
+        # real guest image embedded, at target/release/proxd, and then
         # swallowed it into the bundle. Packaging it costs an archive write and
         # gives docs/future/0028 its durable half — the copy that outlives the
         # short-lived dev bundle ci.yml publishes on demand.
@@ -1043,7 +988,6 @@ jobs:
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --licences "${RUNNER_TEMP}/licence-texts/proxd-linux.txt" \
-            --guest "$PROXENOS_PREBUILT_BASE_IMAGE" \
             --guest "$PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client --binary proxenos-factor \
@@ -1229,9 +1173,7 @@ jobs:
         env:
           MACOS: ${{ needs.guest-image.outputs.archive-sha256 }}
           GUEST: ${{ needs.guest-image-firecracker.outputs.guest-sha256 }}
-          BASE: ${{ needs.guest-image-firecracker.outputs.base-sha256 }}
         run: |
-          : "${BASE:?}"
           # sha256sum's own form: scripts/rebuild-guest-image.sh compares whole lines.
           printf '%s  %s\n' "${MACOS:?}" proxenos-macos-guest.tar.zst \
             "${GUEST:?}" proxenos-firecracker-guest.tar.zst > guest-images.sha256
@@ -1286,9 +1228,10 @@ jobs:
         with:
           artifact-ids: ${{ needs.sign-appimage.outputs.artifact-id }}
           path: dist/linux
-      - name: Build latest.json (both platforms, one signed endpoint)
-        # The single signed latest.json tauri-plugin-updater fetches; the pinned
-        # pubkey + endpoint live in app/src-tauri/tauri.conf.json (unchanged).
+      - name: Build latest.json (one file for both platforms)
+        # The one latest.json that tauri-plugin-updater fetches. It is not signed
+        # itself: it carries the signature of each platform's update file. The pinned
+        # pubkey + endpoint live in app/src-tauri/tauri.conf.json.
         run: |
           set -euo pipefail
           VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"

@@ -32,7 +32,6 @@ source "$env_file"
 : "${FLEET_LINUX_HOST:?set FLEET_LINUX_HOST in fleet.env}"
 : "${FLEET_LINUX_DIR:=fleet/proxenos}"   # remote sync dir, relative to remote $HOME
 : "${FLEET_TOOLCHAIN_ENV:=}"             # file sourced on the remote (toolchain on PATH)
-: "${FLEET_BASE_IMAGE:=}"                # optional prebuilt base image: saves build.rs building one
 : "${FLEET_LOCK:=1}"                     # 1 = serialize this gate against other heavy work on the box
 : "${FLEET_LOCK_WAIT:=3600}"             # seconds to wait for a busy box before refusing
 : "${FLEET_LOCK_ETA:=45}"                # minutes, for the blurb other waiters read
@@ -92,21 +91,10 @@ toolchain=""
 remote_args=""
 for arg in "$@"; do remote_args+=" $(printf '%q' "$arg")"; done
 
-# Optional prebuilt base image, so that build.rs does not build one with podman.
-# (Deliberately NO FC-guest embed hook: a non-empty embed makes every
+# Deliberately NO FC-guest embed hook: a non-empty embed makes every
 # proxd-spawning hermetic test unpack the ~540 MB guest into /tmp and the gate's
 # concurrency exhausts the tmpfs — the FC live arms run via tools/m85/run-odin.sh,
-# one test per invocation.)
-base_img=""
-if [[ -n "$FLEET_BASE_IMAGE" ]]; then
-  remote_home_prefix='$HOME/'
-  if [[ "$FLEET_BASE_IMAGE" == "$remote_home_prefix"* ]]; then
-    base_image_rel="${FLEET_BASE_IMAGE#"$remote_home_prefix"}"
-    base_img="export PROXENOS_PREBUILT_BASE_IMAGE=\"\$HOME\"/$(printf '%q' "$base_image_rel");"
-  else
-    base_img="export PROXENOS_PREBUILT_BASE_IMAGE=$(printf '%q' "$FLEET_BASE_IMAGE");"
-  fi
-fi
+# one test per invocation.
 
 # Forward every PROXENOS_REQUIRE_* switch set here (REQUIRE_LANDLOCK,
 # REQUIRE_LIVE_SANDBOX, ...). Each turns a self-skipping privileged test into a
@@ -142,7 +130,7 @@ rsync -a --delete --checksum \
   --exclude app/src-tauri/gen/ \"\$stage/\" \"\$stable/\"
 cd \"\$stable\"
 find . -name target -type d -prune -o -type f -print0 | xargs -0 touch
-${base_img}${require_env} scripts/gate.sh${remote_args}"
+${require_env} scripts/gate.sh${remote_args}"
 promote_q="$(printf '%q' "$promote")"
 
 # Serialize against other heavy work on the box. A full gate saturates it by

@@ -54,9 +54,8 @@
 #   SELFHOST_HTTP_LISTEN, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
 #   Real images: SELFHOST_MACOS_GUEST_IMAGE points at a REAL prebuilt image
 #   (unset = the fast routing-only hatch). Linux sandboxes take
-#   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE (see tools/selfhost/README.md);
-#   SELFHOST_BASE_IMAGE names the former container's image, which proxd no
-#   longer holds or needs. Backends:
+#   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE (see tools/selfhost/README.md).
+#   Backends:
 #   SELFHOST_BACKENDS = newline-separated `backend register` arg-strings, one
 #   backend per line, kind-agnostic (unset = none registered).
 
@@ -1080,30 +1079,27 @@ prepare_artifact() {
 # its knob unset). NOTE: sandbox capability is provable only by a real agent
 # launch, not by the routing-only `smoke`.
 build() {
-    local profile_flag="" empty base_img macos_img mode
+    local profile_flag="" empty macos_img mode
 
     [ "$HAVE_REPO" = 1 ] \
         || die "no checkout at $REPO_ROOT — this seat installs from bundles; pass --from latest"
 
-    # Validate pinned images up front (before the temp placeholder exists, so a
+    # Validate a pinned image up front (before the temp placeholder exists, so a
     # validation abort leaks nothing).
-    [ -n "${SELFHOST_BASE_IMAGE:-}" ]        && validate_pinned_image "$SELFHOST_BASE_IMAGE"
     [ -n "${SELFHOST_MACOS_GUEST_IMAGE:-}" ] && validate_pinned_image "$SELFHOST_MACOS_GUEST_IMAGE"
 
     [ "$PROFILE" = "release" ] && profile_flag="--release"
 
-    # The shared empty placeholder for whichever platform image isn't pinned.
+    # The empty placeholder for a macOS guest that isn't pinned.
     empty="$(mktemp "${TMPDIR:-/tmp}/selfhost-empty-img.XXXXXX")"
-    base_img="${SELFHOST_BASE_IMAGE:-$empty}"
     macos_img="${SELFHOST_MACOS_GUEST_IMAGE:-$empty}"
 
-    if [ "$base_img" != "$empty" ] || [ "$macos_img" != "$empty" ]; then
-        mode="with the pinned images"
+    if [ "$macos_img" != "$empty" ]; then
+        mode="with the pinned image"
     else
         mode="routing-only, empty-image hatch"
     fi
     info "building proxd + proxenos-test-client ($PROFILE, $mode)..."
-    [ "$base_img"  != "$empty" ] && info "  Linux base image:  $base_img"
     [ "$macos_img" != "$empty" ] && info "  macOS guest image: $macos_img"
 
     (
@@ -1112,7 +1108,6 @@ build() {
         # mesh"), empty when the operator opts out.
         # shellcheck disable=SC2086
         PROXENOS_PREBUILT_MACOS_GUEST_IMAGE="$macos_img" \
-        PROXENOS_PREBUILT_BASE_IMAGE="$base_img" \
             cargo build $profile_flag $FEATURES -p proxenos-daemon -p proxenos-test-client
     ) || { rm -f "$empty"; die "cargo build failed"; }
     rm -f "$empty"
@@ -1984,7 +1979,7 @@ Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
   bundle OLDER than the running build (refused otherwise; see rollback).
   Real images: SELFHOST_MACOS_GUEST_IMAGE (macOS sandboxes; unset =
   routing-only). Linux sandboxes need PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE
-  at build time. SELFHOST_BASE_IMAGE is no longer needed.
+  at build time.
   SELFHOST_BACKENDS = newline-separated
   `backend register` arg-strings, one backend per line (unset = none registered).
 USAGE

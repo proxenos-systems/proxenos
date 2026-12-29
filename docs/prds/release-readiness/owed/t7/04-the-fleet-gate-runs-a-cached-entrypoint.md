@@ -1,5 +1,5 @@
 # owed/release-readiness/t7/04 — the fleet gate's live suites run a cached image's entrypoint
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** cost
 > **Blocking:** None: Nothing goes wrong for a user or tester: it is the fleet gate's instrument.
@@ -7,6 +7,11 @@
 > needs a newer entrypoint, while `FLEET_BASE_IMAGE` names an old image. The in-tree half of the
 > same risk is t7/17 (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-18 — release-readiness T7e (the verifier's finding)
+> **Fixed:** PR #1151 (2026-12-28) — shipped tools/fleet/remote-gate::require_env; deviation by
+> removal, not by a fix: the gate hands on no prebuilt image any more, since the base image, its
+> two variables and the container tests that ran its entrypoint are gone (ADR 0039); pin none the
+> code that had the fault is gone, so nothing is left that a test could reach; run none; applies
+> when always
 
 ## The gap
 
