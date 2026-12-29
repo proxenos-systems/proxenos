@@ -713,7 +713,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0340: unfiled -->
 
-<!-- future/0341: unfiled -->
+**[0341](./0341-a-sandbox-that-ends-while-a-command-is-stopped-at-its-time-limit-reads-as-the-time-limit.md)** A sandbox that ends while a command is stopped at its time limit reads as the time limit — Open · limitation. Not blocking. A recipe launch can report a sandbox as launched that has just ended.
 
 <!-- future/0342: unfiled -->
 
