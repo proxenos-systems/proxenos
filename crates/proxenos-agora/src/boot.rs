@@ -10,7 +10,9 @@
 //! re-verify under their own pinned root and policy (H9).
 
 use prost::Message;
-use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, SnapshotPayload, VerifierPolicy};
+use proxenos_mesh_cert::{
+    AuthorizedSet, SignedSnapshot, SnapshotHashes, SnapshotPayload, VerifierPolicy,
+};
 
 /// Wall-clock seconds for validity-window checks.
 pub fn now_unix() -> u64 {
@@ -36,15 +38,16 @@ pub fn verify_snapshot_bytes(
 }
 
 /// Decode snapshot bytes and check the root's signature alone: no certificate, no
-/// revocation list, no clock. The words of a refusal are
-/// [`verify_snapshot_bytes`]'s.
+/// revocation list, no clock. The payload comes with its hash. The words of a
+/// refusal are [`verify_snapshot_bytes`]'s.
 pub(crate) fn root_signed_payload(
     root_pub: &[u8],
     bytes: &[u8],
-) -> anyhow::Result<SnapshotPayload> {
+) -> anyhow::Result<(SnapshotPayload, [u8; 32])> {
     let snapshot = SignedSnapshot::decode(bytes).map_err(|e| anyhow::anyhow!("decode: {e}"))?;
-    proxenos_mesh_cert::verify_snapshot_root_signature(&snapshot, root_pub)
-        .map_err(|e| anyhow::anyhow!("verify: {e}"))
+    let payload = proxenos_mesh_cert::verify_snapshot_root_signature(&snapshot, root_pub)
+        .map_err(|e| anyhow::anyhow!("verify: {e}"))?;
+    Ok((payload, SnapshotHashes::payload_of(&snapshot)))
 }
 
 #[cfg(test)]

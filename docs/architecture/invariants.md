@@ -5823,20 +5823,30 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   raised inside it. A member's publish commits only into a slot still registered at
   that step, and one that came during the warming window of an empty slot may still
   fill it. For a filled slot the gate asks the cheap questions first: the same bytes are
-  "already current"; then the root's signature alone; then the epoch; and only a
-  newer list has its certificates verified. That pass runs off the runtime's
-  workers, one at a time for a mesh and on at most half of the cores for the box
-  (at least one), and holds its permits until it ends. The boot file's list is
+  "already current"; then, for a list that a member publishes, its size; then the root's
+  signature alone; then the epoch; then, for a member's list again, the number of its
+  certificates; and only a newer list has its certificates verified. That pass runs off
+  the runtime's workers, one at a time for a mesh and on at most half of the cores for
+  the box (at least one), and holds its permits until it ends. The boot file's list is
   asked no question first and takes no turn: the run loop verifies it itself, at
-  start-up and on SIGHUP. A publish waits at most
-  10 s for its turn, within a bound on the bytes that wait; past either it is
-  refused as busy and the seat sends again at its next poll. An offer at the
-  snapshot door waits for its turn in the same way; without one it gets the
-  door's one refusal. An early check can
-  only refuse or answer "already current"; nothing is installed on its word,
-  since the pass checks the root's signature again and the one step under the
-  lock asks the rest again, and a pass that ends after a newer install commits
-  nothing. A hosted
+  start-up and on SIGHUP. A list that a member publishes holds at most 2,048
+  certificates and 1 MiB; a larger one is refused without a pass, unless it is the list
+  that the slot holds already. A mesh has one place for a list that waits for its turn,
+  within a bound on the bytes that wait on the box. The list keeps that place whether or
+  not its publisher still waits; the publisher hears "busy" after 10 s if the pass has
+  not begun. Only a list with a higher epoch takes the place over, if there is room for
+  its bytes; any other list, but a copy of the one that waits, is refused as busy at
+  once. Once a mesh stands in the box's queue, its pass starts after at most one pass of
+  each other mesh. An empty slot is filled only if one of those who sent the list is a
+  member by it. If the last published list that failed its pass for a fault of its own
+  is published again, it is refused with the same reason, without another pass, for at
+  most 10 minutes; the snapshot door neither asks nor fills this memory. An offer at the
+  snapshot door waits at most 10 s and keeps no place; without a turn it gets the door's
+  one refusal. An early check can only refuse or answer "already current"; nothing is
+  installed on its word, since the pass checks the root's signature again and the one
+  step under the lock asks again what can have changed (the bytes that the slot holds,
+  the epoch, the floor, and whether the slot is still registered), and a pass that ends
+  after a newer install commits nothing. A hosted
   relay may also run the **snapshot door** (ADR 0028's door amendment): a second
   endpoint, under its own key and a member of no mesh, that admits NOBODY. A paid
   voucher plus a root-signed, strictly newer snapshot that names the

@@ -146,7 +146,9 @@ only cross-cutting rules.
   endpoint (its oldest is closed), 640 and 16 with those marked for closing. A
   certificate pass, except the boot file's, runs off the workers, one at a time
   for a mesh; the checks ahead of it can only refuse or answer "already
-  current".
+  current". A published list (at most 2,048 certificates, 1 MiB) keeps the
+  mesh's one place in the queue after its publisher heard "busy"; only a higher
+  epoch that finds room takes it over.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
   `FleetPeer` attribution); the host listener gained nothing.
 - A FIRST bind on the Apple rail confirms liveness with the App Store Server
