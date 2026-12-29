@@ -124,9 +124,12 @@ In three cases you also add lines to `config.toml` before you start the daemon:
   coordinator.** The two files never do. `proxd join` then writes no
   `join.toml`. It says so and prints the lines to add, with two values to fill
   in: take them, and any subscription lines, from what the relay's operator
-  gives you.
+  gives you. If this machine is itself the coordinator, the next point holds
+  instead.
 - **This machine is itself the coordinator.** The `[mesh]` table must have the
-  line `serve_coordinator = true`, if it isn't there yet.
+  line `serve_coordinator = true`, if it isn't there yet. `proxd join` then
+  saves no entitlement address either: if you gave one, set it under
+  `[mesh.entitlement]`, as shown below.
 - **Your mesh has no relay.** See [A mesh with no relay](#a-mesh-with-no-relay).
 
 **A relay of your own with its own entitlement service.** Proxenos's own
@@ -141,7 +144,13 @@ That address receives your mesh's root public key and this machine's network
 address, so `proxd join` shows it and asks you to type its host name. For an
 unattended install, give the host name with `--confirm-entitlement-host`. A
 `[mesh.entitlement]` table in `config.toml` that sets an address or suffixes
-wins over both.
+wins over both. It looks like this:
+
+```
+[mesh.entitlement]
+url = "https://entitlement.example.org"
+managed_suffixes = ["relay.example.org"]
+```
 
 **What the coordinator does, if your mesh has one.** Your phone signs the
 list of machines in your mesh, but it isn't always on, and it sends the list
@@ -208,7 +217,10 @@ coordinator it was given doesn't fit the member list or your relays. It then
 says why, and an earlier `join.toml` stays as it was. Put that right and join
 again. If this machine is itself the coordinator, there is nothing to put right:
 the `[mesh]` table in `config.toml` must have the line
-`serve_coordinator = true`.
+`serve_coordinator = true`. If an earlier `join.toml` is there, run
+`proxd leave` and join again first. If you gave an entitlement address of your
+own at an earlier join, `proxd leave` removes it too: set it first under
+`[mesh.entitlement]`.
 
 If a join stops part-way, run `proxd join` again. If it refuses, do what it
 says: it may send you to `proxd leave` first.

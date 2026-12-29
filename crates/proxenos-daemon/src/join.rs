@@ -524,12 +524,13 @@ fn join_with(
         }
         Err(reason) => {
             let no_relay = set.relays().is_empty();
+            let config = state_dir.join("config.toml");
+            let pair_given = own_pair.is_some();
             if paths.settings.exists() {
-                writeln!(
+                write!(
                     out,
-                    "No new settings are written: {reason}. The earlier join's settings file, {}, \
-                     stays as it was.",
-                    paths.settings.display()
+                    "{}",
+                    config_lines::refused_beside(&reason, &paths.settings, &config, pair_given)
                 )?;
             } else if no_relay {
                 print_no_relay_lines(state_dir, &set, &endpoint_id, out)?;
@@ -540,11 +541,10 @@ fn join_with(
                     writeln!(out, "No settings file is written: {reason}.")?;
                 }
             } else {
-                let config = state_dir.join("config.toml");
                 write!(
                     out,
                     "{}",
-                    config_lines::refused(&reason, &config, mesh.is_some())
+                    config_lines::refused(&reason, &config, mesh.is_some(), pair_given)
                 )?;
             }
         }

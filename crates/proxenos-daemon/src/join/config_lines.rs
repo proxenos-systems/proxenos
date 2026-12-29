@@ -15,13 +15,14 @@ use proxenos_mesh_cert::AuthorizedSet;
 /// there. The values that it refused are not repeated: the entry is a form, which
 /// the daemon's start refuses until it is filled in. The coordinator's own machine
 /// gets the line that serves the coordinator instead. `mesh_table`: `config` has a
-/// `[mesh]` table, and a second one would be no TOML.
-pub fn refused(reason: &str, config: &Path, mesh_table: bool) -> String {
-    let config = config.display();
+/// `[mesh]` table, and a second one would be no TOML. `pair_given`: the person gave
+/// an entitlement address and suffix.
+pub fn refused(reason: &str, config: &Path, mesh_table: bool, pair_given: bool) -> String {
+    let shown = config.display();
     let (state, table) = if mesh_table {
         (
             format!(
-                "No settings file is written: {reason}. The mesh runs on what {config} says in its \
+                "No settings file is written: {reason}. The mesh runs on what {shown} says in its \
                  [mesh] table."
             ),
             "",
@@ -34,27 +35,73 @@ pub fn refused(reason: &str, config: &Path, mesh_table: bool) -> String {
             "[mesh]\n\n",
         )
     };
-    if reason == super::settings::THIS_MACHINE {
+    let mut text = if reason == super::settings::THIS_MACHINE {
         // Joining again would give the same answer.
-        return if mesh_table {
+        if mesh_table {
             format!(
                 "{state} For this machine to serve the coordinator, that table must have the line \
-                 serve_coordinator = true.\n"
+                 serve_coordinator = true, directly under a line [mesh]; add that line too if it is \
+                 not there.\n"
             )
         } else {
             format!(
                 "{state} A machine that serves the coordinator is set up by hand. Add these lines \
-                 to {config}:\n\n[mesh]\nserve_coordinator = true\n"
+                 to {shown}:\n\n[mesh]\nserve_coordinator = true\n"
             )
-        };
+        }
+    } else {
+        format!(
+            "{state} Join again once that is put right, or add these lines to {shown} yourself, \
+             with the two values filled in:\n\n\
+             {table}[[mesh.coordinators]]\n\
+             endpoint_id = \"<the coordinator's id, 64 hex characters>\"\n\
+             relay_url = \"<the address of that coordinator's relay>\"\n\n\
+             Without a coordinator, this machine will not learn of membership changes from one.\n"
+        )
+    };
+    if reason == super::settings::NO_COORDINATOR {
+        text.push_str(
+            "If this machine itself serves the coordinator, leave that entry out: its line is \
+             serve_coordinator = true, under [mesh].\n",
+        );
     }
+    if pair_given {
+        text.push_str(&pair_not_saved(config));
+    }
+    text
+}
+
+/// [`refused`] where an earlier join's settings file is there: that file stays.
+pub fn refused_beside(reason: &str, earlier: &Path, config: &Path, pair_given: bool) -> String {
+    let mut text = format!(
+        "No new settings are written: {reason}. The earlier join's settings file, {}, stays as it \
+         was.\n",
+        earlier.display()
+    );
+    if reason == super::settings::THIS_MACHINE {
+        // The earlier file alone may hold a pair, and leaving removes that file.
+        let _ = writeln!(
+            text,
+            "For this machine to serve the coordinator, run `proxd leave` and join again: the join \
+             then names the line that config.toml needs. If you gave an entitlement address and \
+             suffix of your own at the earlier join, `proxd leave` removes them too: set them \
+             first, under [mesh.entitlement] in {}.",
+            config.display()
+        );
+    }
+    if pair_given {
+        text.push_str(&pair_not_saved(config));
+    }
+    text
+}
+
+/// The pair's values are not repeated: nobody has confirmed the address's host.
+fn pair_not_saved(config: &Path) -> String {
     format!(
-        "{state} Join again once that is put right, or add these lines to {config} yourself, with \
-         the two values filled in:\n\n\
-         {table}[[mesh.coordinators]]\n\
-         endpoint_id = \"<the coordinator's id, 64 hex characters>\"\n\
-         relay_url = \"<the address of that coordinator's relay>\"\n\n\
-         Without a coordinator, this machine will not learn of membership changes from one.\n"
+        "\nThe entitlement address and suffix given are not saved. If this mesh's relays need \
+         them, set them under [mesh.entitlement] in {}, as url = \"<the address>\" and \
+         managed_suffixes = [\"<the suffix>\"].\n",
+        config.display()
     )
 }
 
@@ -133,7 +180,7 @@ mod tests {
             ("log_level = \"info\"\n", false),
             ("[mesh]\nrelay_selection = [\"own\"]\n", true),
         ] {
-            let text = refused("the reason", &path, table);
+            let text = refused("the reason", &path, table, false);
             assert!(text.contains("the reason"), "{text}");
             assert_eq!(text.contains("does not turn the mesh on"), !table, "{text}");
             assert_eq!(text.contains("runs on what"), table, "{text}");
@@ -175,14 +222,17 @@ mod tests {
         let path = rig.state_dir.join("config.toml");
         let reason = "the coordinator given is this machine";
         for table in [false, true] {
-            let text = refused(reason, &path, table);
+            let text = refused(reason, &path, table, false);
             assert!(text.contains(reason), "{text}");
             for form in ["Join again", "[[mesh.coordinators]]", "<"] {
                 assert!(!text.contains(form), "{form}: {text}");
             }
             if table {
                 assert!(
-                    text.contains("that table must have the line serve_coordinator = true."),
+                    text.contains(
+                        "that table must have the line serve_coordinator = true, directly under \
+                         a line [mesh]; add that line too if it is not there."
+                    ),
                     "{text}"
                 );
                 continue;
@@ -194,6 +244,79 @@ mod tests {
             assert!(config.serve_coordinator, "{text}");
             assert!(config.coordinators.is_empty(), "{text}");
         }
+    }
+
+    /// What a join without new settings adds: each sentence stands exactly where its
+    /// own condition holds, whatever else is true.
+    #[test]
+    fn each_added_sentence_stands_only_where_its_condition_holds() {
+        use crate::join::settings::{NO_COORDINATOR, THIS_MACHINE};
+        const PAIR: &str = "The entitlement address and suffix given are not saved. If this mesh's \
+                            relays need them, set them under [mesh.entitlement] in \
+                            /state/config.toml, as url = \"<the address>\" and managed_suffixes = \
+                            [\"<the suffix>\"].\n";
+        const SERVES: &str = "If this machine itself serves the coordinator, leave that entry out: \
+                              its line is serve_coordinator = true, under [mesh].\n";
+        const LEAVE: &str = "For this machine to serve the coordinator, run `proxd leave` and join \
+                             again: the join then names the line that config.toml needs. If you \
+                             gave an entitlement address and suffix of your own at the earlier \
+                             join, `proxd leave` removes them too: set them first, under \
+                             [mesh.entitlement] in /state/config.toml.\n";
+        let config = Path::new("/state/config.toml");
+        let earlier = Path::new("/state/join.toml");
+        for reason in [THIS_MACHINE, NO_COORDINATOR, "another reason"] {
+            for pair in [false, true] {
+                for (file, text) in [
+                    (false, refused(reason, config, false, pair)),
+                    (false, refused(reason, config, true, pair)),
+                    (true, refused_beside(reason, earlier, config, pair)),
+                ] {
+                    for (sentence, due) in [
+                        (PAIR, pair),
+                        (SERVES, reason == NO_COORDINATOR && !file),
+                        (LEAVE, reason == THIS_MACHINE && file),
+                    ] {
+                        assert_eq!(
+                            text.matches(sentence).count(),
+                            usize::from(due),
+                            "{reason}, pair {pair}, earlier file {file}: {sentence}\n{text}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The printed steps, followed from a config file with no `[mesh]` header: the
+    /// pair in the form that the join shows, then the header and the coordinator's
+    /// line below it, load as one file that sets both.
+    #[test]
+    fn the_pair_as_shown_and_the_coordinators_line_load_as_one_config_file() {
+        let rig = Rig::new();
+        let path = rig.state_dir.join("config.toml");
+        let text = refused(super::super::settings::THIS_MACHINE, &path, true, true);
+        let (url, suffixes) = (
+            "url = \"<the address>\"",
+            "managed_suffixes = [\"<the suffix>\"]",
+        );
+        assert!(text.contains(&format!("{url} and {suffixes}")), "{text}");
+        assert!(text.contains("directly under a line [mesh]"), "{text}");
+        let pair = format!("[mesh.entitlement]\n{url}\n{suffixes}\n")
+            .replace("<the address>", "https://entitlement.example.org")
+            .replace("<the suffix>", "relay.example.org");
+        std::fs::write(&path, &pair).unwrap();
+        let alone = crate::config::load(&rig.state_dir).unwrap().mesh;
+        assert!(alone.is_some(), "the pair alone counts as a [mesh] table");
+
+        std::fs::write(&path, format!("{pair}\n[mesh]\nserve_coordinator = true\n")).unwrap();
+        let mesh = crate::config::load(&rig.state_dir).unwrap().mesh.unwrap();
+        assert_eq!(mesh.serve_coordinator, Some(true));
+        let set = mesh.entitlement.expect("the pair");
+        assert_eq!(set.url.as_deref(), Some("https://entitlement.example.org"));
+        assert_eq!(
+            set.managed_suffixes,
+            Some(vec!["relay.example.org".to_string()])
+        );
     }
 
     /// rr-join-j2-lan-1 on every lane, both platforms' forms: the line under

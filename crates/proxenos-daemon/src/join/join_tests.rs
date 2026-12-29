@@ -40,6 +40,17 @@ fn run_join(rig: &Rig, text: &str, typed: Option<&str>, answer: Option<&str>) ->
 
 /// [`run_join`] with every argument.
 fn run_given(rig: &Rig, text: &str, given: &Given<'_>, answer: Option<&str>) -> Run {
+    run_inputs(rig, &[Input::Stdin], text, given, answer)
+}
+
+/// [`run_given`] with the inputs named, such as the two files.
+fn run_inputs(
+    rig: &Rig,
+    inputs: &[Input<'_>],
+    text: &str,
+    given: &Given<'_>,
+    answer: Option<&str>,
+) -> Run {
     let mut out = Vec::new();
     let mut prompts = Vec::new();
     let mut prompt = |shown: &str| -> Result<Option<String>> {
@@ -48,7 +59,7 @@ fn run_given(rig: &Rig, text: &str, given: &Given<'_>, answer: Option<&str>) -> 
     };
     let result = join(
         &rig.state_dir,
-        &[Input::Stdin],
+        inputs,
         given,
         &mut text.as_bytes(),
         &mut prompt,
@@ -1430,6 +1441,106 @@ fn a_join_on_the_coordinators_own_machine_names_the_line_it_needs() {
     assert!(out.contains("the line serve_coordinator = true"), "{out}");
     assert!(!out.contains("[[mesh.coordinators]]"), "{out}");
     assert!(!settings_path(&rig).exists(), "{out}");
+}
+
+/// A pair that the person gave is not saved when no settings file is written. The
+/// join says so, asks for no host, and repeats neither value: from a block on the
+/// coordinator's own machine, from the two files, which name no coordinator, and
+/// beside the settings of an earlier join.
+#[test]
+fn a_join_that_writes_no_settings_says_that_the_pair_given_is_not_saved() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let list = list(&rig, 1, &[relay("own", OWN)]);
+    let fingerprint = fp(&root);
+    let given = Given {
+        root_fingerprint: Some(&fingerprint),
+        entitlement_url: Some("https://entitlement.example.org"),
+        managed_suffix: Some("relay.example.org"),
+        confirm_entitlement_host: None,
+    };
+    let unsaved = format!(
+        "The entitlement address and suffix given are not saved. If this mesh's relays need them, \
+         set them under [mesh.entitlement] in {}, as url = \"<the address>\" and managed_suffixes = \
+         [\"<the suffix>\"].",
+        rig.state_dir.join("config.toml").display()
+    );
+    let me = proxenos_types::hex(&rig.me.endpoint_id);
+    let named = block(&root, &list, &format!("coordinator {me} {OWN}\n"));
+
+    let files = tempfile::TempDir::new().unwrap();
+    let [root_file, list_file] = ["root-pub.sec1", "snapshot-1.bin"].map(|n| files.path().join(n));
+    std::fs::write(&root_file, &root).unwrap();
+    std::fs::write(&list_file, &list).unwrap();
+    let two_files = [Input::File(&root_file), Input::File(&list_file)];
+
+    for (inputs, text, line) in [
+        (
+            &[Input::Stdin][..],
+            named.as_str(),
+            "the line serve_coordinator = true, directly under a line [mesh];",
+        ),
+        (
+            &two_files[..],
+            "",
+            "leave that entry out: its line is serve_coordinator = true, under [mesh].",
+        ),
+    ] {
+        let run = run_inputs(&rig, inputs, text, &given, None);
+        run.result.as_ref().unwrap();
+        let out = &run.all_output;
+        assert!(out.contains(&unsaved), "{out}");
+        assert!(out.contains(line), "{out}");
+        assert!(!out.contains("example.org"), "a value is repeated: {out}");
+        assert!(run.prompts.is_empty(), "{:?}", run.prompts);
+        assert!(!settings_path(&rig).exists(), "{out}");
+    }
+
+    let another = coordinator(1, OWN);
+    join_list(&rig, &list, &another).result.unwrap();
+    let earlier = std::fs::read(settings_path(&rig)).unwrap();
+    let run = run_given(&rig, &named, &given, None);
+    run.result.as_ref().unwrap();
+    let out = &run.all_output;
+    assert!(out.contains("stays as it was"), "{out}");
+    assert!(out.contains(&unsaved), "{out}");
+    assert!(!out.contains("example.org"), "a value is repeated: {out}");
+    assert!(run.prompts.is_empty(), "{:?}", run.prompts);
+    assert_eq!(std::fs::read(settings_path(&rig)).unwrap(), earlier);
+}
+
+/// The coordinator's role moves to a machine that joined with another coordinator:
+/// what the join says to do ends without the old settings and with the line.
+#[test]
+fn a_joined_machine_that_becomes_the_coordinator_is_led_to_its_line() {
+    let rig = Rig::new();
+    let list = list(&rig, 1, &[relay("eu1", PROD)]);
+    join_list(&rig, &list, &coordinator(1, PROD))
+        .result
+        .unwrap();
+    let earlier = std::fs::read(settings_path(&rig)).unwrap();
+
+    let id = proxenos_types::hex(&rig.me.endpoint_id);
+    let itself = format!("coordinator {id} {PROD}\n");
+    let run = join_list(&rig, &list, &itself);
+    run.result.as_ref().unwrap();
+    assert!(
+        run.all_output
+            .contains("run `proxd leave` and join again: the join then names the line"),
+        "{}",
+        run.all_output
+    );
+    assert_eq!(std::fs::read(settings_path(&rig)).unwrap(), earlier);
+
+    leave(&rig.state_dir, &mut Vec::new()).unwrap();
+    let run = join_list(&rig, &list, &itself);
+    run.result.as_ref().unwrap();
+    assert!(
+        run.all_output.contains("the line serve_coordinator = true"),
+        "{}",
+        run.all_output
+    );
+    assert!(!settings_path(&rig).exists(), "{}", run.all_output);
 }
 
 /// The settings are written before anything more is printed: an output that ends

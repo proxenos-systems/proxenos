@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-3489 | 2026-12-29 | Spent. Operator: approved an eighth dated note on `join.toml`, in the closed phase document of the Fleet pane, with the words of the notes under rr-operator-3477. |
 | rr-j2b-slice-3-cases-1 | 2026-12-28 | Arbiter: a join whose coordinator is on a built-in relay ring writes its settings also when a relay outside every built-in ring is selected beside it; one check decides for the settings file and for what is printed. [§](#rr-j2b-slice-3-cases-1--an-own-relay-beside-a-built-in-coordinator-is-no-mix) |
 | rr-j2b-slice-3-typed-table-1 | 2026-12-28 | Operator: Proxenos's built-in relays alone decide which selected relays are a mix, for the join's settings file and for what the join prints; a typed entitlement table no longer decides it. [§](#rr-j2b-slice-3-typed-table-1--a-typed-entitlement-table-does-not-decide-the-mix) |
 | rr-operator-3477 | 2026-12-29 | Spent. Operator: approved seven dated notes in closed phase documents and ADR 0015: `join.toml`, the settings file that `proxd join` writes, turns the mesh on too, and a machine that has one leaves the mesh with `proxd leave`. |
