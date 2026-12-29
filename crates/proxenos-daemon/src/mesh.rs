@@ -25,6 +25,7 @@ use proxenos_mesh_cert::{CapabilityEnvelope, is_canonical_device_uuid};
 use proxenos_proto::audit as audit_proto;
 
 use crate::config::MeshFileConfig;
+use crate::join_file::decode_hex32;
 
 /// The platform default for mDNS LAN discovery when `[mesh]` is present and
 /// `lan_discovery` is absent (fix/macos-mdns).
@@ -142,6 +143,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         snapshot_path,
         // Wired by main beside the writer that fills it (`kept_list`).
         kept_list: None,
+        root_sha256: None,
         transport_key_path: mesh_dir.join("transport.key"),
         // byzantion/3.1: like transport.key, a fixed path under the mesh
         // state dir — not a config key. Optional at startup (the phase-3
@@ -302,18 +304,6 @@ pub(crate) fn claimed_issuer(envelope: &CapabilityEnvelope) -> String {
         .ok()
         .filter(|claim| is_canonical_device_uuid(claim))
         .unwrap_or_default()
-}
-
-fn decode_hex32(s: &str) -> Option<[u8; 32]> {
-    // Every character a hex digit: `from_str_radix` alone takes a leading `+`.
-    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, chunk) in s.as_bytes().chunks(2).enumerate() {
-        out[i] = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
-    }
-    Some(out)
 }
 
 #[cfg(test)]

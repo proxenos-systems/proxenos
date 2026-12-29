@@ -94,12 +94,14 @@ vsock.workspace = true
 # (Win32_System_LibraryLoader).
 # `tcp_table` (docs/future/0284): `GetExtendedTcpTable` and its row types
 # (Win32_NetworkManagement_IpHelper).
+# `console_input`: a console's waiting input records (Win32_System_Console).
 # Features union with the workspace baseline (Win32_Foundation + Win32_System_Pipes).
 windows-sys = { workspace = true, features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

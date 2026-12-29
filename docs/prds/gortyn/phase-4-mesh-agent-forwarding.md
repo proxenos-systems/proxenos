@@ -2499,6 +2499,10 @@ with what this contributes and what it does not.
   leftover is unlinked; set ⇒ the socket at the specified path and a startup
   WARN naming the seat and the path; set without `[mesh]`, set to the local
   seat, or set on Windows ⇒ startup refusal.
+
+  **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of its
+  own, `join.toml`, which stands under `config.toml` and turns the mesh on as a
+  `[mesh]` table does.
 - **P4-49** The owner-armed pair: the door serves a request iff the owner
   holds a LIVE User-bound `agent_brokering` and a LIVE User-bound
   `AgentForward` covering exactly `{the configured seat}`, both checked per

@@ -805,6 +805,7 @@ fn mesh_config(
         root_pub_path,
         snapshot_path,
         kept_list: None,
+        root_sha256: None,
         transport_key_path: key_path.to_path_buf(),
         capability_key_path: key_path.with_file_name("capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,

@@ -328,6 +328,7 @@ impl World {
             root_pub_path,
             snapshot_path,
             kept_list: None,
+            root_sha256: None,
             transport_key_path: mesh.join("transport.key"),
             capability_key_path: mesh.join("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,

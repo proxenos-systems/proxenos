@@ -29,9 +29,9 @@ All code is behind the crate's `mesh` feature
 feature — ON by default since 2026-08-07 (the ADR 0015 addendum) — so any
 `--workspace` invocation builds this crate fully via feature unification.
 Caveat: a bare `cargo test -p proxenos-mesh` (outside the workspace build)
-still compiles the empty crate — pass `--features mesh` there. Enablement at
-runtime is the `[mesh]` table in `<state_dir>/config.toml` (table presence =
-mesh on).
+still compiles the empty crate — pass `--features mesh` there. At runtime the
+mesh is on when `<state_dir>/config.toml` has a `[mesh]` table or
+`<state_dir>/join.toml`, which `proxd join` writes, is there.
 
 The supervisor mints the production ALPN namespace
 `proxenos/<service>/<version>` (registry append-only — the crate docs carry

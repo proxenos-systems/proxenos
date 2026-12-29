@@ -596,6 +596,10 @@ close — staged texts below):*
   absent, the supervisor starts on the member list the seat kept
   (`<state_dir>/mesh/snapshot.kept.bin`), and deny-all only without a usable
   one.
+
+  **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of its
+  own, `join.toml`, which stands under `config.toml` and turns the mesh on as a
+  `[mesh]` table does.
 - **The `VerifierPolicy` opt-in.** `[mesh] verifier_policy = "production" |
   "allow-dev-software"`; **absent → `Production`** — the invariant's letter
   ("constructs `Production` unless an explicit dev config opt-in").
@@ -772,6 +776,10 @@ the code does):*
   > APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/a2a/1` +
   > `proxenos/inference/1` (reserved — wire-visible forever; reservation ≠
   > binding; the A2A tunneling semantics stay a two-way door).
+
+  **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of its
+  own, `join.toml`, which stands under `config.toml` and turns the mesh on as a
+  `[mesh]` table does.
 - **invariants.md** — the existing "verifier policy is strictness-only"
   bullet's last sentence gains: "(realized at byzantion/1.3:
   `[mesh] verifier_policy`, absent = `Production`; the opt-in is

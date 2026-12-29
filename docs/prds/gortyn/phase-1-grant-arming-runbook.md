@@ -31,6 +31,10 @@ arm, `proxenos/ssh/1` admission, and the ssh-agent signing path.
 - **Arming without a `[mesh]` table is a startup REFUSAL, not a warning.**
   Every class requires current fleet enrollment (ADR 0029 decision 3), so an
   unenrolled seat could only ever deny. Honour the intent or refuse it loudly.
+
+  **Update (2026-12-29, #1172):** `join.toml`, the settings file that
+  `proxd join` writes, turns the mesh on too. So this refusal comes only when
+  there is neither a `[mesh]` table nor a `join.toml`.
 - **Nothing here changes what is authorized.** Posture decides whether a
   verdict is enforced; only a newly signed set changes the verdict itself, and
   only the phone can sign one.
@@ -403,6 +407,13 @@ proxd, remove the `[mesh]` table from `config.toml`, set `enforce = "off"`
 (without a mesh proxd does not start at `audit` or `on`), and start it. No
 other seat reaches it then. But at `off` its own requests are not checked
 against any grant: read tier 2 (§5) about the agent socket first.
+
+**Update (2026-12-29, #1172):** on a machine that has a `join.toml` beside its
+`config.toml`, those steps are not enough: that file keeps the mesh on, and
+other seats still reach this one. There, stop proxd and run `proxd leave`, which
+removes `join.toml`, the root key and the member list. If it refuses, do what it
+says before you start proxd. Then go on with the steps above, from the `[mesh]`
+table. To come back, join again.
 
 Removing the file at `[grants].set_path` and
 `<state_dir>/mesh/grant-set.kept.bin` is not enough from 0.32.0: the seat takes

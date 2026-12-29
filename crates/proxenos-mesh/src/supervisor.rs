@@ -289,6 +289,10 @@ impl SavedList {
 pub struct MeshConfig {
     /// The pinned SEC1 root public key — REQUIRED readable at startup.
     pub root_pub_path: PathBuf,
+    /// The SHA-256 of the root that the seat's join settings were written for.
+    /// Another root at [`Self::root_pub_path`] refuses the start, before anything
+    /// is bound, dialed or fetched. `None`: there are no such settings.
+    pub root_sha256: Option<[u8; 32]>,
     /// The membership snapshot file. May be absent: the supervisor starts on
     /// [`Self::kept_list`]'s list, and without a usable one deny-all (empty
     /// set, epoch 0), and keeps polling.
@@ -457,6 +461,12 @@ pub enum MeshStartError {
         path: String,
         /// The underlying error.
         source: std::io::Error,
+    },
+    /// The pinned root is not the one that [`MeshConfig::root_sha256`] names.
+    #[error("the mesh root public key at {path} is not the one the join settings were written for")]
+    OtherRoot {
+        /// The configured `root_pub_path`.
+        path: String,
     },
     /// The membership snapshot is there but cannot be read (Astra
     /// pre-check): it, or the directory holding it, is not in the daemon's
@@ -2017,6 +2027,18 @@ impl<'a> BootLists<'a> {
         }
         lists
     }
+}
+
+/// The list that a start with these two files uses, with its epoch: `proxd join`
+/// asks here, so that it checks against the list the daemon will run on. A list
+/// that the root did not sign is passed over, as the start does.
+pub fn start_list<'a>(
+    file: Option<&'a [u8]>,
+    kept: Option<&'a [u8]>,
+    root_pub: &[u8],
+) -> Option<(&'a [u8], u64)> {
+    let newest = BootLists::choose(file, kept, root_pub).newest;
+    newest.map(|(bytes, _, epoch)| (bytes, epoch))
 }
 
 /// Route one refusal through the R27 throttle and onto the event feed.
@@ -6238,6 +6260,14 @@ impl MeshSupervisor {
                 path: cfg.root_pub_path.display().to_string(),
                 source: e,
             })?;
+        if cfg
+            .root_sha256
+            .is_some_and(|written_for| written_for != SnapshotHashes::root_of(&root_pub))
+        {
+            return Err(MeshStartError::OtherRoot {
+                path: cfg.root_pub_path.display().to_string(),
+            });
+        }
         // R4b (`docs/future/0215`): the cached voucher rides the first bind
         // only if it names THIS root. After a root switch that kept the
         // endpoint key, the old root's voucher is still genuine, and the relay
@@ -7373,6 +7403,7 @@ mod tests {
             root_pub_path: paths.root_pub.clone(),
             snapshot_path: paths.snapshot.clone(),
             kept_list: None,
+            root_sha256: None,
             transport_key_path: paths.key.clone(),
             capability_key_path: paths.key.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -10055,6 +10086,56 @@ mod tests {
             MeshSupervisor::start(cfg).await,
             Err(MeshStartError::RootPub { .. })
         ));
+    }
+
+    /// Settings written for another mesh's root refuse the start before the member
+    /// list is installed, so before anything is bound, dialed or fetched. The root
+    /// compared is the one at the configured path.
+    #[tokio::test]
+    async fn start_refuses_a_root_the_join_settings_were_not_written_for() {
+        let root = MeshRoot::generate();
+        let hash = |r: &MeshRoot| SnapshotHashes::root_of(&r.root_public_sec1());
+        let cases = [
+            (Some(hash(&root)), true),
+            (None, true),
+            (Some(hash(&MeshRoot::generate())), false),
+        ];
+        for (root_sha256, starts) in cases {
+            let dir = custody_tempdir();
+            let paths = Paths {
+                root_pub: dir.path().join("typed-elsewhere.sec1"),
+                snapshot: dir.path().join("snapshot.bin"),
+                key: dir.path().join("mesh/transport.key"),
+            };
+            std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+            let member = ([7u8; 32], "00000000-0000-4000-8000-0000000000a7");
+            std::fs::write(&paths.snapshot, snapshot_bytes(&root, 1, &[member], &[])).unwrap();
+            let mut cfg = config(&paths, inert_keepalive(), vec![]);
+            cfg.root_sha256 = root_sha256;
+            let (events, mut fed) = mpsc::unbounded_channel();
+            cfg.events = Some(events);
+            match MeshSupervisor::start(cfg).await {
+                Ok(_) => {
+                    assert!(starts, "started on another mesh's root");
+                    assert!(
+                        matches!(
+                            fed.try_recv(),
+                            Ok(MeshEvent::SnapshotInstalled { epoch: 1, .. })
+                        ),
+                        "INSTRUMENT: a start that goes on installs this list"
+                    );
+                }
+                Err(MeshStartError::OtherRoot { path }) => {
+                    assert!(!starts, "refused its own root");
+                    assert_eq!(path, paths.root_pub.display().to_string());
+                    assert!(
+                        fed.try_recv().is_err(),
+                        "the list was installed before the refusal"
+                    );
+                }
+                Err(other) => panic!("{other}"),
+            }
+        }
     }
 
     /// H7 (byzantion/10.5a): an entitlement deny forces ONE immediate refetch

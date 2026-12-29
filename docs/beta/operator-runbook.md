@@ -867,11 +867,12 @@ off before step 2, and on again at the end of step 6.
    `proxd join root-pub.sec1 snapshot-1.bin` with the phone's two files. It
    asks for 16 characters: the tester types the Fingerprint from "Show root
    key QR + fingerprint", not the "Public key" line of the phone's first
-   screen. With these two files `proxd join` prints no coordinator entry, and
-   says so. Add the `[mesh]` line it prints and the lines of
+   screen. With these two files `proxd join` writes no settings file, and
+   says so. Add a `[mesh]` line and the lines of
    [`seat-config.toml`](seat-config.toml) to the machine's `config.toml`,
-   with agora-beta's endpoint id in place of the zeros, then turn the switch
-   on again. The join code it shows at the end is not needed: the phone has
+   with agora-beta's endpoint id in place of the zeros, and leave out the
+   coordinator lines that `proxd join` prints: their values are not filled in.
+   Then turn the switch on again. The join code it shows at the end is not needed: the phone has
    no place to type it yet. Then the tester opens the app's Fleet pane: under
    Coordinator, the row that begins with the first 8 characters of
    agora-beta's endpoint id must show Connected "yes". That says only that
@@ -912,7 +913,7 @@ which it was run, before step 7:
 
 - turns the "Start the daemon at login" switch off, as before step 2;
 - takes the whole `[mesh]` table out of `config.toml`, with everything under
-  it: the line that `proxd join` printed, a relay choice made in the app's
+  it: the `[mesh]` line, a relay choice made in the app's
   Fleet pane, and the `[mesh.entitlement]` and `[[mesh.coordinators]]`
   tables. Where nothing was added yet, there is nothing to take out. This
   comes first because `proxd leave` reads `config.toml` and stops at a
