@@ -8,7 +8,7 @@
 //! signs and holds no key custody; the phone's diff + replay ledger stay
 //! the gate. `spikes/iroh-mesh/src/ceremony.rs` is the reference
 //! implementation — parity is FIXTURE-pinned in this module's tests (no
-//! spike import, no shared crate until a third composer exists).
+//! spike import, no shared crate; LLM Root, the third composer, shares none).
 //!
 //! Members go in VERBATIM from a fresh tag-98 read at compose time, as
 //! `existing[]` rows (`uuid` = the tag-98 `device_uuid`, keys as rendered

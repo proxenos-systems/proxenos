@@ -356,7 +356,7 @@ An Android app that composes a renewal follows these rules:
    words.
 7. A record that is missing, unreadable or went backwards refuses, and so does one without
    members. A refusal opens nothing, and a request that is open stays as it is, with the names
-   typed into it. An error later, while the review opens, leaves no request open.
+   typed into it. The same holds for an error later, when the review reads the record again.
 8. The review says where its request came from. It goes by what this phone last signed: a change
    that was signed and never installed is renewed with the rest, and the review shows no row for
    it. The line under the button says "this phone's last list".

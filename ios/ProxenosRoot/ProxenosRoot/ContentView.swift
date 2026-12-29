@@ -654,31 +654,26 @@ final class CeremonyModel {
     }
 
     /// Prepares a renewal from this phone's records and opens its review, in
-    /// the place of a request that is open. One that is refused before that
-    /// leaves the open request as it is, with the names typed into it. True
-    /// when the renewal's own review opened.
+    /// the place of a request that is open. One that is refused leaves the
+    /// open request as it is, with the names typed into it: for a request
+    /// without new machines, `review` throws only before it changes anything.
+    /// True when the renewal's own review opened.
     @discardableResult
     func renew() -> Bool {
-        let prepared: CeremonyRequest
         do {
             lookForRoot()
-            prepared = try Renewal.request(
+            let prepared = try Renewal.request(
                 from: CeremonyEngine.StoredRecords(in: store), rootExists: rootExists)
+            try review(prepared, from: .thisPhone)
+            return true
         } catch {
             lastError = PresentedError(error)
             return false
         }
-        do {
-            try review(prepared, from: .thisPhone)
-            return true
-        } catch {
-            refuse(error)
-            return false
-        }
     }
 
-    /// After a request whose review did not open none is open, not even an
-    /// earlier one.
+    /// After a request from a file whose review did not open none is open, not
+    /// even an earlier one.
     private func refuse(_ error: Error) {
         request = nil
         reviewed = nil
