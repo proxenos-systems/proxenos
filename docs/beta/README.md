@@ -23,6 +23,13 @@ hands. You don't have to buy anything at all. Your access is a **free grant
 of 90 days or less**, which the operator adds for your mesh's root and can
 renew.
 
+## It may ask your age
+
+LLM Root is for adults. If Apple says that the law where you are requires an age
+check, Apple asks you to share your age range before you create a root. If the
+app then stays on "LLM Root is for adults", check that you are online, tap "Try
+again" and share your age range. If it still stays closed, tell the operator.
+
 ## What the beta records
 
 | What | What's in it | Where it's kept | For how long |

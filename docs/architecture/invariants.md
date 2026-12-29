@@ -4948,7 +4948,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   is load-bearing, not incidental. The relay-subscription pane adds
   **exactly two origins**: the entitlement service (the app's own egress)
   and StoreKit (OS-mediated, no app-level socket); these are the app's own
-  network origins. Since 2026-11-04 the pane also lets the user open a third
+  network origins.
+  Until the phone holds a root, the app also asks Apple through the system,
+  as it does StoreKit, whether the law requires an age check, and if it
+  does, for the person's age range (`AgeCheck.swift` alone;
+  owed/release-readiness/t13/69). That opens no app-level socket and adds
+  no origin of the app's own.
+  Since 2026-11-04 the pane also lets the user open a third
   host, `www.proxenos.systems`, in Safari: the two pinned policy URLs below.
   In a build without a sale it is "Relay options": those two links, and
   neither origin. The app opens no socket to it. The rules:

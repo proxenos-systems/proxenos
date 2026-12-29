@@ -13,7 +13,9 @@ Three pieces, one build order:
   Secure Enclave root key and signs ceremonies; it makes one bounded network
   call (the entitlement client), only in a build that offers the subscription,
   and its only system URL hand-offs are the relay page's two pinned policy
-  links (Terms of Service, Privacy Policy), which open in Safari.
+  links (Terms of Service, Privacy Policy), which open in Safari. Until the
+  phone holds a root, it also asks Apple whether the law requires an age check,
+  and if it does, for the person's age range (`AgeCheck.swift`).
 - `tools/assert-bounded-egress.sh` — the tripwire for that bound, runbook-
   invoked before any change under `ios/`; CI's `agent-hooks` job also runs
   it on the real tree against the change's base. Its output belongs in the
@@ -21,7 +23,8 @@ Three pieces, one build order:
 - `tools/test-assert-bounded-egress.sh` — the mutation harness proving that
   tripwire's checks 3 to 7 still fire; CI's `agent-hooks` job runs it.
 - `tools/test-archive-licences.sh` — the table over the licence page and the
-  archive check, against fakes; macOS only, not in CI.
+  archive check (licence texts, age capability, SDK), against fakes; macOS
+  only, not in CI.
 - `tools/simulator-tests.sh` — the app's unit tests on an iOS simulator with
   every environment-gated test armed. CI's `ios` lane runs it; so can you.
 
@@ -86,6 +89,13 @@ on it. The id is not a secret: it ships in every signed build. A simulator
 build still needs `CODE_SIGNING_ALLOWED=NO` and `ARCHS=arm64` (the
 xcframework has no x86_64 simulator slice).
 
+**The age capability.** `ProxenosRoot.entitlements` gives every configuration of
+the app Apple's Declared Age Range capability, which the age check needs. Both
+App IDs must have it in Apple's developer portal. A signed build with automatic
+signing may switch it on there by itself, `ios/tools/archive.sh` included, so the
+first one is a step in the portal too. In the iOS 26.5 simulator Apple gave a
+build without it no answer, and the app then opens for everybody.
+
 Never install a build from this layout on a device that holds the old
 personal-team app outside the cutover windows (W2/W3): iOS refuses a
 same-id upgrade across teams, and the fix it invites (deleting the old app)
@@ -107,12 +117,15 @@ or any other team). It builds the xcframework, archives, and exports an
 `.ipa` for App Store Connect (`destination export`: it never uploads),
 then writes `archive-record.txt` beside it (ring, scheme, configuration,
 commit, version and build number, bundle id, Xcode, the `.ipa`'s SHA-256; no
-signing material). Before the export it refuses an archive whose app does not
+signing material). Before the export it refuses an archive whose app is not
+signed with the Declared Age Range capability, is not built with the SDK of
+iOS 27 or newer (an older one does not know two of Apple's errors), or does not
 carry `NOTICE` and the licence texts this build generated, as files and in its
 Settings page, and it refuses the exported `.ipa` the same way, before the
 record. `ios/tools/archive.sh --check-archive PATH` makes only that check, on an
 `.xcarchive` or an `.ipa`, against what `ios/mesh-cert-ffi/target/` holds now.
-An archive made in Xcode itself is not checked: run that on it. `--print`
+An archive made in Xcode itself is not checked: run that on it. (The code itself
+refuses a Beta or Release build by an Xcode older than 27.) `--print`
 resolves and checks everything and prints the commands without building; it
 reports a team that is not the PBC team's id instead of refusing, so it still
 runs on such a project.

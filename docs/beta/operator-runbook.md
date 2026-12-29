@@ -793,9 +793,11 @@ ago, wait until it is more. Build the two tools that step 5 runs:
 ```
 
 1. **The root.** The tester creates the root in LLM Root Beta, in a build
-   that has the shorter no-key line (owed t13/85, point 3). The phone writes
-   the root's public key, `root-pub.sec1`, only when it signs, so the comp
-   grant (A9) waits for step 5.
+   that has the shorter no-key line (owed t13/85, point 3). Where Apple says
+   that an age check is required, it asks the tester for the age range first.
+   If the tester declines, the app does not open, and no root can be created.
+   The phone writes the root's public key, `root-pub.sec1`, only when it
+   signs, so the comp grant (A9) waits for step 5.
 
 **Where `proxd` is.** On a Mac it is inside the app:
 `/Applications/Proxenos.app/Contents/MacOS/proxd`. On Linux the app keeps a

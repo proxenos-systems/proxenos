@@ -1571,6 +1571,11 @@ the close commit green on all lanes.
    app opens no socket to the third host. invariants.md's bounded-egress
    bullet and `assert-bounded-egress.sh` check 6 pin the two URLs. This
    criterion's close is not re-opened.*
+   *Note 2026-12-28: until the phone holds a root, the app also asks Apple
+   through the system whether an age check is required, and then for the
+   person's age range (owed/release-readiness/t13/69). It opens no
+   app-level socket. The two origins this criterion counts are the purchase
+   screen's. This criterion's close is not re-opened.*
 9. Zero new wire surface: audit kinds 51 (CI-checked citations
    unchanged until close), IPC tag 99 free, grant 27 free, root
    migrations end at 0006; the tag-98 append decodes old-writer (10.5a).

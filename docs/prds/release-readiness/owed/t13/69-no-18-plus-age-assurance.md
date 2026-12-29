@@ -13,46 +13,55 @@
 - **The Declared Age Range check, where a law requires it.** Texas SB 2420 requires it now;
   California from 2027-01-01; Alabama from 2027-01-01, not enforced before its rules; Utah from
   2027-05-06, moved from 2026 by its HB 498 of 2026; Louisiana from 2027-07-01, moved from 2026 by
-  its HB 977 of 2026.
+  its Act 185 of 2026 (HB 977, Section 6).
 - **Until the phone holds a root**, the app opens only if no check is required, if Apple cannot
-  say so, or if Apple reports 18 or older. A phone with a root is never asked, so that its owner
-  can always remove a stolen machine. A phone whose keychain cannot say whether a root is there is
-  not asked either, and the app opens: the root may be there.
+  say so, if Apple reports 18 or older, or if Apple cannot give an age. It stays closed if Apple
+  reports an age under 18 or a network fault, or if the person declines. A phone with a root is
+  never asked, so that its owner can always remove a stolen machine. A phone whose keychain cannot
+  say whether a root is there is not asked either, and the app opens: the root may be there.
 - **The App Store age rating is overridden to 18+.**
 
 ## What is built
 
-`ios/ProxenosRoot/ProxenosRoot/AgeCheck.swift` holds the check and its one screen. **Nothing
-calls it yet**, and LLM Root does not have Apple's Declared Age Range capability.
+`ios/ProxenosRoot/ProxenosRoot/AgeCheck.swift` holds the check and its one screen. `AgeGate` stands
+in front of the app, with one `AgeCheck` for all windows. Every configuration of the app has Apple's
+Declared Age Range capability, and `ios/tools/archive.sh` refuses an archive without it. The limit of
+5 seconds runs only while the app is in front of the person.
+
+Two of Apple's errors, the network fault and the introduction declined, are known only from the SDK
+of iOS 27 on. A build with an older one takes them for "cannot give an age" and opens, so
+`archive.sh` refuses it, and the code itself refuses a Beta or Release build by an older Xcode. CI
+makes a Debug build with the SDK of iOS 26.5 today: it does not compile those lines, which stand
+inside `#if compiler(>=6.4)`. The `#if` goes once CI's machine has Xcode 27.
 
 In the iOS 26.5 simulator, without the capability, Apple's query whether a check is required gave no
-answer (20 seconds, and 18 minutes in another try). The app then opens after the check's limit of 5
-seconds.
+answer (20 seconds, and 18 minutes in another try). The app then opens after the limit. With the
+capability and without an Apple account, the simulators of iOS 26.5 and 27.0 say at once that a
+check is required. They do not show the question for the age, and give the error `notAvailable`.
+The app then opens.
 
 ## What is left
 
-1. One change that puts `AgeGate` in front of the app and adds the capability for both app ids,
-   with a check in `ios/tools/archive.sh` that refuses an archive without it. All windows of the
-   app share one `AgeCheck`: on an iPad, a root made in one window must open the others too.
-2. One attended run on an iPhone that holds no real root, before that change merges: Apple's
-   sandbox answers; the time from the start to the open app, with the capability and without a
-   root; and that a root made by a build without the capability still signs in a build with it.
-   If the phone gives no answer either, the change does not merge. No build with the capability
-   goes over a real root before that.
-3. With that change, two things that the check does not settle yet. The 5 seconds may go on while
-   iOS has the app suspended, so somebody who leaves the app at the start and comes back may find it
-   open before Apple has answered: only time in front of the person should count, and the attended
-   run tries it. And the bounded-egress rule in `docs/architecture/invariants.md`, and criterion 8
-   of byzantion/phase-10 by a dated note, have to name Apple's age query, a system query like
-   StoreKit's.
-4. The age rating, at the App Store submission.
+1. One attended run on a device that holds no real root, before the change that switches the check on
+   merges: Apple's sandbox answers; the time from the start to the open app; the app left at the
+   start and opened again; a second window while Apple's question is on the screen, and that question
+   left or swiped away; the app without a network; and that a root made by a build without the
+   capability still signs in a build with it. If the device gives no answer either, or if declining to
+   share opens the app, the change does not merge. No build with the capability goes over a real root
+   before that.
+2. At the App Store submission: the age rating, and a privacy policy that says the app asks Apple for
+   the age range and keeps no answer (drafted 2026-12-28, for counsel under
+   `owed/release-readiness/t13/71`).
 
 ## Bounds
 
 - The premise that TestFlight is outside SB 2420 is unconfirmed until counsel's review
   (`owed/release-readiness/t13/71`). Counsel is also asked whether a check until the root exists is
-  enough, given Texas' "each user" and California's request at launch, and whether starting the
-  relay sale is a "significant change" that needs a notice in the app
+  enough, given Texas' "each user" and California's request at launch; whether asking at each start
+  until then is too often, since Louisiana's R.S. 51:1773(B) limits such requests; and whether
+  starting the relay sale is a "significant change" that needs a notice in the app
   (`owed/release-readiness/t14/09`).
-- Somebody under 18 who sets the app up while Apple cannot answer is not asked again.
-- The dates are as of 2026-12-28. Re-check them when the capability is added.
+- Somebody under 18 who sets the app up while Apple cannot answer is not asked again. Signing out of
+  the Apple account first is one way there; before iOS 27, which has no error of its own for a
+  network fault or for declining at Apple's introduction, those two may be others.
+- The dates are as of 2026-12-28. Re-check them at the App Store submission.

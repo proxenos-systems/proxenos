@@ -57,8 +57,10 @@
 #               nothing; a team that is not the PBC team's id is reported,
 #               not refused, and a dirty tree is allowed
 #        ios/tools/archive.sh --check-archive PATH
-#   only judges PATH, an .xcarchive or an .ipa: it must carry NOTICE and the
-#   licence texts, as files and in the app's Settings page. It compares with
+#   only judges PATH, an .xcarchive or an .ipa: its signature must hold the
+#   Declared Age Range capability, it must be built with the SDK of iOS 27 or
+#   newer, and it must carry NOTICE and the licence texts, as files and in
+#   the app's Settings page. It compares with
 #   what ios/mesh-cert-ffi/target/ holds NOW, and refuses when that holds no
 #   texts, so a build since the archive can make a good one refuse. Builds
 #   and signs nothing. An archive run makes the same check on its archive,
@@ -86,11 +88,24 @@ usage() { echo "usage: $0 <production|beta> [--build-number N] [--out DIR] [--pr
 # generated in target/ and to the repository's NOTICE. build-ios.sh refuses
 # without its tools, but Xcode links and copies whatever an opted-out build
 # left, so the finished app is what is judged.
+#
+# And its signature must hold the Declared Age Range capability (owed t13/69):
+# Apple gave a build without it no answer (iOS 26.5 simulator), and the app then
+# opens for everybody. Read from the signature, which is what iOS goes by.
+# An SDK older than iOS 27's does not know two of Apple's errors, so a build with
+# one opens the app on a network fault (AgeCheck.swift); Xcode writes the SDK's
+# version into the app.
 TEXTS="$REPO_ROOT/ios/mesh-cert-ffi/target/THIRD-PARTY-LICENSES.txt"
 check_app() { # <app dir> <what holds it> <what to do about a refusal>
-    local bundle="$1/Settings.bundle" i=0 want
+    local bundle="$1/Settings.bundle" i=0 want sdk
     [ -s "$TEXTS" ] || fail "no licence texts at $TEXTS to compare $2 with: run ios/mesh-cert-ffi/build-ios.sh; $3"
     [ -d "$1" ] || fail "$2 holds no ${1##*/}; $3"
+    [ "$(codesign -d --entitlements - --xml "$1" 2>/dev/null \
+        | plutil -extract 'com\.apple\.developer\.declared-age-range' raw -o - - 2>/dev/null)" = true ] \
+        || fail "$2 is not signed with the Declared Age Range capability, which the age check needs; $3"
+    sdk="$(plutil -extract DTPlatformVersion raw -o - "$1/Info.plist" 2>/dev/null)" || sdk="none named"
+    [ "${sdk%%.*}" -ge 27 ] 2>/dev/null \
+        || fail "$2 is not built with the SDK of iOS 27 or newer ($sdk), which the age check needs; $3"
     cmp -s "$TEXTS" "$bundle/THIRD-PARTY-LICENSES.txt" \
         || fail "$2 does not carry this build's licence texts (Settings.bundle/THIRD-PARTY-LICENSES.txt is missing or differs from $TEXTS); $3"
     cmp -s "$REPO_ROOT/NOTICE" "$bundle/NOTICE" \
@@ -122,7 +137,7 @@ if [ "${1:-}" = --check-archive ]; then
     [ $# -eq 2 ] || usage
     path="${2%/}" # tab completion ends an .xcarchive, a directory, in a slash
     check_archive "$path" "it must not leave the PBC"
-    echo "archive.sh: $path carries NOTICE and the licence texts, in its Settings page too (compared with what $TEXTS holds now)"
+    echo "archive.sh: $path has the Declared Age Range capability, is built with the SDK of iOS 27 or newer, and carries NOTICE and the licence texts, in its Settings page too (compared with what $TEXTS holds now)"
     exit 0
 fi
 
@@ -285,7 +300,7 @@ export_cmd=(xcodebuild -exportArchive -archivePath "$archive"
 
 if $PRINT_ONLY; then
     echo
-    echo "would run (after ios/mesh-cert-ffi/build-ios.sh, which must make the licence texts; the archive, then the .ipa, is checked for them):"
+    echo "would run (after ios/mesh-cert-ffi/build-ios.sh, which must make the licence texts; the archive, then the .ipa, is checked for them, for the Declared Age Range capability and for its SDK):"
     printf '  '; printf '%q ' "${archive_cmd[@]}"; echo
     printf '  '; printf '%q ' "${export_cmd[@]}"; echo
     exit 0

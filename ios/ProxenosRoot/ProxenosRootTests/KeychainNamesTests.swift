@@ -119,14 +119,14 @@ struct KeychainNamesTests {
     func theAgeCheckAsksOnlyWhereNoRootIsStored() async {
         Self.clear()
         let empty = AgeCheck(isRequired: { true })
-        await empty.run { nil }
+        await empty.run { .declined }
         #expect(empty.door == .closed)
 
         Self.clear()
         Self.add("mesh-root-se-key", Data("the key".utf8))
         defer { Self.clear() }
         let stored = AgeCheck(isRequired: { true })
-        await stored.run { nil }
+        await stored.run { .declined }
         #expect(stored.door == .open)
     }
 }

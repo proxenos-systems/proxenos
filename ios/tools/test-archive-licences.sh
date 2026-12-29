@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# The table over LLM Root's licence page (owed t13/59): what
-# ios/mesh-cert-ffi/build-ios.sh leaves in Settings.bundle, and what
+# The table over LLM Root's licence page (owed t13/59) and its Declared Age
+# Range capability (owed t13/69): what ios/mesh-cert-ffi/build-ios.sh leaves in
+# Settings.bundle, and what
 # `ios/tools/archive.sh --check-archive` refuses. Registered as panoptest's
 # `archive-licences-table` suite.
 #
 # Nothing real is built, archived or signed: the rows run in a scratch
 # repository holding the two scripts, the project file, .gitignore, NOTICE and
-# Root.plist, with fake node, cargo, rustup and xcodebuild on PATH, and judge
+# Root.plist, with fake node, cargo, rustup, xcodebuild and codesign on PATH, and judge
 # made-up archives and .ipa files. The last rows run archive.sh whole against
 # those fakes. plutil, ditto and PlistBuddy are the system's own, so it runs
 # on macOS only and not in CI, whose script tables run on Linux. That Xcode
-# copies the bundle into a real archive is not tested here; archive.sh refuses
-# the archive if it does not.
+# copies the bundle into a real archive, and signs it with the capability, is
+# not tested here; archive.sh refuses the archive if it does not.
 # One line per row, PASS/FAIL; exit 1 if any row failed.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
@@ -40,6 +41,7 @@ cp ios/mesh-cert-ffi/build-ios.sh "$R/ios/mesh-cert-ffi/"
 cp NOTICE .gitignore "$R/"
 cp ios/ProxenosRoot/ProxenosRoot.xcodeproj/project.pbxproj "$R/ios/ProxenosRoot/ProxenosRoot.xcodeproj/"
 cp ios/ProxenosRoot/ProxenosRoot/Settings.bundle/Root.plist "$BUNDLE/"
+cp ios/ProxenosRoot/ProxenosRoot/ProxenosRoot.entitlements "$R/ios/ProxenosRoot/ProxenosRoot/"
 R="$(cd "$R" && pwd -P)"
 BUNDLE="$R/ios/ProxenosRoot/ProxenosRoot/Settings.bundle"
 TEXTS="$R/ios/mesh-cert-ffi/target/THIRD-PARTY-LICENSES.txt"
@@ -69,20 +71,31 @@ case " $* " in
     out="$(arg_after -exportPath "$@")"
     mkdir -p "$out" "$TMPDIR/payload/Payload"
     cp -R "$(arg_after -archivePath "$@")/$app" "$TMPDIR/payload/Payload/"
+    [ "${FAKE_IPA_WITHOUT_AGE:-}" != 1 ] || rm "$TMPDIR/payload/Payload/ProxenosRoot.app/fake-signature"
     [ "${FAKE_IPA_WITHOUT_TEXTS:-}" != 1 ] || rm -r "$TMPDIR/payload/Payload/ProxenosRoot.app/Settings.bundle"
     ditto -c -k "$TMPDIR/payload" "$out/ProxenosRoot.ipa"
     rm -r "$TMPDIR/payload" ;;
   *" archive "*)
     a="$(arg_after -archivePath "$@")"
     mkdir -p "$a/$app"
+    [ "${FAKE_ARCHIVE_WITHOUT_AGE:-}" = 1 ] || cp ios/ProxenosRoot/ProxenosRoot/ProxenosRoot.entitlements "$a/$app/fake-signature"
+    cp "$FAKE_INFO" "$a/$app/Info.plist"
     [ "${FAKE_ARCHIVE_WITHOUT_TEXTS:-}" = 1 ] || cp -R ios/ProxenosRoot/ProxenosRoot/Settings.bundle "$a/$app/" ;;
   *) echo "fake xcodebuild: $*" >&2; exit 64 ;;
 esac
+EOF
+# What an app is signed with: the plist beside it, or nothing.
+cat >"$T/bin/codesign" <<'EOF'
+#!/bin/sh
+[ "$1 $2 $3 $4" = "-d --entitlements - --xml" ] || { echo "fake codesign: $*" >&2; exit 64; }
+cat "$5/fake-signature"
 EOF
 printf '#!/bin/sh\nexit 0\n' >"$T/bin/cargo-about"
 printf '#!/bin/sh\nexit "${FAKE_RUSTUP_RC:-0}"\n' >"$T/bin/rustup"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$FAKE_CARGO_LOG"\n' >"$T/bin/cargo"
 chmod +x "$T"/bin/*
+printf '{"DTPlatformVersion": "27.3"}' | plutil -convert xml1 -o "$T/Info.plist" - || exit 3
+export FAKE_INFO="$T/Info.plist"
 export PATH="$T/bin:$PATH" TMPDIR="$T/tmp" FAKE_CARGO_LOG="$T/cargo.log"
 unset CARGO_TARGET_DIR CARGO_ABOUT PROXENOS_ALLOW_NO_LICENCES PROXENOS_REQUIRE_LICENCES GITHUB_ACTIONS
 
@@ -148,6 +161,8 @@ archive() {
   APP="$A/Products/Applications/ProxenosRoot.app"
   mkdir -p "$APP"
   cp -R "$BUNDLE" "$APP/"
+  cp "$R/ios/ProxenosRoot/ProxenosRoot/ProxenosRoot.entitlements" "$APP/fake-signature"
+  cp "$FAKE_INFO" "$APP/Info.plist"
 }
 # The same app as an .ipa, in I.
 ipa() {
@@ -157,10 +172,10 @@ ipa() {
   ditto -c -k "$T/i-$n" "$I"
 }
 archive
-row "a complete archive passes, and says what it was compared with" 0 "archive.sh: $A carries NOTICE and the licence texts, *\\(compared with what $TEXTS holds now\\)" judge "$A"
-row "the same archive with a trailing slash, as tab completion leaves it: passes" 0 "archive.sh: $A carries NOTICE and the licence texts, *" judge "$A/"
+row "a complete archive passes, and says what it was compared with" 0 "archive.sh: $A has the Declared Age Range capability, is built with the SDK of iOS 27 or newer, and carries NOTICE and the licence texts, *\\(compared with what $TEXTS holds now\\)" judge "$A"
+row "the same archive with a trailing slash, as tab completion leaves it: passes" 0 "archive.sh: $A has the Declared Age Range capability, is built with the SDK of iOS 27 or newer, and carries NOTICE and the licence texts, *" judge "$A/"
 ipa
-row "a complete .ipa passes" 0 "archive.sh: $I carries NOTICE and the licence texts, *" judge "$I"
+row "a complete .ipa passes" 0 "archive.sh: $I has the Declared Age Range capability, is built with the SDK of iOS 27 or newer, and carries NOTICE and the licence texts, *" judge "$I"
 archive; rm -r "$APP/Settings.bundle"
 row "no Settings.bundle: refused" 1 "FAIL: $A does not carry this build's licence texts *" judge "$A"
 ipa
@@ -182,6 +197,22 @@ archive; plutil -replace PreferenceSpecifiers.0.FooterText -string short "$APP/S
 row "a page whose NOTICE is cut: refused" 1 "FAIL: $A has no Settings page holding NOTICE whole *" judge "$A"
 archive; plutil -replace PreferenceSpecifiers.1.FooterText -string short "$APP/Settings.bundle/Licences.plist"
 row "a page whose texts are cut: refused" 1 "FAIL: $A has no Settings page holding THIRD-PARTY-LICENSES.txt whole *" judge "$A"
+archive; rm "$APP/fake-signature"
+row "a signature without entitlements: refused" 1 "FAIL: $A is not signed with the Declared Age Range capability, *" judge "$A"
+ipa
+row "an .ipa without them: refused" 1 "FAIL: $I is not signed with the Declared Age Range capability, *; it must not leave the PBC" judge "$I"
+archive; plutil -remove 'com\.apple\.developer\.declared-age-range' "$APP/fake-signature"
+row "entitlements without the capability: refused" 1 "FAIL: $A is not signed with the Declared Age Range capability, *" judge "$A"
+archive; plutil -replace 'com\.apple\.developer\.declared-age-range' -bool NO "$APP/fake-signature"
+row "the capability set to false: refused" 1 "FAIL: $A is not signed with the Declared Age Range capability, *" judge "$A"
+for sdk in 26.5 9.0 x; do
+  archive; plutil -replace DTPlatformVersion -string "$sdk" "$APP/Info.plist"
+  row "built with SDK $sdk: refused" 1 "FAIL: $A is not built with the SDK of iOS 27 or newer ($sdk), *" judge "$A"
+done
+archive; plutil -replace DTPlatformVersion -string 27.0 "$APP/Info.plist"
+row "built with SDK 27.0, the first that knows them: passes" 0 "archive.sh: $A has the Declared Age Range capability, *" judge "$A"
+archive; rm "$APP/Info.plist"
+row "no SDK named: refused" 1 "FAIL: $A is not built with the SDK of iOS 27 or newer (none named), *" judge "$A"
 archive; mv "$APP" "$A/Products/Applications/Other.app"
 row "no ProxenosRoot.app: refused" 1 "FAIL: $A holds no ProxenosRoot.app; *" judge "$A"
 row "neither an .xcarchive nor an .ipa: refused" 1 "FAIL: $R/NOTICE is neither an .xcarchive nor an .ipa" judge "$R/NOTICE"
@@ -208,6 +239,13 @@ FAKE_ARCHIVE_WITHOUT_TEXTS=1 row "an archive without the texts: refused" 1 "FAIL
 is "that refusal came before the export" test ! -e "$T/out-2/export"
 FAKE_IPA_WITHOUT_TEXTS=1 row "an exported .ipa without the texts: refused" 1 "FAIL: *.ipa does not carry this build's licence texts *; do not upload it" whole out-3
 is "that refusal left no record" test ! -e "$T/out-3/archive-record.txt"
+FAKE_ARCHIVE_WITHOUT_AGE=1 row "an archive without the capability: refused" 1 "FAIL: *.xcarchive is not signed with the Declared Age Range capability, *; nothing was exported" whole out-5
+is "that refusal came before the export too" test ! -e "$T/out-5/export"
+FAKE_IPA_WITHOUT_AGE=1 row "an exported .ipa without the capability: refused" 1 "FAIL: *.ipa is not signed with the Declared Age Range capability, *; do not upload it" whole out-6
+is "that refusal left no record either" test ! -e "$T/out-6/archive-record.txt"
+printf '{"DTPlatformVersion": "26.5"}' | plutil -convert xml1 -o "$T/Info-26.plist" - || exit 3
+FAKE_INFO="$T/Info-26.plist" row "an archive built with SDK 26.5: refused" 1 "FAIL: *.xcarchive is not built with the SDK of iOS 27 or newer (26.5), *; nothing was exported" whole out-7
+is "that refusal came before the export as well" test ! -e "$T/out-7/export"
 CARGO_ABOUT=no-such-tool PROXENOS_ALLOW_NO_LICENCES=1 row "an inherited opt-out without the tools: refused at the build" 1 "FAIL: ios/mesh-cert-ffi/build-ios.sh failed" whole out-4
 is "that refusal came before the archive" test -z "$(ls "$T/out-4" 2>/dev/null)"
 
