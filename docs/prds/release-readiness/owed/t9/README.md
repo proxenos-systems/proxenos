@@ -378,7 +378,7 @@
 
 **[187](./187-the-linux-guest-refuses-timer-create.md)** The Linux guest refuses `timer_create` — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/188: unfiled -->
+**[188](./188-the-provenance-records-of-the-dmg-and-the-appimage-have-not-been-made-by-a-release-run.md)** The provenance records of the DMG and the AppImage have not been made by a release run — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/189: unfiled -->
 

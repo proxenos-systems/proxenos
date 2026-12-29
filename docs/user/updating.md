@@ -35,7 +35,7 @@ https://github.com/proxenos-systems/proxenos/issues
 
 1. On the releases page, open the newest version and download the file that ends in `.AppImage`, not
    the one that ends in `.AppImage.tar.gz`. Take it only from that page: Linux does not check it for
-   you.
+   you. If the release's text says how to check where the file comes from, do that before you start it.
 2. Quit the Proxenos app.
 3. Allow the new file to run: `chmod +x Proxenos_<version>_amd64.AppImage`.
 4. Start it. When it works, delete the old file. If a menu entry starts the old file, change it.

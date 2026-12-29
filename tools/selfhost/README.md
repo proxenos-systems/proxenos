@@ -243,7 +243,8 @@ being exact about, because both are easy to overstate:
   build first; use `rollback` to select the existing `lkg`. An unreferenced
   stamp can still be rebuilt, removing any helpers the new build lacks.
 
-**Prerequisites:** `gh`, authenticated. It is needed for `latest` and tag
+**Prerequisites:** `gh`, authenticated. It should be 2.102.0 or newer: older ones
+compare the tag and the workflow less strictly. It is needed for `latest` and tag
 fetches *and* to verify provenance on a local file, so a local path is not
 credential-free. No `jq` is required: the commit binding is enforced by `gh
 attestation verify --source-digest`, not by parsing JSON here.
