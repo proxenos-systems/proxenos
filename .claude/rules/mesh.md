@@ -142,6 +142,11 @@ only cross-cutting rules.
   handshake-proven submitter, signature before epoch; one refusal; no per-root
   charge; a per-source cap before the handshake, its own relay setting;
   RAM-only bar debug lines, off by default.
+- A filled hosted slot is bounded: 512 connections for a mesh, 8 for an
+  endpoint (its oldest is closed), 640 and 16 with those marked for closing. A
+  certificate pass, except the boot file's, runs off the workers, one at a time
+  for a mesh; the checks ahead of it can only refuse or answer "already
+  current".
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
   `FleetPeer` attribution); the host listener gained nothing.
 - A FIRST bind on the Apple rail confirms liveness with the App Store Server

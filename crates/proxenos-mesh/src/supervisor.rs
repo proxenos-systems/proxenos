@@ -1413,7 +1413,8 @@ pub(crate) struct RelayHealth {
 pub(crate) enum DenyClass {
     /// `entitlement: …` — a billing fact.
     Entitlement,
-    /// `unauthorized: …` — membership or warming contention, NOT billing.
+    /// `unauthorized: …` — membership, warming contention or a full mesh, NOT
+    /// billing.
     Unauthorized,
     /// Anything else: a transport failure, a proxy error, an unknown string.
     Transient,

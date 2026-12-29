@@ -19,8 +19,9 @@
 //! The `slot` attribution field (byzantion/10.2) is `skip_serializing_if =
 //! Option::is_none`, so the four single-mesh kinds (`allow`, `deny`,
 //! `disconnect`, `revocation_disconnect`) emit lines byte-identical to
-//! pre-10.2; the six hosted kinds (`entitlement_deny`, `entitlement_disconnect`,
-//! `slot_created`, `slot_filled`, `warming_expired`, `slot_pruned`) carry it.
+//! pre-10.2; the seven hosted kinds (`entitlement_deny`, `entitlement_disconnect`,
+//! `slot_created`, `slot_filled`, `warming_expired`, `slot_pruned`,
+//! `ceiling_disconnect`) carry it.
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};

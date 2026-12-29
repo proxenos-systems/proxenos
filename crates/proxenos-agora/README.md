@@ -237,6 +237,14 @@ door_per_source_live_conns = 4   # the door's; absent means 4
 - Wiring `systemctl reload` to SIGUSR1 is the box's own unit file's choice;
   agora does not set it.
 
+## The hosted relay's ceilings for one mesh
+
+One mesh may hold 512 connections on a hosted relay and one machine 8, or 640
+and 16 with those already marked for closing. These ceilings are fixed: no
+setting changes them. The journal line `mesh_at_capacity` says that a member's
+connection was refused at one of them; it comes at most once a minute for each
+mesh, with the number refused since the last such line and no name.
+
 ## The hosted coordinator's endpoint is replaced
 
 A hosted relay closes its coordinator's endpoint and binds a new one under the

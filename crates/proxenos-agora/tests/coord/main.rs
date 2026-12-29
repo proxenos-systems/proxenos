@@ -38,6 +38,7 @@ mod door_measure;
 mod door_run;
 mod door_slots_measure;
 mod local_twin;
+mod mesh_ceiling;
 mod nonmember_candidates;
 mod path_open_spin;
 mod relay_liveness;

@@ -118,13 +118,32 @@ pub const WARMING_MAX_CONCURRENT: usize = 2;
 /// `live` is non-empty, so the exposure was always at most `warming_secs` plus
 /// a sweep tick. What this bounds is the COUNT inside that window.
 ///
-/// The membership path (`record_live`) still has no cap: a FILLED slot's
-/// connections belong to signed members, and bounding those would be a
-/// different decision with a different threat model.
+/// A FILLED slot has ceilings of its own (`record_live`): its connections belong
+/// to signed members, and one that already has a connection is seated and loses
+/// its oldest where a warming endpoint is refused.
 pub const WARMING_MAX_LIVE_CONNS: usize = WARMING_MAX_CONCURRENT * 2;
+
+/// Connections of one mesh that count (rr-operator-2834). A machine holds one at
+/// rest and 2 to 4 for a moment when it comes back, so 256 machines may all
+/// change connection at once if none holds more than 2.
+pub const MESH_MAX_CONNS: usize = 512;
+
+/// Connections of one endpoint that count in one mesh.
+pub const ENDPOINT_MAX_CONNS: usize = 8;
+
+/// The hard end for one mesh, the connections marked for closing included. The
+/// sweep that closes them is woken at once, so few are marked at a time; this
+/// many more mean that it does not keep up.
+pub const MESH_HARD_CONNS: usize = MESH_MAX_CONNS + 128;
+
+/// The hard end for one endpoint, the connections marked for closing included.
+pub const ENDPOINT_HARD_CONNS: usize = 2 * ENDPOINT_MAX_CONNS;
 
 /// The least time between two heals of one slot, in seconds.
 const HEAL_EVERY_SECS: u64 = 60;
+
+/// The least time between two lines on one mesh at its ceiling, in seconds.
+const CEILING_LINE_SECS: u64 = 60;
 
 /// Why a publish was refused that got no turn for its certificate pass, found no
 /// room to wait for one, or had its turn while agora was stopping.
@@ -133,6 +152,17 @@ const BUSY_REASON: &str = "busy: the coordinator has no room for this list now";
 /// The key that relayed dials are counted under when no slot can place their
 /// endpoint. No root key hashes to it.
 const UNPLACED: [u8; 32] = [0; 32];
+
+/// One live relay connection of a slot.
+#[derive(Debug, Clone, Copy)]
+struct Seat {
+    endpoint: [u8; 32],
+    /// The order of admission in this slot.
+    nth: u64,
+    /// Marked for closing by a newer connection. The next sweep closes it; until
+    /// then it counts toward the hard ends only.
+    closing: bool,
+}
 
 /// One tenant's slot: a per-root install gate + serving state, its entitlement
 /// horizon, and its live relay connections. See the module docs.
@@ -153,8 +183,13 @@ pub struct MeshSlot {
     /// The operator's boot-seeded slot is pre-filled at startup and NEVER warms
     /// (membership bootstrap; SIGHUP-preserved; never pruned).
     boot_seeded: bool,
-    /// This slot's live relay connections: connection id → endpoint.
-    live: Mutex<HashMap<ConnectionId, [u8; 32]>>,
+    /// This slot's live relay connections.
+    live: Mutex<HashMap<ConnectionId, Seat>>,
+    /// The number of the next connection, taken under `live`.
+    next_seat: AtomicU64,
+    /// When the last line on this mesh's ceiling was written, and how often the
+    /// ceiling was met since.
+    ceiling_line: Mutex<(u64, u64)>,
     /// Whose turn it is to verify a list for this mesh.
     passes: MeshPasses,
     /// When the last heal's pass started ([`HEAL_EVERY_SECS`]).
@@ -211,6 +246,8 @@ impl MeshSlot {
             warming_secs: registry.warming_secs,
             boot_seeded,
             live: Mutex::new(HashMap::new()),
+            next_seat: AtomicU64::new(0),
+            ceiling_line: Mutex::new((0, 0)),
             passes: MeshPasses::new(registry.passes.clone()),
             last_heal: AtomicU64::new(0),
             heal: Arc::new(Semaphore::new(1)),
@@ -269,6 +306,34 @@ impl MeshSlot {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .len()
+    }
+
+    /// The next connection's seat. The caller holds `live`.
+    fn seat(&self, endpoint: [u8; 32]) -> Seat {
+        Seat {
+            endpoint,
+            nth: self.next_seat.fetch_add(1, Ordering::Relaxed),
+            closing: false,
+        }
+    }
+
+    /// Say that this mesh refused a member's connection for its ceiling: a line
+    /// the first time, then at most one in [`CEILING_LINE_SECS`], with the count
+    /// since the last. No endpoint and no mesh is named (the event stream has
+    /// both).
+    pub(crate) fn log_ceiling(&self, now: u64) {
+        let count = {
+            let mut line = self
+                .ceiling_line
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            line.1 += 1;
+            if now.abs_diff(line.0) < CEILING_LINE_SECS {
+                return;
+            }
+            std::mem::replace(&mut *line, (now, 0)).1
+        };
+        tracing::warn!(target: "agora", count, "mesh_at_capacity");
     }
 
     /// The warming predicate: not boot-seeded, membership still empty, and
@@ -378,7 +443,7 @@ impl MeshSlot {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .values()
-                    .any(|seated| seated == peer))
+                    .any(|seat| seat.endpoint == *peer))
     }
 
     /// Per-slot install: the AgoraState gate wholesale (verify-against-pinned-
@@ -641,10 +706,20 @@ pub struct SweptConn {
     /// The owning slot's key.
     pub slot: [u8; 32],
     /// The JSONL kind emitted (`entitlement_disconnect` / `warming_expired` /
-    /// `revocation_disconnect`).
+    /// `revocation_disconnect` / `ceiling_disconnect`).
     pub reason: &'static str,
     /// Whether a live relay connection was actually found and closed.
     pub found: bool,
+}
+
+/// How many connections a sweep closed, for its line in the journal. A close at a
+/// ceiling is left out: a machine that comes back over and over would write a line
+/// each time. The event stream has each of them.
+pub(crate) fn closes_to_log(swept: &[SweptConn]) -> usize {
+    swept
+        .iter()
+        .filter(|s| s.found && s.reason != "ceiling_disconnect")
+        .count()
 }
 
 /// The N-slot registry. See the module docs.
@@ -656,8 +731,13 @@ pub struct SlotRegistry {
     warming_secs: u64,
     sweep_slack_secs: u64,
     events: Arc<EventLog>,
-    /// Woken on any slot install so the run loop sweeps promptly.
+    /// Woken on any slot install, so the run loop sweeps promptly.
     wake: Arc<Notify>,
+    /// The meshes in which a connection was marked for closing since the last
+    /// [`sweep_marked`](Self::sweep_marked).
+    marked: Mutex<HashSet<[u8; 32]>>,
+    /// Woken on every such mark.
+    marked_wake: Arc<Notify>,
     /// Process-lifetime `root_pub_hash → max epoch ever installed` (hardening
     /// H3). NEVER cleared — [`prune`](Self::prune) drops the slot, not the
     /// memory — so a recreated slot's install gate floors at the epoch the
@@ -701,14 +781,22 @@ impl SlotRegistry {
             sweep_slack_secs,
             events,
             wake: Arc::new(Notify::new()),
+            marked: Mutex::new(HashSet::new()),
+            marked_wake: Arc::new(Notify::new()),
             epoch_floors: Arc::new(Mutex::new(HashMap::new())),
             passes: BoxPasses::for_this_box(),
         }
     }
 
-    /// The sweep wake — the run loop awaits this to sweep promptly on install.
+    /// The sweep wake — the run loop awaits this to sweep promptly on an install.
     pub fn wake_handle(&self) -> Arc<Notify> {
         self.wake.clone()
+    }
+
+    /// Woken when a connection is marked for closing: the run loop then sweeps the
+    /// meshes concerned ([`sweep_marked`](Self::sweep_marked)).
+    pub fn marked_handle(&self) -> Arc<Notify> {
+        self.marked_wake.clone()
     }
 
     /// The configured warming window (seconds) — the coord router's session
@@ -827,9 +915,20 @@ impl SlotRegistry {
         self.resolve(&root_pub_hash(authority_sec1))
     }
 
-    /// Record an admitted relay connection against its slot (for sweep
-    /// targeting + `on_disconnect` attribution). Returns `false` iff the slot
-    /// is DETACHED — the caller must re-resolve rather than seat into it.
+    /// Record a member's relay connection against its slot (for sweep targeting
+    /// and `on_disconnect` attribution), within the mesh's ceilings, checked and
+    /// taken under ONE hold of `live`. Returns `false` if the slot is DETACHED —
+    /// the caller must re-resolve rather than seat into it — or if the mesh is
+    /// full for this endpoint; [`MeshSlot::detached`] tells the two apart, as for
+    /// a warming admit.
+    ///
+    /// An endpoint that already has an unmarked connection here is seated at
+    /// either ceiling, and its oldest is marked for a sweep of this mesh, which is
+    /// woken at once: a gate cannot close a connection by itself. So, short of a hard end,
+    /// a machine that comes back on a new path is not kept out by its own old
+    /// connections, and the count does not grow by it. Refused are an endpoint
+    /// with no unmarked one at the mesh's ceiling, and everybody at a hard end,
+    /// where the marked ones count too.
     ///
     /// Lock discipline, shared with [`Self::try_record_warming_live`] and
     /// [`Self::remove_live`]: the slot's `live` map and the registry's
@@ -843,19 +942,50 @@ impl SlotRegistry {
     /// released it before returning the `Arc`. `live` is the ONE lock this and
     /// `prune` share, so taking the decision there makes "observed empty, now
     /// detached" and "checked detached, now seated" mutually exclusive.
-    #[must_use = "a refused seat means the slot was pruned; re-resolve it"]
+    #[must_use = "a refused seat is either a ceiling or a pruned slot; both need a decision"]
     pub fn record_live(&self, slot: &Arc<MeshSlot>, endpoint: [u8; 32], cid: ConnectionId) -> bool {
+        let mut marked = false;
         {
             let mut live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
             if slot.detached() {
                 return false;
             }
-            live.insert(cid, endpoint);
+            let (mut mesh, mut own, mut own_all) = (0, 0, 0);
+            for seat in live.values() {
+                let mine = seat.endpoint == endpoint;
+                mesh += usize::from(!seat.closing);
+                own += usize::from(mine && !seat.closing);
+                own_all += usize::from(mine);
+            }
+            let replaces = own > 0 && (own >= ENDPOINT_MAX_CONNS || mesh >= MESH_MAX_CONNS);
+            if live.len() >= MESH_HARD_CONNS
+                || own_all >= ENDPOINT_HARD_CONNS
+                || (mesh >= MESH_MAX_CONNS && !replaces)
+            {
+                return false;
+            }
+            if replaces
+                && let Some(oldest) = live
+                    .values_mut()
+                    .filter(|seat| seat.endpoint == endpoint && !seat.closing)
+                    .min_by_key(|seat| seat.nth)
+            {
+                oldest.closing = true;
+                marked = true;
+            }
+            live.insert(cid, slot.seat(endpoint));
         }
         self.conn_index
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(cid, slot.root_pub_hash);
+        if marked {
+            self.marked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(slot.root_pub_hash);
+            self.marked_wake.notify_one();
+        }
         true
     }
 
@@ -891,7 +1021,8 @@ impl SlotRegistry {
             // connection rather than dropping it) spends the seat it already
             // owns instead of a second one.
             let distinct_after = {
-                let mut endpoints: HashSet<&[u8; 32]> = live.values().collect();
+                let mut endpoints: HashSet<&[u8; 32]> =
+                    live.values().map(|s| &s.endpoint).collect();
                 endpoints.insert(&endpoint);
                 endpoints.len()
             };
@@ -903,7 +1034,7 @@ impl SlotRegistry {
             if slot.detached() || distinct_after > cap || live.len() >= WARMING_MAX_LIVE_CONNS {
                 return false;
             }
-            live.insert(cid, endpoint);
+            live.insert(cid, slot.seat(endpoint));
         }
         self.conn_index
             .lock()
@@ -976,7 +1107,8 @@ impl SlotRegistry {
     /// 4. else filled → disconnect live connections whose endpoint is not a
     ///    member at `now` (`revocation_disconnect`; this is the fill-time
     ///    squatter eviction, ordinary revocation and a lapsed certificate, one
-    ///    pass).
+    ///    pass), and a member's own connection that a newer one of its took the
+    ///    place of at a ceiling (`ceiling_disconnect`, [`Self::record_live`]).
     ///
     /// The unit is the CONNECTION, not the endpoint: each `(cid, endpoint)`
     /// pair in this slot's `live` map is disconnected by its exact
@@ -996,8 +1128,22 @@ impl SlotRegistry {
             .values()
             .cloned()
             .collect();
+        self.sweep_slots(&slots, clients, now)
+    }
+
+    /// [`sweep`](Self::sweep) of the meshes in which a connection was marked for
+    /// closing since the last call, and of no other: a machine that keeps coming
+    /// back at its ceiling makes the box walk its own mesh alone.
+    pub fn sweep_marked(&self, clients: &Clients, now: u64) -> Vec<SweptConn> {
+        let marked =
+            std::mem::take(&mut *self.marked.lock().unwrap_or_else(PoisonError::into_inner));
+        let slots: Vec<_> = marked.iter().filter_map(|key| self.resolve(key)).collect();
+        self.sweep_slots(&slots, clients, now)
+    }
+
+    fn sweep_slots(&self, slots: &[Arc<MeshSlot>], clients: &Clients, now: u64) -> Vec<SweptConn> {
         let mut swept = Vec::new();
-        for slot in &slots {
+        for slot in slots {
             // (connection, endpoint) pairs — NOT deduped endpoints. `live` is
             // keyed by `ConnectionId` and `Clients::disconnect(_, None)` tears
             // down EVERY registered connection for the endpoint, active and
@@ -1006,12 +1152,12 @@ impl SlotRegistry {
             // window lapsed, and `found` reported true merely because the
             // endpoint was registered somewhere. The decision below is
             // per-connection, so the action is too.
-            let mut conns: Vec<(ConnectionId, [u8; 32])> = slot
+            let mut conns: Vec<(ConnectionId, [u8; 32], bool)> = slot
                 .live
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .iter()
-                .map(|(cid, ep)| (*cid, *ep))
+                .map(|(cid, seat)| (*cid, seat.endpoint, seat.closing))
                 .collect();
             // Deterministic order for the tests and the event stream.
             // `ConnectionId` is an opaque process-unique handle and is not
@@ -1030,15 +1176,17 @@ impl SlotRegistry {
             }
             let empty = slot.state.membership_is_empty();
 
-            for (cid, endpoint) in conns {
+            for (cid, endpoint, closing) in conns {
                 let reason = if entitlement_expired {
                     "entitlement_disconnect"
                 } else if empty {
                     "warming_expired"
-                } else if slot.is_member_at(&endpoint, now) {
-                    continue; // a current member of a filled slot stays
-                } else {
+                } else if !slot.is_member_at(&endpoint, now) {
                     "revocation_disconnect"
+                } else if closing {
+                    "ceiling_disconnect"
+                } else {
+                    continue; // a current member of a filled slot stays
                 };
                 let found = EndpointId::from_bytes(&endpoint)
                     .map(|e| clients.disconnect(e, Some(cid)))
@@ -4348,6 +4496,243 @@ mod tests {
                 (Some(key), Err(crate::door::DoorRefusal::SlotDetached))
             );
             assert_eq!(passes.load(Ordering::SeqCst), 0);
+        }
+
+        /// The journal's count is of closed connections, without those at a ceiling.
+        #[test]
+        fn a_close_at_a_ceiling_is_not_counted_for_the_journal() {
+            let endpoint = ids(1)[0];
+            let swept = |reason, found| SweptConn {
+                endpoint,
+                conn: conn(endpoint),
+                slot: [0; 32],
+                reason,
+                found,
+            };
+            let ceiling = swept("ceiling_disconnect", true);
+            assert_eq!(closes_to_log(std::slice::from_ref(&ceiling)), 0);
+            let some = [
+                ceiling,
+                swept("entitlement_disconnect", true),
+                swept("warming_expired", true),
+                swept("revocation_disconnect", true),
+                swept("revocation_disconnect", false),
+            ];
+            assert_eq!(closes_to_log(&some), 3);
+        }
+    }
+
+    /// The ceilings on a filled slot's connections (rr-operator-2834).
+    mod ceilings {
+        use super::*;
+
+        /// A connection of `endpoint`: the id is all that matters here.
+        fn cid() -> ConnectionId {
+            static VALID: LazyLock<[u8; 32]> = LazyLock::new(|| ids(1)[0]);
+            conn(*VALID)
+        }
+
+        fn endpoint(n: usize) -> [u8; 32] {
+            let mut id = [0; 32];
+            id[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            id
+        }
+
+        fn slot(reg: &SlotRegistry) -> Arc<MeshSlot> {
+            reg.get_or_create(&MeshRoot::generate().root_public_sec1(), *NOW)
+        }
+
+        fn marked(slot: &MeshSlot) -> Vec<ConnectionId> {
+            let live = slot.live.lock().unwrap();
+            let marked = live.iter().filter(|(_, seat)| seat.closing);
+            marked.map(|(cid, _)| *cid).collect()
+        }
+
+        /// The ninth connection of one endpoint is seated and its oldest is marked;
+        /// with eight marked ones still there, a seventeenth is refused.
+        #[tokio::test]
+        async fn a_ninth_connection_takes_the_place_of_the_oldest() {
+            let reg = registry();
+            let slot = slot(&reg);
+            let (wake, marks) = (reg.wake_handle(), reg.marked_handle());
+            let mut all = Box::pin(wake.notified());
+            let mut woken = Box::pin(marks.notified());
+            let me = endpoint(1);
+            let cids: Vec<_> = (0..16).map(|_| cid()).collect();
+            for cid in &cids[..8] {
+                assert!(reg.record_live(&slot, me, *cid));
+            }
+            assert!(marked(&slot).is_empty(), "eight are allowed");
+            assert!(!woken.as_mut().enable(), "nothing to sweep yet");
+            assert!(reg.record_live(&slot, me, cids[8]));
+            assert_eq!(marked(&slot), [cids[0]], "the oldest makes room");
+            assert!(woken.as_mut().enable(), "the mesh's sweep is woken");
+            assert!(!all.as_mut().enable(), "and not the whole box's");
+
+            // The marked one ends, and its place is free again.
+            assert_eq!(reg.remove_live(cids[0]), Some(slot.root_pub_hash()));
+            assert!(reg.record_live(&slot, me, cids[0]));
+            assert_eq!(marked(&slot), [cids[1]], "now the next oldest");
+            for cid in &cids[9..] {
+                assert!(reg.record_live(&slot, me, *cid));
+            }
+            assert_eq!(slot.live_conn_count(), 16);
+            let refused = cid();
+            assert!(!reg.record_live(&slot, me, refused), "the hard end");
+            assert!(!slot.detached());
+            assert_eq!(reg.remove_live(refused), None, "it left nothing");
+            assert_eq!(slot.live_conn_count(), 16);
+            assert!(
+                reg.record_live(&slot, endpoint(2), refused),
+                "another endpoint"
+            );
+        }
+
+        /// At 512 an endpoint with no connection is refused and one that has some is
+        /// seated in place of its oldest, up to 640 with the marked ones. Another
+        /// mesh is not touched by it, and a place that ends is free at once.
+        #[test]
+        fn a_full_mesh_seats_only_who_is_there_already() {
+            let reg = registry();
+            let slot = slot(&reg);
+            let first: Vec<_> = (0..MESH_MAX_CONNS).map(|_| cid()).collect();
+            for (n, cid) in first.iter().enumerate() {
+                assert!(reg.record_live(&slot, endpoint(n), *cid), "{n}");
+            }
+            let newcomer = endpoint(MESH_MAX_CONNS);
+            assert!(
+                !reg.record_live(&slot, newcomer, cid()),
+                "the 513th machine"
+            );
+            assert!(marked(&slot).is_empty(), "a refusal marks nothing");
+
+            assert!(
+                reg.record_live(&slot, endpoint(0), cid()),
+                "one that is there"
+            );
+            assert_eq!(marked(&slot), [first[0]]);
+            assert!(!reg.record_live(&slot, newcomer, cid()), "still full");
+            assert!(reg.remove_live(first[0]).is_some(), "the sweep closed it");
+            assert!(!reg.record_live(&slot, newcomer, cid()), "512 still count");
+            assert!(reg.remove_live(first[1]).is_some());
+            assert!(reg.record_live(&slot, newcomer, cid()), "a place was free");
+
+            for n in 2..=MESH_HARD_CONNS - MESH_MAX_CONNS + 1 {
+                assert!(reg.record_live(&slot, endpoint(n), cid()), "{n}");
+            }
+            assert_eq!(slot.live_conn_count(), MESH_HARD_CONNS);
+            assert!(
+                !reg.record_live(&slot, endpoint(300), cid()),
+                "the hard end"
+            );
+            assert!(reg.record_live(&super::ceilings::slot(&reg), newcomer, cid()));
+        }
+
+        /// Both ceilings are checked and taken in one step, however many come at once.
+        #[test]
+        fn the_ceilings_hold_when_many_come_at_once() {
+            const RACERS: usize = 24;
+            for _ in 0..32 {
+                let reg = registry();
+                let slot = slot(&reg);
+                for n in 0..MESH_MAX_CONNS - 4 {
+                    assert!(reg.record_live(&slot, endpoint(n), cid()));
+                }
+                let start = std::sync::Barrier::new(2 * RACERS);
+                let (new, own) = std::thread::scope(|scope| {
+                    let race = |id: fn(usize) -> [u8; 32]| {
+                        let (reg, slot, start) = (&reg, &slot, &start);
+                        let racers: Vec<_> = (0..RACERS)
+                            .map(|n| {
+                                scope.spawn(move || {
+                                    let cid = cid();
+                                    start.wait();
+                                    usize::from(reg.record_live(slot, id(n), cid))
+                                })
+                            })
+                            .collect();
+                        racers
+                    };
+                    let (new, own) = (race(|n| endpoint(1000 + n)), race(|_| endpoint(0)));
+                    let sum = |racers: Vec<std::thread::ScopedJoinHandle<'_, usize>>| {
+                        racers.into_iter().map(|r| r.join().unwrap()).sum::<usize>()
+                    };
+                    (sum(new), sum(own))
+                });
+                assert_eq!(own, ENDPOINT_HARD_CONNS - 1, "one endpoint, with its first");
+                assert!(new <= 4, "{new} new machines on 4 places");
+                let all = slot.live_conn_count();
+                assert!(all - marked(&slot).len() <= MESH_MAX_CONNS, "{all}");
+            }
+        }
+
+        /// The sweep closes exactly the marked connection of a member, once more at
+        /// each run until its end is seen, and leaves the newer ones alone.
+        #[test]
+        fn the_sweep_closes_what_was_marked() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+            slot.ratchet(*NOW + 10 * SLACK);
+            let me = ids(1)[0];
+            let list = snapshot_bytes(
+                &root,
+                1,
+                &[(me, "00000000-0000-4000-8000-0000000000a1")],
+                &[],
+            );
+            slot.install(&list, IngestSource::Boot);
+            let cids: Vec<_> = (0..=ENDPOINT_MAX_CONNS).map(|_| cid()).collect();
+            for cid in &cids {
+                assert!(reg.record_live(&slot, me, *cid));
+            }
+            for _ in 0..2 {
+                let swept = reg.sweep(&Clients::default(), *NOW);
+                assert_eq!(swept.len(), 1, "{swept:?}");
+                assert_eq!(
+                    (swept[0].conn, swept[0].reason),
+                    (cids[0], "ceiling_disconnect")
+                );
+            }
+            reg.remove_live(cids[0]);
+            assert!(reg.sweep(&Clients::default(), *NOW).is_empty());
+        }
+
+        /// A mark in one mesh closes its connection and does not walk the other
+        /// mesh, where a sweep would find a connection to close too.
+        #[test]
+        fn a_mark_sweeps_its_own_mesh_alone() {
+            let reg = registry();
+            let me = ids(1)[0];
+            let filled = || {
+                let root = MeshRoot::generate();
+                let slot = reg.get_or_create(&root.root_public_sec1(), *NOW);
+                let device = "00000000-0000-4000-8000-0000000000a1";
+                let list = snapshot_bytes(&root, 1, &[(me, device)], &[]);
+                slot.install(&list, IngestSource::Boot);
+                slot
+            };
+            let (slot, other) = (filled(), filled());
+            let (stranger, theirs) = (ids(2)[1], cid());
+            assert!(reg.record_live(&other, stranger, theirs));
+            let cids: Vec<_> = (0..=ENDPOINT_MAX_CONNS).map(|_| cid()).collect();
+            for cid in &cids {
+                assert!(reg.record_live(&slot, me, *cid));
+            }
+            let closed = |swept: Vec<SweptConn>| {
+                let mut closed: Vec<_> = swept.iter().map(|s| (s.reason, s.conn)).collect();
+                closed.sort_unstable_by_key(|(reason, _)| *reason);
+                closed
+            };
+            let ours = ("ceiling_disconnect", cids[0]);
+            let clients = Clients::default();
+            assert_eq!(closed(reg.sweep_marked(&clients, *NOW)), [ours]);
+            assert!(reg.sweep_marked(&clients, *NOW).is_empty(), "no new mark");
+            assert_eq!(
+                closed(reg.sweep(&clients, *NOW)),
+                [ours, ("revocation_disconnect", theirs)],
+                "the box's sweep walks both"
+            );
         }
     }
 }

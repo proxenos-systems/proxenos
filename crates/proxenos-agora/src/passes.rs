@@ -147,6 +147,11 @@ mod tests {
     /// The numbers as literals. Each of them was decided, so a change is a decision.
     #[test]
     fn the_decided_numbers() {
+        use crate::slots::{
+            ENDPOINT_HARD_CONNS, ENDPOINT_MAX_CONNS, MESH_HARD_CONNS, MESH_MAX_CONNS,
+        };
+        assert_eq!((MESH_MAX_CONNS, MESH_HARD_CONNS), (512, 640));
+        assert_eq!((ENDPOINT_MAX_CONNS, ENDPOINT_HARD_CONNS), (8, 16));
         assert_eq!(
             (MESH_ROOM, BOX_ROOM),
             (16_777_216, 67_108_864),
