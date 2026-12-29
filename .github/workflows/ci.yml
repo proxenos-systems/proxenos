@@ -4429,12 +4429,14 @@ jobs:
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           # What the FFI build and the app's tests read: the two path crates
-          # and the vectors under them, the root manifest they inherit their
-          # versions and dependency specs from, the toolchain, and this lane's
-          # own machinery. Not Cargo.lock: the FFI is its own workspace and
-          # never reads it (check-lockfiles.sh, in `license`, keeps the two
-          # locks' url/IDNA stacks together).
-          paths=(ios crates/proxenos-grants crates/proxenos-mesh-cert Cargo.toml rust-toolchain.toml .cargo
+          # and the vectors under them, proxd's vectors for joining a mesh, the
+          # root manifest the crates inherit their versions and dependency
+          # specs from, the toolchain, and this lane's own machinery. Not
+          # Cargo.lock: the FFI is its own workspace and never reads it
+          # (check-lockfiles.sh, in `license`, keeps the two locks' url/IDNA
+          # stacks together).
+          paths=(ios crates/proxenos-grants crates/proxenos-mesh-cert crates/proxenos-daemon/tests/vectors
+                 Cargo.toml rust-toolchain.toml .cargo
                  scripts/runner-bootstrap-assert-macos.sh scripts/ci-sweep-simulators.sh scripts/ci-change-filter.sh
                  .github/workflows/ci.yml)
           scripts/ci-change-filter.sh "${paths[@]}"

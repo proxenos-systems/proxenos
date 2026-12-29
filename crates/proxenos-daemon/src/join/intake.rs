@@ -259,6 +259,20 @@ mod tests {
         assert_eq!(from_stdin(&block("")).unwrap().coordinator, None);
     }
 
+    /// The block as the phone writes it: LLM Root's tests hold it to the same
+    /// committed text.
+    #[test]
+    fn the_phones_block_is_taken_whole() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/vectors/join-phone-v1.json")).unwrap();
+        let block = &file["block"];
+        let hex = |name: &str| block[name].as_str().unwrap().to_owned();
+        let got = from_stdin(block["text"].as_str().unwrap()).unwrap();
+        assert_eq!(proxenos_types::hex(&got.root_pub), hex("root_pub_hex"));
+        assert_eq!(proxenos_types::hex(&got.snapshot), hex("snapshot_hex"));
+        assert_eq!(got.coordinator, None);
+    }
+
     /// Every malformed block refuses, each for its own reason.
     #[test]
     fn a_malformed_block_refuses() {

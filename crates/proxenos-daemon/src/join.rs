@@ -687,6 +687,29 @@ mod tests {
         assert_eq!(run(&state_dir).unwrap(), first, "stable: no key replaced");
     }
 
+    /// The phone reads this line and shows no words of its own before a person
+    /// has entered these: both sides are held to the same committed vectors.
+    #[test]
+    fn the_identity_and_its_words_match_the_phones_vectors() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/vectors/join-phone-v1.json")).unwrap();
+        let identities = file["identities"].as_array().unwrap();
+        assert!(identities.len() >= 2, "the vector file lost its identities");
+        for v in identities {
+            let key = |name: &str| -> [u8; 32] {
+                let hex = v[name].as_str().unwrap();
+                std::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            };
+            let identity = Identity {
+                endpoint_id: key("endpoint_id_hex"),
+                capability_pubkey: key("capability_pubkey_hex"),
+                proposed_petname: v["name"].as_str().unwrap().to_owned(),
+            };
+            assert_eq!(identity.new_member_entry(), v["line"].as_str().unwrap());
+            assert_eq!(identity.words(), v["words"].as_str().unwrap());
+        }
+    }
+
     /// rr-join-j2-identity-1: the read path that runs WITHOUT the exclusion
     /// can never create a key. With the capability key absent at load time it
     /// reports the absence and creates nothing (the load-only loader, not the
