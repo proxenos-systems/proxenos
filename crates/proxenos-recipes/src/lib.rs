@@ -43,8 +43,8 @@ pub use launch::{
 pub use registry::RecipeRegistry;
 pub use registry_impl::{SqliteRecipeRegistry, refuse_unknown_kind};
 pub use types::{
-    ApiFlavor, BROKER_BASE_URL, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime,
-    MountRole, RecipeEnvEntry, RecipeMount,
+    AGENT_NOTE_MAX_BYTES, AgentNote, ApiFlavor, BROKER_BASE_URL, CredentialHandleRef,
+    EndpointConfig, HarnessRecipe, Lifetime, MountRole, RecipeEnvEntry, RecipeMount,
 };
 // Re-export the id newtypes the public API takes so downstream crates
 // import them from one place.

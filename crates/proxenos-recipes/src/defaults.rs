@@ -180,6 +180,7 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
         agent_brokering: false,
         agent_forward_target: None,
         agent_approval: proxenos_capabilities::AgentApproval::Deny,
+        agent_note: None,
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: crate::types::BROKER_BASE_URL.into(),
@@ -612,6 +613,7 @@ fn openai_broker_recipe(
         agent_brokering: false,
         agent_forward_target: None,
         agent_approval: proxenos_capabilities::AgentApproval::Deny,
+        agent_note: None,
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: crate::types::BROKER_BASE_URL.into(),

@@ -351,6 +351,8 @@
       // gortyn/phase-6: a new recipe never asks a human (the editor's Signing
       // approval control, PRD ux.md W-A).
       agent_approval: "deny",
+      // A new recipe has no note to the agent.
+      agent_note: null,
       // Output only (the core computes it); a save ignores it.
       egress_presence: [],
       endpoint_config: {

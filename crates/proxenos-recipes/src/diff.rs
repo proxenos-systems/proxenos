@@ -13,14 +13,15 @@
 //! **Every descriptor field is classified** (`changed_fields` names it, from
 //! the append-only [`VOCABULARY`]): *value-recorded* fields also carry old →
 //! new values (a scalar's canonical text, or a set field's added/removed
-//! member texts); *changed-only* fields carry the name alone. `extra_env` is
+//! member texts); *changed-only* fields carry the name alone (the note to the
+//! agent as two names, its command and its text). `extra_env` is
 //! changed-only with one exception: its added/removed env NAMES ride a
 //! change entry, never a value (a pasted literal can be a token).
 //! `endpoint_config.base_url` is recorded without its query, fragment, user name
 //! and password, for the same reason. `id` is
 //! outside the vocabulary: an update targets it and never changes it.
 //!
-//! [`diff`] destructures `HarnessRecipe`, `NetworkPolicy` and `EndpointConfig`
+//! [`diff`] destructures `HarnessRecipe`, `NetworkPolicy`, `EndpointConfig` and `AgentNote`
 //! with no `..`, so a field added to any of them does not compile until it is
 //! classified here. The other sub-values (`ResourceLimits`, mounts, credential
 //! refs, env entries, the setup command) compare WHOLE through their domain
@@ -31,7 +32,7 @@
 //! distinct records never share a text (a collision would empty `added` and
 //! hide a change).
 
-use crate::types::{CredentialHandleRef, EndpointConfig, HarnessRecipe, RecipeMount};
+use crate::types::{AgentNote, CredentialHandleRef, EndpointConfig, HarnessRecipe, RecipeMount};
 use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy};
 use proxenos_sandbox::codec::{kind_request_str, limits_to_proto};
 use std::collections::BTreeSet;
@@ -52,6 +53,8 @@ pub const VOCABULARY: &[(&str, FieldClass)] = &[
     ("agent_approval", FieldClass::ValueRecorded),
     ("agent_brokering", FieldClass::ValueRecorded),
     ("agent_forward_target", FieldClass::ValueRecorded),
+    ("agent_note.command", FieldClass::ChangedOnly),
+    ("agent_note.text", FieldClass::ChangedOnly),
     ("credential_handles", FieldClass::ValueRecorded),
     ("enabled", FieldClass::ValueRecorded),
     ("endpoint_config.api_flavor", FieldClass::ChangedOnly),
@@ -120,6 +123,7 @@ pub fn diff(old: &HarnessRecipe, new: &HarnessRecipe) -> RecipeDiff {
         agent_brokering,
         agent_forward_target,
         agent_approval,
+        agent_note,
         endpoint_config,
         lifetime,
         extra_env,
@@ -192,6 +196,16 @@ pub fn diff(old: &HarnessRecipe, new: &HarnessRecipe) -> RecipeDiff {
     d.scalar("agent_approval", &old.agent_approval, agent_approval, |a| {
         a.as_str().to_owned()
     });
+    // Adding a note with the default text names only the command: there is no
+    // stored text on either side.
+    let note = |n: &Option<AgentNote>| match n.clone() {
+        Some(AgentNote { command, text }) => (Some(command), text),
+        None => (None, None),
+    };
+    let ((old_command, old_text), (new_command, new_text)) =
+        (note(&old.agent_note), note(agent_note));
+    d.changed_only("agent_note.command", old_command != new_command);
+    d.changed_only("agent_note.text", old_text != new_text);
     d.scalar(
         "endpoint_config.base_url",
         &old.endpoint_config.base_url,

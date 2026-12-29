@@ -149,6 +149,46 @@ pub struct RecipeEnvEntry {
     pub value: String,
 }
 
+/// The most bytes a note's command, or its text, may have. A bound on what a
+/// stored recipe carries; the shipped ones are under 2 KiB.
+pub const AGENT_NOTE_MAX_BYTES: usize = 16 * 1024;
+
+/// The note to the agent (`future/0214`): a text, and the command that puts it
+/// where this agent reads standing notes. The launch hands the text to the
+/// command; what is specific to an agent is the command alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentNote {
+    /// Run in the sandbox after the setup, as `/bin/sh -e -c <command>`.
+    pub command: String,
+    /// `None` = the default text of the proxd that launches, never a copy of
+    /// it. `Some("")` = no text: the command still runs, so a note from an
+    /// earlier launch is emptied. Anything else is the user's own text.
+    pub text: Option<String>,
+}
+
+impl AgentNote {
+    fn validate(&self) -> Result<(), RecipeError> {
+        if self.command.trim().is_empty() {
+            return Err(RecipeError::InvalidDescriptor(
+                "agent_note command is blank",
+            ));
+        }
+        let text = self.text.as_deref().unwrap_or_default();
+        if self.command.len() > AGENT_NOTE_MAX_BYTES || text.len() > AGENT_NOTE_MAX_BYTES {
+            return Err(RecipeError::InvalidDescriptor(
+                "agent_note command or text is over 16 KiB",
+            ));
+        }
+        // Neither an argument nor an environment variable can hold one.
+        if self.command.contains('\0') || text.contains('\0') {
+            return Err(RecipeError::InvalidDescriptor(
+                "agent_note command or text holds a NUL byte",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// The declarative spec for launching an agentic harness in a sandbox.
 /// Stored blob-authoritative in the `recipes` table (migration 0005) with
 /// denormalized `name` / `enabled` columns; managed through the
@@ -201,6 +241,9 @@ pub struct HarnessRecipe {
     /// `Prompt` requires `agent_brokering` and is refused beside
     /// `agent_forward_target`: a forwarding door never asks.
     pub agent_approval: AgentApproval,
+    /// The note to the agent (`future/0214`, recipe field 28). `None` = no note
+    /// step, which every descriptor from before the field decodes to.
+    pub agent_note: Option<AgentNote>,
     /// Endpoint env-injection config.
     pub endpoint_config: EndpointConfig,
     /// How the launched sandbox's `owning_task` is scoped.
@@ -261,7 +304,9 @@ impl HarnessRecipe {
     /// a relative or duplicate mount `guest_path`; a blank or duplicate
     /// `CredentialHandleRef::env_name`; a `base_url` that is not an
     /// `http`/`https` URL; `model_override == Some("")`; a blank or
-    /// duplicate `extra_env` name; an embedded policy violating
+    /// duplicate `extra_env` name; an `agent_note` whose command is blank, or
+    /// whose command or text is over [`AGENT_NOTE_MAX_BYTES`] or holds a NUL
+    /// byte; an embedded policy violating
     /// [`NetworkPolicy::new`]'s rules (empty destinations or
     /// `bandwidth_cap_bps == Some(0)` — re-checked here because the
     /// fields are `pub`).
@@ -350,6 +395,9 @@ impl HarnessRecipe {
                     "agent_approval prompt is refused beside agent_forward_target",
                 ));
             }
+        }
+        if let Some(note) = &self.agent_note {
+            note.validate()?;
         }
         let (base_var, _key_var, model_var) = endpoint_vars(self.endpoint_config.api_flavor);
         let mut env_names = HashSet::new();

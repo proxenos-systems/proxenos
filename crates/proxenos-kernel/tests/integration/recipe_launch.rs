@@ -702,6 +702,7 @@ pub(crate) fn recipe(name: &str) -> HarnessRecipe {
             value: "1".into(),
         }],
         enabled: true,
+        agent_note: None,
     }
 }
 
