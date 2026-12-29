@@ -138,16 +138,14 @@ tracing-subscriber = { workspace = true, optional = true }
 # Linux: `xdg-portal` (the host-native KDE/GNOME portal dialog via
 # xdg-desktop-portal-{kde,gtk}), NOT the default `gtk3` chooser (future/0029).
 [target.'cfg(target_os = "linux")'.dependencies]
-tauri-plugin-dialog = { version = "2", optional = true, default-features = false, features = [
+tauri-plugin-dialog = { version = "2.9", optional = true, default-features = false, features = [
     "xdg-portal",
 ] }
 
 # macOS (+ any non-Linux): rfd uses the OS-native dialog. The crate default is
-# `gtk3` alone, which does nothing here, but the lock would still take a GTK
-# version for it: with rfd 0.17 that is gtk-sys 0.18, which can't stand beside
-# tauri 2.13's 0.19, so cargo would move this plugin to one that needs Rust 1.94.
+# `gtk3` alone, which does nothing here.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-tauri-plugin-dialog = { version = "2", optional = true, default-features = false }
+tauri-plugin-dialog = { version = "2.9", optional = true, default-features = false }
 
 # A floor only; no code here names it. tauri-plugin-updater 2.14.1 requires `zip`
 # ^9, which admits 9.0.0–9.0.4 (GHSA-m665-v7pm-7grj; 9.0.5 is the first patched
