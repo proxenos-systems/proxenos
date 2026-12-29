@@ -1228,9 +1228,10 @@ jobs:
         with:
           artifact-ids: ${{ needs.sign-appimage.outputs.artifact-id }}
           path: dist/linux
-      - name: Build latest.json (both platforms, one signed endpoint)
-        # The single signed latest.json tauri-plugin-updater fetches; the pinned
-        # pubkey + endpoint live in app/src-tauri/tauri.conf.json (unchanged).
+      - name: Build latest.json (one file for both platforms)
+        # The one latest.json that tauri-plugin-updater fetches. It is not signed
+        # itself: it carries the signature of each platform's update file. The pinned
+        # pubkey + endpoint live in app/src-tauri/tauri.conf.json.
         run: |
           set -euo pipefail
           VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"

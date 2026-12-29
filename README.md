@@ -469,9 +469,9 @@ Distribution is, by design, a signed + notarized **DMG** (macOS) and a self-cont
 **AppImage** (Linux — the sole Linux vehicle; Flatpak is a structural non-goal because
 `proxd` would need the host's folders, `/dev/kvm` and the session bus, so little of its
 sandbox would be left), both with in-app
-updates (`tauri-plugin-updater`) over one signed endpoint — wired up in `release.yml`
-but not yet published; until the first packaged release, build locally with the scripts
-below.
+updates (`tauri-plugin-updater`) over one endpoint, each update file signed — wired up
+in `release.yml` but not yet published; until the first packaged release, build locally
+with the scripts below.
 
 - Dev loop + frontend conventions: [`app/README.md`](app/README.md).
 - Architecture: [`docs/architecture/app.md`](docs/architecture/app.md); Linux packaging:
