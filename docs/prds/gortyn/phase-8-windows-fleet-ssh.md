@@ -229,6 +229,10 @@ kickoff's question number is in brackets.
    key-holding only by an operator's line. Why: `<state_dir>/config.toml`
    is the ONE sanctioned daemon-behaviour addition, and a second spelling
    would be a second key. Reversible: a value's shape.
+
+   **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of
+   its own, `join.toml`, which stands under `config.toml` and turns the mesh on
+   as a `[mesh]` table does.
 6. **`mesh_agent` → `cfg(feature = "mesh")`; the Windows arm of
    `refuse_serve_agent_if_unsatisfiable` is dropped as a TABLE FLIP.** The
    function stays pure with `on_windows` passed in (`config.rs:376-379`), so

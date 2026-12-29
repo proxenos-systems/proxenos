@@ -810,6 +810,90 @@ fn leave_removes_the_joins_files_and_nothing_else() {
     .unwrap();
 }
 
+/// With the mesh off, the daemon refuses to start on a setting that needs it:
+/// leave names the ones that config.toml still has.
+#[test]
+fn leave_names_the_settings_in_config_toml_that_need_the_mesh() {
+    let seat = "ssh_agent_forward_seat = \"00000000-0000-4000-8000-0000000000a7\"\n";
+    let grants = |enforce: &str| format!("[grants]\nenforce = \"{enforce}\"\n");
+    let cases = [
+        (String::new(), None),
+        (grants("off"), None),
+        (
+            seat.to_string(),
+            Some(
+                "ssh_agent_forward_seat, which needs the mesh: the daemon will not start until \
+                 you remove it (or join a mesh again).",
+            ),
+        ),
+        (
+            grants("audit"),
+            Some(
+                "[grants] enforce = \"audit\", which needs the mesh: the daemon will not start \
+                 until you set it to \"off\" (or join a mesh again).",
+            ),
+        ),
+        (
+            format!("{seat}{}", grants("on")),
+            Some(
+                "ssh_agent_forward_seat and [grants] enforce = \"on\", which need the mesh: the \
+                 daemon will not start until you remove the first and set the second to \"off\" \
+                 (or join a mesh again).",
+            ),
+        ),
+    ];
+    for (config, want) in cases {
+        for table in ["", "[mesh]\n"] {
+            let rig = Rig::new();
+            let root = rig.root_pub();
+            let text = block(&root, &rig.plain_snapshot(), "");
+            run_join(&rig, &text, Some(&fp(&root)), None)
+                .result
+                .unwrap();
+            let path = rig.state_dir.join("config.toml");
+            std::fs::write(&path, format!("{config}{table}")).unwrap();
+            let file = crate::config::load(&rig.state_dir).unwrap();
+            let armed =
+                crate::grants::Settings::resolve(file.grants.as_ref(), &rig.state_dir, false);
+            assert_eq!(
+                armed.is_err(),
+                want.is_some_and(|w| w.contains("[grants]")),
+                "INSTRUMENT: the start's own rule on {config:?}"
+            );
+            let seat = file
+                .ssh_agent_forward_seat
+                .map(|device_uuid| crate::config::ForwardSeat {
+                    device_uuid,
+                    source: crate::config::ForwardSeatSource::File,
+                });
+            let refused = crate::config::refuse_forward_seat_if_unsatisfiable(seat.as_ref(), false);
+            assert_eq!(
+                refused.is_err(),
+                want.is_some_and(|w| w.contains("ssh_agent_forward_seat")),
+                "INSTRUMENT: the start's own rule on {config:?}"
+            );
+
+            let mut out = Vec::new();
+            leave(&rig.state_dir, &mut out).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            let said: Vec<&str> = out
+                .lines()
+                .filter(|l| l.contains("will not start"))
+                .collect();
+            let mut wanted = Vec::new();
+            if !table.is_empty() {
+                wanted.push(format!(
+                    "{} still has a [mesh] table: the daemon will not start until you remove it \
+                     (or join a mesh again). This machine's keys are kept.",
+                    path.display()
+                ));
+            }
+            wanted.extend(want.map(|w| format!("{} still sets {w}", path.display())));
+            assert_eq!(said, wanted, "{config}{table}");
+        }
+    }
+}
+
 /// G(b): a snapshot the courier later replaced in place, verifying under the
 /// recorded root, is still the join's; a lapsed one too (expired certs drop,
 /// the snapshot still verifies).
@@ -1012,6 +1096,38 @@ fn join_list(rig: &Rig, list: &[u8], hint: &str) -> Run {
     run_join(rig, &block(&root, list, hint), Some(&fp(&root)), None)
 }
 
+/// [`join_list`] with the real writes, and `after` called at each of their points.
+fn join_with_after(
+    rig: &Rig,
+    list: &[u8],
+    hint: &str,
+    mut after: impl FnMut(install::Point) -> std::io::Result<()>,
+) -> Result<()> {
+    let root = rig.root_pub();
+    let text = block(&root, list, hint);
+    let shown = fp(&root);
+    let given = Given {
+        root_fingerprint: Some(&shown),
+        ..Given::default()
+    };
+    install::Seams::real(|seams| {
+        let mut seams = install::Seams {
+            link: &mut *seams.link,
+            write: &mut *seams.write,
+            after: &mut after,
+        };
+        join_with(
+            &rig.state_dir,
+            &[Input::Stdin],
+            &given,
+            &mut text.as_bytes(),
+            &mut |_| Ok(None),
+            &mut Vec::new(),
+            &mut seams,
+        )
+    })
+}
+
 /// The whole of a join on a hosted relay: the file holds the checked settings and
 /// its root, says whose it is, and nothing is left for the person to paste.
 #[test]
@@ -1066,7 +1182,7 @@ fn refused_settings_write_no_file_and_the_next_join_can_repair_them() {
     let relays = [relay("eu1", PROD), relay("own", OWN)];
     let list = list(&rig, 1, &relays);
     for (hint, reason) in [
-        (String::new(), "no coordinator was given"),
+        (String::new(), "no coordinator was given."),
         (coordinator(1, OWN), "another selected relay is"),
         (coordinator(7, PROD), "not a member"),
     ] {
@@ -1198,34 +1314,11 @@ fn a_re_join_stopped_at_any_point_is_repaired_or_sent_to_leave() {
         let first = settings();
         assert_eq!(first.is_some(), had_settings, "{case}");
 
-        let root = rig.root_pub();
-        let text = block(&root, newest, &coordinator(2, PROD));
-        let shown = fp(&root);
-        let given = Given {
-            root_fingerprint: Some(&shown),
-            ..Given::default()
-        };
-        let stopped = install::Seams::real(|seams| {
-            let mut after = |point| {
-                if point == stop {
-                    return Err(std::io::Error::other("stopped here by the test"));
-                }
-                Ok(())
-            };
-            let mut seams = install::Seams {
-                link: &mut *seams.link,
-                write: &mut *seams.write,
-                after: &mut after,
-            };
-            join_with(
-                &rig.state_dir,
-                &[Input::Stdin],
-                &given,
-                &mut text.as_bytes(),
-                &mut |_| Ok(None),
-                &mut Vec::new(),
-                &mut seams,
-            )
+        let stopped = join_with_after(&rig, newest, &coordinator(2, PROD), |point| {
+            if point == stop {
+                return Err(std::io::Error::other("stopped here by the test"));
+            }
+            Ok(())
         });
         let err = format!("{:#}", stopped.expect_err("a stop at each point"));
         assert!(err.contains("stopped here"), "{case}: {err}");
@@ -1261,6 +1354,82 @@ fn a_re_join_stopped_at_any_point_is_repaired_or_sent_to_leave() {
             assert!(!name.contains("join"), "{case}: {name} is left");
         }
     }
+}
+
+/// A re-join that cannot put one of its files in place fails, and leaves no
+/// temporary file and nothing that stops the next one. A folder in the file's place
+/// fails the rename on every platform.
+#[test]
+fn a_re_join_whose_rename_fails_does_not_stop_the_next_one() {
+    use install::Point::*;
+    for (point, name) in [
+        (SnapshotTempWritten, "snapshot.bin"),
+        (SettingsMarkTempWritten, "join-install.json"),
+        (SettingsTempWritten, "join.toml"),
+    ] {
+        let rig = Rig::new();
+        let [v1, v2] = [1, 2].map(|epoch| list(&rig, epoch, &[relay("eu1", PROD)]));
+        join_list(&rig, &v1, "").result.unwrap();
+        let file = match point {
+            SettingsTempWritten => settings_path(&rig),
+            _ => rig.path(name),
+        };
+        let temps = || {
+            let files = tree(&rig.state_dir).into_iter().map(|(path, _)| path);
+            files
+                .filter(|path| path.to_string_lossy().ends_with("tmp"))
+                .count()
+        };
+        // The first join wrote no join.toml.
+        let was_there = file.exists();
+        let aside = rig.state_dir.with_extension("aside");
+        let hint = coordinator(1, PROD);
+        let failed = join_with_after(&rig, &v2, &hint, |at| {
+            if at == point {
+                assert_eq!(temps(), 1, "INSTRUMENT: {name}");
+                if was_there {
+                    std::fs::rename(&file, &aside)?;
+                }
+                std::fs::create_dir(&file)?;
+                std::fs::write(file.join("in the way"), b"")?;
+            }
+            Ok(())
+        });
+        let err = format!("{:#}", failed.expect_err("a folder is in the way"));
+        assert!(
+            err.contains(&format!("rename to {}", file.display())),
+            "INSTRUMENT: {name}: {err}"
+        );
+        assert_eq!(temps(), 0, "{name}: a temporary file is left");
+
+        std::fs::remove_dir_all(&file).unwrap();
+        if was_there {
+            std::fs::rename(&aside, &file).unwrap();
+        }
+        join_list(&rig, &v2, &hint)
+            .result
+            .unwrap_or_else(|e| panic!("{name}: the next join: {e:#}"));
+        assert_eq!(std::fs::read(rig.path("snapshot.bin")).unwrap(), v2);
+        assert!(written(&rig).is_some(), "{name}: a settings file");
+    }
+}
+
+/// The coordinator's own machine: no form that it could only fill in with itself.
+#[test]
+fn a_join_on_the_coordinators_own_machine_names_the_line_it_needs() {
+    let rig = Rig::new();
+    let id = proxenos_types::hex(&rig.me.endpoint_id);
+    let hint = format!("coordinator {id} {PROD}\n");
+    let run = join_list(&rig, &list(&rig, 1, &[relay("eu1", PROD)]), &hint);
+    run.result.as_ref().unwrap();
+    let out = &run.all_output;
+    assert!(
+        out.contains("the coordinator given is this machine"),
+        "{out}"
+    );
+    assert!(out.contains("the line serve_coordinator = true"), "{out}");
+    assert!(!out.contains("[[mesh.coordinators]]"), "{out}");
+    assert!(!settings_path(&rig).exists(), "{out}");
 }
 
 /// The settings are written before anything more is printed: an output that ends

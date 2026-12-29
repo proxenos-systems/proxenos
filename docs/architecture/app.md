@@ -153,7 +153,8 @@ without the (gitignored, build-only) sidecar.
   ▸ env ▸ file ▸ default** — so the dev loop (flags + `PROXENOS_*` env) is
   byte-for-byte unchanged, and the signed plist needs no hardcoded flags.
   Enabling launch-at-login writes a default `config.toml` (endpoint on) when
-  none exists. This is the one sanctioned daemon-behaviour addition outside
+  none exists. Under the file stands the join's own `join.toml`, for the mesh
+  alone; the two are the only sanctioned daemon-behaviour additions outside
   8.1/8.2 (design-notes decision 6); kinds stay 43.
 - **Codesign self-probe.** The daemon's startup advisory is now gated on a
   real `codesign --verify -R="anchor apple generic"` self-check — a

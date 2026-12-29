@@ -637,6 +637,32 @@ pub fn leave(state_dir: &Path, out: &mut dyn Write) -> Result<()> {
             state_dir.join("config.toml").display()
         )?;
     }
+    let enforce = file.grants.as_ref().and_then(|g| g.enforce.as_deref());
+    let enforce = enforce.filter(|v| matches!(*v, "audit" | "on"));
+    let left = match (file.ssh_agent_forward_seat.is_some(), enforce) {
+        (false, None) => None,
+        (true, None) => Some((
+            "ssh_agent_forward_seat, which needs".to_string(),
+            "remove it",
+        )),
+        (false, Some(v)) => Some((
+            format!("[grants] enforce = {v:?}, which needs"),
+            "set it to \"off\"",
+        )),
+        (true, Some(v)) => Some((
+            format!("ssh_agent_forward_seat and [grants] enforce = {v:?}, which need"),
+            "remove the first and set the second to \"off\"",
+        )),
+    };
+    if let Some((settings, cure)) = left {
+        writeln!(out)?;
+        writeln!(
+            out,
+            "{} still sets {settings} the mesh: the daemon will not start until you {cure} \
+             (or join a mesh again).",
+            state_dir.join("config.toml").display()
+        )?;
+    }
     Ok(())
 }
 

@@ -87,8 +87,8 @@ fn read_selection(text: &str) -> Result<FileSelection, String> {
 /// The key-scoped edit: set the array (`Some`) or REMOVE the key (`None` —
 /// the all-authorized default is key-ABSENT, never an enumerated array),
 /// with the comments above it and the one behind its value.
-/// Refuses a malformed file and an absent `[mesh]` table (mesh-off is not
-/// this surface's business to change); every other key keeps what it says,
+/// Refuses a malformed file and an absent `[mesh]` table (making one is not
+/// this surface's business); every other key keeps what it says,
 /// though the file's layout can change (the module doc says how).
 //
 // future/0045 (A′, the recorded upgrade): a capability-gated RPC telling

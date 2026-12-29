@@ -1024,7 +1024,7 @@ pub struct FleetMergeRefusalsView {
 
 /// The seat's own mesh report (byzantion/6.2) — the tag-98 read
 /// projected for the Fleet pane. `enabled = false` means no mesh on
-/// this daemon (no `[mesh]` config, a mesh-less build, or the pre-wire
+/// this daemon (not set up for one, a mesh-less build, or the pre-wire
 /// startup window) — a state, never an error; every other field is
 /// then its empty default and the pane renders the mesh-off state
 /// without touching them. RAM-only advisory throughout (presence/path/

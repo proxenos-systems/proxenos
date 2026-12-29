@@ -148,6 +148,10 @@ criteria):
 > iroh-absence graph assertion). Runtime enablement is unchanged: `[mesh]`
 > table presence = mesh on. The seam itself (this ADR's reversibility story)
 > is untouched — only the default flips.
+>
+> **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of its
+> own, `join.toml`, which stands under `config.toml` and turns the mesh on as a
+> `[mesh]` table does.
 - **Honest costs of WireGuard→QUIC, stated:** (a) **stealth** — a WireGuard responder is
   silent to any prober that cannot produce a valid `mac1`; a QUIC endpoint completes a TLS
   handshake with any prober *before* `after_handshake` rejects, so unauthorized parties

@@ -77,11 +77,12 @@ fn names_in(dir: &Path) -> Vec<String> {
     names
 }
 
-/// After a stop at each point: a new join refuses before any change, and
-/// leave removes everything the join placed, record last; from the point the
-/// record exists on. A stop before the record exists (its temp written, not
-/// yet placed) leaves only that temp, holding the join's own first record:
-/// join refuses naming it and sends the person to leave, which removes it. A stop
+/// After a stop at each point but the last: a new join refuses before any change
+/// and sends the person to leave, which removes everything the join placed, record
+/// last; from the point the record exists on. A stop before the record exists (its
+/// temp written, not yet placed) leaves only that temp, holding the join's own first
+/// record: leave removes it too. After the last point the join is done, and a new
+/// one goes on. A stop
 /// between a destination's link and its mark leaves a file the record does
 /// not show as the join's: leave refuses, removes nothing, names the by-hand
 /// removal (never an operator's file deleted).
@@ -98,7 +99,20 @@ fn a_join_stopped_at_any_point_is_refused_again_and_cleaned_by_leave() {
 
         let paths = Paths::new(&rig.state_dir);
         let before = tree(&rig.state_dir);
-        let again = check_destinations(&paths, &rig.root_pub()).expect_err("a second join");
+        // In the join's own order.
+        let again = match own_install(&paths, &rig.root_pub(), &rig.me.endpoint_id) {
+            Ok(false) => check_destinations(&paths, &rig.root_pub()),
+            answer => answer.map(|_| ()),
+        };
+        if point == Point::SnapshotTempRemoved {
+            again.expect("a join over a finished one");
+        } else {
+            let again = format!("{:#}", again.expect_err("a second join"));
+            assert!(
+                again.contains("run `proxd leave` first"),
+                "{point:?}: {again}"
+            );
+        }
         assert_eq!(
             tree(&rig.state_dir),
             before,
@@ -126,13 +140,6 @@ fn a_join_stopped_at_any_point_is_refused_again_and_cleaned_by_leave() {
                 "{point:?}: leave removed something"
             );
             continue;
-        }
-        if point == Point::RecordTempWritten {
-            // #6: the lone temp holds the join's own first record.
-            assert!(
-                format!("{again:#}").contains("run `proxd leave` first"),
-                "{again:#}"
-            );
         }
         left.unwrap_or_else(|e| panic!("{point:?}: leave failed: {e:#}"));
         assert_eq!(

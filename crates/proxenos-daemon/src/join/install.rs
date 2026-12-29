@@ -461,8 +461,7 @@ pub fn lists(paths: &Paths) -> Result<[Option<Vec<u8>>; 2]> {
 pub fn replace_snapshot(paths: &Paths, snapshot: &[u8], seams: &mut Seams<'_>) -> Result<()> {
     write_new(&paths.snapshot_temp, snapshot, seams)?;
     (seams.after)(Point::SnapshotTempWritten)?;
-    std::fs::rename(&paths.snapshot_temp, &paths.snapshot)
-        .with_context(|| format!("rename to {}", paths.snapshot.display()))?;
+    replace(&paths.snapshot_temp, &paths.snapshot)?;
     sync_dir(&paths.snapshot)
 }
 
@@ -654,8 +653,7 @@ pub fn write_settings(paths: &Paths, contents: &[u8], seams: &mut Seams<'_>) -> 
     }
     write_new(&paths.settings_temp, contents, seams)?;
     (seams.after)(Point::SettingsTempWritten)?;
-    std::fs::rename(&paths.settings_temp, &paths.settings)
-        .with_context(|| format!("rename to {}", paths.settings.display()))?;
+    replace(&paths.settings_temp, &paths.settings)?;
     sync_dir(&paths.settings)?;
     (seams.after)(Point::SettingsPlaced)?;
     Ok(())
@@ -741,8 +739,7 @@ fn write_record(
             .with_context(|| format!("remove {}", paths.record_temp.display()))?;
     } else {
         // Later writes replace only the join's own record.
-        std::fs::rename(&paths.record_temp, &paths.record)
-            .with_context(|| format!("rename to {}", paths.record.display()))?;
+        replace(&paths.record_temp, &paths.record)?;
     }
     sync_dir(&paths.record)?;
     (seams.after)(points[1])?;
@@ -775,6 +772,17 @@ fn write_new(path: &Path, bytes: &[u8], seams: &mut Seams<'_>) -> Result<()> {
         remove_after_failure(
             path,
             anyhow::Error::new(e).context(format!("write {}", path.display())),
+        )
+    })
+}
+
+/// Put `temp` in the place of the join's own file at `dest`. A temp left by a
+/// failed rename would read as a join that stopped part-way, so it is removed.
+fn replace(temp: &Path, dest: &Path) -> Result<()> {
+    std::fs::rename(temp, dest).map_err(|e| {
+        remove_after_failure(
+            temp,
+            anyhow::Error::new(e).context(format!("rename to {}", dest.display())),
         )
     })
 }

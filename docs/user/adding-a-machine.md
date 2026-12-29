@@ -118,12 +118,15 @@ step; see "What the phone does today"). Then start the daemon.
 removes it, with anything you add to it. Your own settings go in
 `config.toml`, which wins over `join.toml`.
 
-In two cases you also add lines to `config.toml` before you start the daemon:
+In three cases you also add lines to `config.toml` before you start the daemon:
 
-- **You gave the two files, and your mesh has a relay.** The files don't name
-  the coordinator, so `proxd join` writes no `join.toml`. It says so and prints
-  the lines to add, with two values to fill in: take them, and any
-  subscription lines, from what the relay's operator gives you.
+- **Your mesh has a relay, and what the phone gave you doesn't name its
+  coordinator.** The two files never do. `proxd join` then writes no
+  `join.toml`. It says so and prints the lines to add, with two values to fill
+  in: take them, and any subscription lines, from what the relay's operator
+  gives you.
+- **This machine is itself the coordinator.** The `[mesh]` table must have the
+  line `serve_coordinator = true`, if it isn't there yet.
 - **Your mesh has no relay.** See [A mesh with no relay](#a-mesh-with-no-relay).
 
 **A relay of your own with its own entitlement service.** Proxenos's own
@@ -203,7 +206,9 @@ It installs nothing, and changes nothing, when:
 It can also install the files and still write no settings, when the
 coordinator it was given doesn't fit the member list or your relays. It then
 says why, and an earlier `join.toml` stays as it was. Put that right and join
-again.
+again. If this machine is itself the coordinator, there is nothing to put right:
+the `[mesh]` table in `config.toml` must have the line
+`serve_coordinator = true`.
 
 If a join stops part-way, run `proxd join` again. If it refuses, do what it
 says: it may send you to `proxd leave` first.

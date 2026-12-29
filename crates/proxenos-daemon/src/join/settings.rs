@@ -15,6 +15,10 @@ use proxenos_mesh_cert::AuthorizedSet;
 use super::intake::CoordinatorHint;
 use crate::join_file::{Coordinator, Entitlement, decode_hex32};
 
+/// [`resolve`]'s reason on the coordinator's own machine, which gets its own words
+/// (`config_lines.rs`).
+pub const THIS_MACHINE: &str = "the coordinator given is this machine";
+
 /// The checked settings, for the join's file.
 #[derive(Debug, Default, PartialEq)]
 pub struct Settings {
@@ -79,17 +83,13 @@ pub fn resolve(
         return Err("a coordinator was given, but the snapshot signs no relay".into());
     }
     let Some(hint) = hint else {
-        return Err(
-            "the snapshot signs relays but no coordinator was given (the phone's join block \
-             carries one)"
-                .into(),
-        );
+        return Err("the snapshot signs relays but no coordinator was given".into());
     };
     let Some(id) = decode_hex32(&hint.endpoint_id) else {
         return Err("the coordinator's id is not 64 hex characters".into());
     };
     if &id == this_machine {
-        return Err("the coordinator given is this machine".into());
+        return Err(THIS_MACHINE.into());
     }
     if !set.contains(&id) {
         return Err("the coordinator given is not a member of the verified snapshot".into());

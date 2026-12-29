@@ -13,7 +13,8 @@ use proxenos_mesh_cert::AuthorizedSet;
 
 /// What a join says when it refused the settings and no earlier settings file is
 /// there. The values that it refused are not repeated: the entry is a form, which
-/// the daemon's start refuses until it is filled in. `mesh_table`: `config` has a
+/// the daemon's start refuses until it is filled in. The coordinator's own machine
+/// gets the line that serves the coordinator instead. `mesh_table`: `config` has a
 /// `[mesh]` table, and a second one would be no TOML.
 pub fn refused(reason: &str, config: &Path, mesh_table: bool) -> String {
     let config = config.display();
@@ -33,6 +34,20 @@ pub fn refused(reason: &str, config: &Path, mesh_table: bool) -> String {
             "[mesh]\n\n",
         )
     };
+    if reason == super::settings::THIS_MACHINE {
+        // Joining again would give the same answer.
+        return if mesh_table {
+            format!(
+                "{state} For this machine to serve the coordinator, that table must have the line \
+                 serve_coordinator = true.\n"
+            )
+        } else {
+            format!(
+                "{state} A machine that serves the coordinator is set up by hand. Add these lines \
+                 to {config}:\n\n[mesh]\nserve_coordinator = true\n"
+            )
+        };
+    }
     format!(
         "{state} Join again once that is put right, or add these lines to {config} yourself, with \
          the two values filled in:\n\n\
@@ -149,6 +164,35 @@ mod tests {
             assert_eq!(config.coordinators[0].id, id);
             let selection = table.then(|| vec!["own".to_string()]);
             assert_eq!(config.relay_selection, selection, "the table there stays");
+        }
+    }
+
+    /// The coordinator's own machine: the lines printed turn on the mesh and the
+    /// coordinator; a `[mesh]` table that is there needs only the one line.
+    #[test]
+    fn the_coordinators_own_machine_gets_the_line_that_serves_it() {
+        let rig = Rig::new();
+        let path = rig.state_dir.join("config.toml");
+        let reason = "the coordinator given is this machine";
+        for table in [false, true] {
+            let text = refused(reason, &path, table);
+            assert!(text.contains(reason), "{text}");
+            for form in ["Join again", "[[mesh.coordinators]]", "<"] {
+                assert!(!text.contains(form), "{form}: {text}");
+            }
+            if table {
+                assert!(
+                    text.contains("that table must have the line serve_coordinator = true."),
+                    "{text}"
+                );
+                continue;
+            }
+            let (_, lines) = text.split_once(":\n\n").expect("lines to add");
+            std::fs::write(&path, lines).unwrap();
+            let mesh = crate::config::load(&rig.state_dir).unwrap().mesh;
+            let config = crate::mesh::config_from_file(mesh.unwrap(), &rig.state_dir).unwrap();
+            assert!(config.serve_coordinator, "{text}");
+            assert!(config.coordinators.is_empty(), "{text}");
         }
     }
 
