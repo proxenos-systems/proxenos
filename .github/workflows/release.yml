@@ -636,9 +636,9 @@ jobs:
     # The SPDX document every proxd bundle carries, made HERE and nowhere else.
     # `cargo install` builds cargo-sbom and its whole dependency tree from
     # crates.io and runs their build scripts; a job that holds `id-token:
-    # write` (the producers attest their bundles) must run none of that, or a
-    # compromised crate could sign provenance under this repository's
-    # identity. So this job holds contents:read and nothing else, and the
+    # write` (here only `attest`; in ci.yml the jobs that build the bundles)
+    # must run none of that, or a compromised crate could sign provenance
+    # under this repository's identity. So this job holds contents:read and nothing else, and the
     # producers only download its output and package it
     # (scripts/package-proxd-bundle.sh --sbom). cargo-sbom reads `cargo
     # metadata` without a platform filter, so one document per commit serves

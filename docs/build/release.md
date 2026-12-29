@@ -262,6 +262,7 @@ The first line must print exactly one release, with `isDraft` true.
    AppImage and the proxd bundle. In the download directory, with `gh` 2.102.0 or newer, signed in (an
    older one compares the tag and the workflow less strictly):
 
+       gh --version   # must say 2.102.0 or newer
        made-by-release() { gh attestation verify "$1" --repo proxenos-systems/proxenos --signer-workflow proxenos-systems/proxenos/.github/workflows/release.yml --source-ref "refs/tags/$2" --source-digest <sha>; }
 
    Then, for each file `F` (`Proxenos.dmg`, `Proxenos_<X.Y.Z>_amd64.AppImage` and the proxd bundle's
@@ -270,7 +271,9 @@ The first line must print exactly one release, with `isDraft` true.
        made-by-release F v<X.Y.Z>   # must succeed
        made-by-release F v0.0.1     # must FAIL: the record names another tag
 
-   The second line is the negative: it shows that the first one reads the tag. The record is public and
+   The second line is the negative: it shows that the first one reads the tag. It must print
+   `expected SourceRepositoryRef to be refs/tags/v0.0.1, got refs/tags/v<X.Y.Z>`. Any other error, such
+   as one of the network or the login, shows nothing: run it again. The record is public and
    stays, a rehearsal's too. It says which workflow, tag and commit a file came from, not that the file
    has no faults or was ever published.
 9. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
