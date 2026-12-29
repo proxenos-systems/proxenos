@@ -840,10 +840,46 @@ npm's newest version, so a later one can change it.
   command line; a recipe of yours that was that close to the limit is refused
   with a message that names `extra_env`.
 
+### Claude Code's context window
+
+Claude Code does not know the model name `proxenos/default` and assumes a window
+of 1,000,000 tokens for it. The recipe therefore sets
+`CLAUDE_CODE_MAX_CONTEXT_TOKENS` to `131072`, as an entry of `extra_env` that you
+can see and change in the recipe editor under "Extra environment". Claude Code's
+docs say that it then compacts the conversation to fit that number. Seen with
+Claude Code 2.1.358 on macOS (2026-12-29), with the variable set by hand and not
+by the recipe: it reports a window of 131,072 with it, and of 1,000,000 without
+it. A compaction at that number was not tested.
+
+- **The number is a claim, not a measurement.** It is right for a model with a
+  window of 131,072 tokens. For a smaller model it is too high: set the entry to
+  the model's own window, which the app's list of pools shows in short form
+  (`128k` is 131,072; enter the full number). For a larger one Claude Code
+  compacts earlier than it must. A brokered recipe that you register with `--model`
+  has the same number, whatever model that name reaches.
+- **LM Studio:** the list of pools shows the largest window that the model can have.
+  A loaded model can have a smaller one, so take the number from LM Studio itself.
+- **Recipes that are already stored do not get the entry**, nor does a new one that you
+  start from the editor's blank form. Add it in the editor. It takes about 54 bytes of
+  the guest's kernel command line.
+- **A recipe that goes straight to a provider** (`recipe register --base-url`) does
+  not have the entry. If Claude Code may not know the model there, for example on a
+  server of your own, add the entry with that model's window. If you change the base
+  URL in the editor instead, remove the entry yourself.
+- **oMLX can still refuse a prompt when the Mac is short of memory**, before the
+  window is full. Its message begins with "oMLX prefill memory guard rejected this
+  prompt". For a refusal in words it does not know, Claude Code's docs give this
+  way out: `/rewind` to before the refused prompt, then `/compact`. Not tested with
+  this message.
+
+[`future/0343`](../future/0343-claude-codes-context-window-is-one-fixed-number.md)
+tracks a better way than one fixed number.
+
 ### `claude-code-interactive-broker` (the operator runbook)
 
 For a sandbox that is to use a real `sk-ant-api` key for Claude Code's own
-startup check. A local model does not need it (the section above).
+startup check. A local model does not need it ("Interactive Claude Code without a
+key", above).
 
 `claude -p` (the M10.1 flagship) brokers cleanly from the seeded keyless
 `claude-code` recipe. **Interactive `claude`** (the TUI, e.g. launched from the
@@ -968,8 +1004,8 @@ recorded run below):
   refused `bad_request` with the byte count (`future/0144`). This recipe's line
   measured 1,364 bytes on macOS (AVF) with agent brokering on (2026-09-25,
   without a harness image). The lines have grown since, and Firecracker's are
-  longer: there the longest one of a built-in recipe has 179 bytes to spare
-  with an image (2026-12-28).
+  longer: there the longest one of a built-in recipe has 125 bytes to spare
+  with an image (2026-12-29).
 - **Egress** (per Claude Code's network-config documentation, read
   2026-09-24; re-check when registering): required `api.anthropic.com`,
   `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;

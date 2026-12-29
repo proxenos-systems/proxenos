@@ -40,6 +40,8 @@ Firecracker, whose ceiling is 1,917 with an image (`future/0144`).
 
 2026-12-28: 179 bytes, since the launch adds Claude Code's placeholder token.
 
+2026-12-29: 125 bytes, since the recipe names Claude Code's context window.
+
 ## Why not gate it
 
 Whether a sandbox will run Node is not known at create, so "inject only for

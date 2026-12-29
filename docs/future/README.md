@@ -717,7 +717,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0342: unfiled -->
 
-<!-- future/0343: unfiled -->
+**[0343](./0343-claude-codes-context-window-is-one-fixed-number.md)** Claude Code's context window is one fixed number in the recipe — Open · deferred-refinement. Not blocking. A user whose model has another window has to know that and change the number. The operator asked for the item on 2026-12-29.
 
 <!-- future/0344: unfiled -->
 
