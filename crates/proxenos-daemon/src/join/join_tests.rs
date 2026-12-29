@@ -10,7 +10,7 @@ use super::*;
 
 use base64::Engine as _;
 
-fn block(root: &[u8], snapshot: &[u8], extra: &str) -> String {
+pub(super) fn block(root: &[u8], snapshot: &[u8], extra: &str) -> String {
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     format!(
         "{}\nroot-pub {}\nsnapshot {}\n{extra}",
@@ -66,7 +66,7 @@ fn run_given(rig: &Rig, text: &str, given: &Given<'_>, answer: Option<&str>) -> 
     }
 }
 
-fn fp(root: &[u8]) -> String {
+pub(super) fn fp(root: &[u8]) -> String {
     confirm::fingerprint(root)
 }
 
@@ -985,7 +985,7 @@ fn a_hint_on_a_mesh_with_no_signed_relay_is_ignored_and_the_no_relay_lines_print
 }
 
 const PROD: &str = "https://eu1.relay.proxenos.systems/";
-const OWN: &str = "https://one.relay.example.org/";
+pub(super) const OWN: &str = "https://one.relay.example.org/";
 
 fn settings_path(rig: &Rig) -> PathBuf {
     rig.state_dir.join("join.toml")
@@ -1001,7 +1001,7 @@ fn list(rig: &Rig, epoch: u64, relays: &[proxenos_mesh_cert::RelayEntry]) -> Vec
     snapshot_at(epoch, &rig.root, &members, relays)
 }
 
-fn coordinator(n: u8, relay_url: &str) -> String {
+pub(super) fn coordinator(n: u8, relay_url: &str) -> String {
     let id = proxenos_types::hex(&Member::other(n).endpoint_id);
     format!("coordinator {id} {relay_url}\n")
 }

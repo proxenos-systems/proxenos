@@ -251,7 +251,7 @@ fn run_ceremony_step(
                     managed_suffix: managed_suffix.as_deref(),
                     confirm_entitlement_host: confirm_entitlement_host.as_deref(),
                 },
-                &mut std::io::stdin().lock(),
+                &mut join::stdin(),
                 &mut join::terminal_prompt,
                 &mut out,
             )

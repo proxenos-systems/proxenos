@@ -31,6 +31,8 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 
+use super::terminal::read_error;
+
 /// The block's first line.
 pub const BLOCK_HEADER: &str = "proxenos-join v1";
 
@@ -130,7 +132,7 @@ fn read_bounded(reader: impl Read, name: &str) -> Result<Vec<u8>> {
     reader
         .take(MAX_INPUT_BYTES + 1)
         .read_to_end(&mut bytes)
-        .with_context(|| format!("read {name}"))?;
+        .map_err(|e| read_error(e, format!("read {name}")))?;
     if bytes.len() as u64 > MAX_INPUT_BYTES {
         bail!("{name} is larger than any join input ({MAX_INPUT_BYTES} bytes)");
     }

@@ -39,6 +39,7 @@ mod rejoin;
 #[cfg(test)]
 mod rig;
 mod settings;
+mod terminal;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -46,6 +47,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 pub use intake::Input;
+pub use terminal::{stdin, terminal_prompt};
 
 /// The identity file's name under `<state_dir>/mesh/`. The `.proxid`
 /// extension (and the phone's type name for it) is PROVISIONAL
@@ -772,33 +774,13 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// The confirmation's terminal on this platform: the controlling terminal,
-/// never standard input (which may carry the pasted block). `Ok(None)` when
-/// there is none.
-pub fn terminal_prompt(prompt: &str) -> Result<Option<String>> {
-    use std::io::BufRead as _;
-    #[cfg(unix)]
-    let (input, output) = (Path::new("/dev/tty"), Path::new("/dev/tty"));
-    #[cfg(windows)]
-    let (input, output) = (Path::new("CONIN$"), Path::new("CONOUT$"));
-    let Ok(read) = std::fs::File::open(input) else {
-        return Ok(None);
-    };
-    let Ok(mut write) = std::fs::OpenOptions::new().write(true).open(output) else {
-        return Ok(None);
-    };
-    write.write_all(prompt.as_bytes())?;
-    write.flush()?;
-    let mut line = String::new();
-    std::io::BufReader::new(read)
-        .read_line(&mut line)
-        .context("read the terminal")?;
-    Ok(Some(line))
-}
-
 #[cfg(test)]
 #[path = "join/join_tests.rs"]
 mod join_tests;
+
+#[cfg(all(test, unix))]
+#[path = "join/terminal_tests.rs"]
+mod terminal_tests;
 
 #[cfg(test)]
 mod tests {
