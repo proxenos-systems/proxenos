@@ -426,6 +426,10 @@ membership-binding) and its own keys, as today.
     StoreKit and the entitlement origin; the signing/ceremony paths are
     untouched and remain fully offline; no root-derived value is sent to
     Apple.
+    *Note 2026-12-28: until the phone holds a root, the app also asks Apple
+    through the system whether an age check is required, and then for the
+    person's age range (owed/release-readiness/t13/69). It opens no
+    app-level socket and adds no origin of the app's own.*
 
 ### The data inventory (per party; the phase-2 template, extended to prove zero customer identity)
 
@@ -1574,8 +1578,8 @@ the close commit green on all lanes.
    *Note 2026-12-28: until the phone holds a root, the app also asks Apple
    through the system whether an age check is required, and then for the
    person's age range (owed/release-readiness/t13/69). It opens no
-   app-level socket. The two origins this criterion counts are the purchase
-   screen's. This criterion's close is not re-opened.*
+   app-level socket and adds no origin of the app's own. This criterion's
+   close is not re-opened.*
 9. Zero new wire surface: audit kinds 51 (CI-checked citations
    unchanged until close), IPC tag 99 free, grant 27 free, root
    migrations end at 0006; the tag-98 append decodes old-writer (10.5a).

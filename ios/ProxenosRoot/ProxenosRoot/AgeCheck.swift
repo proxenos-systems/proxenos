@@ -88,6 +88,10 @@ final class AgeCheck {
     /// with an age under 18.
     private var asked = 0
     private var refused = 0
+    /// How many of them still wait for Apple.
+    private var waiting = 0
+    /// Whether one was answered with an age under 18 or declined.
+    private var saidNo = false
 
     init(
         holdsNoRoot: @escaping @MainActor () throws -> Bool = {
@@ -137,15 +141,24 @@ final class AgeCheck {
         // older one's answer counts as well, unless a newer one's was an age
         // under 18.
         asked += 1
+        waiting += 1
         let question = asked
+        let startedAlone = waiting == 1
         let answer = await askAge()
+        waiting -= 1
         guard !Task.isCancelled else { return }
         switch answer {
-        case .from(..<18): refused = max(refused, question)
-        case .declined, .noNetwork: break
+        case .from(..<18):
+            refused = max(refused, question)
+            saidNo = true
+        case .declined: saidNo = true
+        case .noNetwork: break
         case .from: if question > refused { door = .open }
-        // An error says nothing about the person; an age under 18 did.
-        case .unavailable: if refused == 0 { door = .open }
+        // An error says nothing about the person; an earlier no did. And it may
+        // come only because two questions were open at once, to either of them:
+        // it counts if this one was alone from its start to its end.
+        case .unavailable:
+            if startedAlone, question == asked, !saidNo { door = .open }
         }
     }
 

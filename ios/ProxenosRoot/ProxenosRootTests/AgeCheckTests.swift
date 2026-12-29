@@ -160,8 +160,8 @@ struct AgeCheckTests {
 
     /// "Try again" while Apple's first question is still open: whichever of the
     /// two brings 18 or older opens the app, also when the other brings no age.
-    /// Only an age under 18 to the newer one ends the older one. After an age
-    /// under 18, to either, an error opens nothing.
+    /// Only an age under 18 to the newer one ends the older one. An error to
+    /// either opens nothing: it may come only because two were open.
     @Test(arguments: [
         TwoQuestions(first: 0, firstAge: .declined, secondAge: .from(18), door: .open),
         TwoQuestions(first: 1, firstAge: .declined, secondAge: .from(18), door: .open),
@@ -169,6 +169,14 @@ struct AgeCheckTests {
         TwoQuestions(first: 1, firstAge: .from(13), secondAge: .from(18), door: .closed),
         TwoQuestions(first: 0, firstAge: .from(13), secondAge: .unavailable, door: .closed),
         TwoQuestions(first: 1, firstAge: .from(13), secondAge: .unavailable, door: .closed),
+        TwoQuestions(first: 0, firstAge: .declined, secondAge: .unavailable, door: .closed),
+        TwoQuestions(first: 1, firstAge: .declined, secondAge: .unavailable, door: .closed),
+        TwoQuestions(first: 0, firstAge: .unavailable, secondAge: .declined, door: .closed),
+        TwoQuestions(first: 1, firstAge: .unavailable, secondAge: .declined, door: .closed),
+        TwoQuestions(first: 0, firstAge: .unavailable, secondAge: .from(18), door: .open),
+        TwoQuestions(first: 1, firstAge: .unavailable, secondAge: .from(18), door: .open),
+        TwoQuestions(first: 0, firstAge: .unavailable, secondAge: .unavailable, door: .closed),
+        TwoQuestions(first: 1, firstAge: .unavailable, secondAge: .unavailable, door: .closed),
     ])
     func eachOpenQuestionsAnswerCounts(_ row: TwoQuestions) async {
         let check = AgeCheck(
@@ -195,6 +203,51 @@ struct AgeCheckTests {
         #expect(check.door == row.door)
         // A later question starts afresh.
         await check.run { .from(18) }
+        #expect(check.door == .open)
+    }
+
+    /// One question after the other. After an age under 18 or a no, only 18 or
+    /// older opens the app; a network fault says nothing about the person.
+    @Test(arguments: [
+        (AgeCheck.Answer.from(13), AgeCheck.Door.closed), (.declined, .closed), (.noNetwork, .open),
+    ])
+    func anErrorAfterANoOpensNothing(_ first: AgeCheck.Answer, _ door: AgeCheck.Door) async {
+        let check = AgeCheck(
+            holdsNoRoot: { true }, isRequired: { true }, limit: .seconds(60))
+        await check.run { first }
+        #expect(check.door == .closed)
+        await check.run { .unavailable }
+        #expect(check.door == door)
+        await check.run { .from(18) }
+        #expect(check.door == .open)
+    }
+
+    /// Two questions at once, and one or both of them cancelled or answered with
+    /// an error: the next one is alone again, and its error opens the app.
+    @Test(arguments: [(false, false), (true, false), (false, true), (true, true)])
+    func anErrorOpensOnceItsQuestionIsAlone(_ olderEnds: Bool, _ newerEnds: Bool) async {
+        let check = AgeCheck(
+            holdsNoRoot: { true }, isRequired: { true }, limit: .seconds(60))
+        let ages = [Later<AgeCheck.Answer>(), Later<AgeCheck.Answer>()]
+        var asked = 0
+        var runs: [Task<Void, Never>] = []
+        for later in ages {
+            let before = asked
+            runs.append(
+                Task {
+                    await check.run {
+                        asked += 1
+                        return (try? await later.answer()) ?? .unavailable
+                    }
+                })
+            while asked == before { await Task.yield() }
+        }
+        for (number, isCancelled) in [(1, newerEnds), (0, olderEnds)] {
+            if isCancelled { runs[number].cancel() } else { ages[number].send(.unavailable) }
+            await runs[number].value
+            #expect(check.door == .closed)
+        }
+        await check.run { .unavailable }
         #expect(check.door == .open)
     }
 

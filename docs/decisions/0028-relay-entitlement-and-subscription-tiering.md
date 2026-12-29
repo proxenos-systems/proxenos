@@ -214,6 +214,11 @@ UI-isolated from the custody surface. This partially resolves `future/0041`
 §1 (the purchase-surface half; the one-app-or-two question otherwise stays
 open there).
 
+*Note 2026-12-28: until the phone holds a root, the app also asks Apple
+through the system whether an age check is required, and then for the
+person's age range (owed/release-readiness/t13/69). It opens no app-level
+socket and adds no origin of the app's own.*
+
 Rationale over web/Stripe, recorded: **every mesh already requires an
 iPhone** (the SE root is iOS-only), so IAP's usual reach objection does not
 exist; **Apple holds ALL customer identity** — the entitlement service sees
