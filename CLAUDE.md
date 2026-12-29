@@ -353,6 +353,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   grants — never an unbounded factory; the 4 `recipe.*` kinds are append-only;
   a recipe's id is stable for its life (an edit is an in-place `UpdateRecipe`,
   CAS on the loaded content hash); the default seed is silent + sentinel-gated.
+- A failed note to the agent does not fail a recipe launch; `recipe.launched` says how it
+  ended, never what the command printed (`future/0214`).
 - Tier-aware role mounts are per-ROLE; every builder requests the VM.
 - On Firecracker and HCS the harness role is the recipe's harness image (guest
   tmpfs when the lifecycle lacks `allow_writable_binds`).

@@ -29,6 +29,7 @@ harness-specific bits:
 | `agent_brokering` (gortyn/3.2) | Explicit opt-in to the sandbox SSH-agent socket (recipe proto tag 25; old descriptors decode `false`). Existing recipes never opt in automatically. |
 | `agent_approval` (gortyn/phase-6) | The agent door's approval rung, `deny` or `prompt` (recipe proto field 27; absent = `deny`): whether the sandbox may ask the seat's operator (Touch ID on a Mac, posture `on`) for a signature only a human-in-loop allowance covers, each ask spending one use. `prompt` requires `agent_brokering` and is refused beside `agent_forward_target`; `recipe_launch` pre-issues tag 28 at exactly this rung. |
 | `setup_command` | Optional one-shot provisioning exec (the Claude Code default: `npm install -g @anthropic-ai/claude-code`). |
+| `agent_note` (`future/0214`) | The note to the agent (recipe proto field 28; absent = no note step): a `command` that puts a text where this agent reads standing notes, and an optional `text`. No `text` means the default text of the proxd that launches, `""` means none, anything else is the user's own. Command and text may have 16 KiB each. |
 | `entrypoint` | The harness invocation, returned to the caller for a follow-up interactive exec — not persisted state. |
 | `endpoint_config` | `(base_url, api_flavor, model_override)` — resolved into injected env per flavor (`ANTHROPIC_*` / `OPENAI_*`). |
 | `credential_handles` | `CredentialHandleRef` entries (`credential_id`, `operation`, `env_name`): credentials the launch issues fresh session-bound handles for (v1.0/5.4). A recipe row names a credential's UUID — never key material; a `recipe get` dump never holds plaintext. |
@@ -328,6 +329,41 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
   - for a failed setup, `sandbox.created` and whichever later capability
     and exec rows were appended before the failure.
 
+### The note to the agent
+
+After the setup, a launch runs the note's command as `/bin/sh -e -c <command>`,
+for at most 60 seconds, with the text in the variable `PROXENOS_NOTE` of that
+one exec. The text goes over the control channel and not over the kernel
+command line, so it may hold spaces, quotes and line breaks.
+
+- **A failed note does not fail the launch.** The launch goes on after a
+  non-zero exit code, a signal, the time limit, lost output, a fault of proxd's
+  own store, or, in a recipe without a setup, a sandbox that is not ready within
+  30 seconds. After the time limit or lost output the note may be in place all the
+  same. The launch ends, as in the setup, if the sandbox has ended, its control
+  channel is lost, the exec capability no longer holds, the caller is gone or
+  proxd stops. A sandbox that ends, or whose channel is lost, in the few seconds in
+  which a command is stopped at its time limit can still be reported as launched
+  (`future/0341`).
+  So can one whose end proxd does not see, such as a guest reset on macOS
+  and perhaps on Windows, at any time while the command runs.
+- **Where it is reported.** `recipe.launched` holds a word (`ran`, `failed`,
+  `wall_clock`) and the exit code. The launch's answer also has the last 1 KiB
+  of the command's output, and `recipe launch` prints one line. The log and the
+  audit row never hold the output, which can hold a secret.
+- **`ran` says that the command ended well.** It does not say that the agent
+  reads the place.
+- **The default text is not stored in a recipe.** A later proxd's text reaches
+  every recipe that uses the default, and the recipe's content hash stays the
+  same. The command is stored: a later one reaches a stored recipe only by an
+  edit.
+- **Windows.** A sandbox there has no `/run/proxenos`
+  (`owed/release-readiness/t13/52`), and the default text's first line tells the
+  agent to ignore the text then.
+- The default text and the shipped commands are in
+  `crates/proxenos-recipes/src/agent_note.rs`. `ListRecipes` sends both to
+  clients.
+
 ### Declaring a fleet seat (gortyn/phase-5)
 
 A recipe can reach another fleet seat's sshd from inside its sandbox. The
@@ -626,7 +662,8 @@ survives. The route-alias seeds follow the same pattern
 
 **A seeded row never changes after it is written.** `seed_recipes` is
 insert-only, so a changed builder reaches fresh installs and new
-registrations, never a stored row. Three reseed generations once flipped stock
+registrations, never a stored row. So a recipe stored before `future/0214` has
+no note to its agent. Three reseed generations once flipped stock
 rows to the current builder (`default-recipes-vm-floor.seeded`, byzantion/8.3;
 `default-recipes-pi-enumerate.seeded`; `default-recipes-exact-github.seeded`,
 `future/0148`). They were removed on 2026-10-12 (release-readiness F3, operator
@@ -716,7 +753,7 @@ alias resolves to, whether an `allow_hosted` alias opens the gate):
 | ~~`claude-code-local`~~ | **RETIRED** (v1.0/0.10.5) — no longer a recipe; direct-to-local-plain-HTTP is non-functional in-sandbox (`future/0016`). Use brokered `claude-code` for local models | — |
 | `claude-code-api` | **documented + operator-registered** (`claude_code_variant` / `recipe register --base-url`); NOT seeded — a direct-to-HTTPS-backend recipe | brokered API key via a launch-issued handle |
 | `claude-code-interactive-broker` | **documented + operator-registered** (`claude_code_interactive_broker_variant` / `recipe register --interactive`); NOT seeded — a **brokered** recipe (local inference) carrying an API key for the interactive TUI's own startup gate (`future/0030`) | `sk-ant-api` key via a launch-issued handle — for claude's hardcoded preflight/auth gate, NOT the inference hop (still keyless-to-local) |
-| `claude-code-subscription` | **runbook mount pattern** (below): operator-registered from the Pi base, live-validated 2026-09-25; no recipe artifact ships | Claude Code's own OAuth, logged in inside the guest |
+| `claude-code-subscription` | **runbook mount pattern** (below): operator-registered from the `claude-code` base, with the API flavor changed; live-validated 2026-09-25 from the Pi base; no recipe artifact ships | Claude Code's own OAuth, logged in inside the guest |
 
 A broker-targeted `claude_code_variant` (e.g. an OpenAI-flavor brokered
 recipe via `recipe register --base-url proxenos://broker`) derives **no**
@@ -947,12 +984,20 @@ recorded run below):
   `raw.githubusercontent.com` (changelog), `downloads.claude.ai` (plugins —
   one denied attempt per session). CONNECT passthrough means the egress proxy
   never sees the token.
-- **Registering it.** The CLI builds the OpenAI-flavor brokered shape
-  (`recipe register --name claude-code-subscription --harness pi`); the app then edits the entrypoint, setup, `extra_env` and
-  hosts. Do it in that order: a CLI re-register discards the app's edits
-  (`future/0142`), while an app save keeps the recipe's id. After any CLI
-  change, press **Refresh** in the app's Sandboxes pane before editing — the pane
-  does not reload on its own, and a save from a stale form is refused:
+- **Registering it.** The CLI builds the brokered Claude Code shape
+  (`recipe register --name claude-code-subscription --harness claude-code`); the
+  app then changes the API flavor to OpenAI-compatible and edits the setup,
+  `extra_env` and hosts. **Change the flavor before the first launch:** with the
+  Anthropic one the guest gets `ANTHROPIC_BASE_URL` and a placeholder
+  `ANTHROPIC_AUTH_TOKEN`, and Claude Code talks to the broker, not to Anthropic.
+  To check it, `env | grep ANTHROPIC` in the guest prints nothing. This base also
+  brings Claude Code's own note to the agent. The Pi base, which this runbook
+  named before, brings Pi's: its command fails here at every launch, because
+  Pi's setup makes the folder it writes to. Register first and edit then: a CLI
+  re-register discards the app's edits (`future/0142`), while an app save keeps
+  the recipe's id. After any CLI change, press **Refresh** in the app's Sandboxes
+  pane before editing — the pane does not reload on its own, and a save from a
+  stale form is refused:
   `not_found` if the recipe was removed and registered again (it has a new id),
   `bad_request` if it was changed in place.
 - **No agent brokering in the daily recipe.** Brokering (`--agent-brokering`
@@ -1027,7 +1072,7 @@ in. The guest login is a separate grant; the host's stays as it is.
 **Recorded run (2026-09-25, mac-dev, AVF, proxd `928e69b` / 0.27.1, app
 `1755b2da`, enforcement `on`, Claude Code 2.1.282).** The recipe was registered
 from the Pi base with `--agent-brokering --ssh github.com` for the run, then
-edited in the app as above.
+its entrypoint, setup, `extra_env` and hosts were edited in the app.
 
 - *Before any token existed*, a CLI-launched sandbox of the same recipe on the
   same folders (`recipe launch --exec`) checked: no `ANTHROPIC_*` in the guest;
@@ -1143,6 +1188,15 @@ that resolves to "not yet":
   and the recipe owns only a few keys in it. The field would not serve the case
   that triggered the review, so `setup_command` stays the mechanism. The second
   trigger, a config a `setup_command` genuinely can't express, has not fired.
+
+### A new agent needs a note, too
+
+Find the place where the agent reads standing notes, and add a command to
+`AGENT_NOTE_PRESETS` that writes a file or value of our own there. Never write
+over the user's text or into the workspace. Run it for real and look at a
+recorded request: the model must get the text. The test that goes through every
+`recipe register --harness` value and every seeded recipe fails until the new
+agent has its note.
 
 ### Versions of Pi and OpenCode
 
@@ -1857,7 +1911,8 @@ Three `recipe.*` kinds (registered audit total: **40** since v1.0/5.2 added
   capability ids and, since gortyn/3.2, the launch recipe's
   `recipe_content_hash` (field 8; the agent presence capability id is not in
   this row — it rides the spec's `AgentSocket` directive and `agent.request`'s
-  `presence_capability`). Emitted only on full provision (see failure
+  `presence_capability`). Since `future/0214` also how the note to the agent
+  ended (fields 10 and 11). Emitted only on full provision (see failure
   semantics).
 
 All three are append-only (parity with `sandbox.*` / `network.*` /

@@ -7,8 +7,8 @@
 //! The server-side one-call launch: fetch the recipe, resolve it with the
 //! launch params ([`proxenos_recipes::resolve_launch`], the pure half),
 //! **pre-issue** the capabilities the create path validates, call the
-//! shared create core, run the recipe's `setup_command` through the
-//! foundation exec path, and emit `recipe.launched`.
+//! shared create core, run the recipe's `setup_command` and then its note to
+//! the agent through the foundation exec path, and emit `recipe.launched`.
 //!
 //! ## The pre-issuance authority model (v1, locked in the phase-4 PRD)
 //!
@@ -57,7 +57,8 @@
 //! command leaves the CREATED SANDBOX behind: the error
 //! carries its id, the caller holds the lifecycle capability to destroy
 //! it, and the evidence is worth more than the tidiness. `recipe.launched`
-//! is emitted only on a fully-provisioned launch.
+//! is emitted only on a fully-provisioned launch. A failed note to the agent
+//! (`future/0214`) is no failed launch: the row says how it ended.
 //!
 //! [`issue`]: proxenos_capabilities::CapabilityEngine::issue
 
@@ -74,8 +75,8 @@ use proxenos_credentials::CredentialError;
 use proxenos_ipc::SharedPathError;
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{
-    HarnessRecipe, LaunchParams, MountRealization, MountRole, RecipeError, ResolvedLaunch,
-    launch_realization, resolve_launch,
+    AGENT_NOTE_ENV, AgentNote, HarnessRecipe, LaunchParams, MountRealization, MountRole,
+    RecipeError, ResolvedLaunch, launch_realization, resolve_launch,
 };
 use proxenos_sandbox::{
     EnvEntry, EnvValue, ExecCommand, ExecStop, ExecutionReport, Mount, Sandbox, SandboxError,
@@ -102,7 +103,15 @@ const SETUP_STDERR_TAIL_BYTES: usize = 1024;
 /// its result in ONE frame, so 256 of these are 12 MiB of the 16.
 const SETUP_REPORT_OUTPUT_LIMIT: usize = 48 * 1024;
 
-/// How long the setup exec waits for the in-sandbox entrypoint's control
+/// Wall-clock cap for the command that places the recipe's note to the agent.
+/// The shipped ones write a file or two.
+const AGENT_NOTE_WALL_TIME: Duration = Duration::from_secs(60);
+
+/// What the note's report keeps of its output, stdout and stderr together: 256
+/// jobs with this and [`SETUP_REPORT_OUTPUT_LIMIT`] still fit one frame.
+const AGENT_NOTE_REPORT_OUTPUT_LIMIT: usize = 1024;
+
+/// How long a launch's first exec waits for the in-sandbox entrypoint's control
 /// handshake (`exec_in` reports `NotFound` until it lands — a VM boot on
 /// AVF takes ~5-7s). Bounded so a sandbox destroyed mid-boot cannot wedge
 /// the launch.
@@ -130,13 +139,16 @@ pub struct LaunchOutcome {
     /// the recipe's policy; the egress proxy re-checks it per connection.
     pub network_policy_capability_id: CapabilityId,
     /// The per-sandbox `SandboxExec` capability (name-scoped) used for
-    /// the setup command and returned for the interactive entrypoint.
+    /// the setup command and the note to the agent, and returned for the
+    /// interactive entrypoint.
     pub exec_capability_id: CapabilityId,
     /// The recipe's harness invocation, for the caller's follow-up exec.
     pub entrypoint: Vec<String>,
     /// The setup command's report; `None` when the recipe has no setup
     /// step.
     pub setup_report: Option<ExecutionReport>,
+    /// How the recipe's note to the agent ended; `None` when it has none.
+    pub agent_note: Option<AgentNoteOutcome>,
 }
 
 /// Why a launch failed. The 4.5 dispatch layer maps these onto the
@@ -244,7 +256,7 @@ pub enum RecipeLaunchError {
     },
 
     /// The exec transport itself failed (not the command's own exit).
-    #[error("sandbox error during setup exec: {0}")]
+    #[error("sandbox error while a launch's own command ran: {0}")]
     Sandbox(#[from] SandboxError),
 
     /// The launch's caller went away (its client disconnected, or the daemon
@@ -586,26 +598,6 @@ pub async fn recipe_launch_until(
     // ---- setup command (env inherits the sandbox's spec env) -------------
     let mut setup_report = None;
     if let Some(argv) = &recipe.setup_command {
-        let pass = kernel
-            .capabilities
-            .check(
-                exec.id,
-                &CapabilityGrant::SandboxExec {
-                    sandbox_patterns: vec![sandbox.name.clone()],
-                },
-                CheckContext {
-                    calling_task: None,
-                    calling_session: Some(session_id),
-                    calling_sandbox: None,
-                    operation_summary: "recipe_launch_setup".to_string(),
-                },
-            )
-            .await?;
-        let Some(registry) = kernel.sandbox_registry.as_ref() else {
-            // Unreachable (checked above; the registry handle is fixed at
-            // construction) — kept as a refusal rather than a panic.
-            return Err(RecipeLaunchError::SandboxBackendUnavailable);
-        };
         let command = ExecCommand {
             argv: argv.clone(),
             // Empty: the exec child inherits the entrypoint's
@@ -619,38 +611,17 @@ pub async fn recipe_launch_until(
             capture_stderr: true,
             wall_time: SETUP_COMMAND_WALL_TIME,
         };
-        // A live backend's exec resolves through the in-sandbox control
-        // channel, which reports `NotFound` until the entrypoint completes
-        // its handshake (a VM boot).
-        // Right after a successful create the id is known-good, so
-        // `NotFound` here means "not ready yet" — poll bounded. (Found by
-        // the 4.7 live AVF e2e; the fake-registry kernel tests are ready
-        // instantly, which is why 4.3 never saw it.)
-        let deadline = tokio::time::Instant::now() + SETUP_READY_WAIT;
-        let mut report = loop {
-            match registry
-                .exec_in_until(pass.clone(), sandbox.id, command.clone(), stop.clone())
-                .await
-            {
-                // The stop ends the wait at once, not a poll later, and
-                // never tries the exec again: no command starts, no row.
-                Err(SandboxError::NotFound) if stop.is_stopped() => {
-                    stop.mark_ended();
-                    break Err(SandboxError::NotFound);
-                }
-                Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline => {
-                    tokio::select! {
-                        biased;
-                        _ = stop.stopped() => {
-                            stop.mark_ended();
-                            break Err(SandboxError::NotFound);
-                        }
-                        _ = tokio::time::sleep(SETUP_READY_POLL) => {}
-                    }
-                }
-                other => break other,
-            }
-        }?;
+        let mut report = exec_when_ready(
+            kernel,
+            session_id,
+            exec.id,
+            &sandbox,
+            "recipe_launch_setup",
+            command,
+            SETUP_READY_WAIT,
+            &stop,
+        )
+        .await?;
         if report.exit_code != Some(0) {
             return Err(RecipeLaunchError::SetupCommandFailed {
                 sandbox_id: sandbox.id,
@@ -666,6 +637,36 @@ pub async fn recipe_launch_until(
         setup_report = Some(report);
     }
 
+    // ---- the note to the agent (future/0214) -------------------------------
+    let agent_note = match &recipe.agent_note {
+        Some(note) => {
+            // After a setup the sandbox is no longer booting.
+            let ready_wait = if setup_report.is_some() {
+                Duration::ZERO
+            } else {
+                SETUP_READY_WAIT
+            };
+            let ended = place_agent_note(
+                kernel, session_id, exec.id, &sandbox, note, ready_wait, &stop,
+            )
+            .await?;
+            if ended.result != AgentNoteResult::Ran {
+                // Never its output: the command may have printed a secret.
+                tracing::warn!(
+                    recipe_id = %recipe_id.0,
+                    recipe = %recipe.name,
+                    sandbox_id = %sandbox.id,
+                    result = ended.result.as_str(),
+                    exit_code = ?ended.exit_code,
+                    detail = %ended.detail,
+                    "the recipe's note to the agent was not placed; the launch goes on"
+                );
+            }
+            Some(ended)
+        }
+        None => None,
+    };
+
     // ---- recipe.launched --------------------------------------------------
     let payload = audit_proto::RecipeLaunchedPayload {
         recipe_content_hash: proxenos_recipes::content_hash(&recipe)?,
@@ -677,6 +678,11 @@ pub async fn recipe_launch_until(
         network_policy_capability_id: ids.network_policy.0.to_string(),
         exec_capability_id: exec.id.0.to_string(),
         mounts: launch_mounts,
+        agent_note_result: agent_note
+            .as_ref()
+            .map(|n| n.result.as_str().to_string())
+            .unwrap_or_default(),
+        agent_note_exit_code: agent_note.as_ref().and_then(|n| n.exit_code),
     };
     kernel
         .audit
@@ -690,7 +696,277 @@ pub async fn recipe_launch_until(
         exec_capability_id: exec.id,
         entrypoint: recipe.entrypoint.clone(),
         setup_report,
+        agent_note,
     })
+}
+
+/// Run one of the launch's own commands in the sandbox just created, waiting
+/// until the sandbox can take one.
+///
+/// A live backend's exec resolves through the in-sandbox control channel, which
+/// reports `NotFound` until the entrypoint completes its handshake (a VM boot).
+/// Right after a successful create the id is known-good, so `NotFound` here
+/// means "not ready yet" — poll for at most `ready_wait`, and return it when
+/// that has passed.
+/// (Found by the 4.7 live AVF e2e; the fake-registry kernel tests are ready
+/// instantly, which is why 4.3 never saw it.)
+#[allow(clippy::too_many_arguments)]
+async fn exec_when_ready(
+    kernel: &Kernel,
+    session_id: SessionId,
+    exec_capability: CapabilityId,
+    sandbox: &Sandbox,
+    operation_summary: &str,
+    command: ExecCommand,
+    ready_wait: Duration,
+    stop: &ExecStop,
+) -> Result<ExecutionReport, RecipeLaunchError> {
+    let pass = kernel
+        .capabilities
+        .check(
+            exec_capability,
+            &CapabilityGrant::SandboxExec {
+                sandbox_patterns: vec![sandbox.name.clone()],
+            },
+            CheckContext {
+                calling_task: None,
+                calling_session: Some(session_id),
+                calling_sandbox: None,
+                operation_summary: operation_summary.to_string(),
+            },
+        )
+        .await?;
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        // Unreachable (the launch checked it; the registry handle is fixed at
+        // construction) — kept as a refusal rather than a panic.
+        return Err(RecipeLaunchError::SandboxBackendUnavailable);
+    };
+    let deadline = tokio::time::Instant::now() + ready_wait;
+    loop {
+        match registry
+            .exec_in_until(pass.clone(), sandbox.id, command.clone(), stop.clone())
+            .await
+        {
+            // The stop ends the wait at once, not a poll later, and
+            // never tries the exec again: no command starts, no row.
+            Err(SandboxError::NotFound) if stop.is_stopped() => {
+                stop.mark_ended();
+                return Err(SandboxError::NotFound.into());
+            }
+            Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline => {
+                tokio::select! {
+                    biased;
+                    _ = stop.stopped() => {
+                        stop.mark_ended();
+                        return Err(SandboxError::NotFound.into());
+                    }
+                    _ = tokio::time::sleep(SETUP_READY_POLL) => {}
+                }
+            }
+            other => return Ok(other?),
+        }
+    }
+}
+
+/// How a launch's note to the agent ended. The strings are `recipe.launched`'s
+/// `agent_note_result` and **append-only**.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentNoteResult {
+    /// The command ended with exit code 0. That says nothing about whether the
+    /// agent reads the place it wrote to.
+    Ran,
+    /// It ended otherwise, or never ran.
+    Failed,
+    /// It was not done at `AGENT_NOTE_WALL_TIME`: it was stopped, or its sandbox
+    /// never took it.
+    WallClock,
+}
+
+impl AgentNoteResult {
+    /// The append-only word.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ran => "ran",
+            Self::Failed => "failed",
+            Self::WallClock => "wall_clock",
+        }
+    }
+}
+
+/// What a launch reports about its note to the agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentNoteOutcome {
+    /// How it ended.
+    pub result: AgentNoteResult,
+    /// The command's exit code, where it has one.
+    pub exit_code: Option<i32>,
+    /// proxd's own words where an exit code says nothing, else empty.
+    pub detail: String,
+    /// The end of what the command printed, at most
+    /// `AGENT_NOTE_REPORT_OUTPUT_LIMIT` of both together.
+    pub stdout: Vec<u8>,
+    /// As `stdout`.
+    pub stderr: Vec<u8>,
+}
+
+/// Run the note's command with its text (`future/0214`). The note is a help and
+/// not a part of the sandbox: whatever becomes of the command, the launch goes
+/// on. The errors are the ones that end a launch by themselves: the sandbox has
+/// ended, its channel is lost, the exec capability no longer holds, or the
+/// launch's caller is gone. `ready_wait` is zero after a setup: the sandbox has
+/// been ready then, so `NotFound` says that its channel is gone.
+async fn place_agent_note(
+    kernel: &Kernel,
+    session_id: SessionId,
+    exec_capability: CapabilityId,
+    sandbox: &Sandbox,
+    note: &AgentNote,
+    ready_wait: Duration,
+    stop: &ExecStop,
+) -> Result<AgentNoteOutcome, RecipeLaunchError> {
+    let command = ExecCommand {
+        argv: vec![
+            "/bin/sh".into(),
+            "-e".into(),
+            "-c".into(),
+            note.command.clone(),
+        ],
+        // A variable of this exec, on top of the inherited ones. It crosses the
+        // control channel, so its spaces and line breaks arrive as they are.
+        env: vec![EnvEntry {
+            name: AGENT_NOTE_ENV.into(),
+            value: EnvValue::Literal(note.text_or_default().into()),
+        }],
+        cwd: None,
+        stdin: None,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time: AGENT_NOTE_WALL_TIME,
+    };
+    let ran = exec_when_ready(
+        kernel,
+        session_id,
+        exec_capability,
+        sandbox,
+        "recipe_launch_agent_note",
+        command,
+        ready_wait,
+        stop,
+    )
+    .await;
+    let not_run = |detail: String| AgentNoteOutcome {
+        result: AgentNoteResult::Failed,
+        exit_code: None,
+        detail,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    };
+    let mut report = match ran {
+        Ok(report) => report,
+        // Without a setup nothing else waits for the sandbox, so a slow boot
+        // must not fail the launch. Only a sandbox that has ended does.
+        Err(e @ RecipeLaunchError::Sandbox(SandboxError::NotFound)) if !ready_wait.is_zero() => {
+            return if goes_on(kernel, sandbox.id, stop).await {
+                Ok(not_run(format!(
+                    "the sandbox was not ready within {} seconds, so the command did not run",
+                    ready_wait.as_secs()
+                )))
+            } else {
+                Err(e)
+            };
+        }
+        Err(RecipeLaunchError::Sandbox(e @ SandboxError::ExecOutputLost)) => {
+            if !goes_on(kernel, sandbox.id, stop).await {
+                return Err(SandboxError::NotFound.into());
+            }
+            return Ok(not_run(e.to_string()));
+        }
+        // A fault of proxd's own store, before the command was sent. It says
+        // nothing about the sandbox or the capability, so it ends no launch.
+        Err(
+            e @ (RecipeLaunchError::Sandbox(SandboxError::Storage(_))
+            | RecipeLaunchError::Capability(
+                CapabilityError::Storage(_) | CapabilityError::AuditWrite(_),
+            )),
+        ) => {
+            if !goes_on(kernel, sandbox.id, stop).await {
+                return Err(SandboxError::NotFound.into());
+            }
+            tracing::warn!(sandbox_id = %sandbox.id, error = %e, "a store fault stopped the note's command");
+            return Ok(not_run(
+                "proxd's own store failed, so the command did not run".into(),
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+    // The sandbox can end while a command is stopped at its time limit, and the
+    // report is the same. This finds an end whose row is closed by now. Mostly it
+    // is not yet: the channel closes first, so such a sandbox can still be
+    // reported as launched (`future/0341`).
+    if matches!(
+        report.termination,
+        Some(TerminationReason::WallClockExceeded)
+    ) && !goes_on(kernel, sandbox.id, stop).await
+    {
+        return Err(SandboxError::NotFound.into());
+    }
+    report.keep_output_within(AGENT_NOTE_REPORT_OUTPUT_LIMIT);
+    let (result, detail) = match (&report.termination, report.exit_code) {
+        (Some(TerminationReason::WallClockExceeded), _) => (
+            AgentNoteResult::WallClock,
+            format!(
+                "the command was not done after {} seconds",
+                AGENT_NOTE_WALL_TIME.as_secs()
+            ),
+        ),
+        (Some(TerminationReason::Killed { signal }), _) => (
+            AgentNoteResult::Failed,
+            format!("the command was ended by signal {signal}"),
+        ),
+        (None, Some(0)) => (AgentNoteResult::Ran, String::new()),
+        (None, Some(_)) => (AgentNoteResult::Failed, String::new()),
+        (other, _) => (
+            AgentNoteResult::Failed,
+            other
+                .as_ref()
+                .map(sandbox_codec::termination_reason_str)
+                .unwrap_or_default(),
+        ),
+    };
+    Ok(AgentNoteOutcome {
+        result,
+        exit_code: report.exit_code,
+        detail,
+        stdout: report.stdout.unwrap_or_default(),
+        stderr: report.stderr.unwrap_or_default(),
+    })
+}
+
+/// Whether a launch goes on after a note whose command did not end by itself.
+/// Not if the launch's caller is gone or proxd stops, which such an end does not
+/// say, and not if the sandbox has ended.
+async fn goes_on(kernel: &Kernel, id: SandboxId, stop: &ExecStop) -> bool {
+    if stop.is_stopped() {
+        stop.mark_ended();
+        return false;
+    }
+    still_runs(kernel, id).await
+}
+
+/// Whether the sandbox's row is there and open. A row that cannot be read does
+/// not say that the sandbox has ended, so it counts as open.
+async fn still_runs(kernel: &Kernel, id: SandboxId) -> bool {
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        // Unreachable, as in `exec_when_ready`.
+        return false;
+    };
+    match registry.get(id).await {
+        Ok(row) => row.is_some_and(|s| s.terminated_at.is_none()),
+        Err(error) => {
+            tracing::warn!(sandbox_id = %id, %error, "the sandbox's row could not be read after its note");
+            true
+        }
+    }
 }
 
 /// What [`preissue`] minted that the create names.

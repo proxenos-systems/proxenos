@@ -23,7 +23,7 @@
 
 use crate::error::RecipeError;
 use crate::types::{
-    ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole,
+    AgentNote, ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole,
     RecipeEnvEntry, RecipeMount,
 };
 use prost::Message;
@@ -74,6 +74,10 @@ pub fn recipe_to_proto(r: &HarnessRecipe) -> proto::HarnessRecipeProto {
         // `Deny` is the proto zero, so a deny recipe carries no field 27 and
         // hashes as it did before gortyn/phase-6.
         agent_approval: proxenos_capabilities::agent_approval_to_proto(r.agent_approval) as i32,
+        agent_note: r.agent_note.as_ref().map(|n| proto::AgentNoteProto {
+            command: n.command.clone(),
+            text: n.text.clone(),
+        }),
         credential_handles: r
             .credential_handles
             .iter()
@@ -133,6 +137,10 @@ pub fn proto_to_recipe(p: proto::HarnessRecipeProto) -> Result<HarnessRecipe, Re
         // this build does not know is refused, never narrowed.
         agent_approval: proxenos_capabilities::proto_to_agent_approval(p.agent_approval)
             .map_err(|_| RecipeError::InvalidEncoding("agent_approval is not a known rung"))?,
+        agent_note: p.agent_note.map(|n| AgentNote {
+            command: n.command,
+            text: n.text,
+        }),
         credential_handles: p
             .credential_handles
             .into_iter()
@@ -357,6 +365,7 @@ mod tests {
             agent_brokering: false,
             agent_forward_target: None,
             agent_approval: AgentApproval::Deny,
+            agent_note: None,
             credential_handles: vec![CredentialHandleRef {
                 credential_id: CredentialId(Uuid::from_u128(0x22)),
                 operation: CredentialOperation::EnvInject("GIT_TOKEN".into()),
@@ -414,6 +423,7 @@ mod tests {
             agent_brokering: false,
             agent_forward_target: None,
             agent_approval: AgentApproval::Deny,
+            agent_note: None,
             credential_handles: vec![],
             extra_env: vec![],
             endpoint_config: EndpointConfig {
@@ -546,6 +556,60 @@ mod tests {
         );
     }
 
+    /// future/0214: **the old-descriptor pin for field 28.** The same stored
+    /// blob from before the field decodes to no note and keeps its bytes and
+    /// its hash; a recipe that has a note hashes differently.
+    #[test]
+    fn a_descriptor_without_field_28_decodes_to_no_note_and_hashes_unchanged() {
+        let legacy = include_bytes!("../tests/vectors/recipe-before-approval.bin");
+        let historical = decode_recipe(legacy).expect("a descriptor from before the field");
+        assert_eq!(historical.agent_note, None);
+        assert_eq!(encode_recipe(&historical).unwrap(), legacy);
+        assert_eq!(
+            crate::content_hash(&historical).unwrap(),
+            "30eee27f5010ee6965c713dc254dad71ed1d63aaacd69d43c4cfe381ccb006ff",
+        );
+        let noted = HarnessRecipe {
+            agent_note: Some(note(None)),
+            ..historical.clone()
+        };
+        assert_ne!(
+            crate::content_hash(&noted).unwrap(),
+            crate::content_hash(&historical).unwrap()
+        );
+    }
+
+    fn note(text: Option<&str>) -> AgentNote {
+        AgentNote {
+            command: "printf '%s\\n' \"$PROXENOS_NOTE\" > note.md\n".into(),
+            text: text.map(Into::into),
+        }
+    }
+
+    /// The default text, no text and an own text are three things on the wire
+    /// and in the hash, and none of them is a recipe without a note.
+    #[test]
+    fn the_notes_default_empty_and_own_text_stay_apart() {
+        let states = [
+            None,
+            Some(note(None)),
+            Some(note(Some(""))),
+            Some(note(Some("two\nlines, a \"quote\" and $HOME"))),
+        ];
+        let mut hashes = std::collections::HashSet::new();
+        for agent_note in states {
+            let r = HarnessRecipe {
+                agent_note: agent_note.clone(),
+                ..sample()
+            };
+            assert_eq!(roundtrip(&r).agent_note, agent_note);
+            assert!(
+                hashes.insert(crate::content_hash(&r).unwrap()),
+                "{agent_note:?} hashes like another state"
+            );
+        }
+    }
+
     /// A rung this build does not know is refused on decode — never narrowed
     /// to `Deny`, which would launch a sandbox under a different rung than
     /// the stored recipe declares.
@@ -632,6 +696,38 @@ mod tests {
                 },
                 "duplicate extra_env",
             ),
+            (
+                |r| {
+                    r.agent_note = Some(AgentNote {
+                        command: " \n".into(),
+                        text: None,
+                    })
+                },
+                "command is blank",
+            ),
+            (
+                |r| {
+                    r.agent_note = Some(AgentNote {
+                        command: "x".repeat(crate::AGENT_NOTE_MAX_BYTES + 1),
+                        text: None,
+                    })
+                },
+                "over 16 KiB",
+            ),
+            (
+                |r| r.agent_note = Some(note(Some(&"x".repeat(crate::AGENT_NOTE_MAX_BYTES + 1)))),
+                "over 16 KiB",
+            ),
+            (
+                |r| {
+                    r.agent_note = Some(AgentNote {
+                        command: "true\0".into(),
+                        text: None,
+                    })
+                },
+                "NUL",
+            ),
+            (|r| r.agent_note = Some(note(Some("a\0b"))), "NUL"),
             (
                 |r| r.network_policy.allowed_destinations.clear(),
                 "no destinations",

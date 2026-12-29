@@ -357,6 +357,29 @@ async fn run(pipe: &str) -> Result<()> {
         ExecOutcome::Err(e) => bail!("egress self-test exec error: {e:?}"),
     }
 
+    // ---- An exec's own variable arrives whole (future/0214) ------------------
+    // A recipe's note to the agent is handed over like this: spaces, quotes and
+    // line breaks, none of which the kernel command line could carry.
+    let text = "one \"two\" 'three' $HOME `id` %s \\n a=b\n\n  line three";
+    let mut with_env = sbx::ExecCommandProto::decode(
+        build_exec_sh_payload("printf '%s' \"$PROXENOS_NOTE\"", 30_000).as_slice(),
+    )?;
+    with_env.env = vec![sbx::EnvEntryProto {
+        name: "PROXENOS_NOTE".into(),
+        value: Some(sbx::EnvValueProto {
+            value: Some(sbx::env_value_proto::Value::Literal(text.into())),
+        }),
+    }];
+    match exec_command(&mut conn, &sandbox_id, with_env.encode_to_vec(), &exec_cap).await? {
+        ExecOutcome::Report(r) => assert_eq!(
+            (r.exit_code, String::from_utf8_lossy(&r.stdout).as_ref()),
+            (0, text),
+            "{}",
+            String::from_utf8_lossy(&r.stderr)
+        ),
+        ExecOutcome::Err(e) => bail!("exec with a variable: {e:?}"),
+    }
+
     // ---- Inference data-plane: GET /v1/models -> 200 ------------------------
     match sandbox_exec(
         &mut conn,

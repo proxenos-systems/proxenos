@@ -1448,61 +1448,25 @@ async fn daemon_main() -> anyhow::Result<()> {
     // periodic task — recipes are admin-driven, not ambient state.
     let recipe_registry_concrete =
         proxenos_recipes::SqliteRecipeRegistry::new(store.pool().clone(), audit.clone());
-    // Seed the v1.0 default recipes (Claude Code) on FIRST start only. A
+    // Seed the default recipes (`seeded_recipes`) on FIRST start only. A
     // state-dir sentinel (the node-name-pin precedent) makes the seed
     // idempotent AND operator-removable: a "seed if absent by name" would
     // re-add a recipe the operator deleted on the next boot; the sentinel
     // persists even after the row is gone, so removal sticks. A failed seed or
     // sentinel write is non-fatal and self-heals (the next boot retries; the
     // insert is conflict-idempotent), so neither aborts startup.
-    // Each seed GENERATION gets its own sentinel, so an operator who removed
-    // a recipe from an earlier generation never gets it back, while a later
-    // generation's seed still lands exactly once on existing state dirs.
-    // `default-recipes-v2.seeded` gates the brokered `claude-code` (the
-    // recommended default — `proxenos://broker`, routes to any discovered
-    // backend regardless of port).
-    //
-    // The phase-4 `default-recipes.seeded` generation (`claude-code-local`,
-    // direct keyless oMLX) is RETIRED at v1.0/0.10.5: that recipe is
-    // structurally non-functional from inside a sandbox (`docs/future/0016`:
-    // loopback bypass + the CONNECT-only egress refuses plain-HTTP), so
-    // seeding it only misled operators. Existing installs keep their already-
-    // seeded row (operator-removal-survival; we never un-seed); fresh installs
-    // get only the brokered default. A direct-to-backend recipe is an explicit
-    // operator choice (`claude_code_variant` / `recipe register --base-url`),
-    // never a shipped recipe.
-    //
-    // v1.0/phase-11 adds the brokered `pi` and `opencode` harnesses as seeded
-    // defaults, EACH behind its own generation sentinel so it lands exactly once
-    // on existing installs too (and an operator who removes one keeps it gone).
-    // OpenCode was gated on operator validation of its local tool-calling (the
-    // Vercel-AI-SDK weak spot) — VALIDATED live in an AVF sandbox 2026-06-25
-    // (multi-turn tool-calling through the broker to a local model), so it is now
-    // seeded alongside Pi (`docs/architecture/harness-recipes.md`).
-    for (sentinel_name, recipes, content) in [
-        (
-            "default-recipes-v2.seeded",
-            vec![proxenos_recipes::claude_code_broker_recipe()],
-            "claude-code\n",
-        ),
-        (
-            "default-recipes-pi.seeded",
-            vec![proxenos_recipes::pi_broker_recipe()],
-            "pi\n",
-        ),
-        (
-            "default-recipes-opencode.seeded",
-            vec![proxenos_recipes::opencode_broker_recipe()],
-            "opencode\n",
-        ),
-    ] {
+    for seed in proxenos_recipes::seeded_recipes() {
+        let sentinel_name = seed.sentinel;
         let sentinel = state_dir.join(sentinel_name);
         if sentinel.exists() {
             continue;
         }
-        match recipe_registry_concrete.seed_recipes(&recipes).await {
+        match recipe_registry_concrete
+            .seed_recipes(std::slice::from_ref(&seed.recipe))
+            .await
+        {
             Ok(n) => {
-                if let Err(e) = std::fs::write(&sentinel, content) {
+                if let Err(e) = std::fs::write(&sentinel, format!("{}\n", seed.recipe.name)) {
                     tracing::warn!(
                         error = %e,
                         sentinel = sentinel_name,

@@ -678,10 +678,12 @@ impl ControlHost {
     /// - `SandboxError::NotFound` if no live control channel is
     ///   installed for `sandbox_id` (handshake not yet complete or
     ///   sandbox terminated).
-    /// - `SandboxError::Backend` on connection / channel failures, when
-    ///   `stop` ended the exec, and when captured output was lost to a fault
-    ///   of proxd's own ([`collected_output`]), past the wall time too. The
-    ///   audit row is written first.
+    /// - `SandboxError::Backend` on connection / channel failures, and when
+    ///   `stop` ended the exec.
+    /// - `SandboxError::ExecOutputLost` when captured output was lost to a
+    ///   fault of proxd's own ([`collected_output`]), past the wall time too.
+    ///
+    /// The audit row is written first.
     pub(crate) async fn exec_in(
         &self,
         pass: CapabilityCheckPass,
@@ -1101,11 +1103,6 @@ const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 /// The error a stopped exec returns; its caller is gone, so nobody reads it.
 const STOPPED_DETAIL: &str = "exec stopped: its caller is gone";
 
-/// The error of an exec whose captured output was lost. It does not say that the
-/// command ended: past the wall time its exit may not have been seen.
-const OUTPUT_LOST_DETAIL: &str =
-    "the exec's captured output was lost; its outcome is in the audit log";
-
 /// What a captured exec keeps of stdout and stderr together: one IPC frame,
 /// less 64 KiB for the report's other fields and its envelopes, so the answer
 /// always fits its frame. Without it the command decides how much proxd holds,
@@ -1124,7 +1121,7 @@ fn collected_output(
     collected.or_else(|error| {
         tracing::error!(%sandbox_id, captured, %error, "the task that collects an exec's output failed");
         if captured {
-            return Err(SandboxError::Backend(OUTPUT_LOST_DETAIL.into()));
+            return Err(SandboxError::ExecOutputLost);
         }
         Ok(FinishedOutput::default())
     })
@@ -3990,7 +3987,8 @@ mod tests {
     /// requires — enters a fresh user + mount namespace and mounts the tmpfs
     /// there; the mount dies with it. A host that refuses the namespace or the
     /// mount, or whose pages are not the guests' 4 KiB, cannot model the
-    /// guest and says `DEFERRED` loudly. Linux only: CI's linux lane allows
+    /// guest and says `DEFERRED` loudly; under `PROXENOS_REQUIRE_LIVE_SANDBOX`,
+    /// which CI's linux lane sets, it fails instead. Linux only: CI's linux lane allows
     /// unprivileged user namespaces, and odin's real gate runs it. Splices:
     /// two pages in place of the `2 * AGENT_NOTICE_PAGE_BYTES` term turn this
     /// red, and so does dropping the `2 * EGRESS_NOTICE_PAGE_BYTES` term.
@@ -4005,6 +4003,16 @@ mod tests {
 
         // The child could not build its namespace or mount: not a verdict.
         const SETUP: i32 = 75;
+
+        // This host cannot model the guest: said aloud, and a failure where
+        // the lane promises that it can.
+        let deferred = |why: String| {
+            assert!(
+                std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+                "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but {why}"
+            );
+            eprintln!("DEFERRED{why}");
+        };
 
         // The frame's worst case in pages: the largest `known_hosts` the
         // daemon's own bound admits beside the stanza, found as the boundary
@@ -4037,10 +4045,10 @@ mod tests {
         // memory is passed.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         if page != 4096 {
-            eprintln!(
-                "DEFERRED[page-size]: this host's pages are {page} bytes and the guests' are \
+            deferred(format!(
+                "[page-size]: this host's pages are {page} bytes and the guests' are \
                  4096, so a tmpfs here cannot model the guest run dir"
-            );
+            ));
             return;
         }
 
@@ -4137,10 +4145,11 @@ mod tests {
                 assert!(libc::WIFEXITED(status), "the sizing child was killed");
                 match libc::WEXITSTATUS(status) {
                     0 => {}
-                    SETUP => eprintln!(
-                        "DEFERRED[userns-tmpfs]: this host refused the user namespace or the \
+                    SETUP => deferred(
+                        "[userns-tmpfs]: this host refused the user namespace or the \
                          tmpfs mount (the child's line above says which), so the guest run \
                          dir's size was not exercised here"
+                            .to_string(),
                     ),
                     code => panic!(
                         "the guest run dir's tmpfs ({size} bytes) did not hold the files: exit \
@@ -4757,7 +4766,7 @@ mod tests {
         }
         let id = SandboxId(Uuid::new_v4());
         match collected_output(id, true, failed().await) {
-            Err(SandboxError::Backend(msg)) => assert_eq!(msg, OUTPUT_LOST_DETAIL),
+            Err(SandboxError::ExecOutputLost) => {}
             other => panic!("expected the lost-output error, got {other:?}"),
         }
         let uncaptured = collected_output(id, false, failed().await).unwrap();
