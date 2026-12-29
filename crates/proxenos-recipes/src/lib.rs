@@ -20,6 +20,7 @@
 
 #![deny(missing_docs)]
 
+pub mod agent_note;
 pub mod codec;
 pub mod defaults;
 pub mod diff;
@@ -31,6 +32,9 @@ pub mod registry_impl;
 mod store;
 pub mod types;
 
+pub use agent_note::{
+    AGENT_NOTE_ENV, AGENT_NOTE_PRESETS, AgentNotePreset, DEFAULT_AGENT_NOTE_TEXT,
+};
 pub use defaults::{
     claude_code_broker_recipe, claude_code_interactive_broker_variant, claude_code_variant,
     hermes_broker_recipe, opencode_broker_recipe, pi_broker_recipe,
