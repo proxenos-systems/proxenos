@@ -54,6 +54,18 @@ columns; `proxenos-recipes` mirrors `proxenos-pools` module-for-module
 (`types`/`codec`/`store`/`registry`/`registry_impl`). The codec rejects
 `*_UNSPECIFIED` enums and re-validates on decode.
 
+## A tool can work on a Mac and fail on Linux
+
+The Linux guest allows a fixed list of system calls; the guests on macOS and
+Windows have no such list. A call that is not on it fails, nearly always with
+"Operation not permitted", and a tool may then stop, or wait without end and say
+nothing. So try a new recipe on Linux too, not only on a Mac
+([future/0011](../future/0011-macos-security-probe-parity.md)).
+
+A watcher in the Linux guest sees the changes that the guest itself makes. When
+the host put a new file into a shared folder, the file appeared there, but the
+watcher got no event for it.
+
 ## `resolve_launch`: the pure half
 
 `proxenos_recipes::resolve_launch(recipe, params, realization) -> ResolvedLaunch`
@@ -80,7 +92,9 @@ is a pure function from a recipe + launch params + a caller-computed
   resolver emits an empty id; `recipe_launch` installs the pre-issued presence
   capability before create.
 - **Env** is the injected endpoint set (per `api_flavor`; the keyless local
-  placeholder for the key var) followed by non-colliding `extra_env`.
+  placeholder for the key var) followed by non-colliding `extra_env`, then
+  Claude Code's placeholder token where it applies (§"Interactive Claude Code
+  without a key").
 - **The credential slot** (v1.0/5.4): the flavor's API-key var is the
   *credential slot* — a `credential_handles` entry **frees** it during
   resolution (the keyless placeholder and any colliding `extra_env` literal
@@ -552,13 +566,16 @@ its local tool-calling validated live (AVF, 2026-06-25).
   `github.com`, HTTPS:443 (brokered inference rides the per-sandbox channel,
   not egress, so no inference destination exists in the policy; no
   `*.github.com` glob — see "SSH over port 443" under Hermes).
-  This is the recorded-flagship recipe.
+  The launch also sets `ANTHROPIC_AUTH_TOKEN` to the keyless placeholder, so
+  that a bare interactive `claude` starts without Anthropic's hosts
+  (§"Interactive Claude Code without a key"). This is the recorded-flagship
+  recipe.
 - **`pi`** (v1.0/phase-11; stable id `5049c0de-…`) — the same brokered shape in
   the **OpenAI-compatible** flavor (Pi, `@earendil-works/pi-coding-agent`), the
   lower-risk additional harness. Its own seed generation
   (`default-recipes-pi.seeded`), so it lands once on existing installs too.
 - **`opencode`** (v1.0/phase-11; stable id `4f43c0de-…`) — the same brokered
-  OpenAI-compatible shape (OpenCode, `opencode-ai`), its own generation
+  OpenAI-compatible shape (OpenCode, `@opencode/cli`), its own generation
   (`default-recipes-opencode.seeded`). Seeded once its Vercel-AI-SDK local
   tool-calling validated live (AVF, 2026-06-25); tool-calling quality is
   model-dependent (the `proxenos/default` Any alias routes to the operator's best
@@ -616,7 +633,8 @@ rows to the current builder (`default-recipes-vm-floor.seeded`, byzantion/8.3;
 ruling) because a reseed targets today's builder: any later widening of the
 default (an egress host group made default, say) would reach upgrading installs
 as hosts they never chose. An install
-that ran any build from 0.27.1 through 0.29.x already holds today's seeded rows.
+that ran any build from 0.27.1 through 0.29.x already holds the rows as 0.29.x
+seeded them.
 One that never did keeps its older rows: from before 0.20.0 the seeded
 `claude-code`, `pi` and `opencode` name a kind that does not exist, and do not
 launch; from before 0.23.0 Pi keeps its one pinned model instead of listing the
@@ -760,12 +778,40 @@ in-guest exact-value key → `claude -p` round-trip → sandbox-attributed
 (first validated live on AVF, 2026-06-11 UTC: the in-guest reply arrived
 through the CONNECT egress with the brokered key).
 
+### Interactive Claude Code without a key
+
+With the keyless placeholder in `ANTHROPIC_AUTH_TOKEN`, interactive `claude`
+gets past its first-run check of `api.anthropic.com` and does not ask for a
+login. The launch sets it, for a recipe of the Anthropic flavor that uses
+`proxenos://broker` and has no credential for `ANTHROPIC_API_KEY`; the endpoint
+strips it like every client sign-in. It is not the endpoint's own key
+(`http-listen.key`): that one is for programs on the host, and a launch never
+hands it to a sandbox. Seen with Claude Code 2.1.358 on macOS (2026-12-28): a bare
+`claude` read a file and answered from a local model, with Anthropic's hosts
+closed. No page of Claude Code's docs promises this, and the recipe installs
+npm's newest version, so a later one can change it.
+
+- **At the first start it asks four things:** text style, use of the API key
+  found in the environment ("No" is right), safety notes, and trust of the
+  folder. The trust question has "No, exit" preselected: choose "Yes".
+- **Never beside a real key.** Claude Code may use the token instead of the key,
+  so a recipe with a credential for `ANTHROPIC_API_KEY` does not get the
+  placeholder. A value of your own for `ANTHROPIC_AUTH_TOKEN` in `extra_env`
+  always wins.
+- **Recipes that are already stored get it too**, at their next launch: the
+  recipe itself does not hold it. It takes about 60 bytes of the guest's kernel
+  command line; a recipe of yours that was that close to the limit is refused
+  with a message that names `extra_env`.
+
 ### `claude-code-interactive-broker` (the operator runbook)
+
+For a sandbox that is to use a real `sk-ant-api` key for Claude Code's own
+startup check. A local model does not need it (the section above).
 
 `claude -p` (the M10.1 flagship) brokers cleanly from the seeded keyless
 `claude-code` recipe. **Interactive `claude`** (the TUI, e.g. launched from the
-app's terminal pane) does NOT: Claude Code v2.1.185 makes a hardcoded startup
-connectivity/region preflight to `api.anthropic.com` + `platform.claude.com`
+app's terminal pane) did NOT without the token: Claude Code v2.1.185 makes a
+hardcoded startup connectivity/region preflight to `api.anthropic.com` + `platform.claude.com`
 that **ignores `ANTHROPIC_BASE_URL`**, and its interactive auth gate validates
 `ANTHROPIC_API_KEY` against that same hardcoded `api.anthropic.com` — so the
 keyless brokered recipe fails closed ("Unable to connect to Anthropic services"
@@ -885,8 +931,8 @@ recorded run below):
   refused `bad_request` with the byte count (`future/0144`). This recipe's line
   measured 1,364 bytes on macOS (AVF) with agent brokering on (2026-09-25,
   without a harness image). The lines have grown since, and Firecracker's are
-  longer: there the longest one of a built-in recipe has 239 bytes to spare
-  with an image (2026-12-24).
+  longer: there the longest one of a built-in recipe has 179 bytes to spare
+  with an image (2026-12-28).
 - **Egress** (per Claude Code's network-config documentation, read
   2026-09-24; re-check when registering): required `api.anthropic.com`,
   `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;
@@ -1098,17 +1144,53 @@ that resolves to "not yet":
   that triggered the review, so `setup_command` stays the mechanism. The second
   trigger, a config a `setup_command` genuinely can't express, has not fired.
 
+### Versions of Pi and OpenCode
+
+Our version is a **minimum**, checked at every launch with npm's own `semver`
+from the guest image:
+
+| Installed in the sandbox's home | What the setup does |
+|---|---|
+| nothing, a program whose `--version` fails, or an answer without a number | installs exactly our version |
+| an older one | installs ours over it |
+| the same or a newer one | keeps it |
+
+The launch's setup report prints the answer and our version. Proxenos does not
+notice when a newer version breaks. **The way back** is one command in the
+sandbox, with our package from the sections below, for example
+`npm install -g @earendil-works/pi-coding-agent@1.10.0`; the next launch keeps
+it. This holds for Pi and OpenCode only: the `claude-code` recipe looks up npm's
+newest version at every launch and installs it, so an older Claude Code lasts
+only until the next launch (or longer while npm cannot be reached).
+
+- **An update offered by the agent stays.** OpenCode 1.17.11 opened with "Update
+  Available" and "Confirm" preselected; 2.5.1 did not show it. A newer version
+  installed that way meets the minimum, so later launches keep it.
+- **`--before` fixes the sub-packages too.** Pi no longer fixes its own
+  dependencies' versions, so npm takes the newest ones up to that date. This
+  also keeps out later fixes of a sub-package until our version moves; the date
+  moves with it.
+- **Recipes that are already stored keep their text** (§"The seeded defaults"),
+  and with it the old versions, the old check for exactly one version and the
+  start on an OpenAI model. Pi's default can be chosen once with `/model` (in
+  that Pi, 0.80.2, Enter saves it). For the rest, register the recipe again
+  under a new name; it starts with an empty agent home, since the home belongs
+  to the recipe's id. **Do not update the agent by hand under such a recipe:**
+  the next launch puts Pi 0.80.2 back over data that the newer Pi wrote.
+
 ### Pi (`pi`) — seeded
 
 `pi_broker_recipe()` (stable id `5049c0de-0000-4000-8000-000000000001`), seeded
 as a default (`default-recipes-pi.seeded`, its own generation). The setup
-generates Pi's config, then installs Pi:
+generates Pi's config, then installs Pi unless 1.10.0 or a newer one is there
+(§"Versions of Pi and OpenCode"):
 
 ```sh
 set -e
 mkdir -p "$HOME/.pi/agent"
 node -e '<PI_MODELS_JS>'
-npm install -g --ignore-scripts @earendil-works/pi-coding-agent@0.80.2
+# only if the installed Pi is missing or older:
+npm install -g --ignore-scripts --before 2026-12-12 @earendil-works/pi-coding-agent@1.10.0
 ```
 
 `PI_MODELS_JS` (in `defaults.rs`) fetches `GET $OPENAI_BASE_URL/models` and
@@ -1120,12 +1202,28 @@ under provider `proxenos`.
 - **Enumerated, not pinned.** Pi's picker offers the operator's whole routable
   set, and `--model <id>` selects among them; route aliases work as ids, and the
   endpoint's alias rewrite is visible in Pi's `responseModel`. `model_override`
-  stays `proxenos/default`, so that alias remains the out-of-box default.
+  stays `proxenos/default`.
+- **`~/.pi/agent/settings.json` limits the start to our models.** A bare `pi`
+  takes a built-in provider's model before ours when that provider counts as
+  signed in, and the placeholder in `OPENAI_API_KEY` signs OpenAI in. So the
+  setup writes `enabledModels` with `proxenos/**` there, but only when the file
+  does not exist or is empty: Pi keeps the user's own settings in it, and the setup
+  never edits them. Pi then starts on the default that you saved, else on the
+  first model of `models.json`, the recipe's; a change of the recipe's model
+  works at the next launch. In `/model`, Ctrl+S saves a default, and Enter picks
+  a model for that session only. The picker opens on our models, and Tab shows
+  the other providers'. `pi -c` into a session whose model is gone goes to
+  another provider's model, so to OpenAI, unless a default is saved: pick one
+  with `/model`. An id with a path part that starts with a dot is left out of the
+  list. Seen with Pi 1.10.0 on a Mac, outside a sandbox (2026-12-28). In a home
+  that already has a settings file, save the default once with Ctrl+S.
 - **Fail-soft.** Any failure — endpoint unreachable, non-JSON body, empty list —
   falls back to the single `$OPENAI_MODEL` entry, which is byte-identical to the
   pre-enumeration config. A failed fetch degrades the model list; it never fails
   the launch. A one-entry `models.json` is therefore the signature of the
-  fallback arm having fired.
+  fallback arm having fired. A recipe whose model was cleared has no
+  `$OPENAI_MODEL`: its `models.json` holds only what the endpoint lists, and
+  after a failure no model at all, so relaunch once the endpoint answers.
 - **A launch-time snapshot, not a live view.** The list is whatever the broker
   routed at setup; the sandbox is `Lifetime::Session`, so it never refreshes.
   Two consequences seen live: a Pi launched within the fleet-view warmup window
@@ -1145,9 +1243,13 @@ under provider `proxenos`.
   redirection — the shell would create the file before node runs, so a crash
   could leave a truncated config.
 - `@earendil-works/pi-coding-agent` is the canonical package (the
-  `@mariozechner/*` scope is **deprecated**); pinned `@0.80.2` for
-  reproducibility (`future/0015` pre-bakes it eventually). `--ignore-scripts` is
-  safe — no npm lifecycle scripts, the one binary dep is prebuilt WASM.
+  `@mariozechner/*` scope is **deprecated**); `future/0015` pre-bakes it
+  eventually. `--ignore-scripts` is safe — no npm lifecycle scripts, the one
+  binary dep is prebuilt WASM.
+- **Two failed downloads at every start** (`fd`, `ripgrep`) are harmless: the
+  sandbox's network list lacks the host the files come from. Pi loses its `grep`
+  and `find` tools, which are off by default, and `fd` for completing file names
+  after `@`. Its read, bash, edit and write tools do not use them.
 - `api: "openai-completions"` is Pi's OpenAI chat-completions provider type;
   provider key `proxenos`.
 - Pi drives provider SDKs **directly** (not the Vercel AI SDK), which is why it
@@ -1223,7 +1325,7 @@ timestamps. The fallback arm was proved separately by pointing
 `OPENAI_BASE_URL` at a dead port: the config degraded to the single
 `proxenos/default` entry, `node` exited 0, and the launch was unaffected.
 
-### OpenCode (`opencode`) — seeded (validated 2026-06-25)
+### OpenCode (`opencode`) — seeded (validated 2026-06-25 with 1.17.11)
 
 `opencode_broker_recipe()` (stable id `4f43c0de-0000-4000-8000-000000000001`) is
 the same brokered OpenAI-compatible shape, with OpenCode's config written from
@@ -1233,12 +1335,19 @@ the injected env:
 set -e
 mkdir -p "$HOME/.config/opencode"
 cat > "$HOME/.config/opencode/opencode.json" <<EOF
-{"provider":{"proxenos":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"$OPENAI_BASE_URL","apiKey":"{env:OPENAI_API_KEY}"},"models":{"$OPENAI_MODEL":{}}}}}
+{"model":"proxenos/$OPENAI_MODEL","provider":{"proxenos":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"$OPENAI_BASE_URL","apiKey":"{env:OPENAI_API_KEY}"},"models":{"$OPENAI_MODEL":{}}}}}
 EOF
-npm install -g opencode-ai@1.17.11
+# only if the installed OpenCode is missing or older than 2.5.1:
+npm uninstall -g opencode-ai && npm install -g --before 2026-12-10 @opencode/cli@2.5.1
 ```
 
-- `opencode-ai` pinned `@1.17.11`. **Not `--ignore-scripts`** — unlike Pi,
+- `model` names our model as the default. Without it a bare `opencode` picks an
+  OpenAI model, for the same reason as Pi, and shows "Not Found": our endpoint
+  has no `/v1/responses`. The setup writes this file whole at every launch.
+- OpenCode 2 is the package `@opencode/cli`; `opencode-ai` is OpenCode 1. Both
+  own the command `opencode`, so the old one is removed first. A stop between
+  the two steps leaves no OpenCode, and the next launch installs it.
+- **Not `--ignore-scripts`** — unlike Pi,
   OpenCode's install pulls a platform-native prebuilt binary via optional-
   dependency packages + a `postinstall` that stages it into `bin/`; skipping
   scripts would leave the `opencode` binary unstaged. The install fetches from
@@ -1306,6 +1415,9 @@ Pi). OpenCode is therefore seeded as a default. The
 `opencode-linux-arm64` optional dep resolved in the Debian-trixie guest.
 
 Treat any swap of `{model, engine, OpenCode version}` as invalidating the result.
+The result above is for OpenCode 1.17.11. With 2.5.1 (2026-12-28, macOS, one
+local model) a launch read a file with a tool and answered; the multi-turn check
+has not been run again.
 Other operator open questions: the `models`-map key form (does OpenCode forward
 the bare model id the broker's alias router expects?); the native-binary variant
 on the guest base (Debian-trixie/glibc → the glibc `opencode-linux-{x64,arm64}`

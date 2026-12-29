@@ -109,3 +109,10 @@ auxiliary haiku calls route "unresolved" (only the main inference brokers); a
 $0-balance key still authenticates the gate. Builder unit test + an env-gated
 devbox-only live PTY e2e (`live_recipe_launch_claude_code_interactive_broker`)
 ship with the fix; the runbook is in `harness-recipes.md`.
+
+*(Note, 2026-12-28: a keyless way was seen since. With the keyless placeholder in
+`ANTHROPIC_AUTH_TOKEN` and no real key, interactive Claude Code 2.1.358 started in
+the seeded `claude-code` recipe's sandbox on macOS and answered from a local
+model, with both preflight hosts closed. One local model was tried. The
+launch now sets that variable (`harness-recipes.md`, "Interactive Claude
+Code without a key"). The text above stays as it was found.)*

@@ -451,9 +451,9 @@ brokering, coordination as the paid layer — remains unoccupied by it.
     SMT-encoded implementation. It also runs a bounded query over delegation
     chains: can two legal chains recombine a filesystem read with an egress
     path to an attacker host?
-- **Deny-by-default vs block-the-known-bad.** Proxenos's container tier
-  runs a seccomp **allow-list** — `SCMP_ACT_ERRNO(EPERM)` as the default
-  action, with 283 named syscalls allowed (plus `clone` without a
+- **Deny-by-default vs block-the-known-bad.** On Linux, Proxenos's Firecracker
+  guest runs a seccomp **allow-list** — `SCMP_ACT_ERRNO(EPERM)` as the default
+  action, with 287 named syscalls allowed (plus `clone` without a
   namespace flag), so a syscall added by a future
   kernel is denied unless someone names it. nono has **no allow-list
   profile at all**: its four installers (`install_seccomp_block_network`,

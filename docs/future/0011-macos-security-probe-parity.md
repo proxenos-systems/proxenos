@@ -1,23 +1,31 @@
-# future/0011 — macOS AVF in-guest defense-in-depth (seccomp/landlock)
+# future/0011 — The guest's system-call filter: Linux has one, macOS and Windows have none
 
 > **Status:** Open
 > **Kind:** hardening
 > **Severity:** low
-> **Blocking:** Partially resolved; AVF VM boundary is the primary isolation.
-> In-guest seccomp/landlock parity is a deferred defense-in-depth decision
-> **Note:** Partially resolved. The virtio-fs + writable-scratch work (and the
-> silent-`BindMount` footgun) shipped in the intermediate milestone before the
-> Phase 4 close-out (`feat(sandbox): AVF virtio-fs mounts + writable tmpfs
-> scratch`, 2026-06-03). The "deeper unknown" below is **settled**: the AVF
-> guest applies no in-guest seccomp, and landlock would be redundant behind
-> the read-only mounts. What remains open is the *architectural* question —
-> whether to add in-guest seccomp/landlock as defense-in-depth on top of the
-> VM boundary — plus a cgroup/OOM-classification test that depends on it. The
-> AVF VM boundary is the primary isolation, so per-exec seccomp/landlock are
-> defense-in-depth rather than the load-bearing boundary they are on Linux.
-> The usability gaps (no mounts, no writable fs) are now closed.
+> **Blocking:** None: on all three platforms the virtual machine is the main
+> wall. Open is whether the guests should be alike: a filter on macOS and
+> Windows too, or none on Linux
 > **First flagged:** 4.9 macOS live e2e (Phase 0c de-risk).
 > **Owner:** founder
+
+## Where the platforms differ today
+
+| Guest | System-call filter | landlock |
+|---|---|---|
+| Linux (Firecracker) | an allow-list, armed by the start program; anything else fails with `EPERM`, only `clone3` with `ENOSYS` | yes |
+| macOS (AVF) | none | none; read-only folders are read-only mounts |
+| Windows (HCS) | none | none |
+
+One sandbox is one virtual machine on every platform, and that is the main
+wall. The filter stands behind it, and only on Linux.
+
+**A user can notice the difference.** OpenCode 2.5.1 watches its files with
+inotify. In the Linux guest the filter refused `inotify_init1`, OpenCode's
+watcher waited without end, and the agent never answered; on a Mac the same
+version answered. The four inotify calls are allowed since then. Any other call
+that is missing from the list can do the same to another tool, and we learn of
+it when the tool fails.
 
 ## What shipped (resolving the bulk of this note)
 
@@ -40,9 +48,9 @@ The intermediate milestone implemented option **C** (below) for mounts:
 
 **Does the AVF guest apply per-exec seccomp/landlock?** No.
 
-- **seccomp:** nothing applies a seccomp profile in the AVF path — there is no
-  libcontainer (which is what loads the profile on Linux), and the entrypoint
-  applies none. The VM boundary is the syscall isolation.
+- **seccomp:** nothing applies a seccomp profile in the AVF path: the
+  entrypoint arms its filter only in the Firecracker guest. The VM boundary is
+  the syscall isolation.
 - **landlock:** the entrypoint *would* call `apply_landlock_from_env`, but the
   AVF backend deliberately leaves `PROXENOS_LANDLOCK_{RO,RW}_PATHS` unset, so it
   is a no-op — **and that is correct**: landlock would be redundant. Every
@@ -58,17 +66,19 @@ prove nothing. The honest macOS analogue of the Linux landlock-escape test is th
 
 ## What remains open
 
-1. **Should AVF apply in-guest seccomp + landlock as defense-in-depth?** A
-   belt-and-suspenders layer *behind* the VM boundary: if a future bug made a
-   virtio-fs share writable when it should be RO, an in-guest landlock RO rule
-   would still deny; a guest seccomp profile would narrow the syscall surface a
-   VM-escape attacker reaches. Costs: landlock needs the AVF backend to set the
-   env (cheap, but only meaningful once it restricts the *writable* areas a real
-   workload uses); seccomp needs new entrypoint code to load a profile (there is
-   none today) plus a channel to ship it. Weigh against: a VM escape is a
-   hypervisor break, far harder than a container seccomp/landlock bypass, so the
-   marginal value is low. This pairs naturally with a Windows-native isolation
-   decision if/when that lands.
+1. **Should the guests be alike, and in which direction?** Both ways are open.
+   - *A filter on macOS and Windows too.* For it: less of the guest's kernel is
+     open to hostile code, which would have to break that kernel or the
+     hypervisor to get out. Against it: more tools fail for a reason they do not
+     name, and on a Mac the list needs its own numbers (arm64).
+   - *No filter on Linux.* For it: a tool that works on a Mac works on Linux.
+     Against it: it takes away a second wall that exists, and `keyctl`, `bpf`,
+     `ptrace` and the like come within reach.
+   - *What would help to decide:* a list of the calls that the coding tools
+     really make on each platform. Nobody has made one.
+
+   landlock on macOS is part of the same question: it would add something only if
+   a future fault made a read-only share writable.
 2. **cgroup/OOM classification on AVF.** The AVF VM has a fixed RAM size, so a
    memhog OOMs *inside* the guest rather than tripping a host cgroup
    `memory.events`; the `MemoryLimitExceeded` classification path is Linux-only

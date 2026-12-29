@@ -354,7 +354,7 @@ pub fn claude_code_variant(
 /// `ANTHROPIC_BASE_URL`, and its interactive auth gate validates
 /// `ANTHROPIC_API_KEY` against that same hardcoded `api.anthropic.com` (it will
 /// not broker for a non-approved key; `claude -p` skips both and needs none of
-/// this). So an interactive brokered session needs (1) egress to those two
+/// this). Without the placeholder token (below) the TUI needs (1) egress to those two
 /// hosts and (2) a real key — NOT to authenticate the inference hop (that
 /// stays keyless: the daemon strips client auth at ingress and the request
 /// still routes to a local pool) but to satisfy claude's OWN preflight + auth
@@ -362,9 +362,10 @@ pub fn claude_code_variant(
 /// unchanged (see `docs/architecture/{endpoint,invariants}.md` and
 /// `docs/future/0030`).
 ///
-/// `credential_id` is REQUIRED: without an approved key interactive claude
-/// stops at "Not logged in" and never reaches inference, so a keyless
-/// interactive recipe would be dead on arrival.
+/// `credential_id` is REQUIRED: this variant exists for a real key. The
+/// keyless way is the seeded recipe itself: the placeholder token that a launch
+/// gives it (`ANTHROPIC_AUTH_TOKEN`) starts interactive claude without a key and
+/// without the two hosts (seen with Claude Code 2.1.358).
 ///
 /// Operator caveats (runbook in `harness-recipes.md`): the sandbox now has
 /// egress to `api.anthropic.com`/`platform.claude.com` (auth + telemetry —
@@ -468,12 +469,19 @@ const PI_BROKER_RECIPE_ID: u128 = 0x5049_C0DE_0000_4000_8000_0000_0000_0001;
 
 /// The pinned npm package for Pi. The `@mariozechner/*` scope is DEPRECATED in
 /// favor of `@earendil-works/*` (the repo moved to `github.com/earendil-works/pi`);
-/// pinned for reproducibility, an operator may bump it, and `docs/future/0015`
-/// pre-bakes the harness into an image layer (removing the install entirely).
-const PI_NPM_PACKAGE: &str = "@earendil-works/pi-coding-agent@0.80.2";
+/// this is the version a new install gets and the oldest one a launch keeps
+/// ([`install_unless_at_least`]). `docs/future/0015` pre-bakes the harness into
+/// an image layer (removing the install entirely).
+const PI_NPM_PACKAGE: &str = "@earendil-works/pi-coding-agent@1.10.0";
+
+/// The day after [`PI_NPM_PACKAGE`] was published, for npm's `--before`: Pi
+/// stopped fixing the versions of its own dependencies at 1.0.1, so without a
+/// date the same Pi would come with other sub-packages every week. Moves with
+/// the package version.
+const PI_NPM_BEFORE: &str = "2026-12-12";
 
 /// The `node -e` program Pi's `setup_command` runs to write
-/// `$HOME/.pi/agent/models.json`.
+/// `$HOME/.pi/agent/models.json`, and `settings.json` beside it if there is none.
 ///
 /// It **enumerates** what the broker actually routes — `GET
 /// $OPENAI_BASE_URL/models`, which the endpoint answers aliases-first, then
@@ -484,13 +492,28 @@ const PI_NPM_PACKAGE: &str = "@earendil-works/pi-coding-agent@0.80.2";
 /// single `$OPENAI_MODEL` entry: the degraded config is byte-identical to the
 /// pre-enumeration one, so a failed fetch never fails the launch. The failure
 /// is written to stderr, which the launch's `setup_report` captures — a
-/// one-entry config is otherwise indistinguishable from a fleet of one.
+/// one-entry config is otherwise indistinguishable from a fleet of one. A recipe
+/// that names no model has no `$OPENAI_MODEL`: the list is then the endpoint's
+/// alone, and empty after a failure. An entry without an id must not be written:
+/// Pi refuses the whole file for it.
 ///
-/// `$OPENAI_MODEL` is placed **first** and de-duplicated out of the rest. Pi's
-/// entrypoint is a bare `pi` with no `--model`, so list order decides the
-/// out-of-box default; without the reorder the default would silently become
-/// whichever id the endpoint happened to return first (an alias, alphabetically)
-/// instead of the `model_override` the recipe declares.
+/// `$OPENAI_MODEL` is placed **first** and de-duplicated out of the rest, so it
+/// leads Pi's picker. List order alone does NOT make it the default: a bare `pi`
+/// takes a built-in provider's model first when that provider counts as signed
+/// in, and the placeholder in `OPENAI_API_KEY` signs OpenAI in. So the program
+/// also writes `settings.json` with `enabledModels` set to our provider's: Pi
+/// then starts on the default that the user saved (Pi adds another provider's to
+/// the list when it saves it), else on the first of the list, the recipe's model
+/// of this launch if it names one. The file is written only where there is none:
+/// Pi keeps the user's own settings in it. An empty
+/// file counts as none, and the new one is moved into place whole: a sandbox
+/// killed in the middle of the write must not leave a file that every later
+/// launch takes for the user's. Until then it has a random name, opened with
+/// `wx`: a fixed one could be a file or a link of the user's. A link stays a
+/// link, one that leads nowhere too, and the file behind it keeps its mode. Only
+/// a regular file is replaced: `/dev/null` reads as empty too. A settings file
+/// that cannot be read or written, or is a link to nothing, does not end the
+/// launch; the reason goes to stderr, without the file's text.
 ///
 /// The fetch is bounded by a 10s `AbortSignal.timeout`. Unbounded, a broker that
 /// accepts the connection but never answers would stall every launch for
@@ -514,13 +537,27 @@ const PI_MODELS_JS: &str = concat!(
     "fb=process.env.OPENAI_MODEL;",
     "const w=(ids)=>fs.writeFileSync(process.env.HOME+\"/.pi/agent/models.json\",",
     "JSON.stringify({providers:{proxenos:{baseUrl:base,api:\"openai-completions\",",
-    "apiKey:key,models:ids.map(id=>({id}))}}}));",
+    "apiKey:key,models:ids.filter(Boolean).map(id=>({id}))}}}));",
+    "const put=(f,o)=>{let m;try{f=fs.realpathSync(f);m=fs.statSync(f).mode;}",
+    "catch(e){if(e.code!==\"ENOENT\")throw e;}",
+    "const t=f+\".\"+require(\"crypto\").randomUUID()+\".tmp\",d=fs.openSync(t,\"wx\");",
+    "try{if(m)fs.fchmodSync(d,m&4095);",
+    "fs.writeFileSync(d,JSON.stringify(o));fs.fsyncSync(d);fs.closeSync(d);",
+    "fs.renameSync(t,f);}catch(e){fs.rmSync(t,{force:true});throw e;}};",
+    "const sf=process.env.HOME+\"/.pi/agent/settings.json\";",
+    "try{const there=fs.lstatSync(sf,{throwIfNoEntry:false}),",
+    "s=there&&fs.statSync(sf,{throwIfNoEntry:false});",
+    "if(there&&!s)throw{code:\"a link to nothing\"};",
+    "if(s&&!s.isFile())throw{code:\"not a regular file\"};",
+    "if(!s||fs.readFileSync(sf,\"utf8\")===\"\")put(sf,{enabledModels:[\"proxenos/**\"]});",
+    "}catch(e){console.error(\"proxenos: Pi settings left as they are: \"+(e.code||e.name));}",
     "fetch(base+\"/models\",{signal:AbortSignal.timeout(10000)})",
     ".then(r=>r.json()).then(j=>{",
     "const ids=(j.data||[]).map(m=>m.id).filter(Boolean);",
+    "if(!ids.length)throw Error(\"no model listed\");",
     "w([fb].concat(ids.filter(id=>id!==fb)));",
     "}).catch((e)=>{",
-    "console.error(\"proxenos: model enumeration failed, keeping \"+fb+\": \"+e);",
+    "console.error(\"proxenos: model enumeration failed, keeping \"+(fb||\"no model\")+\": \"+e);",
     "w([fb]);});",
 );
 
@@ -622,12 +659,11 @@ const CLAUDE_CODE_IS_LATEST: &str = "{ latest=$(npm view --fetch-retries=0 --fet
      [ -n \"$installed\" ] && { [ -z \"$latest\" ] || [ \"$installed\" = \"$latest\" ]; }; }";
 
 /// Q9 (the operator's ruling of 2026-10-19, built with the harness image): the
-/// seeded setups reinstall only when the harness is missing or is not the
-/// pinned one, because the harness home now persists across launches on every
-/// VM tier. `check` succeeds iff the installed harness is the wanted one; it
-/// RUNS the harness (`--version`), so an install torn by an unflushed stop
-/// (finding F1) fails the check and is reinstalled rather than skipped. The
-/// launch's `setup_report` shows which branch ran.
+/// seeded setups reinstall only when the harness is missing or is not a wanted
+/// one, because the harness home now persists across launches on every VM tier.
+/// The check RUNS the harness (`--version`), so an install torn by an unflushed
+/// stop (finding F1) fails the check and is reinstalled rather than skipped.
+/// The launch's `setup_report` shows which branch ran.
 fn install_unless_installed(check: &str, install: &str) -> String {
     format!(
         "if {check}; then echo 'proxenos: the harness is already installed; skipping the install'; \
@@ -635,19 +671,38 @@ fn install_unless_installed(check: &str, install: &str) -> String {
     )
 }
 
-/// [`install_unless_installed`] for a pinned npm `package` (`name@version`):
-/// the installed harness's `bin --version` output, through `filter`, must be
-/// exactly the pin's version. Measured 2026-10-20 (odin, no TTY, a fresh
-/// `HOME`): `pi --version` prints `0.80.2` and `opencode --version`
-/// `1.17.11`, each one line.
-fn install_unless_pinned(bin: &str, filter: &str, package: &str, install: &str) -> String {
-    let version = package
+/// npm's own version comparison, where every guest image has it (each image's
+/// Containerfile copies Node's whole module tree to this place).
+const NPM_SEMVER: &str = "/usr/local/lib/node_modules/npm/node_modules/semver";
+
+/// [`install_unless_installed`] for an npm `package` (`name@version`) whose
+/// version is a MINIMUM: a harness that the user updated stays, an older one is
+/// replaced by exactly `version`. The installed version is what the harness's
+/// `--version` prints, through `filter`, and semver's own `coerce` finds the
+/// number in it: OpenCode 2 prints `opencode v2.5.1`. A `--version` that fails
+/// counts as not installed, whatever it printed (`Error 137` holds a number
+/// too), and so does an answer without a number. The answer and our version go
+/// to the launch's `setup_report`.
+fn install_unless_at_least(bin: &str, filter: &str, package: &str, install: &str) -> String {
+    let minimum = package
         .rsplit_once('@')
         .map(|(_, v)| v)
         .expect("a pinned npm package is name@version");
-    install_unless_installed(
-        &format!("[ \"$({bin} --version 2>/dev/null{filter})\" = \"{version}\" ]"),
+    let check = install_unless_installed(
+        &format!(
+            "node -e 'const s=require(\"{NPM_SEMVER}\"),[a,m]=process.argv.slice(1),\
+             v=s.coerce(a,{{includePrerelease:true}});process.exit(v&&s.gte(v,m)?0:1)' \
+             \"$installed\" {minimum}"
+        ),
         install,
+    );
+    // `answer` takes the exit status before a filter's own can hide it. The last
+    // `||`: the setup runs under `set -e`, and a missing harness is the normal
+    // first launch.
+    format!(
+        "installed=$(answer=$({bin} --version 2>/dev/null) && echo \"$answer\"{filter}) || installed=\n\
+         echo \"proxenos: {bin} installed: ${{installed:-none}}, tested: {minimum}\"\n\
+         {check}"
     )
 }
 
@@ -685,7 +740,7 @@ fn config_write_then_install(
 }
 
 /// The brokered **`pi`** recipe (v1.0/phase-11) — Pi
-/// (`@earendil-works/pi-coding-agent`, pinned — see `PI_NPM_PACKAGE`) against
+/// (`@earendil-works/pi-coding-agent`, a minimum version: `PI_NPM_PACKAGE`) against
 /// `proxenos://broker`. Pi reads its endpoint from
 /// `~/.pi/agent/models.json` (there is NO `--base-url` flag and it ignores
 /// `OPENAI_BASE_URL`), so the setup writes that config BEFORE installing Pi.
@@ -718,11 +773,11 @@ pub fn pi_broker_recipe() -> HarnessRecipe {
          mkdir -p \"$HOME/.pi/agent\"\n\
          node -e '{PI_MODELS_JS}'\n\
          {}\n",
-        install_unless_pinned(
+        install_unless_at_least(
             "pi",
             " | tail -1",
             PI_NPM_PACKAGE,
-            &format!("npm install -g --ignore-scripts {PI_NPM_PACKAGE}"),
+            &format!("npm install -g --ignore-scripts --before {PI_NPM_BEFORE} {PI_NPM_PACKAGE}"),
         )
     );
     openai_broker_recipe(
@@ -746,10 +801,20 @@ const OPENCODE_BROKER_RECIPE_ID: u128 = 0x4F43_C0DE_0000_4000_8000_0000_0000_000
 /// and a `postinstall` that stages it into `bin/`, so it must NOT run with
 /// `--ignore-scripts`. The install fetches from `registry.npmjs.org` only (no
 /// GitHub release-asset download on the npm path).
-const OPENCODE_NPM_PACKAGE: &str = "opencode-ai@1.17.11";
+///
+/// OpenCode 2 is a new package beside the old `opencode-ai`; the command is
+/// still `opencode`.
+const OPENCODE_NPM_PACKAGE: &str = "@opencode/cli@2.5.1";
+
+/// OpenCode 1's package. It owns the command `opencode` too, and npm refuses to
+/// overwrite another package's command, so the setup removes it first.
+const OPENCODE_V1_NPM_PACKAGE: &str = "opencode-ai";
+
+/// npm's `--before` for [`OPENCODE_NPM_PACKAGE`]; see [`PI_NPM_BEFORE`].
+const OPENCODE_NPM_BEFORE: &str = "2026-12-10";
 
 /// The brokered **`opencode`** recipe (v1.0/phase-11) — OpenCode
-/// (`opencode-ai`, the SST/Anomaly harness) against `proxenos://broker`.
+/// (`@opencode/cli`, the SST/Anomaly harness) against `proxenos://broker`.
 /// OpenCode reads its endpoint from `~/.config/opencode/opencode.json` (a
 /// custom `provider` block with `options.baseURL` via `@ai-sdk/openai-compatible`)
 /// and ignores `OPENAI_BASE_URL`, so the setup writes that config from the
@@ -773,18 +838,23 @@ pub fn opencode_broker_recipe() -> HarnessRecipe {
     // `{env:OPENAI_API_KEY}` is OpenCode's own env-ref (no `$` — survives the
     // heredoc verbatim). The provider key `proxenos` + the model map key
     // `$OPENAI_MODEL` (= `proxenos/default`) are referenced as
-    // `-m proxenos/proxenos/default`.
+    // `-m proxenos/proxenos/default`. The top-level `model` is the same
+    // reference: without it OpenCode picks an OpenAI model, because the
+    // placeholder in `OPENAI_API_KEY` signs that provider in.
     let setup = config_write_then_install(
         "$HOME/.config/opencode",
         "$HOME/.config/opencode/opencode.json",
-        "{\"provider\":{\"proxenos\":{\"npm\":\"@ai-sdk/openai-compatible\",\
+        "{\"model\":\"proxenos/$OPENAI_MODEL\",\"provider\":{\"proxenos\":{\"npm\":\"@ai-sdk/openai-compatible\",\
          \"options\":{\"baseURL\":\"$OPENAI_BASE_URL\",\"apiKey\":\"{env:OPENAI_API_KEY}\"},\
          \"models\":{\"$OPENAI_MODEL\":{}}}}}",
-        &install_unless_pinned(
+        &install_unless_at_least(
             "opencode",
             "",
             OPENCODE_NPM_PACKAGE,
-            &format!("npm install -g {OPENCODE_NPM_PACKAGE}"),
+            &format!(
+                "npm uninstall -g {OPENCODE_V1_NPM_PACKAGE} && \
+                 npm install -g --before {OPENCODE_NPM_BEFORE} {OPENCODE_NPM_PACKAGE}"
+            ),
         ),
     );
     openai_broker_recipe(
@@ -1055,45 +1125,380 @@ mod tests {
     use super::*;
     use crate::codec::{decode_recipe, encode_recipe};
 
-    /// Q9: run the generated check-then-install against fake binaries. The
-    /// install runs iff the harness is missing, answers another version, or
-    /// cannot run (a torn install) — and is skipped iff it is the pin.
+    /// The real `node` and npm's real `semver` on this machine, for the tests
+    /// that run a setup. The guest images hold both; a developer's machine may
+    /// not. CI's macOS job sets `PROXENOS_REQUIRE_SCRIPT_TOOLS=1`: there a missing tool is
+    /// a failure and never a silent pass.
+    #[cfg(unix)]
+    fn node_and_npm_semver() -> Option<(PathBuf, PathBuf)> {
+        let on_path = |name: &str| {
+            std::env::split_paths(&std::env::var_os("PATH")?)
+                .map(|dir| dir.join(name))
+                .find(|p| p.is_file())
+                .and_then(|p| p.canonicalize().ok())
+        };
+        // npm's real path is <npm>/bin/npm-cli.js.
+        let semver = on_path("npm")
+            .and_then(|npm| Some(npm.parent()?.parent()?.join("node_modules/semver")))
+            .filter(|dir| dir.is_dir());
+        let required = std::env::var_os("PROXENOS_REQUIRE_SCRIPT_TOOLS").is_some_and(|v| v == "1");
+        let tool = |name: &str, path: Option<PathBuf>| {
+            assert!(
+                path.is_some() || !required,
+                "PROXENOS_REQUIRE_SCRIPT_TOOLS=1, but {name} is missing"
+            );
+            if path.is_none() {
+                eprintln!("DEFERRED: {name} is missing on this machine; nothing was checked");
+            }
+            path
+        };
+        let node = tool("node", on_path("node"));
+        let semver = tool("npm's semver", semver);
+        node.zip(semver)
+    }
+
+    /// Run a seeded recipe's whole setup in a throwaway home, with the real
+    /// `node`, a stand-in `npm` that writes down its arguments, and `harness`
+    /// as the body of a stand-in `bin` (`None`: not installed). Returns npm's
+    /// calls; the setup's stderr stands in `<home>/setup-stderr`. No broker
+    /// answers, so Pi takes its fallback model list.
+    #[cfg(unix)]
+    fn run_setup(
+        recipe: HarnessRecipe,
+        bin: &str,
+        harness: Option<&str>,
+        home: &std::path::Path,
+    ) -> Option<Vec<String>> {
+        run_setup_at("http://127.0.0.1:1/v1", recipe, bin, harness, home)
+    }
+
+    /// The base URL of an endpoint that answers one request with `body`.
+    #[cfg(unix)]
+    fn endpoint_answering(body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            let len = body.len();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}"
+            )
+            .unwrap();
+        });
+        base
+    }
+
+    /// [`run_setup`] with the endpoint at `base`.
+    #[cfg(unix)]
+    fn run_setup_at(
+        base: &str,
+        recipe: HarnessRecipe,
+        bin: &str,
+        harness: Option<&str>,
+        home: &std::path::Path,
+    ) -> Option<Vec<String>> {
+        use std::os::unix::fs::PermissionsExt;
+        let (node, semver) = node_and_npm_semver()?;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let calls = tmp.path().join("npm-calls");
+        std::fs::write(&calls, "").unwrap();
+        let write = |name: &str, body: &str| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        std::os::unix::fs::symlink(node, tmp.path().join("node")).unwrap();
+        write("npm", &format!("echo \"$*\" >> '{}'", calls.display()));
+        if let Some(body) = harness {
+            write(bin, body);
+        }
+        let setup = recipe.setup_command.unwrap();
+        assert_eq!(setup[2].matches(NPM_SEMVER).count(), 1, "{}", setup[2]);
+        let script = setup[2].replace(NPM_SEMVER, semver.to_str().unwrap());
+        let status = std::process::Command::new(&setup[0])
+            .args([&setup[1], &script])
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", tmp.path().display()))
+            .env("HOME", home)
+            .env("OPENAI_BASE_URL", base)
+            .env("OPENAI_API_KEY", "placeholder")
+            // As the launch does it: no model in the recipe, no variable.
+            .envs(
+                recipe
+                    .endpoint_config
+                    .model_override
+                    .map(|model| ("OPENAI_MODEL", model)),
+            )
+            .stderr(std::fs::File::create(home.join("setup-stderr")).unwrap())
+            .status()
+            .unwrap();
+        let stderr = std::fs::read_to_string(home.join("setup-stderr")).unwrap();
+        assert!(status.success(), "{script}\n{stderr}");
+        let calls = std::fs::read_to_string(calls).unwrap();
+        Some(calls.lines().map(str::to_owned).collect())
+    }
+
+    /// Q9 with the version as a minimum: the install runs iff the harness is
+    /// missing, fails (a torn install), prints no version, or is older.
+    /// `1.9.0` is the row that a comparison as text gets wrong.
     #[cfg(unix)]
     #[test]
-    fn skip_if_installed_runs_the_install_only_when_the_pin_is_not_there() {
-        use std::os::unix::fs::PermissionsExt;
-        let run = |harness: Option<&str>| -> bool {
-            let tmp = tempfile::TempDir::new().unwrap();
-            let bin = tmp.path().join("bin");
-            std::fs::create_dir(&bin).unwrap();
-            if let Some(body) = harness {
-                let path = bin.join("fakeharness");
-                std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            }
-            let marker = tmp.path().join("installed");
-            let script = install_unless_pinned(
-                "fakeharness",
-                " | tail -1",
-                "fake-pkg@1.2.3",
-                &format!("touch {}", marker.display()),
-            );
-            let status = std::process::Command::new("sh")
-                .arg("-c")
-                .arg(format!("set -e\n{script}\n"))
-                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-                .status()
-                .unwrap();
-            assert!(status.success(), "{script}");
-            marker.exists()
-        };
-        assert!(!run(Some("echo banner; echo 1.2.3")), "the pin: skipped");
-        assert!(run(Some("echo 1.2.2")), "another version: installed");
-        assert!(run(None), "missing: installed");
-        assert!(
-            run(Some("exit 139")),
-            "a torn binary that cannot run: installed"
+    fn a_newer_harness_stays_and_an_older_one_is_replaced() {
+        for (harness, installs) in [
+            (Some("echo banner; echo 1.10.0"), false),
+            (Some("echo 1.10.1"), false),
+            (Some("echo 2.0.0"), false),
+            (Some("echo 1.9.0"), true),
+            (Some("echo 0.80.2"), true),
+            (Some("echo 1.10.0-beta.1"), true),
+            (Some("echo not a version"), true),
+            (Some("exit 139"), true),
+            (Some("echo Error 137; exit 1"), true),
+            (None, true),
+        ] {
+            let home = tempfile::TempDir::new().unwrap();
+            let Some(calls) = run_setup(pi_broker_recipe(), "pi", harness, home.path()) else {
+                return;
+            };
+            let wanted: &[&str] = if installs {
+                &[
+                    "install -g --ignore-scripts --before 2026-12-12 @earendil-works/pi-coding-agent@1.10.0",
+                ]
+            } else {
+                &[]
+            };
+            assert_eq!(calls, wanted, "{harness:?}");
+        }
+    }
+
+    /// OpenCode 1 and 2 are two packages with one command: the old one goes
+    /// before the new one comes, and a current one is left alone.
+    #[cfg(unix)]
+    #[test]
+    fn opencode_1_is_removed_before_opencode_2_is_installed() {
+        for (harness, wanted) in [
+            (
+                Some("echo 1.17.11"),
+                &[
+                    "uninstall -g opencode-ai",
+                    "install -g --before 2026-12-10 @opencode/cli@2.5.1",
+                ][..],
+            ),
+            // What OpenCode 2 prints (seen 2026-12-28).
+            (Some("echo opencode v2.5.1"), &[]),
+            (Some("echo opencode v2.6.7"), &[]),
+        ] {
+            let home = tempfile::TempDir::new().unwrap();
+            let Some(calls) = run_setup(opencode_broker_recipe(), "opencode", harness, home.path())
+            else {
+                return;
+            };
+            assert_eq!(calls, wanted, "{harness:?}");
+        }
+    }
+
+    /// A bare `pi` and a bare `opencode` start on our model. OpenCode's default is
+    /// one that the same setup declares. Pi takes the first model of our provider,
+    /// so a recipe whose model was changed is followed without an edit of the
+    /// settings.
+    #[cfg(unix)]
+    #[test]
+    fn the_default_model_is_one_the_setup_declares() {
+        let read =
+            |home: &std::path::Path, file: &str| std::fs::read_to_string(home.join(file)).unwrap();
+        let home = tempfile::TempDir::new().unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert_eq!(
+            read(home.path(), ".pi/agent/settings.json"),
+            r#"{"enabledModels":["proxenos/**"]}"#
         );
+        assert_eq!(
+            read(home.path(), ".pi/agent/models.json"),
+            r#"{"providers":{"proxenos":{"baseUrl":"http://127.0.0.1:1/v1","api":"openai-completions","apiKey":"placeholder","models":[{"id":"proxenos/default"}]}}}"#
+        );
+
+        let mut edited = pi_broker_recipe();
+        edited.endpoint_config.model_override = Some("proxenos/large".into());
+        run_setup(edited, "pi", None, home.path()).unwrap();
+        assert_eq!(
+            read(home.path(), ".pi/agent/settings.json"),
+            r#"{"enabledModels":["proxenos/**"]}"#
+        );
+        assert!(
+            read(home.path(), ".pi/agent/models.json")
+                .contains(r#""models":[{"id":"proxenos/large"}"#)
+        );
+
+        run_setup(opencode_broker_recipe(), "opencode", None, home.path()).unwrap();
+        assert_eq!(
+            read(home.path(), ".config/opencode/opencode.json"),
+            concat!(
+                r#"{"model":"proxenos/proxenos/default","provider":{"proxenos":{"npm":"@ai-sdk/openai-compatible","#,
+                r#""options":{"baseURL":"http://127.0.0.1:1/v1","apiKey":"{env:OPENAI_API_KEY}"},"#,
+                r#""models":{"proxenos/default":{}}}}}"#,
+                "\n"
+            )
+        );
+    }
+
+    /// A recipe whose model was cleared gets no entry without an id: Pi refuses
+    /// the whole file for one. The list is the endpoint's, and an endpoint that
+    /// lists nothing is reported like one that does not answer.
+    #[cfg(unix)]
+    #[test]
+    fn a_pi_recipe_without_a_model_declares_no_empty_one() {
+        let listed = endpoint_answering(r#"{"data":[{"id":"proxenos/default"},{"id":"a:8b"}]}"#);
+        let empty = endpoint_answering(r#"{"data":[]}"#);
+        for (base, models, report) in [
+            (&*listed, r#"[{"id":"proxenos/default"},{"id":"a:8b"}]"#, ""),
+            (&*empty, "[]", "keeping no model: Error: no model listed"),
+            ("http://127.0.0.1:1/v1", "[]", "keeping no model: TypeError"),
+        ] {
+            let home = tempfile::TempDir::new().unwrap();
+            let mut recipe = pi_broker_recipe();
+            recipe.endpoint_config.model_override = None;
+            if run_setup_at(base, recipe, "pi", None, home.path()).is_none() {
+                return;
+            }
+            let read = |name: &str| std::fs::read_to_string(home.path().join(name)).unwrap();
+            let written = read(".pi/agent/models.json");
+            assert!(
+                written.contains(&format!(r#""models":{models}}}"#)),
+                "{written}"
+            );
+            let stderr = read("setup-stderr");
+            assert!(stderr.contains(report), "{stderr}");
+            assert_eq!(
+                stderr.contains("enumeration failed"),
+                !report.is_empty(),
+                "{stderr}"
+            );
+        }
+    }
+
+    /// Pi keeps the user's own settings in this file, so a file that is there
+    /// stays as it is, byte for byte.
+    #[cfg(unix)]
+    #[test]
+    fn pi_settings_that_exist_are_never_edited() {
+        let home = tempfile::TempDir::new().unwrap();
+        let settings = home.path().join(".pi/agent/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let theirs = "{ \"theme\": \"light\" }\n";
+        std::fs::write(&settings, theirs).unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), theirs);
+    }
+
+    /// An empty file, as a write in place leaves it when it is cut off, holds
+    /// nobody's settings, so the next launch writes the default. Nothing else
+    /// stays behind in the folder.
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_pi_settings_file_gets_the_default() {
+        let home = tempfile::TempDir::new().unwrap();
+        let agent = home.path().join(".pi/agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::write(agent.join("settings.json"), "").unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert_eq!(
+            std::fs::read_to_string(agent.join("settings.json")).unwrap(),
+            r#"{"enabledModels":["proxenos/**"]}"#
+        );
+        let mut names: Vec<_> = std::fs::read_dir(&agent)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["models.json", "settings.json"]);
+    }
+
+    /// A user's link named `settings.json.tmp` is not written through or moved:
+    /// the setup's own temporary file must not have a name that can be taken.
+    #[cfg(unix)]
+    #[test]
+    fn the_pi_setup_leaves_a_users_tmp_link_alone() {
+        let home = tempfile::TempDir::new().unwrap();
+        let agent = home.path().join(".pi/agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        let (link, theirs) = (agent.join("settings.json.tmp"), home.path().join("notes"));
+        std::fs::write(&theirs, "theirs").unwrap();
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert_eq!(std::fs::read_link(&link).unwrap(), theirs);
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs");
+        assert_eq!(
+            std::fs::read_to_string(agent.join("settings.json")).unwrap(),
+            r#"{"enabledModels":["proxenos/**"]}"#
+        );
+    }
+
+    /// Settings that cannot be read do not end the launch: `run_setup` asserts
+    /// that the setup succeeds. A folder in the file's place is such a case for
+    /// every user, root too. The report's words show that the check for a regular
+    /// file stopped it, the one that also keeps a link to `/dev/null` safe.
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_pi_settings_do_not_end_the_launch() {
+        let home = tempfile::TempDir::new().unwrap();
+        let settings = home.path().join(".pi/agent/settings.json");
+        std::fs::create_dir_all(&settings).unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert!(settings.is_dir());
+        assert!(home.path().join(".pi/agent/models.json").is_file());
+        let stderr = std::fs::read_to_string(home.path().join("setup-stderr")).unwrap();
+        assert!(
+            stderr.contains("Pi settings left as they are: not a regular file"),
+            "{stderr}"
+        );
+    }
+
+    /// The settings file may be a link into a folder of the user's: the setup
+    /// writes behind it and keeps the mode. A link to nothing is left alone, and
+    /// the report says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_pi_settings_file_stays_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::TempDir::new().unwrap();
+        let agent = home.path().join(".pi/agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        let (link, theirs) = (agent.join("settings.json"), home.path().join("pi.json"));
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+        if run_setup(pi_broker_recipe(), "pi", None, home.path()).is_none() {
+            return;
+        }
+        assert_eq!(std::fs::read_link(&link).unwrap(), theirs);
+        assert!(!theirs.exists(), "a link to nothing is left alone");
+        let stderr = std::fs::read_to_string(home.path().join("setup-stderr")).unwrap();
+        assert!(
+            stderr.contains("Pi settings left as they are: a link to nothing"),
+            "{stderr}"
+        );
+
+        std::fs::write(&theirs, "").unwrap();
+        std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o600)).unwrap();
+        run_setup(pi_broker_recipe(), "pi", None, home.path()).unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), theirs);
+        assert_eq!(
+            std::fs::read_to_string(&theirs).unwrap(),
+            r#"{"enabledModels":["proxenos/**"]}"#
+        );
+        let mode = || std::fs::metadata(&theirs).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(), 0o600);
     }
 
     /// Q9 for the UNPINNED Claude Code: "latest" is the pin, asked of the
@@ -1157,7 +1562,7 @@ mod tests {
     }
 
     #[test]
-    fn the_seeded_setups_check_before_they_install() {
+    fn the_claude_code_setup_checks_before_it_installs() {
         let cc = claude_code_broker_recipe().setup_command.unwrap();
         assert_eq!(&cc[..2], ["sh", "-c"]);
         assert!(
@@ -1169,18 +1574,6 @@ mod tests {
             cc[2].contains("else npm install -g @anthropic-ai/claude-code; fi"),
             "{}",
             cc[2]
-        );
-        let pi = pi_broker_recipe().setup_command.unwrap();
-        assert!(
-            pi[2].contains("if [ \"$(pi --version 2>/dev/null | tail -1)\" = \"0.80.2\" ]; then"),
-            "{}",
-            pi[2]
-        );
-        let oc = opencode_broker_recipe().setup_command.unwrap();
-        assert!(
-            oc[2].contains("if [ \"$(opencode --version 2>/dev/null)\" = \"1.17.11\" ]; then"),
-            "{}",
-            oc[2]
         );
     }
 
@@ -1681,9 +2074,8 @@ mod tests {
             script.contains("w([fb]);})") && script.contains("console.error"),
             "a failed fetch must fall back to the pinned model AND report it: {script}"
         );
-        // The declared default must be FIRST: the entrypoint is a bare `pi`, so
-        // list order picks the out-of-box model. Without the reorder the default
-        // silently becomes whichever id the endpoint returned first.
+        // The declared default leads Pi's picker, whatever the endpoint
+        // returned first.
         assert!(
             script.contains("w([fb].concat(ids.filter(id=>id!==fb)))"),
             "the $OPENAI_MODEL default must lead the list, de-duplicated: {script}"

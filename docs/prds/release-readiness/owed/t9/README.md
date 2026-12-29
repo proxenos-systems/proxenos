@@ -376,7 +376,7 @@
 
 <!-- owed/release-readiness/t9/186: unfiled -->
 
-<!-- owed/release-readiness/t9/187: unfiled -->
+**[187](./187-the-linux-guest-refuses-timer-create.md)** The Linux guest refuses `timer_create` — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t9/188: unfiled -->
 

@@ -42,6 +42,9 @@ use uuid::Uuid;
 /// deliberately not a secret.
 pub const KEYLESS_LOCAL_API_KEY: &str = "proxenos-keyless-local";
 
+/// Claude Code's bearer-token variable (see [`build_env`]).
+const CLAUDE_CODE_TOKEN_VAR: &str = "ANTHROPIC_AUTH_TOKEN";
+
 /// How a role mount is realized for this launch — decided PER ROLE
 /// (byzantion/8.3; per-launch at byzantion/9.5, per-role in the same
 /// milestone once the 9p share plane's symlink refusal was measured).
@@ -437,6 +440,12 @@ pub fn resolve_launch(
 /// and every `recipe get` dump, so forcing keys through the broker is the point
 /// of this phase. `*_BASE_URL` / `*_MODEL` stay endpoint-controlled
 /// (`validate()` rejects a credential targeting them).
+///
+/// A keyless brokered launch of the Anthropic flavor also gets the placeholder
+/// as Claude Code's bearer token: with it, interactive `claude` skips its
+/// first-run check of Anthropic's hosts, which the sandbox cannot reach. It is
+/// no secret, and the endpoint strips it at ingress. A launch never puts it
+/// beside a real key: Claude Code may use the token instead of the key.
 fn build_env(recipe: &HarnessRecipe) -> Vec<EnvEntry> {
     let (base_var, key_var, model_var) = endpoint_vars(recipe.endpoint_config.api_flavor);
     // The broker sentinel is TRANSLATED here, per flavor, to the in-guest
@@ -446,7 +455,8 @@ fn build_env(recipe: &HarnessRecipe) -> Vec<EnvEntry> {
     // rule — translate per flavor, never concatenate a suffix onto a stored
     // URL — at its fourth site (the two adapter probes, 7.2's dispatch
     // `inference_url`, and this one).
-    let base_url = if recipe.endpoint_config.base_url.trim() == BROKER_BASE_URL {
+    let brokered = recipe.endpoint_config.base_url.trim() == BROKER_BASE_URL;
+    let base_url = if brokered {
         match recipe.endpoint_config.api_flavor {
             crate::types::ApiFlavor::Anthropic => format!("http://{INFERENCE_GUEST_ADDR}"),
             crate::types::ApiFlavor::OpenAiCompatible => {
@@ -474,11 +484,28 @@ fn build_env(recipe: &HarnessRecipe) -> Vec<EnvEntry> {
         }
         env.push(literal(&extra.name, extra.value.clone()));
     }
+    // Only a credential for the KEY var switches the token off, and here the
+    // owner's own `extra_env` value wins, unlike for the key var.
+    let has_key = recipe
+        .credential_handles
+        .iter()
+        .any(|c| c.env_name == key_var);
+    if recipe.endpoint_config.api_flavor == crate::types::ApiFlavor::Anthropic
+        && brokered
+        && !has_key
+        && !env.iter().any(|e| e.name == CLAUDE_CODE_TOKEN_VAR)
+    {
+        env.push(literal(
+            CLAUDE_CODE_TOKEN_VAR,
+            KEYLESS_LOCAL_API_KEY.to_string(),
+        ));
+    }
     // Free the credential slot: drop any literal a credential_handle will fill
-    // (the keyless api-key placeholder, or a colliding extra_env literal) so the
+    // (a keyless placeholder, or a colliding extra_env literal) so the
     // EnvValue::Credential entry recipe_launch appends is the var's sole source.
     // *_BASE_URL / *_MODEL can never be claimed here (validate() rejects a
-    // credential targeting them), so this only ever frees the api-key slot.
+    // credential targeting them), so of the injected vars this only ever frees
+    // the api-key slot and the bearer token.
     env.retain(|e| {
         !recipe
             .credential_handles
@@ -878,6 +905,114 @@ mod tests {
                 .iter()
                 .any(|e| e.name == "ANTHROPIC_BASE_URL")
         );
+    }
+
+    /// The keyless bearer token: every condition of `build_env` has the row that
+    /// only it decides. A row lists every literal of that name, so a second one
+    /// beside the owner's shows.
+    #[test]
+    fn the_keyless_bearer_token_is_only_in_a_keyless_brokered_anthropic_launch() {
+        const TOKEN: &str = "ANTHROPIC_AUTH_TOKEN";
+        const KEY: &str = "ANTHROPIC_API_KEY";
+        #[derive(Clone, Copy)]
+        struct Row {
+            name: &'static str,
+            base_url: &'static str,
+            flavor: ApiFlavor,
+            /// The variable that a credential fills.
+            credential: Option<&'static str>,
+            /// The token's value in `extra_env`.
+            typed: Option<&'static str>,
+            wanted: &'static [&'static str],
+        }
+        let keyless = Row {
+            name: "keyless",
+            base_url: BROKER_BASE_URL,
+            flavor: ApiFlavor::Anthropic,
+            credential: None,
+            typed: None,
+            wanted: &[KEYLESS_LOCAL_API_KEY],
+        };
+        let rows = [
+            keyless,
+            Row {
+                name: "spaces around the address",
+                base_url: " proxenos://broker ",
+                ..keyless
+            },
+            Row {
+                name: "a credential for something else",
+                credential: Some("GH_TOKEN"),
+                ..keyless
+            },
+            Row {
+                name: "a real key",
+                credential: Some(KEY),
+                wanted: &[],
+                ..keyless
+            },
+            Row {
+                name: "a direct address",
+                base_url: "https://api.anthropic.com",
+                wanted: &[],
+                ..keyless
+            },
+            Row {
+                name: "the OpenAI flavor",
+                flavor: ApiFlavor::OpenAiCompatible,
+                wanted: &[],
+                ..keyless
+            },
+            Row {
+                name: "the owner's token",
+                typed: Some("mine"),
+                wanted: &["mine"],
+                ..keyless
+            },
+            Row {
+                name: "the owner's token and a real key",
+                credential: Some(KEY),
+                typed: Some("mine"),
+                wanted: &["mine"],
+                ..keyless
+            },
+            Row {
+                name: "a credential for the token itself",
+                credential: Some(TOKEN),
+                wanted: &[],
+                ..keyless
+            },
+        ];
+        for row in rows {
+            let mut r = recipe();
+            r.endpoint_config.base_url = row.base_url.into();
+            r.endpoint_config.api_flavor = row.flavor;
+            if let Some(var) = row.credential {
+                r.credential_handles.push(CredentialHandleRef {
+                    credential_id: CredentialId(Uuid::from_u128(0x22)),
+                    operation: CredentialOperation::EnvInject(var.into()),
+                    env_name: var.into(),
+                });
+            }
+            if let Some(value) = row.typed {
+                r.extra_env.push(RecipeEnvEntry {
+                    name: TOKEN.into(),
+                    value: value.into(),
+                });
+            }
+            let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
+            let tokens: Vec<&str> = resolved
+                .spec
+                .env
+                .iter()
+                .filter(|e| e.name == TOKEN)
+                .map(|e| match &e.value {
+                    EnvValue::Literal(v) => v.as_str(),
+                    other => panic!("{}: not a literal: {other:?}", row.name),
+                })
+                .collect();
+            assert_eq!(tokens, row.wanted, "{}", row.name);
+        }
     }
 
     /// (corner b) A credential handle targeting an endpoint-controlled var is a

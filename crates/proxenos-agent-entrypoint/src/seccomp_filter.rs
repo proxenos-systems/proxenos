@@ -82,7 +82,7 @@ macro_rules! sys_table {
 }
 
 /// The allow-list as `(SYS_-prefixed name, x86_64 syscall number)` pairs —
-/// the 261 members of [`crate::SECCOMP_ALLOWLIST`] that have an x86_64
+/// the 265 members of [`crate::SECCOMP_ALLOWLIST`] that have an x86_64
 /// `libc::SYS_*` constant. The remaining 22 names are `ABSENT_ON_X86_64`.
 /// `clone` is in neither: Filter A gives it its own conditional rule (see
 /// [`build_allowlist_program`]).
@@ -222,6 +222,10 @@ const PRESENT_SYSCALLS: &[(&str, i64)] = sys_table!(
     SYS_epoll_pwait2,
     SYS_epoll_wait,
     SYS_epoll_wait_old,
+    SYS_inotify_init,
+    SYS_inotify_init1,
+    SYS_inotify_add_watch,
+    SYS_inotify_rm_watch,
     SYS_eventfd,
     SYS_eventfd2,
     SYS_signalfd,
@@ -705,7 +709,8 @@ mod tests {
             get_thread_area getcwd getdents getdents64 getegid geteuid getgid
             getgroups gethostname getitimer getpeername getpgid getpgrp getpid
             getppid getpriority getrandom getresgid getresuid getrlimit getrusage
-            getsid getsockname getsockopt gettid gettimeofday getuid getxattr ioctl
+            getsid getsockname getsockopt gettid gettimeofday getuid getxattr
+            inotify_add_watch inotify_init inotify_init1 inotify_rm_watch ioctl
             kill landlock_add_rule landlock_create_ruleset landlock_restrict_self
             lchown lgetxattr link linkat listen listxattr llistxattr lremovexattr
             lseek lsetxattr lstat lstat64 madvise mbind membarrier memfd_create
@@ -1123,6 +1128,75 @@ mod tests {
                     libc::WEXITSTATUS(status),
                     0,
                     "0=EPERM, 70=arming failed, 10=the call reached the kernel"
+                );
+            }
+        }
+    }
+
+    /// After arming the full stack, a program can watch files: each of the four
+    /// inotify calls succeeds. A coding tool that watches its folder stops, or
+    /// waits without end, when one is refused. `inotify_init` is the older form
+    /// that glibc's function of that name calls on x86_64 (`tail -f`). Forked
+    /// and alloc-free after the fork, like the tests above.
+    #[test]
+    fn the_four_inotify_calls_work_after_arming() {
+        let allowlist = build_allowlist_program().expect("allow-list assembles");
+        let clone3 = build_clone3_enosys_program().expect("clone3 filter assembles");
+        let tty_ioctls = build_tty_ioctl_deny_program().expect("terminal-ioctl filter assembles");
+        // SAFETY: fork() in a test process; the child performs only
+        // async-signal-safe operations (seccomp/prctl via apply_filter over
+        // pre-built programs, raw syscalls over scalars and one static C
+        // string, _exit) and never returns to the test harness.
+        match unsafe { libc::fork() } {
+            0 => {
+                let armed = seccompiler::apply_filter(&allowlist).is_ok()
+                    && seccompiler::apply_filter(&clone3).is_ok()
+                    && seccompiler::apply_filter(&tty_ioctls).is_ok();
+                if !armed {
+                    // SAFETY: async-signal-safe process exit.
+                    unsafe { libc::_exit(70) };
+                }
+                // SAFETY: scalar argument; the descriptor ends with the child.
+                let fd = unsafe { libc::syscall(libc::SYS_inotify_init1, libc::IN_CLOEXEC) };
+                if fd < 0 {
+                    // SAFETY: async-signal-safe process exit.
+                    unsafe { libc::_exit(10) };
+                }
+                // SAFETY: our own descriptor and a static NUL-terminated path.
+                let watch = unsafe {
+                    libc::syscall(
+                        libc::SYS_inotify_add_watch,
+                        fd,
+                        c"/".as_ptr(),
+                        libc::IN_CREATE,
+                    )
+                };
+                if watch < 0 {
+                    // SAFETY: async-signal-safe process exit.
+                    unsafe { libc::_exit(11) };
+                }
+                // SAFETY: our own descriptor and the watch made on it.
+                let removed = unsafe { libc::syscall(libc::SYS_inotify_rm_watch, fd, watch) };
+                if removed != 0 {
+                    // SAFETY: async-signal-safe process exit.
+                    unsafe { libc::_exit(12) };
+                }
+                // SAFETY: no argument; the descriptor ends with the child.
+                let older = unsafe { libc::syscall(libc::SYS_inotify_init) };
+                // SAFETY: async-signal-safe process exit.
+                unsafe { libc::_exit(if older < 0 { 13 } else { 0 }) };
+            }
+            -1 => panic!("fork failed: {}", std::io::Error::last_os_error()),
+            pid => {
+                let mut status = 0;
+                // SAFETY: waitpid on our own child with a valid status pointer.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                assert!(libc::WIFEXITED(status), "child did not exit normally");
+                assert_eq!(
+                    libc::WEXITSTATUS(status),
+                    0,
+                    "0=all four work, 70=arming failed, refused: 10=inotify_init1, \
+                     11=inotify_add_watch, 12=inotify_rm_watch, 13=inotify_init"
                 );
             }
         }

@@ -53,7 +53,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0010](./0010-youki-socket-bind-mount-egress.md)** youki 0.6.0 cannot bind-mount a socket file (egress path) — Resolved · defect · moderate. Hard-link the shared `egress.sock` into the per-sandbox control dir (rides in via the `/run/proxenos` directory bind) + bring the netns `lo` up (grant+drop `CAP_NET_ADMIN`). `DnsAllowList` egress proven live (create + connectable socket + audited deny path)
 
-**[0011](./0011-macos-security-probe-parity.md)** macOS AVF in-guest defense-in-depth (seccomp/landlock) — Open · hardening · low. Partially resolved; AVF VM boundary is the primary isolation. In-guest seccomp/landlock parity is a deferred defense-in-depth decision
+**[0011](./0011-macos-security-probe-parity.md)** The guest's system-call filter: Linux has one, macOS and Windows have none — Open · hardening · low. None: on all three platforms the virtual machine is the main wall. Open is whether the guests should be alike: a filter on macOS and Windows too, or none on Linux
 
 **[0012](./0012-youki-loopback-bring-up.md)** patch youki to bring up `lo` (remove the transient egress cap) — Resolved · hardening. Not blocking; security hardening. Patch youki to bring `lo` up before the cap drop, removing the transient `CAP_NET_ADMIN` grant the v1.0/3.4 egress fix needs. Bundle with the next youki-vendor / guest-image work
 

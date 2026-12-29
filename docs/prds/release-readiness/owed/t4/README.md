@@ -43,13 +43,13 @@
 
 **[20](./20-the-sentence-behind-an-i-opens-on-hovering-only.md)** The sentence behind an (i) in the desktop app opens on hovering only — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t4/21: unfiled -->
+**[21](./21-pi-and-opencode-answer-when-opened-from-the-app.md)** Pi and OpenCode answer when opened from the app — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t4/22: unfiled -->
+**[22](./22-the-app-opens-every-agent-in-the-root-folder.md)** The app opens every agent in `/` — Owed · defect · minor · later-phase.
 
 **[23](./23-what-happens-to-saved-recipes-after-an-update-of-proxenos.md)** What happens to saved recipes after an update of Proxenos — Owed · design-input · later-phase.
 
-<!-- owed/release-readiness/t4/24: unfiled -->
+**[24](./24-opencode-and-hermes-get-a-broken-config-from-a-recipe-without-a-model.md)** OpenCode and Hermes get a broken config from a recipe without a model — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t4/25: unfiled -->
 
