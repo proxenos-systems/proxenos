@@ -446,23 +446,33 @@
     }
   }
 
+  /** The person can close the editor while the save runs, and open another: a
+   * save ends only the editor it was pressed in. Escape leaves `editing` as it
+   * is, so an error asks for the open dialog too. */
   async function saveEditing() {
-    if (!editing) return;
+    const draft = editing;
+    if (!draft) return;
     busy = true;
     dialogError = null;
     errors.page = null;
     const r = recipeToSave(
-      $state.snapshot(editing) as RecipeView,
+      $state.snapshot(draft) as RecipeView,
       $state.snapshot(entrypoint),
       $state.snapshot(setup),
     );
     try {
       await recipeSave(r, editorSession ?? "");
-      editorEl?.close();
-      editing = null;
+      if (editing === draft) {
+        editorEl?.close();
+        editing = null;
+      }
       await load();
     } catch (e) {
-      dialogError = describeError(e);
+      if (editing === draft && editorEl?.open) {
+        dialogError = describeError(e);
+      } else {
+        errors.page = `${r.name} was not saved: ${describeError(e)}`;
+      }
     } finally {
       busy = false;
     }
