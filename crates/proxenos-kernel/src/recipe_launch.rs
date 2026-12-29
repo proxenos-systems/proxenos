@@ -618,6 +618,7 @@ pub async fn recipe_launch_until(
             &sandbox,
             "recipe_launch_setup",
             command,
+            SETUP_READY_WAIT,
             &stop,
         )
         .await?;
@@ -639,8 +640,16 @@ pub async fn recipe_launch_until(
     // ---- the note to the agent (future/0214) -------------------------------
     let agent_note = match &recipe.agent_note {
         Some(note) => {
-            let ended =
-                place_agent_note(kernel, session_id, exec.id, &sandbox, note, &stop).await?;
+            // After a setup the sandbox is no longer booting.
+            let ready_wait = if setup_report.is_some() {
+                Duration::ZERO
+            } else {
+                SETUP_READY_WAIT
+            };
+            let ended = place_agent_note(
+                kernel, session_id, exec.id, &sandbox, note, ready_wait, &stop,
+            )
+            .await?;
             if ended.result != AgentNoteResult::Ran {
                 // Never its output: the command may have printed a secret.
                 tracing::warn!(
@@ -697,9 +706,11 @@ pub async fn recipe_launch_until(
 /// A live backend's exec resolves through the in-sandbox control channel, which
 /// reports `NotFound` until the entrypoint completes its handshake (a VM boot).
 /// Right after a successful create the id is known-good, so `NotFound` here
-/// means "not ready yet" — poll bounded, and return it when the bound passes.
+/// means "not ready yet" — poll for at most `ready_wait`, and return it when
+/// that has passed.
 /// (Found by the 4.7 live AVF e2e; the fake-registry kernel tests are ready
 /// instantly, which is why 4.3 never saw it.)
+#[allow(clippy::too_many_arguments)]
 async fn exec_when_ready(
     kernel: &Kernel,
     session_id: SessionId,
@@ -707,6 +718,7 @@ async fn exec_when_ready(
     sandbox: &Sandbox,
     operation_summary: &str,
     command: ExecCommand,
+    ready_wait: Duration,
     stop: &ExecStop,
 ) -> Result<ExecutionReport, RecipeLaunchError> {
     let pass = kernel
@@ -729,7 +741,7 @@ async fn exec_when_ready(
         // construction) — kept as a refusal rather than a panic.
         return Err(RecipeLaunchError::SandboxBackendUnavailable);
     };
-    let deadline = tokio::time::Instant::now() + SETUP_READY_WAIT;
+    let deadline = tokio::time::Instant::now() + ready_wait;
     loop {
         match registry
             .exec_in_until(pass.clone(), sandbox.id, command.clone(), stop.clone())
@@ -801,13 +813,15 @@ pub struct AgentNoteOutcome {
 /// not a part of the sandbox: whatever becomes of the command, the launch goes
 /// on. The errors are the ones that end a launch by themselves: the sandbox has
 /// ended, its channel is lost, the exec capability no longer holds, or the
-/// launch's caller is gone.
+/// launch's caller is gone. `ready_wait` is zero after a setup: the sandbox has
+/// been ready then, so `NotFound` says that its channel is gone.
 async fn place_agent_note(
     kernel: &Kernel,
     session_id: SessionId,
     exec_capability: CapabilityId,
     sandbox: &Sandbox,
     note: &AgentNote,
+    ready_wait: Duration,
     stop: &ExecStop,
 ) -> Result<AgentNoteOutcome, RecipeLaunchError> {
     let command = ExecCommand {
@@ -836,6 +850,7 @@ async fn place_agent_note(
         sandbox,
         "recipe_launch_agent_note",
         command,
+        ready_wait,
         stop,
     )
     .await;
@@ -850,18 +865,18 @@ async fn place_agent_note(
         Ok(report) => report,
         // Without a setup nothing else waits for the sandbox, so a slow boot
         // must not fail the launch. Only a sandbox that has ended does.
-        Err(e @ RecipeLaunchError::Sandbox(SandboxError::NotFound)) if !stop.is_stopped() => {
-            return if still_runs(kernel, sandbox.id).await {
+        Err(e @ RecipeLaunchError::Sandbox(SandboxError::NotFound)) if !ready_wait.is_zero() => {
+            return if goes_on(kernel, sandbox.id, stop).await {
                 Ok(not_run(format!(
                     "the sandbox was not ready within {} seconds, so the command did not run",
-                    SETUP_READY_WAIT.as_secs()
+                    ready_wait.as_secs()
                 )))
             } else {
                 Err(e)
             };
         }
         Err(RecipeLaunchError::Sandbox(e @ SandboxError::ExecOutputLost)) => {
-            if !still_runs(kernel, sandbox.id).await {
+            if !goes_on(kernel, sandbox.id, stop).await {
                 return Err(SandboxError::NotFound.into());
             }
             return Ok(not_run(e.to_string()));
@@ -874,7 +889,7 @@ async fn place_agent_note(
                 CapabilityError::Storage(_) | CapabilityError::AuditWrite(_),
             )),
         ) => {
-            if !still_runs(kernel, sandbox.id).await {
+            if !goes_on(kernel, sandbox.id, stop).await {
                 return Err(SandboxError::NotFound.into());
             }
             tracing::warn!(sandbox_id = %sandbox.id, error = %e, "a store fault stopped the note's command");
@@ -891,7 +906,7 @@ async fn place_agent_note(
     if matches!(
         report.termination,
         Some(TerminationReason::WallClockExceeded)
-    ) && !still_runs(kernel, sandbox.id).await
+    ) && !goes_on(kernel, sandbox.id, stop).await
     {
         return Err(SandboxError::NotFound.into());
     }
@@ -925,6 +940,17 @@ async fn place_agent_note(
         stdout: report.stdout.unwrap_or_default(),
         stderr: report.stderr.unwrap_or_default(),
     })
+}
+
+/// Whether a launch goes on after a note whose command did not end by itself.
+/// Not if the launch's caller is gone or proxd stops, which such an end does not
+/// say, and not if the sandbox has ended.
+async fn goes_on(kernel: &Kernel, id: SandboxId, stop: &ExecStop) -> bool {
+    if stop.is_stopped() {
+        stop.mark_ended();
+        return false;
+    }
+    still_runs(kernel, id).await
 }
 
 /// Whether the sandbox's row is there and open. A row that cannot be read does

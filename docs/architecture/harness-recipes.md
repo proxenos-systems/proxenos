@@ -338,12 +338,13 @@ command line, so it may hold spaces, quotes and line breaks.
 
 - **A failed note does not fail the launch.** The launch goes on after a
   non-zero exit code, a signal, the time limit, lost output, a fault of proxd's
-  own store, or a sandbox that is not ready within 30 seconds. After the time
-  limit or lost output the note may be in place all the same. The launch ends, as
-  in the setup, if the sandbox has ended, its control channel is lost, the exec
-  capability no longer holds, the caller is gone or proxd stops. A sandbox that
-  ends, or whose channel is lost, in the few seconds in which a command is
-  stopped at its time limit can still be reported as launched (`future/0341`).
+  own store, or, in a recipe without a setup, a sandbox that is not ready within
+  30 seconds. After the time limit or lost output the note may be in place all the
+  same. The launch ends, as in the setup, if the sandbox has ended, its control
+  channel is lost, the exec capability no longer holds, the caller is gone or
+  proxd stops. A sandbox that ends, or whose channel is lost, in the few seconds in
+  which a command is stopped at its time limit can still be reported as launched
+  (`future/0341`).
   So can one whose end proxd does not see, such as a guest reset on macOS
   and perhaps on Windows, at any time while the command runs.
 - **Where it is reported.** `recipe.launched` holds a word (`ran`, `failed`,
@@ -356,6 +357,9 @@ command line, so it may hold spaces, quotes and line breaks.
   every recipe that uses the default, and the recipe's content hash stays the
   same. The command is stored: a later one reaches a stored recipe only by an
   edit.
+- **Windows.** A sandbox there has no `/run/proxenos`
+  (`owed/release-readiness/t13/52`), and the default text's first line tells the
+  agent to ignore the text then.
 - The default text and the shipped commands are in
   `crates/proxenos-recipes/src/agent_note.rs`. `ListRecipes` sends both to
   clients.
@@ -749,7 +753,7 @@ alias resolves to, whether an `allow_hosted` alias opens the gate):
 | ~~`claude-code-local`~~ | **RETIRED** (v1.0/0.10.5) — no longer a recipe; direct-to-local-plain-HTTP is non-functional in-sandbox (`future/0016`). Use brokered `claude-code` for local models | — |
 | `claude-code-api` | **documented + operator-registered** (`claude_code_variant` / `recipe register --base-url`); NOT seeded — a direct-to-HTTPS-backend recipe | brokered API key via a launch-issued handle |
 | `claude-code-interactive-broker` | **documented + operator-registered** (`claude_code_interactive_broker_variant` / `recipe register --interactive`); NOT seeded — a **brokered** recipe (local inference) carrying an API key for the interactive TUI's own startup gate (`future/0030`) | `sk-ant-api` key via a launch-issued handle — for claude's hardcoded preflight/auth gate, NOT the inference hop (still keyless-to-local) |
-| `claude-code-subscription` | **runbook mount pattern** (below): operator-registered from the Pi base, live-validated 2026-09-25; no recipe artifact ships | Claude Code's own OAuth, logged in inside the guest |
+| `claude-code-subscription` | **runbook mount pattern** (below): operator-registered from the `claude-code` base, with the API flavor changed; live-validated 2026-09-25 from the Pi base; no recipe artifact ships | Claude Code's own OAuth, logged in inside the guest |
 
 A broker-targeted `claude_code_variant` (e.g. an OpenAI-flavor brokered
 recipe via `recipe register --base-url proxenos://broker`) derives **no**
@@ -980,12 +984,20 @@ recorded run below):
   `raw.githubusercontent.com` (changelog), `downloads.claude.ai` (plugins —
   one denied attempt per session). CONNECT passthrough means the egress proxy
   never sees the token.
-- **Registering it.** The CLI builds the OpenAI-flavor brokered shape
-  (`recipe register --name claude-code-subscription --harness pi`); the app then edits the entrypoint, setup, `extra_env` and
-  hosts. Do it in that order: a CLI re-register discards the app's edits
-  (`future/0142`), while an app save keeps the recipe's id. After any CLI
-  change, press **Refresh** in the app's Sandboxes pane before editing — the pane
-  does not reload on its own, and a save from a stale form is refused:
+- **Registering it.** The CLI builds the brokered Claude Code shape
+  (`recipe register --name claude-code-subscription --harness claude-code`); the
+  app then changes the API flavor to OpenAI-compatible and edits the setup,
+  `extra_env` and hosts. **Change the flavor before the first launch:** with the
+  Anthropic one the guest gets `ANTHROPIC_BASE_URL` and a placeholder
+  `ANTHROPIC_AUTH_TOKEN`, and Claude Code talks to the broker, not to Anthropic.
+  To check it, `env | grep ANTHROPIC` in the guest prints nothing. This base also
+  brings Claude Code's own note to the agent. The Pi base, which this runbook
+  named before, brings Pi's: its command fails here at every launch, because
+  Pi's setup makes the folder it writes to. Register first and edit then: a CLI
+  re-register discards the app's edits (`future/0142`), while an app save keeps
+  the recipe's id. After any CLI change, press **Refresh** in the app's Sandboxes
+  pane before editing — the pane does not reload on its own, and a save from a
+  stale form is refused:
   `not_found` if the recipe was removed and registered again (it has a new id),
   `bad_request` if it was changed in place.
 - **No agent brokering in the daily recipe.** Brokering (`--agent-brokering`
@@ -1060,7 +1072,7 @@ in. The guest login is a separate grant; the host's stays as it is.
 **Recorded run (2026-09-25, mac-dev, AVF, proxd `928e69b` / 0.27.1, app
 `1755b2da`, enforcement `on`, Claude Code 2.1.282).** The recipe was registered
 from the Pi base with `--agent-brokering --ssh github.com` for the run, then
-edited in the app as above.
+its entrypoint, setup, `extra_env` and hosts were edited in the app.
 
 - *Before any token existed*, a CLI-launched sandbox of the same recipe on the
   same folders (`recipe launch --exec`) checked: no `ANTHROPIC_*` in the guest;

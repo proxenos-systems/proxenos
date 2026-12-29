@@ -102,6 +102,8 @@ pub(crate) struct FakeSandboxRegistry {
     exec_answers: Mutex<std::collections::VecDeque<Result<ExecutionReport, SandboxError>>>,
     /// When set, a sandbox's row is closed before its exec answers.
     exec_ends_the_sandbox: Mutex<bool>,
+    /// When set, an exec's caller is gone before the exec answers.
+    exec_loses_its_caller: Mutex<bool>,
     /// How many leading `exec_in` calls report `NotFound` before one
     /// succeeds — models a live backend whose control channel hasn't
     /// completed its handshake yet (a VM still booting). The launch path's
@@ -161,6 +163,7 @@ impl FakeSandboxRegistry {
             exec_output: Mutex::new((b"setup-stdout".to_vec(), b"setup-stderr".to_vec())),
             exec_answers: Mutex::new(std::collections::VecDeque::new()),
             exec_ends_the_sandbox: Mutex::new(false),
+            exec_loses_its_caller: Mutex::new(false),
             exec_not_ready_first: Mutex::new(0),
             sandboxes: Mutex::new(Vec::new()),
             destroys: Mutex::new(Vec::new()),
@@ -397,6 +400,9 @@ impl SandboxRegistry for FakeSandboxRegistry {
         self.execs.lock().unwrap().push((sandbox_id, command));
         if *self.exec_ends_the_sandbox.lock().unwrap() {
             self.terminate(sandbox_id);
+        }
+        if *self.exec_loses_its_caller.lock().unwrap() {
+            stop.stop(proxenos_sandbox::ExecStopCause::ClientDisconnected);
         }
         if let Some(answer) = self.exec_answers.lock().unwrap().pop_front() {
             return answer;
@@ -1483,13 +1489,34 @@ async fn a_note_in_a_sandbox_that_has_ended_fails_the_launch() {
     assert_eq!(count_kind(&h.audit, "recipe.launched").await, 0);
 }
 
-/// The same after an answer that says nothing about the sandbox: it ended while
-/// the note's command was stopped at its time limit, with its output lost, or
-/// before a store fault.
+/// After a setup the sandbox has been ready, so a channel that is not there is
+/// gone: the launch waits for no boot and ends, though the row is still open.
 #[tokio::test]
-async fn a_note_whose_sandbox_ended_with_it_fails_the_launch() {
+async fn a_channel_gone_after_the_setup_fails_the_launch_at_once() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    fake.answer_next_exec(Ok(exec_report(Some(0), None, b"")));
+    fake.answer_next_exec(Err(SandboxError::NotFound));
+    let h = harness(Some(fake.clone())).await;
+    let mut r = noted("noted", None);
+    r.setup_command = recipe("noted").setup_command;
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("the channel is gone");
+    assert!(
+        matches!(err, RecipeLaunchError::Sandbox(SandboxError::NotFound)),
+        "{err}"
+    );
+    let execs = fake.execs.lock().unwrap().len();
+    assert_eq!(execs, 2, "the setup, and the note once");
+    assert_eq!(count_kind(&h.audit, "recipe.launched").await, 0);
+}
+
+/// The ends of a note's command that say nothing about the sandbox or the
+/// launch's caller.
+fn ends_that_say_nothing() -> [(&'static str, Result<ExecutionReport, SandboxError>); 3] {
     use proxenos_sandbox::TerminationReason::WallClockExceeded;
-    for (what, answer) in [
+    [
         (
             "the time limit",
             Ok(exec_report(None, Some(WallClockExceeded), b"")),
@@ -1499,7 +1526,40 @@ async fn a_note_whose_sandbox_ended_with_it_fails_the_launch() {
             "a store fault",
             Err(SandboxError::Storage(sqlx::Error::PoolTimedOut)),
         ),
-    ] {
+    ]
+}
+
+/// A launch whose caller left before such an end is not reported as launched,
+/// and the stop records that it ended the launch.
+#[tokio::test]
+async fn a_note_whose_caller_left_with_it_fails_the_launch() {
+    for (what, answer) in ends_that_say_nothing() {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        fake.answer_next_exec(answer);
+        *fake.exec_loses_its_caller.lock().unwrap() = true;
+        let h = harness(Some(fake.clone())).await;
+        let id = h
+            .recipes
+            .register_recipe(noted("noted", None), h.session)
+            .await
+            .unwrap();
+        let stop = proxenos_sandbox::ExecStop::new();
+        let err = recipe_launch_until(&h.kernel, h.user, h.session, id, params(), stop.clone())
+            .await
+            .expect_err(what);
+        assert!(
+            matches!(err, RecipeLaunchError::Sandbox(SandboxError::NotFound)),
+            "{what}: {err}"
+        );
+        assert!(stop.ended(), "{what}: the stop ended the launch");
+        assert_eq!(count_kind(&h.audit, "recipe.launched").await, 0, "{what}");
+    }
+}
+
+/// The same for a sandbox that ended before such an end.
+#[tokio::test]
+async fn a_note_whose_sandbox_ended_with_it_fails_the_launch() {
+    for (what, answer) in ends_that_say_nothing() {
         let fake = Arc::new(FakeSandboxRegistry::new(0));
         fake.answer_next_exec(answer);
         *fake.exec_ends_the_sandbox.lock().unwrap() = true;
