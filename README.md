@@ -44,6 +44,8 @@ and records:
   guest. Provider *subscriptions* can't be brokered
   that way (their terms restrict it), so the common alternative is to mount your own
   credential into the sandbox — a deliberate, interactive choice, not ambient access.
+  A real key that you add to a recipe does enter the sandbox, and every program there
+  can read it.
 - **It exposes every backend through one unified endpoint** speaking both API flavors —
   native Anthropic (`/v1/messages`) and OpenAI-compatible (`/v1/chat/completions`) — and
   routes each request by policy across local engines (oMLX on Apple Silicon, LM Studio
