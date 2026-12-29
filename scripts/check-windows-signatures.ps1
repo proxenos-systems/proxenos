@@ -11,7 +11,9 @@
 #
 # -Mode test is for the signing service's test certificates: the same checks,
 # but Windows must NOT trust the file, and the one flag on its chain must be the
-# unknown root. Whether the certificate was revoked is not looked at there.
+# unknown root. So Windows must find that root, in the file or by itself: a chain
+# that ends before one is refused. Whether the certificate was revoked is not
+# looked at there.
 #
 # It does not show which of our programs, or which build, stands under a name:
 # -Unsigned is only compared for "differs". Take those hashes from the build's
@@ -37,6 +39,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
+# A caller in PowerShell 7 may have set this to true. Then signtool's exit code 1
+# would end the check before it names a fault.
+$PSNativeCommandUseErrorActionPreference = $false
 trap {
     Write-Output "STOPPED: $_"
     Write-Output 'FAULTS: stopped'
@@ -69,14 +74,17 @@ function Get-Uses($certificate) {
 }
 
 # Why Windows does not trust the certificate: the chain's own flags. A
-# Signature's `Status` has one value for several reasons.
-function Get-ChainFlags($certificate) {
+# Signature's `Status` has one value for several reasons. $inside: what the file
+# itself carries. Windows may search these for the way up to a root; that trusts
+# none of them.
+function Get-ChainFlags($certificate, $inside) {
     $chain = New-Object Security.Cryptography.X509Certificates.X509Chain
     try {
         # signtool looks up revocation as Windows is set to; here an unreachable
         # server would only add a flag that hides the one looked for.
         $chain.ChainPolicy.RevocationMode = [Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
         $null = $chain.ChainPolicy.ApplicationPolicy.Add((New-Object Security.Cryptography.Oid $CodeSigning))
+        $chain.ChainPolicy.ExtraStore.AddRange($inside)
         $null = $chain.Build($certificate)
         foreach ($status in $chain.ChainStatus) { $status.Status }
     } finally { $chain.Dispose() }
@@ -115,10 +123,17 @@ foreach ($name in $Programs) {
     $signature = Get-AuthenticodeSignature -LiteralPath $path
     $signer = $signature.SignerCertificate
     $foundSubject = ''; $uses = @(); $flags = @()
+    $inside = New-Object Security.Cryptography.X509Certificates.X509Certificate2Collection
     if ($null -ne $signer) {
         $foundSubject = $signer.Subject
         $uses = @(Get-Uses $signer)
-        $flags = @(Get-ChainFlags $signer)
+        # Only for a test: with -Mode ship the flags decide nothing, and an error here
+        # would end the check. A program signed by a catalog holds none, and Import
+        # refuses it. Convert-Path: .NET does not know PowerShell's current folder.
+        if ($Mode -eq 'test' -and [string]$signature.SignatureType -ceq 'Authenticode') {
+            $inside.Import((Convert-Path -LiteralPath $path))
+        }
+        $flags = @(Get-ChainFlags $signer $inside)
     }
     # Reset: what sets no exit code would leave an earlier command's 0 standing.
     $global:LASTEXITCODE = -1
@@ -129,6 +144,7 @@ foreach ($name in $Programs) {
     Write-Output "  status:    $($signature.Status), $($signature.SignatureType)"
     Write-Output "  signtool:  exit $signToolExit"
     Write-Output "  chain:     $flags"
+    if ($Mode -eq 'test') { Write-Output "  inside:    $(@($inside | ForEach-Object { $_.Subject }) -join ' | ')" }
     Write-Output "  subject:   $foundSubject"
     Write-Output "  uses:      $uses"
     Write-Output "  timestamp: $(if ($null -ne $signature.TimeStamperCertificate) { $signature.TimeStamperCertificate.Subject })"
@@ -150,7 +166,11 @@ foreach ($name in $Programs) {
         }
     } elseif ($signToolExit -ne 1 -or [string]$signature.Status -cne 'UnknownError' -or
         $flags.Count -ne 1 -or [string]$flags[0] -cne 'UntrustedRoot') {
-        Fault 'trust' "$name`: the unknown root must be the only flag on a test certificate's chain"
+        if ($flags.Count -eq 1 -and [string]$flags[0] -ceq 'PartialChain') {
+            Fault 'trust' "$name`: no way up to a root: the root, or a certificate below it, is not in the file, and Windows does not find it"
+        } else {
+            Fault 'trust' "$name`: the unknown root must be the only flag on a test certificate's chain"
+        }
     }
 
     # --- name, number, timestamp ---------------------------------------------
