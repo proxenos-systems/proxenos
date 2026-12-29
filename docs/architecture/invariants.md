@@ -3525,9 +3525,10 @@ Capabilities above; this section covers the app + the distribution build.)
   require their own explicit design before deletion ships. With no such
   evidence, the fallback is refusal and printed by-hand handling. Impl:
   `proxenos-daemon/src/config.rs`.
-- **Updater trust model: pinned pubkey, signed static manifest, downloads in
-  the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
-  the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is
+- **Updater trust model: pinned pubkey, signed update files, unsigned static
+  manifest, downloads in the Rust core (v1.0/8.6).** `tauri-plugin-updater`
+  verifies each update against the public key pinned in `tauri.conf.json`
+  (`plugins.updater`); the endpoint is
   **https-only** — release builds hard-error on a non-https endpoint, and
   `dangerousInsecureTransportProtocol` is a TEST-only build override (set by the
   build script's `UPDATER_ENDPOINT` path), NEVER the committed config. Download +
@@ -3535,7 +3536,11 @@ Capabilities above; this section covers the app + the distribution build.)
   no-remote-content. Production endpoint = GitHub Releases `latest.json` (zero-infra,
   404-soft until public). The **private updater key NEVER lands in the repo**; the
   update artifact is a gzip TAR (`tar -czf`, not a zip) of the signed+notarized
-  `.app`, signed with the updater key (`docs/build/updater.md`).
+  `.app`, signed with the updater key (`docs/build/updater.md`). The manifest itself is
+  unsigned and has no expiry, so whoever serves it can withhold an update, but cannot
+  make the app install one that the key did not sign. A release build therefore carries
+  the commit date of its tag, and when that date is more than 90 days old by the
+  computer's clock, the app says so; it never blocks.
 - **The daemon helper ships with the app — one bundle, one version.** An update
   replaces its file; the running daemon stays the old one, and the app offers to
   refresh it (§"Linux packaging", both platforms). `proxd`

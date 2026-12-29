@@ -34,6 +34,7 @@
     refreshDaemon,
     setLoginItem,
   } from "../proxdRefresh.svelte";
+  import { releaseAge } from "../releaseAge.svelte";
   import {
     REFRESH_OPTIONS,
     settings,
@@ -52,6 +53,11 @@
   // Launch-at-login (LaunchAgent) state — local to this machine, no
   // daemon connection needed. Shared, since a refresh changes it too.
   const launchAgent = $derived(proxdRefresh.loginItem);
+
+  // Read once, when the pane opens: a date that arrives while it is open shows
+  // at the next opening, or its line would push the sections below it (no-CLS).
+  // No test pins this.
+  const releaseDate = releaseAge.date;
 
   // Loopback inference-endpoint launch default — read from the CONNECTED
   // daemon's config.toml (v1.0/8r, Finding A; connection-scoped since the
@@ -401,6 +407,13 @@
   <p class="version-line">
     Proxenos <span class="mono">{appVer ?? "…"}</span>
   </p>
+  {#if releaseDate}
+    <p class="release-age">
+      This version is from {releaseDate}, more than 90 days ago. A newer one
+      should exist by now. If the check finds none, here is how to update by hand:
+      https://github.com/proxenos-systems/proxenos/blob/main/docs/user/updating.md
+    </p>
+  {/if}
   <div class="row">
     <button
       class="btn"
@@ -422,7 +435,7 @@
     {/if}
   </div>
   {#if updateState === "uptodate"}
-    <span class="sub">You're on the latest version.</span>
+    <span class="sub">The check found no newer version.</span>
   {:else if updateState === "available"}
     <span class="sub">
       Version {pendingUpdate?.version} is available.
@@ -527,6 +540,14 @@
 
   .version-line {
     margin: 0 0 4px;
+  }
+
+  .release-age {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: var(--warn);
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 
   .sub {

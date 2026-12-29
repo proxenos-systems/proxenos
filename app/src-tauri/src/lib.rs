@@ -57,6 +57,8 @@ mod proxd_refresh;
 #[cfg(feature = "desktop")]
 mod recipes;
 #[cfg(feature = "desktop")]
+mod release_age;
+#[cfg(feature = "desktop")]
 mod routing;
 #[cfg(feature = "desktop")]
 mod settings;
@@ -198,6 +200,7 @@ pub fn run() {
             ceremony::compose_ceiling_request,
             settings::app_version,
             settings::default_state_dir,
+            release_age::release_age_notice,
             daemon_lifecycle::launch_agent_status,
             daemon_lifecycle::launch_agent_set,
             daemon_lifecycle::proxd_refresh_status,

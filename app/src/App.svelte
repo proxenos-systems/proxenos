@@ -25,6 +25,7 @@
   import RelayCloseDialog from "./lib/RelayCloseDialog.svelte";
   import { initRelays } from "./lib/relays.svelte";
   import { initProxdRefresh } from "./lib/proxdRefresh.svelte";
+  import { initReleaseAge } from "./lib/releaseAge.svelte";
   import { settings } from "./lib/settings.svelte";
 
   // Each nav entry's icon (D2). The Critic is dev-only and has none.
@@ -51,6 +52,8 @@
     initRelays();
     // The offer to refresh an older daemon, and its dot on Settings.
     initProxdRefresh();
+    // The age of this release, and its dot on Settings.
+    initReleaseAge();
   });
 
   // Jobs are session-scoped daemon-side: with another session, every job

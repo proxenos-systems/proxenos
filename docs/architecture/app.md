@@ -165,7 +165,7 @@ without the (gitignored, build-only) sidecar.
   then relaunch. The running daemon stays the old one until it is started
   again, which Settings offers as a refresh. Endpoint
   is GitHub Releases `latest.json` (zero-infra); the public key is pinned
-  in the app. Keygen, the `plugins.updater` config block, the signed
+  in the app. Keygen, the `plugins.updater` config block, the
   manifest, and the end-to-end are in
   [`docs/build/updater.md`](../build/updater.md).
 - **CI + acceptance.** [`release.yml`](../../.github/workflows/release.yml)

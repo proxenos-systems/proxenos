@@ -281,6 +281,12 @@ export function launchAgentSet(enabled: boolean): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("launch_agent_set", { enabled });
 }
 
+/** The date of this app's release as text once it is more than 90 days ago,
+ * else `null`: also for a build that is no release. */
+export function releaseAgeNotice(): Promise<string | null> {
+  return invoke<string | null>("release_age_notice");
+}
+
 /** Decision-4: compare the running daemon's version (pass the connected
  * session's daemon_version) to the proxd the app would run, to decide whether
  * to offer a refresh: an app update leaves the old daemon running. */

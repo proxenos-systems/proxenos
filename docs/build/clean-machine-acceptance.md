@@ -50,8 +50,18 @@ $A down                     # delete the VM (restore-clean)
 ```
 
 The DMG must be the **real Developer ID-signed + notarized + stapled**
-build (so Gatekeeper accepts it offline) —
-`SIGN_IDENTITY="Developer ID Application: …" NOTARIZE=1 scripts/build-app-dmg-macos.sh`.
+build (so Gatekeeper accepts it offline), with its commit's time, so that the
+app can say when it is old:
+
+```sh
+PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" \
+  SIGN_IDENTITY="Developer ID Application: …" NOTARIZE=1 NOTARY_PROFILE=<profile> \
+  scripts/build-app-dmg-macos.sh
+```
+
+It also needs the licence tool and the guest image that `docs/build/release.md`
+names; without them it stops.
+
 An ad-hoc DMG is quarantined on a clean machine and won't validate.
 
 ### Verifying the update against a local manifest first

@@ -3,6 +3,9 @@
 
 # Publishing a desktop release
 
+Publish a release at least every 60 days, even a small one: after 90 days the app tells its users
+that a newer one should exist.
+
 A `v*` tag starts `.github/workflows/release.yml`. Its two signing jobs (`release`, the macOS
 app and DMG, and `sign-appimage`, the AppImage's updater file) run in the `desktop-release`
 environment. They build nothing. They start when both builds and both rebuilds of the guests are
@@ -31,12 +34,21 @@ and name the archive: `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` for the DMG,
 AppImage also records which Ubuntu package each bundled library came from, so it needs Ubuntu 22.04
 with `python3-apt`.
 
-The first `vX.Y.Z-rc.N` tag is the first run of seven things in release.yml: its licence wiring
+Give each of these builds the time of the commit it is built from, or the app can never say that it
+is old (§2, check 7). A build without it is warned about, at its start and in its last line.
+`NOTARY_PROFILE` names a stored `notarytool` profile; `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` do
+in its place.
+
+    PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" SIGN_IDENTITY="Developer ID Application: …" NOTARIZE=1 NOTARY_PROFILE=<profile> scripts/build-app-dmg-macos.sh
+    PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" scripts/build-app-appimage-linux.sh
+
+The first `vX.Y.Z-rc.N` tag is the first run of eight things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
 build (the `app-frontend` job, whose files both building jobs ship), its downloads by artifact id, its
 source archives (below), its signing jobs, which are separate from the jobs that build, with the
 attestation of the `proxd` bundle in a job of its own (`attest-proxd`), its two jobs that rebuild the
-guest images and compare them, and its list of the guest images' hashes (`guest-images.sha256`).
+guest images and compare them, its list of the guest images' hashes (`guest-images.sha256`), and the
+step in both building jobs that reads the release's date.
 Before publishing that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty, and
 that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.txt` and
@@ -224,7 +236,30 @@ The first line must print exactly one release, with `isDraft` true.
          cargo nextest run --locked -p proxenos-sandbox --test integration -E 'test(/^firecracker::live_/)'
 
    Every test must pass, in about a minute once built. The AppImage carries the same guest archive in a `proxd` of its own; this check does not start that one.
-7. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
+7. **The release's date.** The app says when its release is more than 90 days old, counted from the
+   tag's commit and not from the day of publishing. First read that date:
+
+       git -C "$CHECKOUT" log -1 --format=%cI <sha>
+
+   It must not lie in the future: the 90 days would start only then.
+
+   An app built without its date says nothing. So look for the date in the app's program itself,
+   unpacked: both packages are compressed, and a search in them finds nothing. In the download
+   directory, with a checkout at `<sha>` in `$CHECKOUT`, on a Mac:
+
+       T="$(git -C "$CHECKOUT" log -1 --format=%ct <sha>)"
+       hdiutil attach -readonly -nobrowse -mountpoint "$PWD/dmg" Proxenos.dmg
+       test "${#T}" -eq 10 && grep -qaF "$T" dmg/Proxenos.app/Contents/MacOS/proxenos-app && echo "this app carries its release's date"
+       hdiutil detach "$PWD/dmg"
+
+   And on an x86_64 Linux machine:
+
+       T="$(git -C "$CHECKOUT" log -1 --format=%ct <sha>)"
+       chmod +x Proxenos_<X.Y.Z>_amd64.AppImage && ./Proxenos_<X.Y.Z>_amd64.AppImage --appimage-extract >/dev/null
+       test "${#T}" -eq 10 && grep -qaF "$T" squashfs-root/usr/bin/proxenos-app && echo "this app carries its release's date"
+
+   Each must print `this app carries its release's date`.
+8. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
    draft stops here: it was the rehearsal.
 
 Publish only if every check passes:
