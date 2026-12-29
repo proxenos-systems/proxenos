@@ -47,6 +47,8 @@ bare `src/updater.rs` and `Cargo.toml` anchors below name:
 - First launch on `tauri` 2.12, `wry` and `tao`, and `tauri-plugin-dialog` 2.8.3's file picker.
   *(Note, 2026-12-27: #1114 moved the app to `tauri` 2.13.1, `wry` 0.58, `tao` 0.38 and tauri-cli 2.13.1. The run of
   2026-12-26 below was on builds from before that, so it says nothing on their first launch.)*
+  *(Note, 2026-12-28: #1166 moved `tauri-plugin-dialog` to 2.9.0. Its folder dialog was opened by hand on macOS, in a
+  test build of that PR's head (told in the PR's text). A run on an earlier build says nothing on it.)*
 
 ## The test
 

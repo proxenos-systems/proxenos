@@ -69,3 +69,6 @@ Linux release, open the Recipes workspace picker in the Linux app on KDE and on
 GNOME and confirm the portal dialog with no zenity WARN. The checklist entry is
 `future/0326` (Gate RELEASE), which also covers the ceremony composer's Save
 dialog.
+
+Update (2026-12-28): #1166 moved `tauri-plugin-dialog` to 2.9.0 and rfd to
+0.18.0. `future/0326` says which build its check counts on.

@@ -18,6 +18,10 @@ Read in the source, not measured: Firecracker v1.19.0 (`vsock/unix/muxer.rs` and
 `recv_pkt`; so since v1.16.2) has one queue to the guest for all connections. A download stays at its front while its
 socket holds data and the guest takes it, so the answer to a new connect can wait behind it, with no limit in time.
 
+A fourth job, 2026-12-28: 162163664205 (one try, passed on the second). It is the first failure since the test prints
+its connect times. The failed try: 16 connects took 428 to 870 ms, and the next one was reset at 2677 ms. The passed
+try: 13 took 1553 to 1579 ms and 11 took 3551 to 3615 ms.
+
 ## Bounds
 
 - Three `linux` jobs, 2026-12-27 and 2026-12-28: 160976715713 (one try, passed on the second), 161574719054 (one try,
@@ -39,4 +43,6 @@ socket holds data and the guest takes it, so the answer to a new connect can wai
    runs too (`CLIENT-END CONNECTS`); a failed run prints the times known at the first error. Not cured, and older: if
    the only fault is a connection that closes without an error, the script exits 0 and prints no such line.
 2. Find the cause: the source's reading above, or a VMM or guest CPU that did not run for a while.
+   A guess, not shown: the two groups of the passed try, 2 s apart, look like repeated SYNs on the guest's own loopback,
+   on the way to the relay (they come after 1 s and 3 s), which would be a second wait beside the one on vsock.
 3. Then decide what the relay does when a connect takes long, and what its client is told.

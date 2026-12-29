@@ -7,9 +7,10 @@
 > Save dialog are opened in the Linux app on a KDE session and on a GNOME session, and each
 > shows the portal dialog with no "Using zenity fallback" WARN in the app log. rfd 0.17.2
 > (#807) replaced the portal client verified at v1.0/0.10.5 and is unmeasured on either desktop
-> since (`future/0029`, its Update of 2026-11-04). A failed portal call falls back to zenity, and
-> if zenity also fails the dialog returns no path; there is no typed-path fallback. Filed on the
-> operator's ruling of 2026-11-04 (advlane-7).
+> since (`future/0029`, its Update of 2026-11-04). Only a build with rfd 0.18.0 or later counts
+> (#1166). A failed portal call falls back to zenity, and if zenity also fails the dialog returns
+> no path; there is no typed-path fallback. Filed on the operator's ruling of 2026-11-04
+> (advlane-7).
 
 ## The gap
 
@@ -33,7 +34,7 @@ only on a build with rfd 0.18.0 or later.
 ## The check
 
 On a KDE Plasma session and on a GNOME session, in the Linux app (the release candidate's
-AppImage):
+AppImage, with rfd 0.18.0 or later):
 
 1. Open the Recipes workspace folder picker (the panes' folder pickers, rfd `pick_folder`).
 2. Open the ceremony composer's Save dialog (rfd `save_file`).

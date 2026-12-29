@@ -38,8 +38,8 @@ is old (§2, check 7). A build without it is warned about, at its start and in i
 `NOTARY_PROFILE` names a stored `notarytool` profile; `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` do
 in its place.
 
-    PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" SIGN_IDENTITY="Developer ID Application: …" NOTARIZE=1 NOTARY_PROFILE=<profile> scripts/build-app-dmg-macos.sh
-    PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" scripts/build-app-appimage-linux.sh
+    PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=<absolute path of the macOS guest archive> SIGN_IDENTITY="Developer ID Application: …" NOTARIZE=1 NOTARY_PROFILE=<profile> scripts/build-app-dmg-macos.sh
+    PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=<absolute path of the Firecracker guest archive> scripts/build-app-appimage-linux.sh
 
 The first `vX.Y.Z-rc.N` tag is the first run of eight things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
@@ -53,6 +53,9 @@ AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present an
 that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.txt` and
 `appimage-packages.jsonl` are there too.
 If that run fails partway, its re-run is the first try of §3's steps: note what happened.
+
+When that rehearsal is over, try once to delete its tag: `! git push origin --delete vX.Y.Z-rc.N`. GitHub must
+refuse, because the tag ruleset keeps every `v*` tag. If the tag goes, stop: no production tag before the rule holds.
 
 Every release carries the source of its guest images and bundled libraries, and of the crates under the
 MPL-2.0, in four archives. Each is uploaded before anything built from it: the guest image jobs and

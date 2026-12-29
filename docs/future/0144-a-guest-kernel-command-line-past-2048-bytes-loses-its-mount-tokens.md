@@ -147,7 +147,9 @@ not printed by a test).
   bytes to spare with an image, and less than the 332 without one. The control:
   `20261224-091225Z-6262-000000`, 1/0. That run is older than the placeholder
   token: today 300 bytes are too many for both, and only an entry of 180 to 272
-  bytes fails the image part alone. That part has not been proved again since.
+  bytes fails the image part alone. Proved again with an entry of 220 bytes
+  (2026-12-28): it fails that part alone, 0/1 (`20261229-030706Z-26082-000000`);
+  the control: `20261229-030511Z-96042-000000`.
 
 Option 3 (deliver `extra_env` over the control channel so the line carries
 only fixed-size tokens) remains open as the structural fix; this item's
