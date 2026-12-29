@@ -54,5 +54,5 @@ slow start can fail a test again. Counted by the notice test's first answer:
   outside this repository.
 - `retries = 1` still turns one slow start into a pass on the second try; the logs still print the times.
 - Not covered: the time of `live_fc_share_link_semantics_and_installers` still varies (12 to 59 s) and is not explained.
-- 2026-12-28, gna-1: "Long readout interval" (Bounds) twice more in `a_firecracker_clients_end_reaches_its_destination`:
-  its first try failed in job 161574719054 (#1135) and passed in 162119442736 (#1157). The cause is not known.
+- Not covered either (t13/224): "Long readout interval" (Bounds) in `a_firecracker_clients_end_reaches_its_destination`:
+  2026-12-28, first try failed in job 161574719054, passed in 162119442736; 2026-12-29 UTC, passed in 162182235075.

@@ -1,4 +1,4 @@
-# owed/release-readiness/t4/24 — OpenCode and Hermes get a broken config from a recipe without a model
+# owed/release-readiness/t4/24 — OpenCode gets a broken config and Hermes's setup fails from a recipe without a model
 
 > **Status:** Owed
 > **Kind:** defect
@@ -19,9 +19,11 @@ sets no `OPENAI_MODEL`, and two setups (`crates/proxenos-recipes/src/defaults.rs
 
 - Read in the source, not run. Not known: what OpenCode does with such a config.
 - The built-in recipes name a model, so this needs a recipe whose model somebody cleared.
-- Pi had the same gap. Since PR #1158 its setup writes no empty entry and declares only what the endpoint lists.
+- Pi had the same gap. Since PR #1158 its setup writes no empty entry and declares only what the endpoint lists. When
+  the endpoint does not answer or lists nothing, that is no model, and the list of an earlier launch is lost. The next
+  launch with an answer writes it again. Not known: what Pi starts on until then.
 
 ## Candidate fix
 
 Open question: should a launch refuse such a recipe, or take the alias `proxenos/default`? Either one is new behaviour
-and needs a decision first.
+and needs a decision first. For Pi there is a third way: keep a list that is already there.

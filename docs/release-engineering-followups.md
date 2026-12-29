@@ -881,8 +881,9 @@ links here rather than carrying the detail inline.
   Release publish are guarded from agents only by
   `.claude/hooks/git-destructive-guard.py`, which stops mistakes, not attacks
   (`docs/build/release.md`). The fix: move agent sessions to their own account
-  or GitHub App, with no ruleset bypass and no environment-reviewer role. The
-  hook's release rules then become a backstop. **Accepted risk (2026-12-15):**
+  or GitHub App, with no ruleset bypass and no environment-reviewer role, and
+  on the same day limit in a tag ruleset of its own who may make a `v*` tag.
+  The hook's release rules then become a backstop. **Accepted risk (2026-12-15):**
   the repository goes public with this gap open. Until the separate identity
   lands, the hook above stays the only guard against an agent doing any of
   those three.

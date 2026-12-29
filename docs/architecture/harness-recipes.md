@@ -1218,10 +1218,11 @@ under provider `proxenos`.
   list. Seen with Pi 1.10.0 on a Mac, outside a sandbox (2026-12-28). In a home
   that already has a settings file, save the default once with Ctrl+S.
 - **Fail-soft.** Any failure — endpoint unreachable, non-JSON body, empty list —
-  falls back to the single `$OPENAI_MODEL` entry, which is byte-identical to the
-  pre-enumeration config. A failed fetch degrades the model list; it never fails
-  the launch. A one-entry `models.json` is therefore the signature of the
-  fallback arm having fired. A recipe whose model was cleared has no
+  falls back to the recipe's own model as the single entry, which is
+  byte-identical to the pre-enumeration config. A failed fetch degrades the model
+  list; it never fails the launch. The sign of it is the line `proxenos: model
+  enumeration failed` in the setup report, not the number of entries: an
+  endpoint can list a single model. A recipe whose model was cleared has no
   `$OPENAI_MODEL`: its `models.json` holds only what the endpoint lists, and
   after a failure no model at all, so relaunch once the endpoint answers.
 - **A launch-time snapshot, not a live view.** The list is whatever the broker

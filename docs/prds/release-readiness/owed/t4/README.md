@@ -49,7 +49,7 @@
 
 **[23](./23-what-happens-to-saved-recipes-after-an-update-of-proxenos.md)** What happens to saved recipes after an update of Proxenos — Owed · design-input · later-phase.
 
-**[24](./24-opencode-and-hermes-get-a-broken-config-from-a-recipe-without-a-model.md)** OpenCode and Hermes get a broken config from a recipe without a model — Owed · defect · minor · later-phase.
+**[24](./24-opencode-and-hermes-get-a-broken-config-from-a-recipe-without-a-model.md)** OpenCode gets a broken config and Hermes's setup fails from a recipe without a model — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t4/25: unfiled -->
 

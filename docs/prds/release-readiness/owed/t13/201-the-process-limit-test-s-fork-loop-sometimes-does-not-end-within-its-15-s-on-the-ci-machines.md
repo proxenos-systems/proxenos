@@ -36,8 +36,8 @@ no refused fork was reported, and the test stopped before it read the guest's ow
   it (cuts chosen after the fact). Two versions of the sandbox crate, guest entrypoint and `assets/` ran on both sides
   and were slower after it. That points at the machines more than the code, not proven.
 - On 2026-12-23 it ran 100 times on a Linux machine that is not nested. The loop took at most 0.02 s each time.
-- `live_fc_share_link_semantics_and_installers` is often slow in the same jobs: over 40 s in 12 of the 16 jobs where this
-  test took over 12 s, and in 9 of the other 44.
+- `live_fc_share_link_semantics_and_installers` is often slow in the same jobs: in the first count, over 40 s in 12 of
+  the 16 jobs where this test took over 12 s, and in 9 of the other 44.
 - `retries = 1` in `.config/nextest.toml` hides it: two such tries in a row would fail the job.
 
 ## Candidate fix

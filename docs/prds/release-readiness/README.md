@@ -3124,10 +3124,13 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   newer one stays. The first and the third test above went with the exact pin;
   `a_newer_harness_stays_and_an_older_one_is_replaced`,
   `opencode_1_is_removed_before_opencode_2_is_installed` and
-  `the_claude_code_setup_checks_before_it_installs` stand in their place. The
-  first two, and the tests of Pi's settings, need `node` and npm's `semver`.
-  CI's macOS job requires them; the Linux job passes without them, and checks
-  nothing then.*
+  `the_claude_code_setup_checks_before_it_installs` stand in their place. Every
+  test that runs a pi or opencode setup, the first two among them, needs `node`
+  and npm's `semver`. CI's macOS job requires them; the Linux job passes
+  without them, and checks nothing then. In #1158's own CI the Linux job took 6
+  to 7 ms for each of the nine and so did not run them (job 162182235075); the
+  macOS job did. Until the Linux job has `node` and `semver`, the first two pins
+  count only in the macOS job.*
 - **Q10 — the image is not encrypted in this build (design ruling Q10)**
   Shipped: plaintext ext4 blocks, disclosed in the custody table and the
   changelog; owed `t4/04`. No pin.

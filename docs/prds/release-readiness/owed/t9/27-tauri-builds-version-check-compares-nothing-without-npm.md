@@ -37,6 +37,8 @@ nine days later, and #791 took the four pairs to none.
 - **Builds only:** it stops a build, not an installed app.
 - **Not fixed by #791's move:** it moved lock entries, and the manifests still float (`"2"` in Cargo, `^2` in
   `package.json`), so the next `cargo update` or bun re-resolve can open a mismatch again.
+  *(Note, 2026-12-28: since #1166 the lowest versions are 2.9 for the dialog plugin and 2.14.1 for the updater, on both
+  sides. The process plugin is still at 2. All can still move up, so a mismatch can come back.)*
 - **The check itself is fast:** it reports before any compile.
 
 ## Done when
