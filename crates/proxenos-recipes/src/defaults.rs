@@ -492,7 +492,10 @@ const PI_NPM_BEFORE: &str = "2026-12-12";
 /// single `$OPENAI_MODEL` entry: the degraded config is byte-identical to the
 /// pre-enumeration one, so a failed fetch never fails the launch. The failure
 /// is written to stderr, which the launch's `setup_report` captures — a
-/// one-entry config is otherwise indistinguishable from a fleet of one.
+/// one-entry config is otherwise indistinguishable from a fleet of one. A recipe
+/// that names no model has no `$OPENAI_MODEL`: the list is then the endpoint's
+/// alone, and empty after a failure. An entry without an id must not be written:
+/// Pi refuses the whole file for it.
 ///
 /// `$OPENAI_MODEL` is placed **first** and de-duplicated out of the rest, so it
 /// leads Pi's picker. List order alone does NOT make it the default: a bare `pi`
@@ -501,16 +504,16 @@ const PI_NPM_BEFORE: &str = "2026-12-12";
 /// also writes `settings.json` with `enabledModels` set to our provider's: Pi
 /// then starts on the default that the user saved (Pi adds another provider's to
 /// the list when it saves it), else on the first of the list, the recipe's model
-/// of this launch. The file is written
-/// only where there is none: Pi keeps the user's own settings in it. An empty
+/// of this launch if it names one. The file is written only where there is none:
+/// Pi keeps the user's own settings in it. An empty
 /// file counts as none, and the new one is moved into place whole: a sandbox
 /// killed in the middle of the write must not leave a file that every later
 /// launch takes for the user's. Until then it has a random name, opened with
 /// `wx`: a fixed one could be a file or a link of the user's. A link stays a
 /// link, one that leads nowhere too, and the file behind it keeps its mode. Only
 /// a regular file is replaced: `/dev/null` reads as empty too. A settings file
-/// that cannot be read or written does not end the launch; the reason goes to
-/// stderr, without the file's text.
+/// that cannot be read or written, or is a link to nothing, does not end the
+/// launch; the reason goes to stderr, without the file's text.
 ///
 /// The fetch is bounded by a 10s `AbortSignal.timeout`. Unbounded, a broker that
 /// accepts the connection but never answers would stall every launch for
@@ -534,7 +537,7 @@ const PI_MODELS_JS: &str = concat!(
     "fb=process.env.OPENAI_MODEL;",
     "const w=(ids)=>fs.writeFileSync(process.env.HOME+\"/.pi/agent/models.json\",",
     "JSON.stringify({providers:{proxenos:{baseUrl:base,api:\"openai-completions\",",
-    "apiKey:key,models:ids.map(id=>({id}))}}}));",
+    "apiKey:key,models:ids.filter(Boolean).map(id=>({id}))}}}));",
     "const put=(f,o)=>{let m;try{f=fs.realpathSync(f);m=fs.statSync(f).mode;}",
     "catch(e){if(e.code!==\"ENOENT\")throw e;}",
     "const t=f+\".\"+require(\"crypto\").randomUUID()+\".tmp\",d=fs.openSync(t,\"wx\");",
@@ -544,16 +547,17 @@ const PI_MODELS_JS: &str = concat!(
     "const sf=process.env.HOME+\"/.pi/agent/settings.json\";",
     "try{const there=fs.lstatSync(sf,{throwIfNoEntry:false}),",
     "s=there&&fs.statSync(sf,{throwIfNoEntry:false});",
+    "if(there&&!s)throw{code:\"a link to nothing\"};",
     "if(s&&!s.isFile())throw{code:\"not a regular file\"};",
-    "const cur=s?fs.readFileSync(sf,\"utf8\"):there?null:\"\";",
-    "if(cur===\"\")put(sf,{enabledModels:[\"proxenos/**\"]});",
+    "if(!s||fs.readFileSync(sf,\"utf8\")===\"\")put(sf,{enabledModels:[\"proxenos/**\"]});",
     "}catch(e){console.error(\"proxenos: Pi settings left as they are: \"+(e.code||e.name));}",
     "fetch(base+\"/models\",{signal:AbortSignal.timeout(10000)})",
     ".then(r=>r.json()).then(j=>{",
     "const ids=(j.data||[]).map(m=>m.id).filter(Boolean);",
+    "if(!ids.length)throw Error(\"no model listed\");",
     "w([fb].concat(ids.filter(id=>id!==fb)));",
     "}).catch((e)=>{",
-    "console.error(\"proxenos: model enumeration failed, keeping \"+fb+\": \"+e);",
+    "console.error(\"proxenos: model enumeration failed, keeping \"+(fb||\"no model\")+\": \"+e);",
     "w([fb]);});",
 );
 
@@ -1165,6 +1169,37 @@ mod tests {
         harness: Option<&str>,
         home: &std::path::Path,
     ) -> Option<Vec<String>> {
+        run_setup_at("http://127.0.0.1:1/v1", recipe, bin, harness, home)
+    }
+
+    /// The base URL of an endpoint that answers one request with `body`.
+    #[cfg(unix)]
+    fn endpoint_answering(body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            let len = body.len();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}"
+            )
+            .unwrap();
+        });
+        base
+    }
+
+    /// [`run_setup`] with the endpoint at `base`.
+    #[cfg(unix)]
+    fn run_setup_at(
+        base: &str,
+        recipe: HarnessRecipe,
+        bin: &str,
+        harness: Option<&str>,
+        home: &std::path::Path,
+    ) -> Option<Vec<String>> {
         use std::os::unix::fs::PermissionsExt;
         let (node, semver) = node_and_npm_semver()?;
         let tmp = tempfile::TempDir::new().unwrap();
@@ -1188,11 +1223,14 @@ mod tests {
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", tmp.path().display()))
             .env("HOME", home)
-            .env("OPENAI_BASE_URL", "http://127.0.0.1:1/v1")
+            .env("OPENAI_BASE_URL", base)
             .env("OPENAI_API_KEY", "placeholder")
-            .env(
-                "OPENAI_MODEL",
-                recipe.endpoint_config.model_override.unwrap(),
+            // As the launch does it: no model in the recipe, no variable.
+            .envs(
+                recipe
+                    .endpoint_config
+                    .model_override
+                    .map(|model| ("OPENAI_MODEL", model)),
             )
             .stderr(std::fs::File::create(home.join("setup-stderr")).unwrap())
             .status()
@@ -1308,8 +1346,43 @@ mod tests {
         );
     }
 
-    /// Pi keeps the user's own settings in the file that holds the default, so
-    /// a file that is there stays as it is, byte for byte.
+    /// A recipe whose model was cleared gets no entry without an id: Pi refuses
+    /// the whole file for one. The list is the endpoint's, and an endpoint that
+    /// lists nothing is reported like one that does not answer.
+    #[cfg(unix)]
+    #[test]
+    fn a_pi_recipe_without_a_model_declares_no_empty_one() {
+        let listed = endpoint_answering(r#"{"data":[{"id":"proxenos/default"},{"id":"a:8b"}]}"#);
+        let empty = endpoint_answering(r#"{"data":[]}"#);
+        for (base, models, report) in [
+            (&*listed, r#"[{"id":"proxenos/default"},{"id":"a:8b"}]"#, ""),
+            (&*empty, "[]", "keeping no model: Error: no model listed"),
+            ("http://127.0.0.1:1/v1", "[]", "keeping no model: TypeError"),
+        ] {
+            let home = tempfile::TempDir::new().unwrap();
+            let mut recipe = pi_broker_recipe();
+            recipe.endpoint_config.model_override = None;
+            if run_setup_at(base, recipe, "pi", None, home.path()).is_none() {
+                return;
+            }
+            let read = |name: &str| std::fs::read_to_string(home.path().join(name)).unwrap();
+            let written = read(".pi/agent/models.json");
+            assert!(
+                written.contains(&format!(r#""models":{models}}}"#)),
+                "{written}"
+            );
+            let stderr = read("setup-stderr");
+            assert!(stderr.contains(report), "{stderr}");
+            assert_eq!(
+                stderr.contains("enumeration failed"),
+                !report.is_empty(),
+                "{stderr}"
+            );
+        }
+    }
+
+    /// Pi keeps the user's own settings in this file, so a file that is there
+    /// stays as it is, byte for byte.
     #[cfg(unix)]
     #[test]
     fn pi_settings_that_exist_are_never_edited() {
@@ -1394,7 +1467,8 @@ mod tests {
     }
 
     /// The settings file may be a link into a folder of the user's: the setup
-    /// writes behind it and keeps the mode, and leaves a link to nothing alone.
+    /// writes behind it and keeps the mode. A link to nothing is left alone, and
+    /// the report says so.
     #[cfg(unix)]
     #[test]
     fn a_linked_pi_settings_file_stays_a_link() {
@@ -1409,6 +1483,11 @@ mod tests {
         }
         assert_eq!(std::fs::read_link(&link).unwrap(), theirs);
         assert!(!theirs.exists(), "a link to nothing is left alone");
+        let stderr = std::fs::read_to_string(home.path().join("setup-stderr")).unwrap();
+        assert!(
+            stderr.contains("Pi settings left as they are: a link to nothing"),
+            "{stderr}"
+        );
 
         std::fs::write(&theirs, "").unwrap();
         std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o600)).unwrap();
