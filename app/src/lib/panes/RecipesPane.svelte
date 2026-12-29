@@ -421,17 +421,21 @@
    * the new session (by id, else by name) and replaces the stale draft; a
    * new, unsaved draft has no stored side to go stale, so it is kept. */
   async function reloadEditing() {
-    if (!editing) return;
+    const draft = editing;
+    if (!draft) return;
     if (editingIsNew) {
       adoptSession();
       return;
     }
-    const id = editing.id;
-    const name = editing.name;
+    const id = draft.id;
+    const name = draft.name;
     errors.page = null;
+    const read = await load();
+    // The person has closed the editor meanwhile, or opened another.
+    if (editing !== draft || !editorEl?.open) return;
     // A failed re-read leaves the OLD session's list on screen: adopting the
     // new session over it would bless exactly the stale snapshot this guards.
-    if (!(await load()) || listSession !== daemon.status.session_id) {
+    if (!read || listSession !== daemon.status.session_id) {
       dialogError = "This recipe could not be re-read from the connected daemon. Try Reload again.";
       return;
     }
@@ -447,8 +451,8 @@
   }
 
   /** The person can close the editor while the save runs, and open another: a
-   * save ends only the editor it was pressed in. Escape leaves `editing` as it
-   * is, so an error asks for the open dialog too. */
+   * save ends only the editor it was pressed in. Escape and Cancel leave
+   * `editing` as it is, so an error asks for the open dialog too. */
   async function saveEditing() {
     const draft = editing;
     if (!draft) return;
@@ -1851,7 +1855,8 @@
           ? (writeCheck.daemon_version ?? "unknown")
           : "…"}{#if editorStale}.
           <span class="write-refused">Connection changed. Reload this recipe before saving.</span>
-          <button class="btn small" onclick={() => reloadEditing()}>Reload</button>
+          <!-- Not while it saves: a reload would take the save's error away. -->
+          <button class="btn small" disabled={busy} onclick={() => reloadEditing()}>Reload</button>
         {:else if writeCheck && !writeCheck.allowed}.
           <span class="write-refused">{writeCheck.line}</span>
         {/if}
