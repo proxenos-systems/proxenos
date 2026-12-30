@@ -145,7 +145,7 @@ describe("a launch", () => {
   });
 
   it("says why, with and without the launch's own report", () => {
-    expect(whyNotInstalled(launch("wall_clock"), null)).toContain("60 seconds");
+    expect(whyNotInstalled(launch("wall_clock"), null)).toBe("The install command did not finish in time.");
     expect(whyNotInstalled(launch("failed", 3), report({ detail: "x" }))).toContain("exit code 3.");
     const detail = "the command was ended by signal 9";
     expect(whyNotInstalled(launch("failed", 0), report({ detail }))).toContain(detail);

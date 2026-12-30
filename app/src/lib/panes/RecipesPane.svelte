@@ -131,7 +131,13 @@
   });
   /** The session the recipe LIST was read under; the table's
    * Enabled toggle writes against it. */
-  let listSession: string | null = null;
+  let listSession: string | null = $state(null);
+  /** Whether the lists on screen are the connected session's. A new recipe waits
+   * for that: before it, the default agent instructions are nobody's or those of
+   * the daemon before this one. */
+  const listCurrent = $derived(
+    listSession !== null && daemon.status.connected && listSession === daemon.status.session_id,
+  );
   /** How much of each egress group the draft allow-list reaches, re-read
    * from the app core on every edit of it. */
   let editPresence: EgressGroupPresenceView[] = $state([]);
@@ -413,9 +419,6 @@
 
   function openEditor(r: RecipeView | null, atInstructions = false) {
     if (busy) return;
-    // Any editor ends the request above: it must not open another recipe over
-    // this draft.
-    launchInstructions.toEdit = null;
     editingIsNew = r === null;
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
     editPresence = r ? r.egress_presence : [];
@@ -457,14 +460,12 @@
 
   /** Reload after a connection change: an existing recipe is re-read from
    * the new session (by id, else by name) and replaces the stale draft; a
-   * new, unsaved draft has no stored side to go stale, so it is kept. */
+   * new, unsaved draft has no stored side to go stale, so it is kept. The
+   * lists are read for it too: its section shows the daemon's own text. */
   async function reloadEditing() {
     const draft = editing;
     if (!draft || busy) return;
-    if (editingIsNew) {
-      adoptSession();
-      return;
-    }
+    const isNew = editingIsNew;
     const id = draft.id;
     const name = draft.name;
     errors.page = null;
@@ -473,8 +474,15 @@
     if (editing !== draft || !editorEl?.open) return;
     // A failed re-read leaves the OLD session's list on screen: adopting the
     // new session over it would bless exactly the stale snapshot this guards.
-    if (!read || listSession !== daemon.status.session_id) {
-      dialogError = "This recipe could not be re-read from the connected daemon. Try Reload again.";
+    if (!read || !listCurrent) {
+      dialogError = isNew
+        ? "The lists could not be read from the connected daemon. Try Reload again."
+        : "This recipe could not be re-read from the connected daemon. Try Reload again.";
+      return;
+    }
+    if (isNew) {
+      dialogError = null;
+      adoptSession();
       return;
     }
     const fresh =
@@ -1086,7 +1094,13 @@
       >
         Refresh
       </button>
-      <button class="btn primary" aria-disabled={busy} onclick={() => openEditor(null)}>
+      <button
+        class="btn primary"
+        aria-disabled={busy || !listCurrent}
+        onclick={() => {
+          if (listCurrent) openEditor(null);
+        }}
+      >
         New recipe
       </button>
     </div>

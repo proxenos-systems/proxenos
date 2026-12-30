@@ -98,8 +98,7 @@ export function whyNotInstalled(
   report: AgentInstructionsReportView | null,
 ): string {
   if (launch.agent_instructions_result === "wall_clock") {
-    // AGENT_INSTRUCTIONS_WALL_TIME in the kernel's recipe_launch.rs.
-    return "The install command did not finish in 60 seconds.";
+    return "The install command did not finish in time.";
   }
   // Exit code 0 is not why, and -1 says that the command could not start.
   const code = launch.agent_instructions_exit_code;
