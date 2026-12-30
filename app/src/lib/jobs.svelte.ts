@@ -8,6 +8,7 @@
 
 import { listen } from "@tauri-apps/api/event";
 import type { JobView } from "./bindings/JobView";
+import type { SandboxView } from "./bindings/SandboxView";
 import { calibrateSubmit, describeError } from "./ipc";
 import { errors } from "./launchErrors.svelte";
 
@@ -81,15 +82,18 @@ export function trackLaunch(
   jobs.launchingRecipe[jobId] = { recipeId, name, startedAt: Date.now(), attach };
 }
 
-/** The rows of the launches, the newest first: a launch that runs has no
- * `reason`, one that failed keeps its row and says why. */
-export function launchRows(): {
+/** A launch that runs has no `reason`, one that failed keeps its row and says
+ * why. */
+export interface LaunchRow {
   jobId: string;
   name: string;
   startedAt: number;
   recipeId: string | null;
   reason: string | null;
-}[] {
+}
+
+/** The rows of the launches, the newest first. */
+export function launchRows(): LaunchRow[] {
   const running = Object.entries(jobs.launchingRecipe)
     .filter(([jobId]) => (jobs.byId[jobId]?.state ?? "running") === "running")
     .map(([jobId, t]) => ({
@@ -103,6 +107,20 @@ export function launchRows(): {
     r.launch ? [{ ...r.launch, recipeId: null, reason: r.text }] : [],
   );
   return [...running, ...failed].sort((a, b) => b.startedAt - a.startedAt);
+}
+
+export type RunningRow =
+  | { id: string; at: number; launch: LaunchRow; sandbox: null }
+  | { id: string; at: number; launch: null; sandbox: SandboxView };
+
+/** The launches and the sandboxes in one list, the newest first: a launch by its
+ * start, a sandbox by its creation, which is after its launch's start. So one
+ * that has just been created is above every launch that began before that. */
+export function newestFirst(launches: LaunchRow[], sandboxes: SandboxView[]): RunningRow[] {
+  return [
+    ...launches.map((l) => ({ id: l.jobId, at: l.startedAt, launch: l, sandbox: null })),
+    ...sandboxes.map((s) => ({ id: s.id, at: Date.parse(s.created_at), launch: null, sandbox: s })),
+  ].sort((a, b) => b.at - a.at);
 }
 
 /** A terminal to open: a sandbox, its tab's title and the program. */

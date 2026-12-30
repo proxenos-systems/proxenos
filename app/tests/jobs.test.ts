@@ -2,6 +2,7 @@
 // Copyright 2026 Proxenos Systems PBC
 
 import { expect, it, vi } from "vitest";
+import type { SandboxView } from "../src/lib/bindings/SandboxView";
 
 const calibrateSubmit = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
@@ -13,6 +14,7 @@ const {
   jobsForSession,
   launchesEnded,
   launchRows,
+  newestFirst,
   trackLaunch,
 } = await import("../src/lib/jobs.svelte");
 const { errors } = await import("../src/lib/launchErrors.svelte");
@@ -160,6 +162,29 @@ it("a launch that failed keeps its row, among those that run, the newest first, 
   expect(launchRows().length).toBe(3);
   errors.startAfresh();
   expect(launchRows().map((r) => r.jobId)).toEqual(["j-codex", "j-pi"]);
+});
+
+it("launches and sandboxes stand in one list, the newest first", () => {
+  const sandbox = (name: string, at: number) =>
+    ({ id: `s-${name}`, created_at: new Date(at).toISOString() }) as SandboxView;
+  const ids = (...sandboxes: SandboxView[]) => newestFirst(launchRows(), sandboxes).map((r) => r.id);
+  // They began at 1000, 2000, 3000 and 4000.
+  launches("pi", "opencode", "third", "mine");
+  ends("opencode", "failed");
+  expect(launchesEnded(here).failed).toBe("j-opencode");
+  const [old, older] = [sandbox("old", 1500), sandbox("older", 500)];
+  // The daemon lists the oldest first.
+  expect(ids(older, old)).toEqual(["j-mine", "j-third", "j-opencode", "s-old", "j-pi", "s-older"]);
+  // The newest launch ends well: its sandbox is at the top, above those that run or failed.
+  ends("mine", "completed");
+  launchesEnded(here);
+  expect(ids(older, old, sandbox("mine", 4500))[0]).toBe("s-mine");
+  // The oldest ends last: its sandbox is newer than the launches that began meanwhile.
+  ends("pi", "completed");
+  launchesEnded(here);
+  expect(ids(older, old, sandbox("mine", 4500), sandbox("pi", 5000))).toEqual([
+    "s-pi", "s-mine", "j-third", "j-opencode", "s-old", "s-older",
+  ]);
 });
 
 it("of several launches that failed at once the newest is named", () => {

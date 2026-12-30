@@ -30,7 +30,7 @@
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { attach } from "../attach.svelte";
   import { connect, daemon } from "../daemon.svelte";
-  import { launchesEnded, launchRows } from "../jobs.svelte";
+  import { launchesEnded, launchRows, newestFirst } from "../jobs.svelte";
   import {
     checkAndLaunch,
     launch,
@@ -223,13 +223,10 @@
   const sandboxRecipeId = $derived(
     new Map(launches.map((l) => [l.sandbox_id, l.recipe_id])),
   );
-  /** The newest first, as the launches above them: the daemon lists the oldest
-   * first, and a sandbox that has just started must be in sight. */
-  const liveSandboxes = $derived(
-    sandboxes.filter((s) => s.terminated_at === null).reverse(),
-  );
+  const liveSandboxes = $derived(sandboxes.filter((s) => s.terminated_at === null));
   /** The launches that run, and those that failed. */
   const launchList = $derived(launchRows());
+  const runningRows = $derived(newestFirst(launchList, liveSandboxes));
   const anyLaunchRuns = $derived(launchList.some((l) => l.reason === null));
 
   /** Re-read the list; `true` when the recipes now on screen came from the
@@ -1153,7 +1150,7 @@
     tabindex="0"
     bind:this={runningEl}
   >
-  {#if launchList.length === 0 && liveSandboxes.length === 0}
+  {#if runningRows.length === 0}
     <p class="muted" class:unread={!listsRead}>
       No sandbox is running. Launch a recipe below.
     </p>
@@ -1170,7 +1167,9 @@
         </tr>
       </thead>
       <tbody>
-        {#each launchList as l (l.jobId)}
+        {#each runningRows as row (row.id)}
+        {#if row.launch}
+          {@const l = row.launch}
           <tr data-row={l.jobId}>
             <td class="mono">{l.name}</td>
             {#if l.reason === null}
@@ -1182,8 +1181,8 @@
             {/if}
             <td></td>
           </tr>
-        {/each}
-        {#each liveSandboxes as s (s.id)}
+        {:else}
+          {@const s = row.sandbox}
           {@const attachError = errors.launch.find((e) => e.sandbox === s.id)}
           <tr data-row={s.id}>
             <td class="mono">{sandboxRecipeName.get(s.id) ?? "—"}</td>
@@ -1222,6 +1221,7 @@
               </button>
             </td>
           </tr>
+        {/if}
         {/each}
       </tbody>
     </table>
