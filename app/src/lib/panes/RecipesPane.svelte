@@ -24,6 +24,7 @@
   } from "../launchPlan";
   import Icon from "../icons/Icon.svelte";
   import { errors } from "../launchErrors.svelte";
+  import { NewestRead } from "../newestRead";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { attach } from "../attach.svelte";
@@ -77,9 +78,10 @@
   import { builtInLine } from "../setup";
 
   let recipes: RecipeView[] = $state([]);
-  /** Whether `recipes` was read on this connection: until then an empty list
-   * does not mean that there are none. */
-  let recipesRead = $state(false);
+  /** Whether an empty list means that there is nothing: no read of the lists
+   * runs, and the last one ended well. */
+  let listsRead = $state(false);
+  const reads = new NewestRead();
   let sandboxes: SandboxView[] = $state([]);
   /** The first read of the lists has ended. Until then a sandbox that is not
    * among `sandboxes` may still be there. */
@@ -231,37 +233,46 @@
    * session `listSession` names. A failed read leaves the previous list AND
    * its session, so nothing older is ever written against a newer session. It
    * leaves the page's other errors alone: a launch's end reads the list too. */
-  async function load(): Promise<boolean> {
-    const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
-    try {
-      [recipes, sandboxes, launches] = await Promise.all([
-        recipesList(),
-        sandboxesList(false),
-        recipeLaunchesRecent(),
-      ]);
-      listSession = session;
-      recipesRead = true;
-      listed = true;
-      errors.read = null;
-      // The credential dropdown is editor-only; a failure there should
-      // not blank the pane.
-      credentials = await credentialsList().catch(() => []);
-      // Egress groups are a reading aid: a failure leaves the column empty.
-      if (groups.length === 0) groups = await egressGroups().catch(() => []);
-      return true;
-    } catch (e) {
-      errors.read = describeError(e);
-      listed = true;
-      return false;
-    }
+  function load(): Promise<boolean> {
+    return reads.run(async (isNewest) => {
+      const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
+      listsRead = false;
+      try {
+        const lists = await Promise.all([
+          recipesList(),
+          sandboxesList(false),
+          recipeLaunchesRecent(),
+        ]);
+        if (!isNewest()) return false;
+        [recipes, sandboxes, launches] = lists;
+        listSession = session;
+        listsRead = true;
+        listed = true;
+        errors.read = null;
+        // The credential dropdown is editor-only; a failure there should
+        // not blank the pane.
+        const found = await credentialsList().catch(() => []);
+        if (!isNewest()) return false;
+        credentials = found;
+        // Egress groups are a reading aid: a failure leaves the column empty.
+        if (groups.length === 0) groups = await egressGroups().catch(() => []);
+        return true;
+      } catch (e) {
+        if (!isNewest()) return false;
+        errors.read = describeError(e);
+        listed = true;
+        return false;
+      }
+    });
   }
 
   $effect(() => {
     if (daemon.status.connected) {
       void load();
     } else {
+      reads.drop();
       recipes = [];
-      recipesRead = false;
+      listsRead = false;
       sandboxes = [];
       launches = [];
       listed = false;
@@ -1091,96 +1102,15 @@
     <p class="error">{text}</p>
   {/each}
 
-  {#if recipes.length === 0}
-    {#if recipesRead}
-      <p class="muted">
-        No recipes. The built-in ones were removed, and they do not come back
-        by themselves. Use New recipe to make one.
-      </p>
-    {/if}
-  {:else}
-    <table class="data recipes">
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Version</th>
-          <th>Inference</th>
-          <th>Model</th>
-          <th title="Named host groups the recipe's egress allow-list reaches (hosts included / in the group)">Egress</th>
-          <th>Lifetime</th>
-          <th>Enabled</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each recipes as r (r.id)}
-          {@const line = builtInLine(r.id, r.endpoint_config.base_url)}
-          <tr class:disabled-row={!r.enabled}>
-            <td>
-              <span class="mono">{r.name}</span>
-              {#if line}
-                <span class="built-in">{line}</span>
-              {/if}
-            </td>
-            <td class="mono">{r.recipe_version}</td>
-            <td class="mono">{endpointLabel(r)}</td>
-            <td class="mono">{r.endpoint_config.model_override ?? "—"}</td>
-            <td class="egress-summary">
-              {#each groupSummary(r) as s (s.label)}
-                <span
-                  class="eg-chip"
-                  class:full={s.full}
-                  class:eg-chip-http={s.http}
-                  title={s.http
-                    ? "Some hosts are reachable only through plain-HTTP rows"
-                    : undefined}>{s.label}</span
-                >
-              {:else}
-                <span class="muted">—</span>
-              {/each}
-            </td>
-            <td>{r.lifetime === "one_shot" ? "one-shot" : "session"}</td>
-            <td>
-              <input
-                type="checkbox"
-                checked={r.enabled}
-                title={r.enabled
-                  ? "Disable: not launchable, name freed"
-                  : "Enable"}
-                aria-disabled={busy}
-                onclick={(e) => busy && e.preventDefault()}
-                onchange={() => changeRecipe(() => toggleEnabled(r))}
-              />
-            </td>
-            <td class="row-actions">
-              <button
-                class="btn small primary"
-                disabled={!r.enabled}
-                aria-disabled={busy}
-                onclick={() => openLaunch(r)}
-              >
-                Launch
-              </button>
-              <button class="btn small" aria-disabled={busy} onclick={() => openEditor(r)}>
-                Edit
-              </button>
-              <button class="btn small" aria-disabled={busy} onclick={() => removeRecipe(r)}>
-                Remove
-              </button>
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  {/if}
-
   <h2 aria-labelledby="{uid}-h1">
     <span id="{uid}-h1">Running sandboxes</span><Info
       text="Live sandboxes launched from recipes (or by hand via the CLI). A destroyed sandbox shuts down gracefully, then hard-stops after a grace period."
     />
   </h2>
   {#if launchList.length === 0 && liveSandboxes.length === 0}
-    <p class="muted">Nothing running. Launch a recipe above.</p>
+    <p class="muted" class:unread={!listsRead}>
+      No sandbox is running. Launch a recipe below.
+    </p>
   {:else}
     <table class="data sandboxes">
       <thead>
@@ -1246,6 +1176,90 @@
               </button>
             </td>
           </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+
+  <h2>Recipes</h2>
+  {#if recipes.length === 0}
+    <p class="muted" class:unread={!listsRead}>
+      No recipes. The built-in ones were removed, and they do not come back
+      by themselves. Use New recipe to make one.
+    </p>
+  {:else}
+    <table class="data recipes">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Version</th>
+          <th>Inference</th>
+          <th>Model</th>
+          <th title="Named host groups the recipe's egress allow-list reaches (hosts included / in the group)">Egress</th>
+          <th>Lifetime</th>
+          <th>Enabled</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each recipes as r (r.id)}
+          {@const line = builtInLine(r.id, r.endpoint_config.base_url)}
+          <tr class:disabled-row={!r.enabled} class:has-line={line}>
+            <td class="mono">{r.name}</td>
+            <td class="mono">{r.recipe_version}</td>
+            <td class="mono">{endpointLabel(r)}</td>
+            <td class="mono">{r.endpoint_config.model_override ?? "—"}</td>
+            <td class="egress-summary">
+              {#each groupSummary(r) as s (s.label)}
+                <span
+                  class="eg-chip"
+                  class:full={s.full}
+                  class:eg-chip-http={s.http}
+                  title={s.http
+                    ? "Some hosts are reachable only through plain-HTTP rows"
+                    : undefined}>{s.label}</span
+                >
+              {:else}
+                <span class="muted">—</span>
+              {/each}
+            </td>
+            <td>{r.lifetime === "one_shot" ? "one-shot" : "session"}</td>
+            <td>
+              <input
+                type="checkbox"
+                checked={r.enabled}
+                title={r.enabled
+                  ? "Disable: not launchable, name freed"
+                  : "Enable"}
+                aria-disabled={busy}
+                onclick={(e) => busy && e.preventDefault()}
+                onchange={() => changeRecipe(() => toggleEnabled(r))}
+              />
+            </td>
+            <td class="row-actions">
+              <button
+                class="btn small primary"
+                disabled={!r.enabled}
+                aria-disabled={busy}
+                onclick={() => openLaunch(r)}
+              >
+                Launch
+              </button>
+              <button class="btn small" aria-disabled={busy} onclick={() => openEditor(r)}>
+                Edit
+              </button>
+              <button class="btn small" aria-disabled={busy} onclick={() => removeRecipe(r)}>
+                Remove
+              </button>
+            </td>
+          </tr>
+          {#if line}
+            <!-- Over the whole width: in the name's cell it made the row high
+                 in a narrow window. -->
+            <tr class:disabled-row={!r.enabled}>
+              <td class="built-in" colspan="8">{line}</td>
+            </tr>
+          {/if}
         {/each}
       </tbody>
     </table>
@@ -1899,9 +1913,12 @@
 </dialog>
 
 <style>
-  .built-in {
-    display: block;
-    max-width: 26em;
+  .has-line td {
+    border-bottom: none;
+  }
+
+  .recipes .built-in {
+    padding-top: 0;
     color: var(--fg-muted);
     font-size: 12px;
   }
@@ -1942,9 +1959,28 @@
     opacity: 0.55;
   }
 
+  /* Neither seen nor read out, but its space stays: the page does not move
+     when the lists are read again. A line that is there goes only when the read
+     takes longer, or it would blink at every change. */
+  .unread {
+    visibility: hidden;
+    transition: visibility 0s 200ms;
+  }
+
+  /* A table cell, no flex box: the buttons stand in line with their row. In a
+     narrow window they wrap, or the last one is cut off. */
   .row-actions {
-    display: flex;
-    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .row-actions .btn {
+    margin: 1px 2px 1px 0;
+  }
+
+  @media (max-width: 1040px) {
+    .row-actions {
+      white-space: normal;
+    }
   }
 
   .btn.small {

@@ -433,12 +433,14 @@
       {:else}
         <p class="muted">{first.line}</p>
         {#if first.starts}
-          <button class="btn primary" disabled={starting || daemon.busy} onclick={() => startDaemon()}>
-            {starting ? "Starting…" : first.button}
-          </button>
-          <p class="muted under">
-            It will also start when you log in. You can turn that off in Settings.
-          </p>
+          <div class="row">
+            <button class="btn primary" disabled={starting || daemon.busy} onclick={() => startDaemon()}>
+              {starting ? "Starting…" : first.button}
+            </button>
+            <p class="muted beside">
+              It will also start when you log in. You can turn that off in Settings.
+            </p>
+          </div>
         {:else}
           <button class="btn primary" disabled={daemon.busy} onclick={() => tryToConnect()}>
             {daemon.busy ? "Connecting…" : first.button}
@@ -764,17 +766,19 @@
   /* flow-root keeps the last line's margin inside, so both forms are
      measured alike. Measured (scratch harness, Chromium, 900 and 1600 px):
      the disconnected form without a daemon of the app's own — the state
-     line, the Connect button and the empty reserved error line — is 97 px;
-     the one with the line under its button is 135 px; the connected form is
+     line, the Connect button and the empty reserved error line — is 97 px,
+     and so is the one with a line beside its button, but 104 px at 880 px
+     and less, where that line takes two rows; the connected form is
      62.5 px. An error longer than one line still grows it (the residual, as
      for Fleet's no-access slot). */
   .step1-state {
     display: flow-root;
-    min-height: 135px;
+    min-height: 104px;
   }
 
-  .body p.under {
-    margin: 8px 0 0;
+  .body p.beside {
+    flex: 1 1 240px;
+    margin: 0;
   }
 
   .error-slot {
