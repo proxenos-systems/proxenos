@@ -296,6 +296,17 @@
     const t = setInterval(() => (launchClock = Date.now()), 1000);
     return () => clearInterval(t);
   });
+
+  /** The area of the running sandboxes. A launch that begins scrolls it to its
+   * top, where the launches stand: what becomes of it is seen there. */
+  let runningEl: HTMLElement | undefined = $state();
+  let newestLaunch = 0;
+  $effect(() => {
+    const began = launchList.at(-1)?.startedAt ?? 0;
+    if (began <= newestLaunch) return;
+    newestLaunch = began;
+    if (runningEl) runningEl.scrollTop = 0;
+  });
   const hasSetup = (id: string | null) =>
     (recipes.find((r) => r.id === id)?.setup_command ?? []).length > 0;
 
@@ -1106,6 +1117,16 @@
       text="Live sandboxes launched from recipes (or by hand via the CLI). A destroyed sandbox shuts down gracefully, then hard-stops after a grace period."
     />
   </h2>
+  <!-- As high with nothing in it as with three sandboxes, and it scrolls inside
+       itself, so the recipes below never move. The keyboard scrolls it too. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="running"
+    role="region"
+    aria-labelledby="{uid}-h1"
+    tabindex="0"
+    bind:this={runningEl}
+  >
   {#if launchList.length === 0 && liveSandboxes.length === 0}
     <p class="muted" class:unread={!listsRead}>
       No sandbox is running. Launch a recipe below.
@@ -1179,6 +1200,7 @@
       </tbody>
     </table>
   {/if}
+  </div>
 
   <h2>Recipes</h2>
   {#if recipes.length === 0}
@@ -1956,6 +1978,24 @@
 
   .disabled-row td {
     opacity: 0.55;
+  }
+
+  /* Measured (scratch harness, Chromium, 900 and 1100 px): the heading row is
+     29 px and a row 37 px, so three rows take 140 px. The rest shows the edge
+     of a fourth one: there is more. */
+  .running {
+    height: 150px;
+    max-width: 1000px;
+    overflow-y: auto;
+    /* The heading row stays at the top: a row that gets the focus stops below
+       it. */
+    scroll-padding-top: 29px;
+  }
+
+  .running th {
+    position: sticky;
+    top: 0;
+    background: var(--bg);
   }
 
   /* Neither seen nor read out, but its space stays: the page does not move
