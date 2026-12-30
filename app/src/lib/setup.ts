@@ -99,6 +99,18 @@ export const afterRead = (before: ListRead, error: string | null): ListRead => (
   error,
 });
 
+/** Whether the newest read of a list that step 2 or step 3 rests on has failed,
+ * and the one before had not. What an action said in that step then goes: a step
+ * shows what happened last. */
+export function startsToFail(
+  before: SetupLists,
+  after: SetupLists,
+): { stepTwo: boolean; stepThree: boolean } {
+  const starts = (list: keyof SetupLists) =>
+    before[list].error === null && after[list].error !== null;
+  return { stepTwo: starts("backends") || starts("pools"), stepThree: starts("routes") };
+}
+
 /** What the steps can say with the lists that were read, and their errors: an
  * unread list is no empty one. `providers`: the servers and providers, for the
  * rows of step 2 and for step 3. `launch`: step 4's line. A local model stays

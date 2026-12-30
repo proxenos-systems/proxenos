@@ -23,6 +23,7 @@ import {
   readEvery,
   servesAgents,
   serverRows,
+  startsToFail,
   stepFour,
   stepOne,
   unreadLists,
@@ -118,6 +119,30 @@ describe("the three lists, each read for itself", () => {
     const read = afterRead(afterRead(unread, "why"), null);
     expect(read).toEqual({ read: true, error: null });
     expect(afterRead(read, "why")).toEqual({ read: true, error: "why" });
+  });
+
+  it("shows why a list can't be read in place of an older error, once", () => {
+    const before = (list: keyof SetupLists, error: string | null, read = true) => ({
+      ...all,
+      [list]: { read, error },
+    });
+    const starts = (from: SetupLists, to: SetupLists) => {
+      const { stepTwo, stepThree } = startsToFail(from, to);
+      return [stepTwo, stepThree];
+    };
+    const steps = { backends: [true, false], pools: [true, false], routes: [false, true] };
+    for (const list of ["backends", "pools", "routes"] as const) {
+      const now = before(list, "why");
+      expect(starts(all, now), list).toEqual(steps[list]);
+      expect(starts(unreadLists(), before(list, "why", false)), list).toEqual(steps[list]);
+      // The reason stands there: nothing goes without one in its place.
+      const known = whatIsKnown(now, false, false);
+      expect([known.stepTwoError, known.stepThreeError].map((e) => e === "why")).toEqual(steps[list]);
+      // An action that fails after that is the newer one, and a good read says nothing.
+      expect(starts(now, before(list, "another reason")), list).toEqual([false, false]);
+      expect(starts(now, all), list).toEqual([false, false]);
+    }
+    expect(starts(all, all)).toEqual([false, false]);
   });
 
   it("says nothing before the first answer, and no error", () => {

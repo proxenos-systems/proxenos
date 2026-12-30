@@ -47,6 +47,7 @@
     readEvery,
     servesAgents,
     serverRows,
+    startsToFail,
     stepFour,
     stepOne,
     unreadLists,
@@ -234,12 +235,23 @@
     }
     const why = (list: PromiseSettledResult<unknown>) =>
       list.status === "rejected" ? describeError(list.reason) : null;
-    lists = {
+    const next = {
       backends: afterRead(lists.backends, why(b)),
       pools: afterRead(lists.pools, why(p)),
       routes: afterRead(lists.routes, why(r)),
     };
+    const starts = startsToFail(lists, next);
+    if (starts.stepTwo) serverError = null;
+    if (starts.stepThree) routeError = null;
+    lists = next;
     now = Date.now();
+  }
+
+  /** The person asks for the lists anew: what an action said before is old. */
+  function refresh() {
+    serverError = null;
+    routeError = null;
+    void refreshBackends();
   }
 
   /** Counts the looks, so only the newest one's answer is kept: a new
@@ -298,6 +310,7 @@
    * holds: after a refused change it would stay as it was clicked. */
   async function allowHosted(box: HTMLInputElement) {
     const allowed = box.checked;
+    let refused: string | null = null;
     routeBusy = true;
     routeError = null;
     readCount++;
@@ -313,12 +326,13 @@
         agentsRoute = route;
       }
     } catch (e) {
-      routeError = `The setting was not changed: ${describeError(e)}`;
+      routeError = refused = `The setting was not changed: ${describeError(e)}`;
     } finally {
       await refreshBackends();
       box.checked = agentsRoute?.allow_hosted ?? false;
-      // The answer was lost, but the change was made.
-      if (agentsRoute?.allow_hosted === allowed) routeError = null;
+      // It stays also if that read has failed. Or the answer was lost, but the
+      // change was made.
+      routeError = agentsRoute?.allow_hosted === allowed ? null : refused;
       routeBusy = false;
     }
   }
@@ -517,7 +531,7 @@
               <button
                 class="btn"
                 aria-label="Refresh, {row.address}"
-                onclick={() => refreshBackends()}
+                onclick={() => refresh()}
               >
                 Refresh
               </button>
@@ -704,14 +718,28 @@
 {/snippet}
 
 <!-- A step's error, one line as in step 1. The line is there without one too,
-     and a long one is cut, so that no error moves the steps below. -->
+     and a long one is cut at the pane's edge, so that no error moves the steps
+     below. -->
 {#snippet errorLine(text: string)}
   <p class="error error-slot" title={text}>{text}</p>
 {/snippet}
 
 <style>
-  .onboard {
+  /* The column is 680 px wide, 632 px beside the rail. The error lines alone
+     run on to the pane's edge: a wider window shows more of a long one, as
+     app.css says. */
+  .onboard > :global(:not(.rail)) {
     max-width: 680px;
+  }
+
+  .body > *,
+  .step1-state > * {
+    max-width: 632px;
+  }
+
+  .body > .step1-state,
+  .body .error-slot {
+    max-width: none;
   }
 
   /* The rail (D8): numbered markers joined by a line; the current step's
