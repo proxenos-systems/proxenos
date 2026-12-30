@@ -2,14 +2,15 @@
 
 > **Status:** Fixed
 > **Kind:** defect
-> **Severity:** minor
+> **Severity:** medium
 > **Owed-because:** later-phase
 > **Filed:** 2026-12-28 — the terminal test of 2026-12-28 on a Mac
 > **Fixed:** dcf8c65661916c409edd93a291f605cd1b427ff8 (2026-12-29) — shipped
-> app/src-tauri/src/attach.rs::workspace_folder; deviation `proxenos sandbox attach` without `--cwd` and
-> `proxenos sandbox exec` still start in `/`; pin
+> app/src-tauri/src/attach.rs::workspace_folder; deviation a terminal opened while the launch's setup still
+> runs, or after that setup failed, still starts in `/`, and so do `proxenos sandbox attach` without `--cwd` and
+> `proxenos sandbox exec`; pin
 > app/src-tauri/src/attach.rs::a_terminal_starts_in_the_workspace_of_its_own_launch; run
-> 20261230-025332Z-26201-000000 MET 0/2; applies when the sandbox was launched from a recipe with a workspace
+> 20261230-025332Z-26201-000000 MET 0/2; applies when the launch of a recipe with a workspace has completed
 
 ## The gap
 
@@ -19,7 +20,7 @@ empty one means `/` in the guest (`proto/sandbox_control.proto`). The project is
 No file can be written in `/`. Pi, opened from the app on Ubuntu and asked for a file, answered
 `EROFS: read-only file system, open '/hello.txt'`.
 
-Severity, noted 2026-12-29: "minor" was too low. It was set by Claude Code's question alone: opened in `/` at its first
+Severity, corrected on 2026-12-29 from "minor". That was set by Claude Code's question alone: opened in `/` at its first
 start, 2.1.358 asks "Trust this folder?" with "No, exit" preselected, so a new user who only presses Enter is thrown out.
 
 ## Bounds
