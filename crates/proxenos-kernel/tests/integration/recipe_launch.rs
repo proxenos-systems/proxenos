@@ -104,6 +104,9 @@ pub(crate) struct FakeSandboxRegistry {
     exec_ends_the_sandbox: Mutex<bool>,
     /// When set, an exec's caller is gone before the exec answers.
     exec_loses_its_caller: Mutex<bool>,
+    /// When set, `get` stops this launch and then answers: its caller leaves
+    /// while the row is read.
+    get_loses_the_caller: Mutex<Option<proxenos_sandbox::ExecStop>>,
     /// How many leading `exec_in` calls report `NotFound` before one
     /// succeeds — models a live backend whose control channel hasn't
     /// completed its handshake yet (a VM still booting). The launch path's
@@ -164,6 +167,7 @@ impl FakeSandboxRegistry {
             exec_answers: Mutex::new(std::collections::VecDeque::new()),
             exec_ends_the_sandbox: Mutex::new(false),
             exec_loses_its_caller: Mutex::new(false),
+            get_loses_the_caller: Mutex::new(None),
             exec_not_ready_first: Mutex::new(0),
             sandboxes: Mutex::new(Vec::new()),
             destroys: Mutex::new(Vec::new()),
@@ -483,6 +487,9 @@ impl SandboxRegistry for FakeSandboxRegistry {
     async fn get(&self, id: SandboxId) -> Result<Option<Sandbox>, SandboxError> {
         if *self.fail_get.lock().unwrap() {
             return Err(SandboxError::Backend("store unreadable".into()));
+        }
+        if let Some(stop) = self.get_loses_the_caller.lock().unwrap().as_ref() {
+            stop.stop(proxenos_sandbox::ExecStopCause::ClientDisconnected);
         }
         Ok(self
             .sandboxes
@@ -1523,12 +1530,16 @@ async fn a_channel_gone_after_the_setup_fails_the_launch_at_once() {
 
 /// The ends of an install command that say nothing about the sandbox or the
 /// launch's caller.
-fn ends_that_say_nothing() -> [(&'static str, Result<ExecutionReport, SandboxError>); 3] {
-    use proxenos_sandbox::TerminationReason::WallClockExceeded;
+fn ends_that_say_nothing() -> [(&'static str, Result<ExecutionReport, SandboxError>); 4] {
+    use proxenos_sandbox::TerminationReason::{Killed, WallClockExceeded};
     [
         (
             "the time limit",
             Ok(exec_report(None, Some(WallClockExceeded), b"")),
+        ),
+        (
+            "a signal",
+            Ok(exec_report(None, Some(Killed { signal: 9 }), b"")),
         ),
         ("lost output", Err(SandboxError::ExecOutputLost)),
         (
@@ -1560,6 +1571,42 @@ async fn an_install_command_whose_caller_left_with_it_fails_the_launch() {
             matches!(err, RecipeLaunchError::Sandbox(SandboxError::NotFound)),
             "{what}: {err}"
         );
+        assert!(stop.ended(), "{what}: the stop ended the launch");
+        assert_eq!(count_kind(&h.audit, "recipe.launched").await, 0, "{what}");
+    }
+}
+
+/// The same for a caller that leaves later, while the launch reads the
+/// sandbox's row.
+#[tokio::test]
+async fn an_install_command_whose_caller_leaves_while_the_row_is_read_fails_the_launch() {
+    for (what, answer) in ends_that_say_nothing() {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        fake.answer_next_exec(answer);
+        let stop = proxenos_sandbox::ExecStop::new();
+        *fake.get_loses_the_caller.lock().unwrap() = Some(stop.clone());
+        let h = harness(Some(fake.clone())).await;
+        let id = h
+            .recipes
+            .register_recipe(with_instructions("with-instructions", None), h.session)
+            .await
+            .unwrap();
+        let err = recipe_launch_until(&h.kernel, h.user, h.session, id, params(), stop.clone())
+            .await
+            .expect_err(what);
+        assert!(
+            matches!(err, RecipeLaunchError::Sandbox(SandboxError::NotFound)),
+            "{what}: {err}"
+        );
+        assert_eq!(
+            fake.execs.lock().unwrap().len(),
+            1,
+            "{what}: the install command ran"
+        );
+        let late = fake
+            .execs_after_stop
+            .load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(late, 0, "{what}: the caller was still there then");
         assert!(stop.ended(), "{what}: the stop ended the launch");
         assert_eq!(count_kind(&h.audit, "recipe.launched").await, 0, "{what}");
     }

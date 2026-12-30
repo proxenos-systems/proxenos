@@ -966,8 +966,9 @@ depends on how the tier realizes the `harness` role:
 | Linux Firecracker, Windows HCS | the recipe's harness image | persists across launches (recent writes may be lost if the host or proxd crashes) |
 | macOS AVF | a host folder (virtio-fs) | persists across launches |
 
-**The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25 — the
-recorded run below):
+**The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25, when it
+was registered from the Pi base — the recorded run below; from the `claude-code`
+base it has not been run live yet):
 
 - **`proxenos://broker` with `api_flavor: openai_compatible`.** The OpenAI
   flavor is the trick. A brokered recipe injects its flavor's three variables
@@ -1002,10 +1003,10 @@ recorded run below):
   kernel's 2,047-byte ceiling (1,952 on Firecracker, which appends 95; 1,917
   with a harness image, whose drive adds 35) is
   refused `bad_request` with the byte count (`future/0144`). This recipe's line
-  measured 1,364 bytes on macOS (AVF) with agent brokering on (2026-09-25,
-  without a harness image). The lines have grown since, and Firecracker's are
-  longer: there the longest one of a built-in recipe has 125 bytes to spare
-  with an image (2026-12-29).
+  measured 1,364 bytes on macOS (AVF) with agent brokering on (2026-09-25, from
+  the Pi base, without a harness image). The lines have grown since, and
+  Firecracker's are longer: there the longest one of a built-in recipe has 125
+  bytes to spare with an image (2026-12-29).
 - **Egress** (per Claude Code's network-config documentation, read
   2026-09-24; re-check when registering): required `api.anthropic.com`,
   `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;
@@ -1030,8 +1031,9 @@ recorded run below):
   brings the install command for Claude Code. The Pi base, which this runbook
   named before, brings Pi's, which fails here at every launch, because
   Pi's setup makes the folder it writes to. Register first and edit then: a CLI
-  re-register discards the app's edits (`future/0142`), while an app save keeps
-  the recipe's id. After any CLI change, press **Refresh** in the app's Sandboxes
+  re-register discards the app's edits (`future/0142`), the flavor among them, so
+  change it again before the next launch. An app save keeps the recipe's id.
+  After any CLI change, press **Refresh** in the app's Sandboxes
   pane before editing — the pane does not reload on its own, and a save from a
   stale form is refused:
   `not_found` if the recipe was removed and registered again (it has a new id),

@@ -20,6 +20,10 @@ looks at the sandbox's row after the time limit (`place_agent_instructions` in `
 Mostly that look comes too early: the channel closes first, and the row only after the backend has seen the end and
 cleaned up. The command then reads as `wall_clock`, and the launch goes on.
 
+A command that a signal ended has the same gap. A sandbox that is ending can end the command by a signal first, and its
+row closes only after that report. The launch looks at the row then too, mostly too early; the command reads as `failed`, and
+the launch goes on.
+
 Some ends proxd does not see at all. On macOS a guest reset leaves the VM hung, with the row and the channel open, and a
 command that was running stays pending (`owed/release-readiness/t4/14`). So a reset at any time while the command runs
 reads as the time limit. On Windows proxd does not see a VM that stops by itself either: the row stays open until a
@@ -29,8 +33,9 @@ ends at once is not recorded, so such a reset may read as the time limit too.
 
 ## Bounds
 
-- The command must first use up its whole time, which is 60 seconds for this one. Where the end closes the channel, it
-  must also fall in the few seconds after that: a channel that closes earlier ends the launch.
+- At the time limit, the command must first use up its whole time, which is 60 seconds for this one. Where the end closes
+  the channel, it must also fall in the few seconds after that: a channel that closes earlier ends the launch.
+- After a signal, the command's report must arrive before the channel closes.
 - Where the end closed the channel, the caller learns it at the next command, as with a sandbox that ends just after its
   launch. After a guest reset on macOS, and perhaps on Windows, the next command can run into its own time limit
   instead.

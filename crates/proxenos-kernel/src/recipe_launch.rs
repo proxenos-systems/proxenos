@@ -909,15 +909,11 @@ async fn place_agent_instructions(
         }
         Err(e) => return Err(e),
     };
-    // The sandbox can end while a command is stopped at its time limit, and the
-    // report is the same. This finds an end whose row is closed by now. Mostly it
-    // is not yet: the channel closes first, so such a sandbox can still be
-    // reported as launched (`future/0341`).
-    if matches!(
-        report.termination,
-        Some(TerminationReason::WallClockExceeded)
-    ) && !goes_on(kernel, sandbox.id, stop).await
-    {
+    // The sandbox can end while a command is stopped at its time limit, or ended
+    // by a signal, and the report is the same. This finds an end whose row is
+    // closed by now. Mostly it is not yet: the row closes last, so such a sandbox
+    // can still be reported as launched (`future/0341`).
+    if report.termination.is_some() && !goes_on(kernel, sandbox.id, stop).await {
         return Err(SandboxError::NotFound.into());
     }
     report.keep_output_within(AGENT_INSTRUCTIONS_REPORT_OUTPUT_LIMIT);
@@ -956,11 +952,13 @@ async fn place_agent_instructions(
 /// Not if the launch's caller is gone or proxd stops, which such an end does not
 /// say, and not if the sandbox has ended.
 async fn goes_on(kernel: &Kernel, id: SandboxId, stop: &ExecStop) -> bool {
+    let runs = still_runs(kernel, id).await;
+    // Last, because the caller can leave while the row is read.
     if stop.is_stopped() {
         stop.mark_ended();
         return false;
     }
-    still_runs(kernel, id).await
+    runs
 }
 
 /// Whether the sandbox's row is there and open. A row that cannot be read does
