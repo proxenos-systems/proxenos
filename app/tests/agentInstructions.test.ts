@@ -11,8 +11,11 @@ import {
   keptInstructions,
   instructionsDraft,
   instructionsLine,
+  instructionsNotInstalled,
+  installOutput,
   instructionsProblem,
   instructionsToSave,
+  whyNotInstalled,
 } from "../src/lib/agentInstructions";
 
 const DEFAULT = "the default text";
@@ -115,5 +118,51 @@ describe("another choice", () => {
       expect(instructionsProblem({ ...draft, command: "place it" })).toBeNull();
     }
     expect(instructionsProblem(instructionsDraft(null))).toBeNull();
+  });
+});
+
+const launch = (result: string | null, code: number | null = null) => ({
+  agent_instructions_result: result,
+  agent_instructions_exit_code: code,
+});
+const report = (over = {}) => ({
+  result: "failed",
+  exit_code: null,
+  detail: "",
+  stdout: "",
+  stderr: "",
+  ...over,
+});
+
+describe("a launch", () => {
+  it("is marked only when its instructions are known not to be in place", () => {
+    expect(instructionsNotInstalled(launch(null))).toBe(false);
+    expect(instructionsNotInstalled(launch("ran", 0))).toBe(false);
+    expect(instructionsNotInstalled(launch("failed", 3))).toBe(true);
+    expect(instructionsNotInstalled(launch("wall_clock"))).toBe(true);
+    // A word from a newer daemon is no "ran".
+    expect(instructionsNotInstalled(launch("later"))).toBe(true);
+  });
+
+  it("says why, with and without the launch's own report", () => {
+    expect(whyNotInstalled(launch("wall_clock"), null)).toContain("60 seconds");
+    expect(whyNotInstalled(launch("failed", 3), report({ detail: "x" }))).toContain("exit code 3.");
+    const detail = "the command was ended by signal 9";
+    expect(whyNotInstalled(launch("failed", 0), report({ detail }))).toContain(detail);
+    expect(whyNotInstalled(launch("failed", 0), null)).toContain("did not run");
+    expect(whyNotInstalled(launch("failed", -1), report({ exit_code: -1 }))).toContain("did not run");
+    expect(whyNotInstalled(launch("failed"), report({ detail }))).toContain(detail);
+    expect(whyNotInstalled(launch("failed"), report())).toContain("did not run");
+    expect(whyNotInstalled(launch("failed"), null)).toContain("did not run");
+  });
+
+  it("shows what the command printed, and says when that is gone or nothing", () => {
+    const both = installOutput(report({ stdout: "out\n", stderr: "  err\n\n" }));
+    expect(both).toEqual({ output: "out\n  err", line: "Last output:" });
+    expect(installOutput(report({ stderr: "\n" }))).toEqual({ output: "", line: "The command gave no output." });
+    // The reason above it says that the output was lost, or that nothing ran.
+    expect(installOutput(report({ detail: "the output was lost" }))).toEqual({ output: "", line: "" });
+    expect(installOutput(null).output).toBe("");
+    expect(installOutput(null).line).toContain("no longer available");
   });
 });

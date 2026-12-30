@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-// A recipe's agent instructions (`future/0214`) as the recipe editor shows them.
-// Svelte-free, so the frontend tests run the pane's own steps. The default text is the daemon's; the app has none of its own.
+// A recipe's agent instructions (`future/0214`) as the recipe editor and the
+// sandbox lists show them. Svelte-free, so the frontend tests run the panes' own
+// steps. The default text is the daemon's; the app has none of its own.
 
+import type { AgentInstructionsReportView } from "./bindings/AgentInstructionsReportView";
 import type { AgentInstructionsView } from "./bindings/AgentInstructionsView";
+import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 
 /** The editor's state of a recipe's instructions. What `choice` does not show
  * stays while the editor is open, so going back brings it back. */
@@ -80,4 +83,40 @@ export function instructionsToSave(
   const off = draft.choice === "off";
   if (off && draft.command.trim() === "") return null;
   return { command: draft.command, text: customText(draft, defaultText), off };
+}
+
+/** Whether a launch's instructions are known not to be in place. A command that
+ * ended well says nothing about the agent, so there is no mark for it either way. */
+export function instructionsNotInstalled(launch: Pick<RecipeLaunchEvent, "agent_instructions_result">): boolean {
+  return launch.agent_instructions_result !== null && launch.agent_instructions_result !== "ran";
+}
+
+/** Why the instructions were not installed. `report` is only there in the session
+ * that launched. */
+export function whyNotInstalled(
+  launch: Pick<RecipeLaunchEvent, "agent_instructions_result" | "agent_instructions_exit_code">,
+  report: AgentInstructionsReportView | null,
+): string {
+  if (launch.agent_instructions_result === "wall_clock") {
+    // AGENT_INSTRUCTIONS_WALL_TIME in the kernel's recipe_launch.rs.
+    return "The install command did not finish in 60 seconds.";
+  }
+  // Exit code 0 is not why, and -1 says that the command could not start.
+  const code = launch.agent_instructions_exit_code;
+  if (code && code !== -1) return `The install command stopped with exit code ${code}.`;
+  return report?.detail
+    ? `The install command failed: ${report.detail}.`
+    : "The install command failed or did not run.";
+}
+
+/** What the command printed last, or a line that says why nothing is shown. No
+ * line where the reason has a detail: the command did not run, or its output was
+ * lost. */
+export function installOutput(report: AgentInstructionsReportView | null): { output: string; line: string } {
+  if (report === null) {
+    return { output: "", line: "The output is no longer available. Launch the sandbox again to see it." };
+  }
+  const output = [report.stdout, report.stderr].map((o) => o.trimEnd()).filter(Boolean).join("\n");
+  if (output) return { output, line: "Last output:" };
+  return { output, line: report.detail ? "" : "The command gave no output." };
 }

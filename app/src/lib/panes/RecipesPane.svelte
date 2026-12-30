@@ -12,6 +12,7 @@
   // Per-instance ids for the aria-labelledby pairs below (headings named
   // by their text alone, so an (i) inside never joins the name).
   const uid = $props.id();
+  import { onDestroy, untrack } from "svelte";
   import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
   import PrefsFault from "../PrefsFault.svelte";
@@ -76,6 +77,8 @@
   import { argvField, clearedField, recipeToSave, type ArgvField } from "../recipeDraft";
   import { instructionsDraft, instructionsProblem, instructionsToSave } from "../agentInstructions";
   import AgentInstructionsPart from "../AgentInstructionsPart.svelte";
+  import InstructionsMark from "../InstructionsMark.svelte";
+  import { launchInstructions, instructionsRead } from "../launchInstructions.svelte";
 
   let recipes: RecipeView[] = $state([]);
   let sandboxes: SandboxView[] = $state([]);
@@ -246,6 +249,7 @@
       defaultInstructions = list.default_agent_instructions;
       sandboxes = running;
       launches = launched;
+      instructionsRead(launched, list.recipes.map((r) => r.id));
       listSession = session;
       listed = true;
       errors.read = null;
@@ -393,8 +397,25 @@
     editing.agent_forward_target = typed === "" ? null : typed;
   }
 
-  function openEditor(r: RecipeView | null) {
+  // The box behind "Agent instructions not installed" asks for a recipe's
+  // section, also from the Terminal page. It waits for this page's first read of
+  // the lists and for a change that still runs (recipeChange.svelte.ts), and for
+  // nothing else: an editor that opens much later would surprise the person.
+  $effect(() => {
+    const id = launchInstructions.toEdit;
+    const connected = daemon.status.connected;
+    if (id === null || recipeChange.running || (connected && !listed)) return;
+    launchInstructions.toEdit = null;
+    const asked = connected && recipes.find((r) => r.id === id);
+    if (asked) untrack(() => openEditor(asked, true));
+  });
+  onDestroy(() => (launchInstructions.toEdit = null));
+
+  function openEditor(r: RecipeView | null, atInstructions = false) {
     if (busy) return;
+    // Any editor ends the request above: it must not open another recipe over
+    // this draft.
+    launchInstructions.toEdit = null;
     editingIsNew = r === null;
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
     editPresence = r ? r.egress_presence : [];
@@ -410,7 +431,7 @@
     entrypoint = argvField(editing.entrypoint);
     setup = argvField(editing.setup_command ?? []);
     instructions = instructionsDraft(editing.agent_instructions);
-    instructionsOpen = false;
+    instructionsOpen = atInstructions;
     dialogError = null;
     adoptSession();
     // Reload re-opens over the open dialog; showModal on an open modal throws
@@ -1218,7 +1239,10 @@
           {@const attachError = errors.launch.find((e) => e.sandbox === s.id)}
           <tr>
             <td class="mono">{sandboxRecipeName.get(s.id) ?? "—"}</td>
-            <td class="mono" title={s.id}>{s.name || s.id.slice(0, 8)}</td>
+            <td>
+              <span class="mono" title={s.id}>{s.name || s.id.slice(0, 8)}</span>
+              <InstructionsMark sandboxId={s.id} />
+            </td>
             {#if attachError}
               <td class="error" colspan="3">{attachError.text}</td>
             {:else}

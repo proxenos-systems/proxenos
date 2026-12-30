@@ -16,6 +16,7 @@ const {
   trackLaunch,
 } = await import("../src/lib/jobs.svelte");
 const { errors } = await import("../src/lib/launchErrors.svelte");
+const { launchInstructions } = await import("../src/lib/launchInstructions.svelte");
 
 it("a launch lasts as long as its session, also when another replaces it with no disconnect", () => {
   jobsForSession("s1", "");
@@ -183,4 +184,20 @@ it("a failed calibration's reason stays until the next calibration", async () =>
   calibrateSubmit.mockResolvedValue("c5");
   await calibrate("p5");
   expect(jobs.calibrationError).toBe(null);
+});
+
+it("a launch that ended says at once how its agent instructions were installed", () => {
+  jobsForSession("s-instructions", "");
+  trackLaunch("j-instructions", "r1", "pi", ["pi"]);
+  const report = { result: "failed", exit_code: 3, detail: "", stdout: "", stderr: "" };
+  const result = { kind: "recipe_launch", sandbox_id: "sb-instructions", agent_instructions_report: report };
+  jobs.byId["j-instructions"] = { id: "j-instructions", state: "completed", result } as never;
+  // Before the terminal opens, and before the lists are read again.
+  const { attach } = launchesEnded({ returning: false, dialogOpen: false, terminalOpen: false });
+  expect(attach?.sandboxId).toBe("sb-instructions");
+  expect(launchInstructions.outcomes["sb-instructions"]).toEqual({
+    recipe_id: "r1",
+    agent_instructions_result: "failed",
+    agent_instructions_exit_code: 3,
+  });
 });

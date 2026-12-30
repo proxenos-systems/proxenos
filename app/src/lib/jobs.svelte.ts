@@ -10,6 +10,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { JobView } from "./bindings/JobView";
 import { calibrateSubmit, describeError } from "./ipc";
 import { errors } from "./launchErrors.svelte";
+import { instructionsOfLaunch } from "./launchInstructions.svelte";
 
 // Keep in lockstep with JOB_CHANGED_EVENT in app/src-tauri/src/jobs.rs
 // (only the name can drift; the payload type is codegen'd).
@@ -131,6 +132,7 @@ export function launchesEnded(page: {
     any = true;
     delete jobs.launchingRecipe[jobId];
     errors.launchEnded({ jobId, name: t.name, startedAt: t.startedAt }, job);
+    instructionsOfLaunch(t.recipeId, job);
     if (
       t.attach &&
       job.state !== "failed" &&
