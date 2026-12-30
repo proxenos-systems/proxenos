@@ -715,11 +715,11 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0341](./0341-a-sandbox-that-ends-while-a-command-is-stopped-at-its-time-limit-reads-as-the-time-limit.md)** A sandbox that ends while a command is stopped at its time limit reads as the time limit — Open · limitation. Not blocking. A recipe launch can report a sandbox as launched that has just ended.
 
-<!-- future/0342: unfiled -->
+**[0342](./0342-joining-is-the-only-way-into-a-mesh.md)** Joining is the only way into a mesh — Open · deferred-feature. Not blocking. Planned for after the first testers. It is a breaking change for machines whose mesh is turned on by `config.toml` alone. A plan goes to the operator before any code.
 
 **[0343](./0343-claude-codes-context-window-is-one-fixed-number.md)** Claude Code's context window is one fixed number in the recipe — Open · deferred-refinement. Not blocking. A user whose model has another window has to know that and change the number. The operator asked for the item on 2026-12-29.
 
-<!-- future/0344: unfiled -->
+**[0344](./0344-a-stored-recipe-does-not-get-a-later-version-of-the-built-in-recipe-it-came-from.md)** A stored recipe does not get a later version of the built-in recipe it came from — Open · deferred-feature. Not blocking. An installation keeps the built-in recipes that it was first given, with their setup command, hosts and note to the agent.
 
 <!-- future/0345: unfiled -->
 

@@ -44,12 +44,12 @@ result; how long the connect on vsock took, these times do not say.
 1. Done: the test prints how long each of its 24 connects took (`CLIENT-END CONNECTS`), on a failed run those known at
    the first error. Older, not cured: it prints no such line if the only fault is a client that waits for good (closed
    without an error, never answered, or reset between its tunnel's 200 and the first byte).
-2. Find the cause: the source's reading above, or a VMM or guest CPU that did not run for a while. For this the test
-   prints, passed or failed, the longest time between two turns of a 100 ms timer in its client (`LONGEST PAUSE`) and
-   the processor times of guest and CI machine around the downloads (`GUEST`, `MACHINE`; in item 1's older cases only
-   `MACHINE`). Signs, not proof: a long pause says that the client stood still, not why; much "steal" in either points
-   to the machine below, little rules nothing out. No long pause (100 ms is none): the path, or a VMM or another guest
-   CPU that did not run. The guest kernel's "clocksource: Long readout interval" (failed tries 160976715713,
-   161574719054, the first of 162289523321; passed ones 162119442736, 162182235075): a check due every 0.5 s came after
-   over 1 s (Linux 6.18.70, `kernel/time/clocksource.c`), a late timer in the guest, why is not known.
+2. Find the cause: the source's reading above, or a VMM or guest CPU that did not run. The test prints the longest gap
+   between two turns of its client's 100 ms timer (`LONGEST PAUSE`) and the processor times of guest and CI machine
+   around the downloads (`GUEST`, `MACHINE`; in item 1's older cases only `MACHINE`), on a failed run up to the first
+   error. Signs, not proof: a long pause says that the client stood still, not why; much "steal" in either points to the
+   machine below, little rules nothing out. If the sum of `GUEST` grew (1/100 s) by far less than the time passed (the
+   longest connect or more) times the guest's 2 processors, these did not run or were not counted. No long pause (100 ms
+   is none): the path, or a VMM or another guest CPU that did not run. The guest kernel's "clocksource: Long readout
+   interval" (in failed and passed tries): a 0.5 s check came after over 1 s (6.18.70, `clocksource.c`), cause unknown.
 3. Then decide what the relay does when a connect takes long, and what its client is told.

@@ -455,7 +455,7 @@
 
 <!-- owed/release-readiness/t13/226: unfiled -->
 
-<!-- owed/release-readiness/t13/227: unfiled -->
+**[227](./227-an-audit-read-with-a-filter-copies-its-rows-to-a-temporary-table-before-it-gives-the-first.md)** an audit read with a filter copies its rows to a temporary table before it gives the first — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t13/228: unfiled -->
 
