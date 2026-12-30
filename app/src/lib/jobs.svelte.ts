@@ -113,25 +113,27 @@ export interface Terminal {
 }
 
 /** Takes the launches that have ended off the list; each that failed leaves its
- * reason, and `failed` says that one did. `attach` is the terminal that
- * launch-and-attach asked for, of the newest launch if there are several. It is
- * `null` while a dialog is open on the page, and for a person who comes back to
- * the page (`returning`) and has another terminal open: opening one would take
- * them away from what they do. The sandbox then stands in the list, with its
- * Attach. */
+ * reason, and `failed` is the job of the newest that did. `attach` is the
+ * terminal that launch-and-attach asked for, of the newest launch if there are
+ * several. It is `null` while a dialog is open on the page, and for a person who
+ * comes back to the page (`returning`) and has another terminal open: opening
+ * one would take them away from what they do. The sandbox then stands in the
+ * list, with its Attach. */
 export function launchesEnded(page: {
   returning: boolean;
   dialogOpen: boolean;
   terminalOpen: boolean;
-}): { any: boolean; failed: boolean; attach: Terminal | null } {
+}): { any: boolean; failed: string | null; attach: Terminal | null } {
   let any = false;
-  let failed = false;
+  let failed: { jobId: string; startedAt: number } | null = null;
   let newest: (Terminal & { startedAt: number }) | null = null;
   for (const [jobId, t] of Object.entries(jobs.launchingRecipe)) {
     const job = jobs.byId[jobId];
     if (!job || job.state === "running") continue;
     any = true;
-    failed ||= job.state === "failed";
+    if (job.state === "failed" && t.startedAt >= (failed?.startedAt ?? 0)) {
+      failed = { jobId, startedAt: t.startedAt };
+    }
     delete jobs.launchingRecipe[jobId];
     errors.launchEnded({ jobId, name: t.name, startedAt: t.startedAt }, job);
     if (
@@ -149,9 +151,10 @@ export function launchesEnded(page: {
     }
   }
   const held = page.dialogOpen || (page.returning && page.terminalOpen);
-  if (!newest || held) return { any, failed, attach: null };
+  const ended = { any, failed: failed?.jobId ?? null };
+  if (!newest || held) return { ...ended, attach: null };
   const { sandboxId, title, argv } = newest;
-  return { any, failed, attach: { sandboxId, title, argv } };
+  return { ...ended, attach: { sandboxId, title, argv } };
 }
 
 /** The last session that a read showed, and the state folder it was opened with. */

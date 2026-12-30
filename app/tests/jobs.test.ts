@@ -100,11 +100,11 @@ function ends(name: string, how: "completed" | "failed"): void {
   } as never;
 }
 const terminal = (name: string) => ({ sandboxId: `s-${name}`, title: name, argv: [name] });
-const started = (name: string) => ({ any: true, failed: false, attach: terminal(name) });
+const started = (name: string) => ({ any: true, failed: null, attach: terminal(name) });
 
 it("a launch that ended opens its recipe's program, once, also after another page was open", () => {
   launches("pi");
-  const nothing = { any: false, failed: false, attach: null };
+  const nothing = { any: false, failed: null, attach: null };
   expect(launchesEnded(here)).toEqual(nothing);
   ends("pi", "completed");
   expect(launchesEnded({ ...here, returning: true })).toEqual(started("pi"));
@@ -116,9 +116,9 @@ it("a launch without a terminal, or one that failed, opens none", () => {
   jobs.launchingRecipe["j-pi"].attach = null;
   ends("pi", "completed");
   ends("opencode", "failed");
-  expect(launchesEnded(here)).toEqual({ any: true, failed: true, attach: null });
+  expect(launchesEnded(here)).toEqual({ any: true, failed: "j-opencode", attach: null });
   // The failure is told once, though its row stays.
-  expect(launchesEnded(here).failed).toBe(false);
+  expect(launchesEnded(here).failed).toBe(null);
   expect(launchRows().map((r) => r.name)).toEqual(["opencode"]);
 });
 
@@ -141,7 +141,7 @@ it("nobody is taken away from a dialog, nor on return from another terminal", ()
   for (const [page, attach] of cases) {
     launches("pi");
     ends("pi", "completed");
-    expect(launchesEnded(page)).toEqual({ any: true, failed: false, attach });
+    expect(launchesEnded(page)).toEqual({ any: true, failed: null, attach });
   }
 });
 
@@ -160,6 +160,14 @@ it("a launch that failed keeps its row, among those that run, the newest first, 
   expect(launchRows().length).toBe(3);
   errors.startAfresh();
   expect(launchRows().map((r) => r.jobId)).toEqual(["j-codex", "j-pi"]);
+});
+
+it("of several launches that failed at once the newest is named", () => {
+  launches("pi", "opencode");
+  jobs.launchingRecipe["j-pi"].startedAt = 2500;
+  ends("pi", "failed");
+  ends("opencode", "failed");
+  expect(launchesEnded(here).failed).toBe("j-pi");
 });
 
 it("a failed calibration's reason stays until the next calibration", async () => {

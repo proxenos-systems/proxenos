@@ -23,6 +23,7 @@
     unknownScratchNotes,
   } from "../launchPlan";
   import Icon from "../icons/Icon.svelte";
+  import { tick } from "svelte";
   import { errors } from "../launchErrors.svelte";
   import { NewestRead } from "../newestRead";
   import PaneLede from "../PaneLede.svelte";
@@ -299,20 +300,32 @@
     return () => clearInterval(t);
   });
 
-  /** The area of the running sandboxes. It goes to its top, where the newest
-   * stand, when a launch begins, when one fails, and when the terminal that a
-   * launch was to open does not open. Not after Attach in a row: the person
-   * looks at that row. */
+  /** The area of the running sandboxes. It shows the row in question when a
+   * launch begins, when one fails, and when the terminal that a launch was to
+   * open does not open. Not after Attach in a row: the person looks at that
+   * row. */
   let runningEl: HTMLElement | undefined = $state();
-  function showNewest() {
-    if (runningEl) runningEl.scrollTop = 0;
+  /** Brings the row of a launch or a sandbox into the area, below its heading
+   * row. A row in sight moves nothing, and the page itself never scrolls, as it
+   * would with `scrollIntoView`. */
+  async function showRow(id: string) {
+    await tick();
+    const head = runningEl?.querySelector("th");
+    const row = runningEl?.querySelector(`[data-row="${CSS.escape(id)}"]`);
+    if (!runningEl || !head || !row) return;
+    const { top, bottom } = row.getBoundingClientRect();
+    const edge = runningEl.getBoundingClientRect().top + runningEl.clientHeight;
+    const above = top - head.getBoundingClientRect().bottom;
+    // A row higher than the area shows its top.
+    if (above < 0) runningEl.scrollTop += above;
+    else if (bottom > edge) runningEl.scrollTop += Math.min(above, bottom - edge);
   }
   let newestLaunch = 0;
   $effect(() => {
-    const began = launchList.at(0)?.startedAt ?? 0;
-    if (began <= newestLaunch) return;
-    newestLaunch = began;
-    showNewest();
+    const newest = launchList.at(0);
+    if (!newest || newest.startedAt <= newestLaunch) return;
+    newestLaunch = newest.startedAt;
+    void showRow(newest.jobId);
   });
   const hasSetup = (id: string | null) =>
     (recipes.find((r) => r.id === id)?.setup_command ?? []).length > 0;
@@ -335,10 +348,11 @@
       terminalOpen: attach.sessions.some((s) => s.status === "open"),
     });
     returning = false;
-    if (ended.failed) showNewest();
-    if (ended.attach) {
-      void showTerminal(ended.attach, { dialogOpen, reload: load }).then((opened) => {
-        if (!opened) showNewest();
+    if (ended.failed) void showRow(ended.failed);
+    const terminal = ended.attach;
+    if (terminal) {
+      void showTerminal(terminal, { dialogOpen, reload: load }).then((opened) => {
+        if (!opened) void showRow(terminal.sandboxId);
       });
     }
     if (ended.any) void load();
@@ -1157,7 +1171,7 @@
       </thead>
       <tbody>
         {#each launchList as l (l.jobId)}
-          <tr>
+          <tr data-row={l.jobId}>
             <td class="mono">{l.name}</td>
             {#if l.reason === null}
               <td class="muted" colspan="4">
@@ -1171,7 +1185,7 @@
         {/each}
         {#each liveSandboxes as s (s.id)}
           {@const attachError = errors.launch.find((e) => e.sandbox === s.id)}
-          <tr>
+          <tr data-row={s.id}>
             <td class="mono">{sandboxRecipeName.get(s.id) ?? "—"}</td>
             <td class="mono" title={s.id}>{s.name || s.id.slice(0, 8)}</td>
             {#if attachError}
