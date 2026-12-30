@@ -163,6 +163,18 @@ describe("the three lists, each read for itself", () => {
     expect(known(false, true).launch).toBe(false);
   });
 
+  it("says in step 4 that there is no local model only after good reads", () => {
+    const later = (list: keyof SetupLists) => ({ ...all, [list]: { read: true, error: "why" } });
+    const launch = (list: keyof SetupLists, localModel: boolean, hosted: boolean) =>
+      whatIsKnown(later(list), localModel, hosted).launch;
+    for (const list of ["backends", "pools"] as const) {
+      expect([launch(list, true, true), launch(list, false, false)]).toEqual([true, false]);
+    }
+    // The route counts for a hosted provider alone.
+    expect([true, false].map((hosted) => launch("routes", false, hosted))).toEqual([false, true]);
+    expect(launch("routes", true, true)).toBe(true);
+  });
+
   it("says in step 2 alone that a later read of the servers failed", () => {
     const later = { ...all, backends: { read: true, error: "why" } };
     const known = whatIsKnown(later, true, false);
@@ -184,7 +196,7 @@ describe("how often the lists are read again", () => {
 
 describe("the model servers of step 2", () => {
   it("shows one row for each server found, two at once too", () => {
-    const rows = serverRows([], [], [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
+    const rows = serverRows([], [], false, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
     expect(rows.map((r) => [r.text, r.add])).toEqual([
       [`Model server found at ${A}.`, "mlx"],
       [`Model server found at ${B}.`, "lm_studio"],
@@ -192,21 +204,21 @@ describe("the model servers of step 2", () => {
   });
 
   it("offers nothing for another program, and is silent where nobody answers", () => {
-    const rows = serverRows([], [], [look(A, null), look(B, null, false)], {}, NOW);
+    const rows = serverRows([], [], false, [look(A, null), look(B, null, false)], {}, NOW);
     expect(rows.map((r) => [r.text, r.ok, r.add])).toEqual([
       [`Something answers at ${A}, but this page can't add it.`, false, null],
     ]);
   });
 
   it("gives an added server no row while the models were not read", () => {
-    const rows = serverRows([backend("a")], null, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
+    const rows = serverRows([backend("a")], null, false, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
     expect(rows.map((r) => [r.address, r.add])).toEqual([[B, "lm_studio"]]);
   });
 
   it("counts the models of that server alone", () => {
     const backends = [backend("a"), backend("b", { kind: "lm_studio", endpoint_url: `${B}/` })];
     const pools = [pool("a"), pool("b"), pool("b"), pool("hosted")];
-    const rows = serverRows(backends, pools, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
+    const rows = serverRows(backends, pools, false, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
     expect(rows.map((r) => r.text)).toEqual([
       `The server at ${A} is added. 1 model found.`,
       `The server at ${B} is added. 2 models found.`,
@@ -216,7 +228,7 @@ describe("the model servers of step 2", () => {
 
   it("keeps apart two servers that were added at one address", () => {
     const backends = [backend("a"), backend("b", { kind: "lm_studio", endpoint_url: `${A}/` })];
-    const rows = serverRows(backends, [], [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
+    const rows = serverRows(backends, [], false, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
     expect(rows.map((r) => r.address)).toEqual([A, A, B]);
     expect(new Set(rows.map((r) => r.key)).size).toBe(3);
   });
@@ -228,7 +240,7 @@ describe("the model servers of step 2", () => {
       "http://LOCALHOST:8000/v1/",
       "http://[::1]:8000",
     ]) {
-      const rows = serverRows([backend("a", { endpoint_url })], [], [look(A, "mlx")], {}, NOW);
+      const rows = serverRows([backend("a", { endpoint_url })], [], false, [look(A, "mlx")], {}, NOW);
       expect(rows.map((r) => r.add)).toEqual([null]);
     }
   });
@@ -242,7 +254,7 @@ describe("the model servers of step 2", () => {
 
   it("looks for models for 15 seconds, then says that there is none", () => {
     const text = (at: Record<string, number>, now: number) =>
-      serverRows([backend("a")], [], [], at, now)[0].text;
+      serverRows([backend("a")], [], false, [], at, now)[0].text;
     const looking = `The server at ${A} is added. Looking for its models…`;
     const none = `No model found at ${A} yet. Load one in your model server, then press Refresh.`;
     expect(text({ [A]: NOW }, NOW)).toBe(looking);
@@ -252,9 +264,18 @@ describe("the model servers of step 2", () => {
     expect(text({}, NOW)).toBe(none);
   });
 
+  it("does not say from an old list of models that a server has none", () => {
+    const text = (pools: PoolView[], old: boolean) =>
+      serverRows([backend("a")], pools, old, [], {}, NOW)[0].text;
+    expect(text([], true)).toBe(`The server at ${A} is added. Looking for its models…`);
+    expect(text([], false)).toMatch(/^No model found/);
+    // Those that were read stay known.
+    expect(text([pool("a")], true)).toBe(`The server at ${A} is added. 1 model found.`);
+  });
+
   it("does not call an added server that is off ready", () => {
     const [row] = serverRows(
-      [backend("a", { reachability: "unreachable" })], [pool("a")], [], {}, NOW,
+      [backend("a", { reachability: "unreachable" })], [pool("a")], false, [], {}, NOW,
     );
     expect(row.ok).toBe(false);
     expect(row.text).toBe(
@@ -264,7 +285,7 @@ describe("the model servers of step 2", () => {
 
   it("does not call a server ready while all its models are turned off", () => {
     const row = (...pools: PoolView[]) => {
-      const [{ ok, text }] = serverRows([backend("a")], pools, [], {}, NOW);
+      const [{ ok, text }] = serverRows([backend("a")], pools, false, [], {}, NOW);
       return { ok, text };
     };
     const off = {

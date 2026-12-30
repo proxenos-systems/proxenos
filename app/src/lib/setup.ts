@@ -99,16 +99,19 @@ export const afterRead = (before: ListRead, error: string | null): ListRead => (
 
 /** What the steps can say with the lists that were read, and their errors: an
  * unread list is no empty one. `providers`: the servers and providers, for the
- * rows of step 2 and for step 3. `launch`: step 4's line. */
+ * rows of step 2 and for step 3. `launch`: step 4's line. A local model stays
+ * known; that there is none is said only when the newest reads went well. */
 export function whatIsKnown(
   { backends, pools, routes }: SetupLists,
   localModel: boolean,
   hostedForAgents: boolean,
 ): { providers: boolean; launch: boolean; stepTwoError: string; stepThreeError: string } {
+  const fresh = (list: ListRead) => list.read && list.error === null;
   return {
     providers: backends.read,
     // The route's box counts only without a local model, for a provider.
-    launch: backends.read && pools.read && (localModel || !hostedForAgents || routes.read),
+    launch:
+      localModel || (fresh(backends) && fresh(pools) && (!hostedForAgents || fresh(routes))),
     stepTwoError: backends.error ?? pools.error ?? "",
     stepThreeError: (backends.read ? null : backends.error) ?? routes.error ?? "",
   };
@@ -132,11 +135,13 @@ const models = (n: number) => `${n} model${n === 1 ? "" : "s"}`;
 
 /** Each added model server, then each address that answers and is not added.
  * `pools` is `null` while the models were not read: an added server then has no
- * row, which would say that it has none. `addedAt` holds when a server was
- * added on this page. */
+ * row, which would say that it has none. `poolsOld`: the newest read of them
+ * failed, so a server without a model in the old list may have some.
+ * `addedAt` holds when a server was added on this page. */
 export function serverRows(
   backends: BackendView[],
   pools: PoolView[] | null,
+  poolsOld: boolean,
   looks: ModelServerLook[],
   addedAt: Record<string, number>,
   now: number,
@@ -163,7 +168,7 @@ export function serverRows(
             text: `The server at ${address} is added. All its models are turned off in Pools.`,
           };
     }
-    if (now - (addedAt[address] ?? -Infinity) < FIRST_MODELS_MS) {
+    if (poolsOld || now - (addedAt[address] ?? -Infinity) < FIRST_MODELS_MS) {
       return { ...row, ok: false, text: `The server at ${address} is added. Looking for its models…` };
     }
     return {

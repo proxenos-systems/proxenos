@@ -135,7 +135,14 @@
   let lists = $state(unreadLists());
 
   const rows = $derived(
-    serverRows(backends, lists.pools.read ? pools : null, looks, addedAt, now),
+    serverRows(
+      backends,
+      lists.pools.read ? pools : null,
+      lists.pools.error !== null,
+      looks,
+      addedAt,
+      now,
+    ),
   );
   const localModel = $derived(hasLocalModel(backends, pools));
 
@@ -692,10 +699,10 @@
   </span>
 {/snippet}
 
-<!-- A step's error. Its line is there without one too, so that an error does
-     not move the steps below. -->
+<!-- A step's error, one line as in step 1. The line is there without one too,
+     and a long one is cut, so that no error moves the steps below. -->
 {#snippet errorLine(text: string)}
-  <p class="error">{text || "\u00a0"}</p>
+  <p class="error error-slot" title={text}>{text}</p>
 {/snippet}
 
 <style>
@@ -785,8 +792,7 @@
      line, the Connect button and the empty reserved error line — is 97 px,
      and so is the one with a line beside its button, but 104 px at 880 px
      and less, where that line takes two rows; the connected form is
-     62.5 px. An error longer than one line still grows it (the residual, as
-     for Fleet's no-access slot). */
+     62.5 px. A longer error is cut to its line. */
   .step1-state {
     display: flow-root;
     min-height: 104px;

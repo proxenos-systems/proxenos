@@ -458,20 +458,35 @@ pub async fn daemon_connect(
 
 /// Whether a daemon listens on the socket path that every daemon of this user
 /// shares, whatever its state dir. A second one takes the path from the first
-/// (`proxenos_ipc::Listener::bind`), so the app starts none beside it.
+/// (`proxenos_ipc::Listener::bind`), so the app starts none beside it. An error
+/// is no answer: the page then starts none either.
 #[tauri::command]
-pub async fn daemon_socket_taken() -> bool {
+pub async fn daemon_socket_taken() -> Result<bool, AppError> {
     let uid = rustix::process::getuid().as_raw();
     someone_listens(&proxenos_ipc::default_socket_path(uid)).await
 }
 
-/// Whether anyone accepts a connection at `socket`. `WouldBlock` is Linux's
-/// answer for a listener whose queue is full.
-async fn someone_listens(socket: &Path) -> bool {
+/// Whether anyone accepts a connection at `socket`.
+async fn someone_listens(socket: &Path) -> Result<bool, AppError> {
     match tokio::net::UnixStream::connect(socket).await {
-        Ok(_) => true,
-        Err(e) => e.kind() == ErrorKind::WouldBlock,
+        Ok(_) => Ok(true),
+        Err(e) => refused_by_someone(e.kind()).ok_or_else(|| {
+            AppError::local(
+                "io",
+                format!("connect to daemon at {}: {e}", socket.display()),
+            )
+        }),
     }
+}
+
+/// Whether a connect that failed says that somebody listens, `None` where it
+/// does not say. `WouldBlock` is Linux's answer for a listener whose queue is
+/// full.
+fn refused_by_someone(kind: ErrorKind) -> Option<bool> {
+    if kind == ErrorKind::WouldBlock {
+        return Some(true);
+    }
+    nobody_listens(kind).then_some(false)
 }
 
 /// Report the current connection state. Pings an open session so a
@@ -735,11 +750,29 @@ mod tests {
     async fn a_listening_daemon_holds_the_shared_socket_path() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("shared.sock");
-        assert!(!someone_listens(&socket).await, "no socket");
+        assert!(!someone_listens(&socket).await.unwrap(), "no socket");
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-        assert!(someone_listens(&socket).await, "a daemon listens");
+        assert!(someone_listens(&socket).await.unwrap(), "a daemon listens");
         drop(listener);
-        assert!(!someone_listens(&socket).await, "a killed daemon's socket");
+        assert!(
+            !someone_listens(&socket).await.unwrap(),
+            "a killed daemon's socket"
+        );
+    }
+
+    /// No start on an error that does not say whether somebody listens.
+    #[tokio::test]
+    async fn a_shared_socket_that_cannot_be_asked_is_not_free() {
+        assert_eq!(refused_by_someone(ErrorKind::WouldBlock), Some(true));
+        for nobody in [ErrorKind::NotFound, ErrorKind::ConnectionRefused] {
+            assert_eq!(refused_by_someone(nobody), Some(false));
+        }
+        assert_eq!(refused_by_someone(ErrorKind::PermissionDenied), None);
+        // Longer than a socket's path may be: refused before anyone is asked.
+        let long = PathBuf::from(format!("/{}", "x".repeat(200)));
+        let err = someone_listens(&long).await.unwrap_err();
+        assert_eq!(err.code, "io");
+        assert!(err.message.contains("connect to daemon at"));
     }
 
     #[test]
