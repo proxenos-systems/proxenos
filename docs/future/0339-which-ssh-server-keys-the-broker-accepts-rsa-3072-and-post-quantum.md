@@ -6,7 +6,8 @@
 > **Trigger:** for part 2 (post-quantum keys): before a guest image or a built-in recipe carries OpenSSH 10.7 or newer,
 > since logins to servers with such a key would then fail (read in the code, not run), or at the first login refused with
 > `unsupported_hostkey_algorithm`. For part 1 (RSA from 3072 bits), apart from that: the decision to raise the minimum.
-> **Related:** `future/0106` (the RSA range today), `crates/proxenos-ssh-agent-broker/README.md`
+> **Related:** `future/0106` (the RSA range today), `future/0340` (a server key that an update adds),
+> `crates/proxenos-ssh-agent-broker/README.md`
 
 A sandbox signs in to an SSH server with a key that it never holds: the broker signs, if a grant names that server. The
 broker knows the server by its host key, and learns that key in two ways.

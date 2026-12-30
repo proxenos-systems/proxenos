@@ -60,8 +60,10 @@
 > `extension_malformed` on a `query`, `bound_connection_non_userauth`,
 > `malformed`/`wire` on a `SIGN_REQUEST`, `session_id_too_long`,
 > `bind_session_id_too_long`,
-> `invalid_user`, `algorithm_key_mismatch`, `bind_malformed`, or
-> `bind_session_id_empty` — read this entry before treating it as a bug.
+> `invalid_user`, `algorithm_key_mismatch`, `bind_malformed`,
+> `bind_signature_unsupported` (by an RSA key outside 2048 to 4096 bits),
+> or `bind_session_id_empty` — read this entry before treating it as a
+> bug.
 
 Item 8 also records a bind-limit reply difference, verified in
 `process_ext_session_bind` at `V_10_3_P1` and master snapshot `7fe3b24`.
@@ -94,6 +96,7 @@ successful bind without establishing a destination; the refusal is retained.
 | 11 | session-bind parsed to its last byte | ignore bytes after `is_forwarding` | a bind the broker verified carries bytes it never read; OpenSSH-identical; a client sending them is not OpenSSH |
 | 12 | bind session id non-empty | accept an empty id | a "verified" destination whose proof is a signature over nothing; the to-be-signed id can never match it anyway |
 | 13 | `user` and `namespace` use the grant format's renderable-scalar rule (gortyn/3.2, review C21 handoff) | accept control, bidi-format and line/paragraph separator scalars | `any_user` can admit text no explicit grant field can carry; parsed audit metadata can alter how its surrounding row renders |
+| 14 | a session-bind signature by an RSA host key counts only from 2048 to 4096 bits | take `ssh-key` 0.7's own range, 1024 to 8192 | a key under 2048 bits proves a destination; OpenSSH's own lower limit is 1024, and it allows up to 16384 |
 
 Every one of these is a refusal, never an acceptance: loosening can only
 widen what the operator's key signs, so each stays until a real client
