@@ -714,7 +714,7 @@ pub(crate) fn recipe(name: &str) -> HarnessRecipe {
         agent_brokering: false,
         agent_forward_target: None,
         agent_approval: proxenos_capabilities::AgentApproval::Deny,
-        agent_note: None,
+        agent_instructions: None,
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: "http://127.0.0.1:8080/v1".into(),
@@ -1181,7 +1181,7 @@ async fn no_setup_command_skips_the_exec_but_still_emits() {
     assert_eq!(count_kind(&h.audit, "recipe.launched").await, 1);
 }
 
-// ---- the note to the agent (future/0214) ------------------------------------
+// ---- the agent instructions (future/0214) -----------------------------------
 
 /// A report as `exec_in` gives it for a command that ended this way.
 fn exec_report(
@@ -1201,11 +1201,12 @@ fn exec_report(
     }
 }
 
-/// A recipe with a note and no setup, so its first exec is the note's.
-fn noted(name: &str, text: Option<&str>) -> HarnessRecipe {
+/// A recipe with agent instructions and no setup, so its first exec is the
+/// install command.
+fn with_instructions(name: &str, text: Option<&str>) -> HarnessRecipe {
     let mut r = recipe(name);
     r.setup_command = None;
-    r.agent_note = Some(proxenos_recipes::AgentNote {
+    r.agent_instructions = Some(proxenos_recipes::AgentInstructions {
         command: "place \"$PROXENOS_NOTE\"".into(),
         text: text.map(Into::into),
     });
@@ -1224,12 +1225,12 @@ async fn launched_payload(audit: &Arc<dyn AuditLog>) -> audit_proto::RecipeLaunc
     audit_proto::RecipeLaunchedPayload::decode(rows[0].payload.as_slice()).unwrap()
 }
 
-/// The text goes to the note's command, after the setup, as a variable of that
+/// The text goes to the install command, after the setup, as a variable of that
 /// one exec: whole, line breaks included, and nowhere in the sandbox's spec.
 #[tokio::test]
-async fn a_note_runs_after_the_setup_with_its_text_in_that_execs_env() {
+async fn the_install_command_runs_after_the_setup_with_its_text_in_that_execs_env() {
     for (text, want) in [
-        (None, proxenos_recipes::DEFAULT_AGENT_NOTE_TEXT),
+        (None, proxenos_recipes::DEFAULT_AGENT_INSTRUCTIONS_TEXT),
         (
             Some("two\nlines, a \"quote\" and $HOME"),
             "two\nlines, a \"quote\" and $HOME",
@@ -1238,8 +1239,8 @@ async fn a_note_runs_after_the_setup_with_its_text_in_that_execs_env() {
     ] {
         let fake = Arc::new(FakeSandboxRegistry::new(0));
         let h = harness(Some(fake.clone())).await;
-        let mut r = noted("noted", text);
-        r.setup_command = recipe("noted").setup_command;
+        let mut r = with_instructions("with-instructions", text);
+        r.setup_command = recipe("with-instructions").setup_command;
         let id = h.recipes.register_recipe(r, h.session).await.unwrap();
         let outcome = recipe_launch(&h.kernel, h.user, h.session, id, params())
             .await
@@ -1251,36 +1252,36 @@ async fn a_note_runs_after_the_setup_with_its_text_in_that_execs_env() {
             execs[0].1.env.is_empty(),
             "the setup is not handed the text"
         );
-        let note = &execs[1].1;
+        let install = &execs[1].1;
         assert_eq!(
-            note.argv,
+            install.argv,
             ["/bin/sh", "-e", "-c", "place \"$PROXENOS_NOTE\""]
         );
-        assert_eq!(note.env.len(), 1);
-        assert_eq!(note.env[0].name, "PROXENOS_NOTE");
-        match &note.env[0].value {
+        assert_eq!(install.env.len(), 1);
+        assert_eq!(install.env[0].name, "PROXENOS_NOTE");
+        match &install.env[0].value {
             EnvValue::Literal(text) => assert_eq!(text, want),
             other => panic!("expected the text, got {other:?}"),
         }
-        assert_eq!(note.wall_time, Duration::from_secs(60));
+        assert_eq!(install.wall_time, Duration::from_secs(60));
         assert!(
             !fake.creates.lock().unwrap()[0]
                 .spec_env_names
                 .contains(&"PROXENOS_NOTE".to_string()),
             "the text is no variable of the sandbox"
         );
-        assert_eq!(outcome.agent_note.unwrap().result.as_str(), "ran");
+        assert_eq!(outcome.agent_instructions.unwrap().result.as_str(), "ran");
         let row = launched_payload(&h.audit).await;
-        assert_eq!(row.agent_note_result, "ran");
-        assert_eq!(row.agent_note_exit_code, Some(0));
+        assert_eq!(row.agent_instructions_result, "ran");
+        assert_eq!(row.agent_instructions_exit_code, Some(0));
     }
 }
 
-/// Whatever becomes of the note's command, the launch goes on, and its row and
-/// its outcome say how the note ended. The log and the audit rows hold neither
-/// what the command printed nor the note's text.
+/// Whatever becomes of the install command, the launch goes on, and its row and
+/// its outcome say how it ended. The log and the audit rows hold neither what the
+/// command printed nor the text.
 #[tokio::test]
-async fn a_note_that_fails_never_fails_the_launch() {
+async fn an_install_command_that_fails_never_fails_the_launch() {
     use proxenos_sandbox::TerminationReason;
     type Case = (
         &'static str,
@@ -1342,7 +1343,10 @@ async fn a_note_that_fails_never_fails_the_launch() {
         let (log, guard) = Log::start();
         let id = h
             .recipes
-            .register_recipe(noted("noted", Some("OWNTEXT")), h.session)
+            .register_recipe(
+                with_instructions("with-instructions", Some("OWNTEXT")),
+                h.session,
+            )
             .await
             .unwrap();
         let outcome = recipe_launch(&h.kernel, h.user, h.session, id, params())
@@ -1357,7 +1361,7 @@ async fn a_note_that_fails_never_fails_the_launch() {
         assert_eq!(warns.len(), 1, "{what}: {log}");
         for named in [
             id.0.to_string(),
-            "recipe=noted".into(),
+            "recipe=with-instructions".into(),
             outcome.sandbox.id.to_string(),
             format!("exit_code={exit_code:?}"),
             detail.into(),
@@ -1368,16 +1372,21 @@ async fn a_note_that_fails_never_fails_the_launch() {
             !log.contains("SECRET") && !log.contains("OWNTEXT"),
             "{what}: {log}"
         );
-        let note = outcome.agent_note.expect("the outcome names the note");
-        assert_eq!(note.result.as_str(), word, "{what}");
-        assert_eq!(note.exit_code, exit_code, "{what}");
-        assert!(note.detail.contains(detail), "{what}: {}", note.detail);
+        let report = outcome
+            .agent_instructions
+            .expect("the outcome names the install command");
+        assert_eq!(report.result.as_str(), word, "{what}");
+        assert_eq!(report.exit_code, exit_code, "{what}");
+        assert!(report.detail.contains(detail), "{what}: {}", report.detail);
         if printed {
-            assert_eq!(note.stderr, b"SECRET", "{what}: the caller sees the output");
+            assert_eq!(
+                report.stderr, b"SECRET",
+                "{what}: the caller sees the output"
+            );
         }
         let row = launched_payload(&h.audit).await;
-        assert_eq!(row.agent_note_result, word, "{what}");
-        assert_eq!(row.agent_note_exit_code, exit_code, "{what}");
+        assert_eq!(row.agent_instructions_result, word, "{what}");
+        assert_eq!(row.agent_instructions_exit_code, exit_code, "{what}");
         let rows = h.audit.query(AuditQuery::default()).await.unwrap();
         assert!(rows.len() > 1, "{what}: more than the launch's row");
         for row in rows {
@@ -1393,13 +1402,13 @@ async fn a_note_that_fails_never_fails_the_launch() {
 /// A lost control channel is a lost sandbox, as in the setup: that does end the
 /// launch.
 #[tokio::test]
-async fn a_channel_lost_during_the_note_fails_the_launch() {
+async fn a_channel_lost_during_the_install_command_fails_the_launch() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
     fake.answer_next_exec(Err(SandboxError::Backend("channel closed".into())));
     let h = harness(Some(fake.clone())).await;
     let id = h
         .recipes
-        .register_recipe(noted("noted", None), h.session)
+        .register_recipe(with_instructions("with-instructions", None), h.session)
         .await
         .unwrap();
     let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
@@ -1426,7 +1435,7 @@ async fn launch_never_ready(
     let h = harness(Some(fake.clone())).await;
     let id = h
         .recipes
-        .register_recipe(noted("never-ready", None), h.session)
+        .register_recipe(with_instructions("never-ready", None), h.session)
         .await
         .unwrap();
     let result = {
@@ -1456,30 +1465,30 @@ async fn launch_never_ready(
 }
 
 /// A recipe without a setup does not wait for its sandbox today, so a boot that
-/// takes longer than the wait must not fail its launch because of the note.
+/// takes longer than the wait must not fail its launch because of the instructions.
 #[tokio::test]
-async fn a_note_in_a_sandbox_that_is_not_ready_in_time_leaves_the_launch() {
+async fn an_install_command_in_a_sandbox_that_is_not_ready_in_time_leaves_the_launch() {
     let (h, launched) = launch_never_ready(false).await;
-    let note = launched
+    let report = launched
         .expect("a slow boot is no failed launch")
-        .agent_note
+        .agent_instructions
         .unwrap();
-    assert_eq!(note.result.as_str(), "failed");
-    assert_eq!(note.exit_code, None);
+    assert_eq!(report.result.as_str(), "failed");
+    assert_eq!(report.exit_code, None);
     assert!(
-        note.detail.contains("not ready within 30 seconds"),
+        report.detail.contains("not ready within 30 seconds"),
         "{}",
-        note.detail
+        report.detail
     );
     let row = launched_payload(&h.audit).await;
-    assert_eq!(row.agent_note_result, "failed");
-    assert_eq!(row.agent_note_exit_code, None);
+    assert_eq!(row.agent_instructions_result, "failed");
+    assert_eq!(row.agent_instructions_exit_code, None);
 }
 
 /// Its counterpart: the sandbox ended during that wait, so there is nothing to
 /// hand back.
 #[tokio::test]
-async fn a_note_in_a_sandbox_that_has_ended_fails_the_launch() {
+async fn an_install_command_in_a_sandbox_that_has_ended_fails_the_launch() {
     let (h, launched) = launch_never_ready(true).await;
     let err = launched.expect_err("the sandbox is gone");
     assert!(
@@ -1497,8 +1506,8 @@ async fn a_channel_gone_after_the_setup_fails_the_launch_at_once() {
     fake.answer_next_exec(Ok(exec_report(Some(0), None, b"")));
     fake.answer_next_exec(Err(SandboxError::NotFound));
     let h = harness(Some(fake.clone())).await;
-    let mut r = noted("noted", None);
-    r.setup_command = recipe("noted").setup_command;
+    let mut r = with_instructions("with-instructions", None);
+    r.setup_command = recipe("with-instructions").setup_command;
     let id = h.recipes.register_recipe(r, h.session).await.unwrap();
     let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
         .await
@@ -1508,11 +1517,11 @@ async fn a_channel_gone_after_the_setup_fails_the_launch_at_once() {
         "{err}"
     );
     let execs = fake.execs.lock().unwrap().len();
-    assert_eq!(execs, 2, "the setup, and the note once");
+    assert_eq!(execs, 2, "the setup, and the install command once");
     assert_eq!(count_kind(&h.audit, "recipe.launched").await, 0);
 }
 
-/// The ends of a note's command that say nothing about the sandbox or the
+/// The ends of an install command that say nothing about the sandbox or the
 /// launch's caller.
 fn ends_that_say_nothing() -> [(&'static str, Result<ExecutionReport, SandboxError>); 3] {
     use proxenos_sandbox::TerminationReason::WallClockExceeded;
@@ -1532,7 +1541,7 @@ fn ends_that_say_nothing() -> [(&'static str, Result<ExecutionReport, SandboxErr
 /// A launch whose caller left before such an end is not reported as launched,
 /// and the stop records that it ended the launch.
 #[tokio::test]
-async fn a_note_whose_caller_left_with_it_fails_the_launch() {
+async fn an_install_command_whose_caller_left_with_it_fails_the_launch() {
     for (what, answer) in ends_that_say_nothing() {
         let fake = Arc::new(FakeSandboxRegistry::new(0));
         fake.answer_next_exec(answer);
@@ -1540,7 +1549,7 @@ async fn a_note_whose_caller_left_with_it_fails_the_launch() {
         let h = harness(Some(fake.clone())).await;
         let id = h
             .recipes
-            .register_recipe(noted("noted", None), h.session)
+            .register_recipe(with_instructions("with-instructions", None), h.session)
             .await
             .unwrap();
         let stop = proxenos_sandbox::ExecStop::new();
@@ -1558,7 +1567,7 @@ async fn a_note_whose_caller_left_with_it_fails_the_launch() {
 
 /// The same for a sandbox that ended before such an end.
 #[tokio::test]
-async fn a_note_whose_sandbox_ended_with_it_fails_the_launch() {
+async fn an_install_command_whose_sandbox_ended_with_it_fails_the_launch() {
     for (what, answer) in ends_that_say_nothing() {
         let fake = Arc::new(FakeSandboxRegistry::new(0));
         fake.answer_next_exec(answer);
@@ -1566,7 +1575,7 @@ async fn a_note_whose_sandbox_ended_with_it_fails_the_launch() {
         let h = harness(Some(fake.clone())).await;
         let id = h
             .recipes
-            .register_recipe(noted("noted", None), h.session)
+            .register_recipe(with_instructions("with-instructions", None), h.session)
             .await
             .unwrap();
         let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
@@ -1583,7 +1592,7 @@ async fn a_note_whose_sandbox_ended_with_it_fails_the_launch() {
 /// A row that cannot be read does not say that the sandbox has ended, so the
 /// launch goes on.
 #[tokio::test]
-async fn a_note_whose_sandbox_row_cannot_be_read_leaves_the_launch() {
+async fn an_install_command_whose_sandbox_row_cannot_be_read_leaves_the_launch() {
     use proxenos_sandbox::TerminationReason::WallClockExceeded;
     for (what, answer, word) in [
         (
@@ -1599,36 +1608,40 @@ async fn a_note_whose_sandbox_row_cannot_be_read_leaves_the_launch() {
         let h = harness(Some(fake.clone())).await;
         let id = h
             .recipes
-            .register_recipe(noted("noted", None), h.session)
+            .register_recipe(with_instructions("with-instructions", None), h.session)
             .await
             .unwrap();
         let outcome = recipe_launch(&h.kernel, h.user, h.session, id, params())
             .await
             .unwrap_or_else(|e| panic!("{what} failed the launch: {e}"));
-        assert_eq!(outcome.agent_note.unwrap().result.as_str(), word, "{what}");
+        assert_eq!(
+            outcome.agent_instructions.unwrap().result.as_str(),
+            word,
+            "{what}"
+        );
         let row = launched_payload(&h.audit).await;
-        assert_eq!(row.agent_note_result, word, "{what}");
+        assert_eq!(row.agent_instructions_result, word, "{what}");
     }
 }
 
-/// A recipe without a note runs no second exec and says nothing about one.
+/// A recipe without agent instructions runs no second exec and says nothing about one.
 #[tokio::test]
-async fn a_recipe_without_a_note_reports_none() {
+async fn a_recipe_without_agent_instructions_reports_none() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));
     let h = harness(Some(fake.clone())).await;
     let id = h
         .recipes
-        .register_recipe(recipe("no-note"), h.session)
+        .register_recipe(recipe("no-instructions"), h.session)
         .await
         .unwrap();
     let outcome = recipe_launch(&h.kernel, h.user, h.session, id, params())
         .await
         .unwrap();
-    assert_eq!(outcome.agent_note, None);
+    assert_eq!(outcome.agent_instructions, None);
     assert_eq!(fake.execs.lock().unwrap().len(), 1, "the setup alone");
     let row = launched_payload(&h.audit).await;
-    assert_eq!(row.agent_note_result, "");
-    assert_eq!(row.agent_note_exit_code, None);
+    assert_eq!(row.agent_instructions_result, "");
+    assert_eq!(row.agent_instructions_exit_code, None);
 }
 
 #[tokio::test]

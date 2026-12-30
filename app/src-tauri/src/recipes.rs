@@ -27,7 +27,7 @@
 use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
 use crate::types::{
-    AgentNoteView, AllowedDestinationView, AppError, CredentialHandleRefView,
+    AgentInstructionsView, AllowedDestinationView, AppError, CredentialHandleRefView,
     EgressGroupPresenceView, EgressGroupToggleView, EgressGroupView, EndpointConfigView,
     EnvVarView, LaunchMountArg, LaunchPlanView, LaunchRoleView, MemoryOvercommit,
     RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView, RecipeWriteCheck,
@@ -43,7 +43,7 @@ use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_recipes::codec::{mount_role_to_proto, proto_to_recipe, recipe_to_proto};
 use proxenos_recipes::types::{
-    AgentNote, EndpointConfig, HarnessRecipe, MountRole, RecipeEnvEntry, RecipeMount,
+    AgentInstructions, EndpointConfig, HarnessRecipe, MountRole, RecipeEnvEntry, RecipeMount,
     api_flavor_from_str, api_flavor_str, lifetime_from_str, lifetime_str, mount_role_from_str,
     mount_role_str,
 };
@@ -154,10 +154,13 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
         agent_brokering: r.agent_brokering,
         agent_forward_target: r.agent_forward_target.clone(),
         agent_approval: r.agent_approval.as_str().to_owned(),
-        agent_note: r.agent_note.as_ref().map(|n| AgentNoteView {
-            command: n.command.clone(),
-            text: n.text.clone(),
-        }),
+        agent_instructions: r
+            .agent_instructions
+            .as_ref()
+            .map(|n| AgentInstructionsView {
+                command: n.command.clone(),
+                text: n.text.clone(),
+            }),
         credential_handles: r
             .credential_handles
             .iter()
@@ -285,7 +288,7 @@ fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
         // malformed DTO, refused before any daemon mutation.
         agent_approval: AgentApproval::from_str_exact(&v.agent_approval)
             .ok_or_else(|| bad(format!("unknown agent approval rung: {}", v.agent_approval)))?,
-        agent_note: v.agent_note.as_ref().map(|n| AgentNote {
+        agent_instructions: v.agent_instructions.as_ref().map(|n| AgentInstructions {
             command: n.command.clone(),
             text: n.text.clone(),
         }),
@@ -2353,27 +2356,27 @@ mod tests {
         );
     }
 
-    /// A save from the app keeps the note as it was, in each of its states, and
+    /// A save from the app keeps the instructions as they were, in each state, and
     /// with it the recipe's content hash (`future/0214`).
     #[test]
-    fn recipe_editor_keeps_the_agent_note_it_does_not_show() {
+    fn recipe_editor_keeps_the_agent_instructions_it_does_not_show() {
         for text in [None, Some(""), Some("my own\ntext")] {
             let mut recipe = proxenos_recipes::claude_code_broker_recipe();
-            recipe.agent_note = Some(AgentNote {
-                command: "printf '%s\\n' \"$PROXENOS_NOTE\" > note.md".into(),
+            recipe.agent_instructions = Some(AgentInstructions {
+                command: "printf '%s\\n' \"$PROXENOS_NOTE\" > instructions.md".into(),
                 text: text.map(Into::into),
             });
             let returned = view_to_recipe(&recipe_view(&recipe).unwrap()).unwrap();
-            assert_eq!(returned.agent_note, recipe.agent_note);
+            assert_eq!(returned.agent_instructions, recipe.agent_instructions);
             assert_eq!(
                 proxenos_recipes::content_hash(&returned).unwrap(),
                 proxenos_recipes::content_hash(&recipe).unwrap(),
             );
         }
         let mut without = proxenos_recipes::claude_code_broker_recipe();
-        without.agent_note = None;
+        without.agent_instructions = None;
         let returned = view_to_recipe(&recipe_view(&without).unwrap()).unwrap();
-        assert_eq!(returned.agent_note, None);
+        assert_eq!(returned.agent_instructions, None);
     }
 
     // ---- the editor's CPU ladder (operator ruling, 2026-10-01) ----

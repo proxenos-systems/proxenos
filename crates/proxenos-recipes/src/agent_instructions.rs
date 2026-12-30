@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The note to the agent (`future/0214`): its default text, and one command
-//! per agent that puts a text where that agent reads standing notes.
+//! The agent instructions (`future/0214`): their default text, and one command
+//! per agent that puts a text where that agent reads standing instructions.
 //!
-//! A command gets the text in [`AGENT_NOTE_ENV`] and runs in the sandbox as
+//! A command gets the text in [`AGENT_INSTRUCTIONS_ENV`] and runs in the sandbox as
 //! `/bin/sh -e -c <command>`, at every launch, after the setup. It writes a file
 //! or a value of our own in the agent's own folder, never over a text of the
 //! user's and never in the workspace. If that folder is a link, the write
 //! follows it. A recipe holds a copy of its command, which the user can read and
 //! change; it holds the text only if the user wrote one.
 
-use crate::types::AgentNote;
+use crate::types::AgentInstructions;
 
-/// The variable that hands the text to a note's command. It is a variable of
+/// The variable that hands the text to the install command. It is a variable of
 /// that one exec, sent over the control channel, so it may hold spaces and line
 /// breaks. A variable of the sandbox could not: it rides the kernel command line.
-pub const AGENT_NOTE_ENV: &str = "PROXENOS_NOTE";
+pub const AGENT_INSTRUCTIONS_ENV: &str = "PROXENOS_NOTE";
 
 /// The default text. A recipe never stores it: the launch sends the one of the
 /// proxd that runs. The two paths are pinned against the names proxd writes.
-pub const DEFAULT_AGENT_NOTE_TEXT: &str = "\
+pub const DEFAULT_AGENT_INSTRUCTIONS_TEXT: &str = "\
 This text is from Proxenos. If the folder /run/proxenos does not exist, ignore this text.
 You are working in a Proxenos sandbox. Your user decides which servers, keys and network hosts you may use, so some requests are refused.
 When SSH, Git over SSH or an SSH signature fails, read /run/proxenos/agent-refusal before you try anything else.
@@ -73,7 +73,7 @@ open(last, "w", newline="").write(new)'"#;
 
 /// A command that Proxenos ships, and the agent it is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgentNotePreset {
+pub struct AgentInstructionsPreset {
     /// The agent's name, as the recipe editor shows it.
     pub agent: &'static str,
     /// The command, word for word as a recipe stores it.
@@ -81,29 +81,31 @@ pub struct AgentNotePreset {
 }
 
 /// Every command that Proxenos ships, in the order a menu shows them.
-pub const AGENT_NOTE_PRESETS: [AgentNotePreset; 4] = [
-    AgentNotePreset {
+pub const AGENT_INSTRUCTIONS_PRESETS: [AgentInstructionsPreset; 4] = [
+    AgentInstructionsPreset {
         agent: "Claude Code",
         command: CLAUDE_CODE,
     },
-    AgentNotePreset {
+    AgentInstructionsPreset {
         agent: "OpenCode",
         command: OPENCODE,
     },
-    AgentNotePreset {
+    AgentInstructionsPreset {
         agent: "Pi",
         command: PI,
     },
-    AgentNotePreset {
+    AgentInstructionsPreset {
         agent: "Hermes",
         command: HERMES,
     },
 ];
 
-impl AgentNote {
+impl AgentInstructions {
     /// The text a launch hands to the command: the user's own, or the default.
     pub fn text_or_default(&self) -> &str {
-        self.text.as_deref().unwrap_or(DEFAULT_AGENT_NOTE_TEXT)
+        self.text
+            .as_deref()
+            .unwrap_or(DEFAULT_AGENT_INSTRUCTIONS_TEXT)
     }
 }
 
@@ -129,23 +131,27 @@ mod tests {
                 proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME
             ),
         ] {
-            assert!(DEFAULT_AGENT_NOTE_TEXT.contains(&path), "{path}");
+            assert!(DEFAULT_AGENT_INSTRUCTIONS_TEXT.contains(&path), "{path}");
         }
-        assert!(!DEFAULT_AGENT_NOTE_TEXT.ends_with('\n'));
+        assert!(!DEFAULT_AGENT_INSTRUCTIONS_TEXT.ends_with('\n'));
     }
 
     #[test]
     fn every_shipped_command_passes_the_recipes_own_check() {
-        for preset in AGENT_NOTE_PRESETS {
+        for preset in AGENT_INSTRUCTIONS_PRESETS {
             let recipe = crate::HarnessRecipe {
-                agent_note: Some(AgentNote {
+                agent_instructions: Some(AgentInstructions {
                     command: preset.command.into(),
                     text: None,
                 }),
                 ..crate::claude_code_broker_recipe()
             };
             recipe.validate().expect(preset.agent);
-            assert!(preset.command.contains(AGENT_NOTE_ENV), "{}", preset.agent);
+            assert!(
+                preset.command.contains(AGENT_INSTRUCTIONS_ENV),
+                "{}",
+                preset.agent
+            );
         }
     }
 
@@ -169,7 +175,7 @@ mod tests {
             Command::new("/bin/sh")
                 .args(["-e", "-c", command])
                 .env("HOME", home)
-                .env(AGENT_NOTE_ENV, text)
+                .env(AGENT_INSTRUCTIONS_ENV, text)
                 .output()
                 .expect("/bin/sh runs")
         }
@@ -334,7 +340,7 @@ mod tests {
                 Command::new("/bin/sh")
                     .args(["-e", "-c", &command])
                     .env("HERMES_HOME", home.path())
-                    .env(AGENT_NOTE_ENV, text)
+                    .env(AGENT_INSTRUCTIONS_ENV, text)
                     .output()
                     .unwrap()
             };

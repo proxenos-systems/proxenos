@@ -103,16 +103,17 @@ message SetupCommandProto {
   repeated string argv = 1;
 }
 
-// The note to the agent (future/0214): a text for the agent that runs in the
-// sandbox, and the command that puts it where that agent reads standing notes.
+// The agent instructions (future/0214): a text for the agent that runs in the
+// sandbox, and the command that puts it where that agent reads standing
+// instructions.
 // The launch runs the command after the setup, as `/bin/sh -e -c <command>`,
 // with the text in that one exec's PROXENOS_NOTE variable. A failed command
 // never fails the launch.
-message AgentNoteProto {
+message AgentInstructionsProto {
   string command = 1;              // required, not blank
   // Absent = the default text of the proxd that launches, never a copy of it,
   // so a later default reaches a stored recipe with its hash unchanged.
-  // "" = no text (the command still runs and empties an earlier note).
+  // "" = no text (the command still runs and empties an earlier text).
   // Anything else = the user's own text.
   optional string text = 2;
 }
@@ -152,7 +153,7 @@ message HarnessRecipeProto {
   // forwarding door never asks: the key-holding seat's verdict is remote, and
   // its tenant never prompts); an unknown rung is refused on decode.
   proxenos.capabilities.v1.AgentApprovalProto agent_approval = 27;
-  // future/0214: absent = no note step, which is what every descriptor from
+  // future/0214: absent = none, which is what every descriptor from
   // before the field decodes to, with its content hash unchanged.
-  AgentNoteProto agent_note = 28;
+  AgentInstructionsProto agent_instructions = 28;
 }

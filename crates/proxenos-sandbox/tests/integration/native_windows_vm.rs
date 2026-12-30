@@ -408,9 +408,9 @@ async fn vm_create_exec_destroy_round_trip() {
         "/etc/os-release did not look like Debian trixie: {os}"
     );
 
-    // Real exec round-trip #3: a variable of this one exec arrives whole. A
-    // recipe's note to the agent is handed over like this (future/0214), with
-    // spaces, quotes and line breaks, which no kernel command line could carry.
+    // Real exec round-trip #3: a variable of this one exec arrives whole. The
+    // text of a recipe's agent instructions is handed over like this (future/0214),
+    // with spaces, quotes and line breaks, which no kernel command line could carry.
     let text = "one \"two\" 'three' $HOME `id` %s \\n a=b\n\n  line three";
     let read_back = |env| ExecCommand {
         argv: vec![

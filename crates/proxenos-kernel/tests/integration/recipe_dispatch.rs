@@ -25,13 +25,13 @@ fn register_frame(req_id: u64, cap: &str, name: &str) -> proto::ClientFrame {
     register_recipe_frame(req_id, cap, &recipe(name))
 }
 
-/// [`recipe`] with a note to the agent and no setup, so its launch's first exec
-/// is the note's (`future/0214`).
-fn noted(name: &str) -> proxenos_recipes::HarnessRecipe {
+/// [`recipe`] with agent instructions and no setup, so its launch's first exec
+/// is the install command (`future/0214`).
+fn with_instructions(name: &str) -> proxenos_recipes::HarnessRecipe {
     proxenos_recipes::HarnessRecipe {
         setup_command: None,
-        agent_note: Some(proxenos_recipes::AgentNote {
-            command: "place the note".into(),
+        agent_instructions: Some(proxenos_recipes::AgentInstructions {
+            command: "install the text".into(),
             text: None,
         }),
         ..recipe(name)
@@ -180,15 +180,20 @@ async fn recipe_register_get_list_remove_round_trip() {
         Some(proto::server_frame::Body::ListRecipes(r)) => {
             assert_eq!(r.recipes.len(), 1);
             assert_eq!(r.recipes[0].name, "wire-recipe");
-            // future/0214: beside the recipes, what this proxd puts in a note.
-            let defaults = r.agent_note_defaults.expect("the note's defaults");
-            assert_eq!(defaults.text, proxenos_recipes::DEFAULT_AGENT_NOTE_TEXT);
+            // future/0214: beside the recipes, what this proxd ships as instructions.
+            let defaults = r
+                .agent_instructions_defaults
+                .expect("the shipped instructions");
+            assert_eq!(
+                defaults.text,
+                proxenos_recipes::DEFAULT_AGENT_INSTRUCTIONS_TEXT
+            );
             let sent: Vec<(&str, &str)> = defaults
                 .presets
                 .iter()
                 .map(|p| (p.agent.as_str(), p.command.as_str()))
                 .collect();
-            let shipped: Vec<(&str, &str)> = proxenos_recipes::AGENT_NOTE_PRESETS
+            let shipped: Vec<(&str, &str)> = proxenos_recipes::AGENT_INSTRUCTIONS_PRESETS
                 .iter()
                 .map(|p| (p.agent, p.command))
                 .collect();
@@ -350,18 +355,25 @@ async fn launch_recipe_over_the_wire() {
             assert!(!r.network_policy_capability_id.is_empty());
             assert!(!r.exec_capability_id.is_empty());
             assert_eq!(r.entrypoint, vec!["claude"]);
-            assert_eq!(r.agent_note_report, None, "the recipe has no note");
+            assert_eq!(
+                r.agent_instructions_report, None,
+                "the recipe has no instructions"
+            );
         }
         other => panic!("expected LaunchRecipe, got {other:?}"),
     }
     assert_eq!(fake.creates.lock().unwrap().len(), 1);
 
-    // A recipe with a note to the agent that fails (future/0214): the launch is
-    // answered all the same, and says how the note ended.
-    conn.send(&register_recipe_frame(6, &cap, &noted("wire-note")))
-        .await
-        .unwrap();
-    let noted_id = match recv_frame(&mut conn).await.body {
+    // A recipe whose install command fails (future/0214): the launch is answered
+    // all the same, and says how that command ended.
+    conn.send(&register_recipe_frame(
+        6,
+        &cap,
+        &with_instructions("wire-instructions"),
+    ))
+    .await
+    .unwrap();
+    let instructed_id = match recv_frame(&mut conn).await.body {
         Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
         other => panic!("expected RegisterRecipe, got {other:?}"),
     };
@@ -375,11 +387,13 @@ async fn launch_recipe_over_the_wire() {
         wall_time_elapsed: std::time::Duration::ZERO,
         peak_memory_bytes: 0,
     }));
-    conn.send(&launch(7, cap.clone(), noted_id)).await.unwrap();
+    conn.send(&launch(7, cap.clone(), instructed_id))
+        .await
+        .unwrap();
     match recv_frame(&mut conn).await.body {
         Some(proto::server_frame::Body::LaunchRecipe(r)) => assert_eq!(
-            r.agent_note_report,
-            Some(proto::AgentNoteReportProto {
+            r.agent_instructions_report,
+            Some(proto::AgentInstructionsReportProto {
                 result: "failed".into(),
                 exit_code: Some(4),
                 detail: String::new(),
@@ -968,12 +982,12 @@ async fn a_shutdown_mid_setup_stops_it_and_answers_only_unavailable() {
     assert!(shutdown_mid_setup(0, false).await.is_none());
 }
 
-/// The same for the note to the agent (`future/0214`): a stop is no failed note,
+/// The same for the agent instructions (`future/0214`): a stop is no failed command,
 /// so it ends the launch.
 #[tokio::test]
-async fn a_shutdown_mid_note_stops_it_and_answers_only_unavailable() {
-    let noted = noted("shutdown-note");
-    assert!(shutdown_mid_exec(&noted, 0, false).await.is_none());
+async fn a_shutdown_mid_install_command_stops_it_and_answers_only_unavailable() {
+    let recipe = with_instructions("shutdown-instructions");
+    assert!(shutdown_mid_exec(&recipe, 0, false).await.is_none());
 }
 
 /// owed/release-readiness/t13/03: a launch whose setup finished during

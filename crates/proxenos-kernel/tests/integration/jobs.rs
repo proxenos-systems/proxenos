@@ -160,8 +160,8 @@ async fn submit_launch_jobs_complete_fail_and_list_in_order() {
     h.shutdown().await;
 }
 
-/// A full session of finished launches, each with a setup command and a note to
-/// the agent that printed 1 MiB each: `job_list` sends them all, results
+/// A full session of finished launches, each with a setup command and an
+/// install command that printed 1 MiB each: `job_list` sends them all, results
 /// included, in one frame. Uncut that is 512 MiB, and the answer would be a
 /// closed connection. Each report keeps the end of the output, and the setup's
 /// says how much is missing.
@@ -183,8 +183,8 @@ async fn a_full_list_of_launches_with_long_setup_output_still_fits_one_frame() {
     open_session(&mut conn).await;
     let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
     let mut chatty = recipe("chatty-setup");
-    chatty.agent_note = Some(proxenos_recipes::AgentNote {
-        command: "a chatty note".into(),
+    chatty.agent_instructions = Some(proxenos_recipes::AgentInstructions {
+        command: "a chatty install".into(),
         text: None,
     });
     conn.send(&proto::ClientFrame {
@@ -255,10 +255,10 @@ async fn a_full_list_of_launches_with_long_setup_output_still_fits_one_frame() {
             report.stdout_left_out,
             Some((PRINTED + b"last line".len() - stdout.len()) as u64)
         );
-        let note = launched.agent_note_report.unwrap();
-        assert_eq!(note.result, "ran");
-        assert_eq!(note.stdout.len() + note.stderr.len(), 1024);
-        assert!(note.stdout.ends_with(b"last line"));
+        let report = launched.agent_instructions_report.unwrap();
+        assert_eq!(report.result, "ran");
+        assert_eq!(report.stdout.len() + report.stderr.len(), 1024);
+        assert!(report.stdout.ends_with(b"last line"));
     }
 
     drop(conn);

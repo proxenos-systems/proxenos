@@ -2125,12 +2125,12 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     let cap = find_cap(&caps, "recipe_manage")?;
 
     let mut recipe_proto = no_internet_launch_recipe_proto("claude-code-live");
-    // future/0214: the note's text crosses the control channel as a variable of
+    // future/0214: the instructions' text crosses the control channel as a variable of
     // its one exec. This one holds what a kernel command line could not carry.
-    let note_text = "one \"two\" 'three' $HOME `id` %s \\n a=b\n\n  line three";
-    recipe_proto.agent_note = Some(recipes_proto::AgentNoteProto {
-        command: "printf '%s' \"$PROXENOS_NOTE\" > /harness/note.txt".into(),
-        text: Some(note_text.into()),
+    let own_text = "one \"two\" 'three' $HOME `id` %s \\n a=b\n\n  line three";
+    recipe_proto.agent_instructions = Some(recipes_proto::AgentInstructionsProto {
+        command: "printf '%s' \"$PROXENOS_NOTE\" > /harness/instructions.txt".into(),
+        text: Some(own_text.into()),
     });
     let expected_policy = recipe_proto.network_policy.clone();
     let recipe_id = recipe_register(&mut d, &cap, recipe_proto).await?;
@@ -2198,27 +2198,27 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
         );
         eprintln!("{test_name}: in-guest node {node_version}");
 
-        // ---- the note to the agent ran, and its text arrived whole ----
-        let note = launched
-            .agent_note_report
+        // ---- the install command ran, and its text arrived whole ----
+        let report = launched
+            .agent_instructions_report
             .clone()
-            .context("the launch reports the recipe's note")?;
+            .context("the launch reports the install command")?;
         anyhow::ensure!(
-            note.result == "ran" && note.exit_code == Some(0),
-            "the note was not placed: {note:?}"
+            report.result == "ran" && report.exit_code == Some(0),
+            "the instructions were not installed: {report:?}"
         );
         let read = sandbox_exec_when_ready(
             d,
             &launched.sandbox_id,
             &recipe_sh(
-                "cat /harness/note.txt && test -z \"${PROXENOS_NOTE+set}\"",
+                "cat /harness/instructions.txt && test -z \"${PROXENOS_NOTE+set}\"",
                 15_000,
             ),
             &launched.exec_capability_id,
         )
         .await?;
         anyhow::ensure!(
-            read.exit_code == 0 && read.stdout == note_text.as_bytes(),
+            read.exit_code == 0 && read.stdout == own_text.as_bytes(),
             "the text changed on its way, or reached another exec: {read:?}"
         );
 
@@ -2341,9 +2341,9 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
         "recipe.launched must link recipe → sandbox → the issued capability ids"
     );
     anyhow::ensure!(
-        launched_payload.agent_note_result == "ran"
-            && launched_payload.agent_note_exit_code == Some(0),
-        "recipe.launched must say how the note ended: {launched_payload:?}"
+        launched_payload.agent_instructions_result == "ran"
+            && launched_payload.agent_instructions_exit_code == Some(0),
+        "recipe.launched must say how the install command ended: {launched_payload:?}"
     );
     store.close().await;
     Ok(())

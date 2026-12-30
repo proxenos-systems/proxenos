@@ -577,11 +577,11 @@ fn default_agent_approval() -> String {
     "deny".to_owned()
 }
 
-/// A recipe's note to the agent (`future/0214`): the command that puts it in
-/// place, and its text.
+/// A recipe's agent instructions (`future/0214`): the command that installs
+/// them, and their text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
-pub struct AgentNoteView {
+pub struct AgentInstructionsView {
     /// Run in the sandbox at every launch, after the setup command.
     pub command: String,
     /// `None` = the default text of the proxd that launches; `""` = no text;
@@ -645,10 +645,10 @@ pub struct RecipeView {
     /// rides verbatim, never narrowed.
     #[serde(default = "default_agent_approval")]
     pub agent_approval: String,
-    /// The note to the agent; `None` = the recipe has no note step. Carried
-    /// through a save unchanged: the editor has no control for it yet.
+    /// The agent instructions; `None` = the recipe has none. Carried through a
+    /// save unchanged: the editor has no control for them yet.
     #[serde(default)]
-    pub agent_note: Option<AgentNoteView>,
+    pub agent_instructions: Option<AgentInstructionsView>,
     pub credential_handles: Vec<CredentialHandleRefView>,
     pub endpoint_config: EndpointConfigView,
     /// `"session"` | `"one_shot"` (canonical `lifetime_str` set).
