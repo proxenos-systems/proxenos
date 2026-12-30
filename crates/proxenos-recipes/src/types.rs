@@ -492,10 +492,9 @@ fn validate_argv(
 // =============================================================================
 
 /// Stable label for a [`MountRole`] at the app/CLI boundary, derived from
-/// the wire enum number — never persisted or audited (recipe blobs store the
-/// proto number; the `recipe.*` audit kinds carry no role string). Renamed
-/// `project`/`work` → `workspace`/`harness` at v1.0/0.10.5: a purpose-naming
-/// label change, wire- and audit-safe.
+/// the wire enum number (recipe blobs store the number). The mount records of
+/// `recipe.launched` hold the same words, and the app finds a terminal's start
+/// folder by them, so a label is never renamed.
 pub fn mount_role_str(r: MountRole) -> &'static str {
     match r {
         MountRole::Workspace => "workspace",

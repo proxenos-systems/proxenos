@@ -470,11 +470,14 @@ auto-discovers the session's `recipe_manage` capability).
 ### A terminal on a running sandbox: `sandbox attach`
 
 `proxenos-test-client sandbox attach <sandbox>` opens the same interactive PTY
-the app's terminal pane does (tag 91), in the terminal you run it from:
+the app's terminal pane does (tag 91), in the terminal you run it from. The app
+starts the program in the workspace. `sandbox attach` starts it in `/`, where an
+agent cannot create files, unless `--cwd` names a folder:
 
 ```
 proxenos-test-client sandbox attach hermes-fn          # a shell (/bin/sh)
 proxenos-test-client sandbox attach 3e40 --arg hermes  # a program, by id prefix
+proxenos-test-client sandbox attach hermes-fn --cwd /workspace --arg hermes  # the same, in the workspace
 proxenos-test-client sandbox attach hermes-fn --tmux   # start or rejoin tmux session "main"
 proxenos-test-client sandbox attach --tmux=work hermes-fn  # session "work"
 ```
@@ -1095,8 +1098,11 @@ in. The guest login is a separate grant; the host's stays as it is.
   the macOS guest image). The pixi route is unverified.
 - Closing the terminal pane ends the running `claude` (no PTY reattach,
   `docs/future/0019`), but the conversation survives: attach again and
-  `/resume` reopens it. To keep an in-flight turn running across a closed
-  terminal, attach from the CLI with `--tmux` and run `claude` inside it
+  `/resume` reopens it. `/resume` lists the conversations of the folder
+  `claude` was started in. Those from before the app started it in the
+  workspace belong to `/`, where `sandbox attach <sandbox> --arg claude` still
+  starts it. To keep an in-flight turn running across a closed terminal,
+  attach from the CLI with `--tmux --cwd /workspace` and run `claude` inside it
   (§"A terminal on a running sandbox"); every Unix guest image ships tmux,
   and on the macOS guest the client puts its socket directly in `/run`, the
   guest's writable tmpfs (`future/0151`).
