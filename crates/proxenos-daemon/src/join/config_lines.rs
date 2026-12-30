@@ -349,7 +349,9 @@ pub fn no_relay_lines(
         "\n# This mesh has no relay. On EACH other machine, add this machine to its \
          config.toml (and\n# `lan_discovery = true` under [mesh] if that machine is a Mac), \
          and let this machine's address\n# through that machine's firewall:\n#\n\
-         # [[mesh.peers]]\n# endpoint_id = \"{}\"\n",
+         # [[mesh.peers]]\n# endpoint_id = \"{}\"\n#\n\
+         # Then restart the Proxenos daemon on that machine. It reads config.toml only when\n\
+         # it starts.\n",
         proxenos_types::hex(this_machine)
     );
     text
@@ -568,6 +570,14 @@ mod tests {
             };
             assert!(text.starts_with(&head), "is_mac={is_mac}:\n{text}");
             assert_eq!(text.matches("lan_discovery = true\n").count(), 1, "{text}");
+            // Last, and a comment: the lines are pasted whole.
+            assert!(
+                text.ends_with(
+                    "\"\n#\n# Then restart the Proxenos daemon on that machine. It reads \
+                     config.toml only when\n# it starts.\n"
+                ),
+                "{text}"
+            );
             assert!(
                 text.contains(&format!(
                     "endpoint_id = \"{}\"",
