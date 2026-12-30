@@ -386,6 +386,14 @@ starts on that file alone.
 Take `serve_signed_state` out of `config.toml` first: an older build does not
 start with a key that it does not know.
 
+**Update (2026-12-29, #1172):** an older build does not read `join.toml`
+either. A machine whose mesh is on by that file alone starts with the mesh off.
+With `enforce` at `audit` or `on`, or with `ssh_agent_forward_seat` set, it
+does not start. To keep the mesh on, first put what that file holds into
+`config.toml`: its coordinator as a `[[mesh.coordinators]]` entry, its
+entitlement address and suffixes under `[mesh.entitlement]`. If it holds
+neither, a line `[mesh]` is enough.
+
 ## 6. What is NOT a rollback
 
 **Deleting `grant-set.bin` does not disarm anything.** The installed set lives

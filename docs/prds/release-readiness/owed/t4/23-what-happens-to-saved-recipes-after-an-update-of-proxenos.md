@@ -35,5 +35,5 @@ Open questions, none decided:
 
 ## Candidate fix
 
-None chosen. Related: `future/0142` (two places to edit a recipe) and `future/0152` (an agent that releases faster than
-`proxd`).
+None chosen. Related: `future/0344` (one candidate for the button: the editor shows what differs, and the user takes it or
+leaves it), `future/0142` (two places to edit a recipe) and `future/0152` (an agent that releases faster than `proxd`).

@@ -893,7 +893,13 @@ core in a proprietary product, or running a closed modified service) can obtain 
 commercial license — see [`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md).
 
 **Trademarks.** The Proxenos name and logos are not covered by the code's licenses. See
-[`TRADEMARKS.md`](./TRADEMARKS.md).
+[`TRADEMARKS.md`](./TRADEMARKS.md). The agents, model servers and services named in this
+README and in the app, such as Claude Code, Pi and LM Studio, belong to their respective
+owners. Proxenos is not affiliated with them or endorsed by them.
+
+<!-- The sentence on other owners covers every agent, model server and service that we name,
+     so a new one needs no change here. If one of the three examples goes, take another that
+     we still name. -->
 
 **Contributing** requires signing the project CLA — see
 [`CONTRIBUTING.md`](./CONTRIBUTING.md) (outside pull requests are not accepted

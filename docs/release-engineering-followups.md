@@ -1279,6 +1279,9 @@ links here rather than carrying the detail inline.
   0.31.3, left the lock with `libcontainer`: ADR 0039.) Both are build inputs
   of the guest program: with `heck` 0.5 and `getrandom` 0.4 its bytes change, though the
   generated proto code does not. The next `cargo update` can re-roll them again.
+  On 2026-12-28 the edge of `cssparser-macros` to `syn` 3.0.9 was put back too,
+  only to keep that change of the lock small. It is no standing bind: a later
+  flip of it may stay.
   Another to look at each time is `tauri-utils` to `toml` 1.1.2 (Tauri's config
   and ACL files): cargo picked it itself on 2026-12-26, but 0.9.12 is in the
   lock too and fits as well. Two of 2026-10-30's binds are gone: the old targets

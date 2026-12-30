@@ -15,13 +15,13 @@ lost one test of `crates/proxenos-ipc/src/transport.rs`:
 - `a_handshake_that_never_completes_frees_its_slot_by_the_deadline`: "a stalled handshake ended by the deadline". It
   passed at the same head in the next gate.
 - `the_33rd_unproven_dial_is_asked_to_prove_its_address_and_the_32nd_is_not`: "never: 32 dials decided".
-- 2026-12-23, a third test, in one full gate with no second gate beside it:
+- 2026-12-23, a third test, in one full gate with no second gate beside it; other work ran on the Mac:
   `an_endpoint_whose_handshake_slots_are_all_held_says_so`, "never: the slots filled a second time". It uses the same
-  helper, `stalled_dialers`. The same code had passed a full gate that day. The test did not print how many handshakes
-  had started. Other work ran on the Mac at the time.
-- 2026-12-26: the third test again, the same text, in one full gate on a Mac. The next gate at that head was green.
-- 2026-12-28: the third test again, the same text, in one full gate on a Mac, at 457b4de0ad597d1400c2a8f54f8d4c02d4a45850
-  (01:05 PST; load 6.06 at its start, 21 s after another gate had ended there).
+  helper, `stalled_dialers`. The same code had passed a full gate that day. No count of started handshakes was printed.
+- The third test again, the same text, in one full gate on a Mac each time: 2026-12-26 (the next gate at that head was
+  green); 2026-12-28 at 457b4de0ad597d1400c2a8f54f8d4c02d4a45850 (load 6.06, 21 s after another gate had ended there).
+- 2026-12-29: the third test twice more, each time on a Mac: in a fast gate beside another lane's tests, and in a full
+  gate with no second one beside it. It now prints the number: both times 127 of 128 handshakes had started after 5 s.
 
 ## Bounds
 
@@ -44,3 +44,5 @@ lost one test of `crates/proxenos-ipc/src/transport.rs`:
 - If the lead holds: the forwarder takes its first datagram from its own dialer only, and the first test tells its own
   dials from a stranger's. No retry and no longer limit.
 - Since 2026-12-28 the third test says, when it fails, how many handshakes had started.
+- Next, without a measuring run: the test says of a missing dial whether its forwarder saw no datagram, one from its own
+  dialer or one from a stranger.

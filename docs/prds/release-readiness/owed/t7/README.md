@@ -77,7 +77,7 @@
 
 <!-- owed/release-readiness/t7/37: unfiled -->
 
-<!-- owed/release-readiness/t7/38: unfiled -->
+**[38](./38-the-guest-s-start-program-keeps-a-one-shot-mode-that-nothing-uses.md)** The guest's start program keeps a one-shot mode that nothing uses — Owed · deferred-refinement · minor · cost.
 
 <!-- owed/release-readiness/t7/39: unfiled -->
 

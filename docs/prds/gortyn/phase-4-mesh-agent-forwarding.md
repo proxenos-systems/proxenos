@@ -1101,6 +1101,10 @@ migration (recipes are a descriptor BLOB; `grant_kind` is unconstrained TEXT).
 | `ssh_agent_forward_seat` | `<state_dir>/config.toml` top level; `--ssh-agent-forward-seat` ▸ `PROXENOS_SSH_AGENT_FORWARD_SEAT` ▸ file; NOT on the app's write surface | unset ⇒ no host door socket exists (a leftover is unlinked); a canonical device uuid ⇒ the door beside the IPC socket, `<runtime dir>/proxenos-<uid>-agent.sock` (amended 2026-09-20: was `<state_dir>/ssh/agent.sock`); a runtime directory that is not a private real directory of this uid, or a path over `sun_path` ⇒ the DAEMON refuses startup (not merely the door) naming `XDG_RUNTIME_DIR` — e.g. launched with neither `XDG_RUNTIME_DIR` nor `TMPDIR`, the `/tmp` fallback; requires `[mesh]` (else startup refusal); equal to the local seat ⇒ startup refusal; Windows ⇒ startup refusal *(removed at gortyn/8.3, P8-19; noted 2026-10-22)*; on Windows the door is the daemon pipe's `-agent` twin, SDDL-scoped (gortyn/phase-8 decision 7); startup WARNs the seat and the socket path |
 | `proxenos-ssh enable --identity-agent` | client flag | writes the live `IdentityAgent` line (the IPC socket's sibling, for hosts named `*.mesh`); refuses unless the host door's socket exists — an `lstat`, never a connect, never a config read (amended 2026-09-19/20, R1: was "unless the forward key is set in the resolved config", which fails open before a restart); switching variants needs `--force` and a forced regenerate names the flip; without the flag the line stays a comment; refused on Windows *(until gortyn/8.3: written as `//./pipe/<name>-agent`)* |
 
+**Update (2026-12-29, #1172):** `proxd join` now writes a settings file of its
+own, `join.toml`, which stands under `config.toml` and turns the mesh on as a
+`[mesh]` table does.
+
 Configuration never widens what a signed artifact authorizes to a SEAT. It
 does decide which local principals may exercise that seat's authority, and
 `ssh_agent_forward_seat` is the one key that extends it to the whole uid —
@@ -2429,6 +2433,10 @@ with what this contributes and what it does not.
   reads and adds no logic of its own; a local create on a seat with no
   upstream still refuses exactly as today (P4-31), and a forwarding create on
   such a seat is admitted.
+
+  **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of
+  its own, `join.toml`, which stands under `config.toml` and turns the mesh on
+  as a `[mesh]` table does.
 - **P4-34** `recipe_launch` pre-issues EXACTLY tag 28 and tag 29{[the
   target]}. A raw `SandboxCreate` is value-checked against
   `AgentForward{[its spec's target]}` — a capability for K1 with a spec
@@ -2882,6 +2890,10 @@ and records the plan's own mid-flight amendment:*
   whole 2x2) and `availability_does_not_judge_which_seat`. DISCRIMINATED:
   answering `self.upstream.is_some()` for a forwarding mount reds it (run
   `20260918-232012Z-75443-000000`, 1 failed).
+
+  **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of
+  its own, `join.toml`, which stands under `config.toml` and turns the mesh on
+  as a `[mesh]` table does.
 - **P4-33f — `available(None)` iff the upstream resolves (P4-31).** Shipped:
   byte-unchanged from phase 3, and the 2x2 proves it does not gain a mesh
   fallback: an upstream-less seat refuses a LOCAL create even with a mesh

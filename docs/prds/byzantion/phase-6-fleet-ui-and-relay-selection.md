@@ -280,6 +280,10 @@ pattern). No topology graph (non-goals). Alternatives recorded:
 mesh-gated nav (rejected — CLS + hides the feature); multiple panes
 (rejected — nav weight for one subsystem).
 
+**Update (2026-12-29, #1172):** `proxd join` now writes a settings file of its
+own, `join.toml`, which stands under `config.toml` and turns the mesh on as a
+`[mesh]` table does.
+
 **5 — Freshness is a FAST FIXED POLL for the Fleet pane (2.5 s, the
 route-decided-feed precedent), not the `refreshMs` ladder; no daemon
 push.** The operator's demo requirement decomposes: daemon detection =
@@ -734,6 +738,12 @@ daemon change, NO new wire surface.
   `relay_selection` key under `[mesh]`; a missing `[mesh]` table is
   the mesh-off case — the editor is not rendered (the pane's empty
   state governs).
+
+  **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of
+  its own, `join.toml`, which stands under `config.toml` and turns the mesh on
+  as a `[mesh]` table does. On a machine that has `join.toml` and no `[mesh]`
+  table, the pane is shown, and its relay section says that relays can't be
+  chosen there until a person adds the table (owed release-readiness/t13/97).
 - **Restart honesty**: the editor states "applies at daemon restart"
   in place (reserved slot); after a write, the Relays section renders
   the configured-vs-effective diff as a staged badge until a restart
