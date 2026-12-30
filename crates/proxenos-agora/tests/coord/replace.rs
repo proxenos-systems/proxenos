@@ -348,7 +348,7 @@ pub(crate) async fn let_in(ep: &iroh::Endpoint, coordinator: iroh::PublicKey, ur
 }
 
 /// An endpoint under `key` that dials by address and is on no relay.
-async fn direct_dialer(key: iroh::SecretKey) -> iroh::Endpoint {
+pub(crate) async fn direct_dialer(key: iroh::SecretKey) -> iroh::Endpoint {
     iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .secret_key(key)
         .relay_mode(iroh::RelayMode::Disabled)
@@ -396,14 +396,14 @@ async fn dial_at(key: iroh::SecretKey, at: std::net::SocketAddr) -> String {
 /// Carries datagrams between a socket of the test's own and the coordinator,
 /// over one relay connection under a member's key. A dial of the socket
 /// reaches the coordinator by relay, under a key of the dialer's own.
-struct Carrier {
-    at: std::net::SocketAddr,
+pub(crate) struct Carrier {
+    pub(crate) at: std::net::SocketAddr,
     _carrying: tokio::task::JoinSet<()>,
 }
 
 impl Carrier {
-    async fn start(rig: &Rig, seed: u8) -> Self {
-        let client = login(&rig.url, seed, Some(&rig.token))
+    pub(crate) async fn start(rig: &Rig, seed: u8, token: &str) -> Self {
+        let client = login(&rig.url, seed, Some(token))
             .await
             .expect("rig: the relay admits the member");
         let (mut from_relay, mut to_relay) = client.split();
@@ -593,7 +593,7 @@ async fn relay_arrivals_and_direct_handshakes_are_counted_together() {
 async fn handshakes_under_other_keys_over_one_relay_connection_are_counted() {
     // 1: the coordinator's own connection. 2: the member's.
     let served = Replacing::start(QUICK).await;
-    let carrier = Carrier::start(&served.rig, MEMBER_SEED).await;
+    let carrier = Carrier::start(&served.rig, MEMBER_SEED, &served.rig.token).await;
     served.past_the_first_gap(&QUICK).await;
     assert_eq!(served.binds(), 1, "replaced below the count");
     // 3 and 4: two handshakes that finish, each under a key of its own, and

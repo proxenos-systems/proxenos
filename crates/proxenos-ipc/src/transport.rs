@@ -26,7 +26,7 @@
 //!   but performs no liveness detection or offline buffering; keepalive and
 //!   presence live above this seam.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -703,6 +703,14 @@ pub trait MembershipView: Send + Sync + std::fmt::Debug {
     /// Whether `id` may be admitted at `after_handshake`.
     fn admits(&self, id: &MeshId) -> bool;
 
+    /// Whether `id` is a member of a mesh that this view knows, which is
+    /// narrower than [`admits`](Self::admits) where a view lets in others too: a
+    /// hosted relay while a slot warms, the snapshot door always. A finished
+    /// handshake under a member's id gives its slot back at once; see
+    /// `ENDED_HANDSHAKE_HOLD` for the others. It admits nobody. Required, with
+    /// no default, as the keyless answer is.
+    fn is_member(&self, id: &MeshId) -> bool;
+
     /// The meshes that a relayed dial from `id` may be counted in before its
     /// handshake, each as a key of the view's own: the hosted relay names the
     /// slots that let `id` in. A view that does not tell meshes apart names
@@ -757,6 +765,11 @@ pub fn keyless_rule(
 /// same set. Every caller of [`AdmissionHook::new`] gets both through this impl — an
 /// `Arc<RwLock<AuthorizedSet>>` coerces straight through it.
 impl MembershipView for RwLock<AuthorizedSet> {
+    /// It lets in members alone.
+    fn is_member(&self, id: &MeshId) -> bool {
+        self.admits(id)
+    }
+
     fn admits(&self, id: &MeshId) -> bool {
         // A clock before the epoch reads 0, which admits every in-set member:
         // the install itself judged those certs, so 0 widens nothing.
@@ -945,8 +958,9 @@ impl EndpointHooks for BoundAdmissionHook {
 /// many addresses still defeats it.
 ///
 /// Counts live connections only: a source's count falls when its handshake
-/// fails, its deadline ends it, or its connection closes, and an address with
-/// no live connection is forgotten. The release runs on a task woken by the
+/// fails, its deadline ends it, or its connection closes, but no sooner than
+/// the handshake's slot comes back (`ENDED_HANDSHAKE_HOLD`), and an address
+/// that holds nothing is forgotten. The release runs on a task woken by the
 /// close; an attempt gated inside that wake still counts the closed
 /// connection, and is refused if that leaves its source at its share. A
 /// share of 0 is off: the accept path is then exactly the uncapped
@@ -959,8 +973,9 @@ impl EndpointHooks for BoundAdmissionHook {
 /// moves to another path. A handshake in flight holds its source's charge
 /// in the transport, not in the [`accept`](MeshTransport::accept) future:
 /// if a caller drops that future and keeps the transport, a handshake that
-/// then fails keeps its source charged until `accept` is polled again or the
-/// transport is dropped. Every agora accept loop polls until its shutdown
+/// then fails keeps its source charged until `accept` is polled again and
+/// `ENDED_HANDSHAKE_HOLD` has passed from there, or the transport is dropped.
+/// Every agora accept loop polls until its shutdown
 /// and then drops its transport. Seats bind with [`SourceCap::off`]: their limit
 /// is on handshakes in flight, not on connections (`HandshakeShares`), and
 /// what it turns away shows only at debug level.
@@ -969,9 +984,9 @@ impl EndpointHooks for BoundAdmissionHook {
 /// ClientHello does), and each datagram that finds no attempt starts one. If
 /// a place frees between the two, the second can be taken on its own: a half
 /// hello that holds its source's place until [`INBOUND_HANDSHAKE_DEADLINE`]
-/// ends it. A seat that redials while its previous connection's close is
-/// still freeing the place can meet this: its dials are then refused until
-/// the deadline ends the half hello.
+/// ends it, and `ENDED_HANDSHAKE_HOLD` after that. A seat that redials while
+/// its previous connection's close is still freeing the place can meet this:
+/// its dials are then refused until the half hello's place comes back.
 #[derive(Clone, Debug, Default)]
 pub struct SourceCap {
     inner: Arc<SourceCapInner>,
@@ -988,18 +1003,21 @@ struct SourceCapInner {
 /// What the cap, or a seat's [`HandshakeShares`], decides for one incoming
 /// attempt.
 enum SourceGate {
-    /// Handshake it; `Some` holds the source's share until the connection
-    /// ends.
-    Take(Option<SourceSlot>),
+    /// Handshake it; `Some` holds a place of the source's share until the
+    /// connection has ended and the handshake's slot has come back.
+    Take(Option<Arc<SourceSlot>>),
     /// Ask the sender to prove its address first.
     Retry,
     /// Over its share: refuse before any handshake.
     Refuse,
     /// A relayed dial over its share: no answer, and no handshake.
     LeaveUnanswered,
+    /// Every handshake slot is held: no answer, and no handshake.
+    Full,
 }
 
-/// One live connection's hold on its source's share; released on drop.
+/// One place of a source's share, for a handshake and its connection; released
+/// when the last of its holders drops it.
 #[derive(Debug)]
 struct SourceSlot {
     cap: Arc<SourceCapInner>,
@@ -1042,7 +1060,8 @@ impl SourceCap {
         self.inner.share.load(Ordering::Relaxed)
     }
 
-    /// Sources holding at least one live connection now.
+    /// Sources that hold at least one place of their share now, for a live
+    /// connection or for the slot of an ended handshake.
     pub fn live_sources(&self) -> usize {
         self.inner
             .live
@@ -1083,15 +1102,14 @@ impl SourceCap {
             .unwrap_or_else(PoisonError::into_inner);
         let n = live.entry(source).or_insert(0);
         if *n >= share {
-            // `*n >= share >= 1` here, so the entry holds live connections
-            // and stays.
+            // `*n >= share >= 1` here, so the entry holds a place and stays.
             return SourceGate::Refuse;
         }
         *n += 1;
-        SourceGate::Take(Some(SourceSlot {
+        SourceGate::Take(Some(Arc::new(SourceSlot {
             cap: self.inner.clone(),
             source,
-        }))
+        })))
     }
 }
 
@@ -1114,13 +1132,14 @@ fn source_of(ip: IpAddr) -> IpAddr {
 /// release-readiness/t13/109), so that one network address cannot hold them
 /// all, not even with forged addresses beside it.
 ///
-/// It counts handshakes in flight, never connections. A relayed dial is not
-/// counted by address: it has none, and the relay's word for who dials is not
-/// verified before the handshake. A dial's first flight spans two datagrams
+/// It counts the handshakes that hold a slot, never connections. A relayed dial
+/// is not counted by address: it has none, and the relay's word for who dials is
+/// not verified before the handshake. A dial's first flight spans two datagrams
 /// (see [`SourceCap`]), so the second can be taken alone when a place frees
 /// between them; that half hello then holds a place until its deadline. Like
-/// the slot itself, a place comes back when `accept` next polls the ended
-/// handshake, or when the transport is dropped.
+/// the slot itself, a place comes back at the handshake's end or
+/// [`ENDED_HANDSHAKE_HOLD`] after it, once `accept` is polled, or when the
+/// transport is dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HandshakeShares {
     /// Slots for direct dialers whose address is not proven. Past it, a direct
@@ -1135,8 +1154,8 @@ struct HandshakeShares {
 ///
 /// `unproven` is not 0, though that would leave forged addresses no slot: a
 /// member that dials by relay and directly at once, and is asked for the
-/// proof, leaves a slot held until [`INBOUND_HANDSHAKE_DEADLINE`] each time
-/// (measured at iroh 1.7.0 by agora's `door_slots_measure`).
+/// proof, leaves a handshake that only [`INBOUND_HANDSHAKE_DEADLINE`] ends each
+/// time (measured at iroh 1.7.0 by agora's `door_slots_measure`).
 const SEAT_HANDSHAKE_SHARES: HandshakeShares = HandshakeShares {
     unproven: 32,
     per_source: 8,
@@ -1175,7 +1194,8 @@ fn handshake_source_of(ip: IpAddr) -> IpAddr {
     }
 }
 
-/// The handshakes in flight, by where they came from.
+/// The handshakes that hold a slot, in flight or ended ([`ENDED_HANDSHAKE_HOLD`]),
+/// by where they came from.
 #[derive(Debug, Default)]
 struct HandshakeCounts {
     unproven: usize,
@@ -1187,7 +1207,7 @@ struct HandshakeCounts {
 }
 
 impl HandshakeCounts {
-    /// Every handshake in flight, wherever it came from.
+    /// Every handshake that holds a slot, wherever it came from.
     fn all(&self) -> usize {
         self.unproven + self.proven.values().sum::<usize>() + self.relayed.values().sum::<usize>()
     }
@@ -1208,8 +1228,8 @@ fn give_one_back<K: Eq + std::hash::Hash>(held: &mut HashMap<K, usize>, key: &K)
     }
 }
 
-/// One handshake's place in the counts; released on drop, with the future that
-/// holds it.
+/// One handshake's place in the counts; released on drop. Its future holds it,
+/// then what keeps it after the handshake's end, if anything does.
 struct HandshakePlace {
     counts: Arc<Mutex<HandshakeCounts>>,
     from: DialedFrom,
@@ -1296,8 +1316,9 @@ impl Drop for HandshakePlace {
 
 /// Handshake slots that one endpoint id may hold by relay on a relay box's
 /// coordinator. A choice, not a measurement: a seat has one coordinator dial at a
-/// time, and the rest is room for dials it gave up less than
-/// [`INBOUND_HANDSHAKE_DEADLINE`] ago.
+/// time, and the rest is room for dials it gave up, whose handshakes
+/// [`INBOUND_HANDSHAKE_DEADLINE`] has yet to end or that still keep their slot
+/// ([`ENDED_HANDSHAKE_HOLD`]).
 ///
 /// Past it a dial is left unanswered, not refused. Its dialer sends again after
 /// waits that grow from one second to seven, and gets in on the same dial if a slot
@@ -1342,8 +1363,21 @@ pub enum BindAddr {
 /// head-of-line-blocking admissions. A seat shares the slots out by source
 /// ([`SEAT_HANDSHAKE_SHARES`]), and dials that come over a relay have shares of
 /// their own ([`SEAT_RELAYED_PER_ID`], [`COORDINATOR_RELAYED_PER_ID`],
-/// [`COORDINATOR_RELAYED_PER_MESH`]); nothing here limits the rate of dials.
+/// [`COORDINATOR_RELAYED_PER_MESH`]).
+///
+/// A handshake that ended can keep its slot a while longer
+/// ([`ENDED_HANDSHAKE_HOLD`]) and counts here too. While all slots are held, a
+/// new dial is left unanswered, and its dialer sends again by itself.
 const MAX_INFLIGHT_HANDSHAKES: usize = 64;
+
+/// How long a handshake keeps its slot after its END, unless it finished under a
+/// member's id or, by relay, under the very id that the relay named. So one that
+/// fails, that the hook refuses or that the deadline ends keeps it, and so does
+/// every handshake of the snapshot door, which knows no members.
+///
+/// With [`MAX_INFLIGHT_HANDSHAKES`] it bounds how many attempts that keep their
+/// slot an endpoint takes in a given time.
+const ENDED_HANDSHAKE_HOLD: Duration = Duration::from_secs(3);
 
 /// How long one inbound handshake may hold its slot before the accept loop
 /// abandons it (owed release-readiness/t13/108). The QUIC idle timeout does not
@@ -1358,8 +1392,9 @@ const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 /// compile time that its dial bound, and each per-call dial bound (stoa, ssh,
 /// ssh-agent, inference), is not above this.
 ///
-/// It bounds how long ONE handshake holds a slot, not how many new handshakes a
-/// peer opens: a seat's `HandshakeShares`, or a [`SourceCap`] that is not off,
+/// It bounds how long ONE handshake goes on (its slot can come back a little
+/// later, `ENDED_HANDSHAKE_HOLD`), not how many new handshakes a peer opens: a
+/// seat's `HandshakeShares`, or a [`SourceCap`] that is not off,
 /// bounds how many one direct source has at once, and `SEAT_RELAYED_PER_ID`,
 /// `COORDINATOR_RELAYED_PER_ID` and `COORDINATOR_RELAYED_PER_MESH` how many one
 /// endpoint id or one mesh has by relay.
@@ -1389,16 +1424,27 @@ fn full_slots_line_due(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|last| now.duration_since(last) >= FULL_SLOTS_LINE_EVERY)
 }
 
-/// The handshakes in flight, when the line that every slot is held was last
-/// written, and the same for the line on relayed dials left unanswered, with
-/// the number of attempts left so since: a dial counts again each time it sends
-/// again, and can count twice for one flight (see [`SourceCap::refused`]).
+/// The handshakes in flight, the slots that ended ones still hold (in the order
+/// they come back), when the line that every slot is held was last written, and
+/// the same for the line on relayed dials left unanswered, with the number of
+/// attempts left so since: a dial counts again each time it sends again, and can
+/// count twice for one flight (see [`SourceCap::refused`]).
 #[derive(Default)]
 struct Inflight {
     handshakes: FuturesUnordered<InflightHandshake>,
+    held: VecDeque<HeldSlot>,
     full_line_at: Option<Instant>,
     unanswered_line_at: Option<Instant>,
     unanswered: u64,
+}
+
+/// The slot of a handshake that ended, held until `until`. It is kept beside the
+/// handshakes in flight, not among them: an `accept` that follows a rebind waits
+/// for those to end first.
+struct HeldSlot {
+    until: Instant,
+    _place: Option<HandshakePlace>,
+    _source: Option<Arc<SourceSlot>>,
 }
 
 /// What the accept loop does with an `Incoming` before its handshake.
@@ -1408,6 +1454,17 @@ enum Early {
     Ignore,
     /// Drive the handshake; the admission hook decides at `after_handshake`.
     Handshake,
+}
+
+/// Whether an ended handshake gives its slot back at once: it finished under
+/// `completed_as`, which is the very id that the relay named or a member's.
+/// Otherwise the slot comes back [`ENDED_HANDSHAKE_HOLD`] later.
+fn slot_comes_back_at_once(
+    relay_named: Option<EndpointId>,
+    completed_as: Option<EndpointId>,
+    is_member: impl FnOnce(&MeshId) -> bool,
+) -> bool {
+    completed_as.is_some_and(|id| relay_named == Some(id) || is_member(id.as_bytes()))
 }
 
 /// Whether a handshake that ended by itself counts beside the relay's own
@@ -1495,9 +1552,8 @@ pub fn mesh_transport_config() -> iroh::endpoint::QuicTransportConfig {
 /// waiting attempts: at noq-proto 1.7.0's defaults (config/mod.rs 254-256)
 /// 65,536 attempts per endpoint, each holding its first datagram, and a
 /// buffer for the datagrams after it of 10 MiB per attempt and 100 MiB per
-/// endpoint. Attempts wait there from the bind to the first accept, and while
-/// `MAX_INFLIGHT_HANDSHAKES` (64) handshakes are in flight, as accept is then
-/// not polled. iroh 1.7.0 builds the endpoint's server config itself, at
+/// endpoint. Attempts wait there while nothing polls accept, as from the bind
+/// to the first accept. iroh 1.7.0 builds the endpoint's server config itself, at
 /// those defaults; its `ServerConfigBuilder::set_max_incoming` reaches only
 /// `Incoming::accept_with`, after an attempt has left the queue. Unmeasured.
 fn door_transport_config(request_cap: usize) -> iroh::endpoint::QuicTransportConfig {
@@ -1517,19 +1573,18 @@ fn door_transport_config(request_cap: usize) -> iroh::endpoint::QuicTransportCon
 
 // Boxed because iroh's `Incoming` is `IntoFuture` (its concrete future type is
 // not re-exported); one allocation per inbound handshake is negligible.
-// Each carries the source's hold on its share, if the cap counted it, so a
-// failed handshake releases it. The outer `Err` is the handshake's deadline
-// elapsing, which releases it too.
-type InflightHandshake = std::pin::Pin<
-    Box<
-        dyn Future<
-                Output = Result<
-                    Result<(Connection, Option<SourceSlot>), ConnectingError>,
-                    tokio::time::error::Elapsed,
-                >,
-            > + Send,
-    >,
->;
+type InflightHandshake = std::pin::Pin<Box<dyn Future<Output = EndedHandshake> + Send>>;
+
+/// An inbound handshake that ended, with what it held.
+struct EndedHandshake {
+    /// The outer `Err` is the handshake's deadline elapsing.
+    outcome: Result<Result<Connection, ConnectingError>, tokio::time::error::Elapsed>,
+    /// The id that the relay attributed the dial to, if it came by one.
+    relay_named: Option<EndpointId>,
+    place: Option<HandshakePlace>,
+    /// The source's hold on its share, if the cap counted it.
+    source: Option<Arc<SourceSlot>>,
+}
 
 /// Where an endpoint's LAN discovery gets its answers. Kept in the recipe, so a
 /// rebind starts the same one again.
@@ -1650,9 +1705,10 @@ pub struct IrohTransport {
     // un-polled iroh `Incoming` makes no handshake progress, so awaiting them
     // one at a time would serialize every admission behind the slowest peer.
     // The QUIC idle timeout does not bound a handshake a peer keeps from
-    // completing; each one ends by `INBOUND_HANDSHAKE_DEADLINE` instead, which
-    // frees its slot. Behind a tokio Mutex: concurrent `accept` callers
-    // serialize, which matches the one-accept-loop usage.
+    // completing; each one ends by `INBOUND_HANDSHAKE_DEADLINE` instead. The
+    // slots that ended ones keep (`ENDED_HANDSHAKE_HOLD`) are here too. Behind a
+    // tokio Mutex: concurrent `accept` callers serialize, which matches the
+    // one-accept-loop usage.
     inflight: tokio::sync::Mutex<Inflight>,
     // Where those came from: what `handshake_shares`, `relayed_per_id` and the
     // shares by mesh limit, and what the line that every slot is held reports.
@@ -1672,6 +1728,10 @@ pub struct IrohTransport {
     // every non-test build, where the constant is the only value.
     #[cfg(test)]
     handshake_deadline: Duration,
+    // The same for `ENDED_HANDSHAKE_HOLD`: a longer one, for a test that looks at
+    // slots while ended handshakes keep them.
+    #[cfg(test)]
+    ended_handshake_hold: Mutex<Duration>,
     // Test-only counts of the handshakes the accept loop started and of those
     // that ended by the deadline, so a test can check that more started than
     // there are slots and that the deadline ended one.
@@ -1893,6 +1953,8 @@ impl IrohTransport {
             #[cfg(test)]
             handshake_deadline: INBOUND_HANDSHAKE_DEADLINE,
             #[cfg(test)]
+            ended_handshake_hold: Mutex::new(ENDED_HANDSHAKE_HOLD),
+            #[cfg(test)]
             handshakes_started: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             handshakes_expired: std::sync::atomic::AtomicUsize::new(0),
@@ -1920,6 +1982,14 @@ impl IrohTransport {
         addr: &IncomingAddr,
         incoming: &Incoming,
     ) -> (Option<HandshakePlace>, SourceGate) {
+        let held = self
+            .handshake_counts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .all();
+        if held >= MAX_INFLIGHT_HANDSHAKES {
+            return (None, SourceGate::Full);
+        }
         let from = DialedFrom::of(addr, incoming.remote_addr_validated());
         let meshes = || match from {
             DialedFrom::Relayed(Some(id)) => self.recipe.admission.view.relayed_meshes(&id),
@@ -1938,6 +2008,48 @@ impl IrohTransport {
         }
     }
 
+    /// What an ended handshake leaves: the candidate, if it was admitted, and
+    /// in `held` its slot, if it keeps that ([`ENDED_HANDSHAKE_HOLD`]).
+    fn settle(&self, ended: EndedHandshake, held: &mut VecDeque<HeldSlot>) -> Option<Candidate> {
+        let EndedHandshake {
+            outcome,
+            relay_named,
+            place,
+            source,
+        } = ended;
+        let completed_as = match &outcome {
+            Ok(Ok(conn)) => Some(conn.remote_id()),
+            _ => None,
+        };
+        let is_member = |id: &MeshId| self.recipe.admission.view.is_member(id);
+        if !slot_comes_back_at_once(relay_named, completed_as, is_member) {
+            held.push_back(HeldSlot {
+                until: Instant::now() + self.ended_handshake_hold(),
+                _place: place,
+                _source: source.clone(),
+            });
+        }
+        match outcome {
+            Ok(Ok(conn)) => return Some(self.candidate(conn, source)),
+            // An intended H1 rejection and a systemic failure (ALPN
+            // mismatch, clock skew rejecting every member) look the
+            // same to a silent loop — keep the error visible.
+            Ok(Err(e)) => tracing::debug!(
+                error = %e,
+                "mesh inbound handshake failed (admission reject or transport error)"
+            ),
+            Err(e) => {
+                #[cfg(test)]
+                self.handshakes_expired.fetch_add(1, Ordering::Relaxed);
+                tracing::debug!(
+                    error = %e,
+                    "mesh inbound handshake failed (its deadline elapsed)"
+                )
+            }
+        }
+        None
+    }
+
     #[cfg(test)]
     fn handshake_deadline(&self) -> Duration {
         self.handshake_deadline
@@ -1946,6 +2058,16 @@ impl IrohTransport {
     #[cfg(not(test))]
     fn handshake_deadline(&self) -> Duration {
         INBOUND_HANDSHAKE_DEADLINE
+    }
+
+    #[cfg(test)]
+    fn ended_handshake_hold(&self) -> Duration {
+        *self.ended_handshake_hold.lock().unwrap()
+    }
+
+    #[cfg(not(test))]
+    fn ended_handshake_hold(&self) -> Duration {
+        ENDED_HANDSHAKE_HOLD
     }
 
     /// The one endpoint constructor — `bind` and `rebind` MUST produce
@@ -2306,19 +2428,27 @@ impl MeshTransport for IrohTransport {
         // are driven CONCURRENTLY (bounded by MAX_INFLIGHT_HANDSHAKES): a
         // stalled or slow peer cannot head-of-line-block admissions, because
         // the next incoming is polled while earlier ones are still shaking,
-        // and each handshake that has not completed by its deadline fails and
-        // frees its slot. Dropping the abandoned future closes the connection.
+        // and each handshake that has not completed by its deadline fails.
+        // Dropping the abandoned future closes the connection. `settle` says
+        // when an ended handshake's slot comes back.
         let mut inflight = self.inflight.lock().await;
         let Inflight {
             handshakes: inflight,
+            held,
             full_line_at,
             unanswered_line_at,
             unanswered,
         } = &mut *inflight;
         let (mut endpoint, mut generation) = self.current_with_generation();
         loop {
+            let now = Instant::now();
+            while held.front().is_some_and(|slot| slot.until <= now) {
+                held.pop_front();
+            }
+            let next_back = held.front().map(|slot| slot.until);
             tokio::select! {
-                maybe = endpoint.accept(), if inflight.len() < MAX_INFLIGHT_HANDSHAKES => {
+                () = tokio::time::sleep_until(next_back.unwrap_or(now).into()), if next_back.is_some() => {}
+                maybe = endpoint.accept() => {
                     match maybe {
                         Some(incoming) => {
                             // The order is safe: the check leaves a non-member's
@@ -2343,7 +2473,7 @@ impl MeshTransport for IrohTransport {
                                     incoming.ignore();
                                 }
                                 Early::Handshake => match self.gate(&addr, &incoming) {
-                                    (place, SourceGate::Take(slot)) => {
+                                    (place, SourceGate::Take(source)) => {
                                         #[cfg(test)]
                                         self.handshakes_started.fetch_add(1, Ordering::Relaxed);
                                         let handshake = tokio::time::timeout(
@@ -2357,12 +2487,7 @@ impl MeshTransport for IrohTransport {
                                             _ => None,
                                         };
                                         let counted = self.handshakes_counted.clone();
-                                        // The slot and the place live in this
-                                        // block, so they are dropped when the
-                                        // block ends: on the deadline's expiry as
-                                        // on a failed handshake.
                                         inflight.push(Box::pin(async move {
-                                            let _place = place;
                                             let outcome = handshake.await;
                                             // `Err` here is the deadline's expiry.
                                             if let Ok(ended) = &outcome {
@@ -2372,22 +2497,27 @@ impl MeshTransport for IrohTransport {
                                                     counted.fetch_add(1, Ordering::Relaxed);
                                                 }
                                             }
-                                            outcome.map(|h| h.map(|conn| (conn, slot)))
+                                            EndedHandshake {
+                                                outcome,
+                                                relay_named,
+                                                place,
+                                                source,
+                                            }
                                         }));
                                         let now = Instant::now();
-                                        if inflight.len() == MAX_INFLIGHT_HANDSHAKES
+                                        if inflight.len() + held.len() == MAX_INFLIGHT_HANDSHAKES
                                             && full_slots_line_due(*full_line_at, now)
                                         {
                                             *full_line_at = Some(now);
                                             let (unproven, proven, relayed) = {
-                                                let held = self
+                                                let counts = self
                                                     .handshake_counts
                                                     .lock()
                                                     .unwrap_or_else(PoisonError::into_inner);
                                                 (
-                                                    held.unproven,
-                                                    held.proven.values().sum::<usize>(),
-                                                    held.relayed.values().sum::<usize>(),
+                                                    counts.unproven,
+                                                    counts.proven.values().sum::<usize>(),
+                                                    counts.relayed.values().sum::<usize>(),
                                                 )
                                             };
                                             // Counts only: no address and no peer id.
@@ -2396,7 +2526,7 @@ impl MeshTransport for IrohTransport {
                                                 unproven,
                                                 proven,
                                                 relayed,
-                                                "every inbound mesh handshake slot is held; new connections wait until one frees"
+                                                "every inbound mesh handshake slot is held; new connections are left unanswered until one frees"
                                             );
                                         }
                                     }
@@ -2411,6 +2541,10 @@ impl MeshTransport for IrohTransport {
                                         self.recipe.source_cap.inner.refused.fetch_add(1, Ordering::Relaxed);
                                         tracing::debug!("mesh inbound dial refused: its source is at its limit");
                                         incoming.refuse();
+                                    }
+                                    (_, SourceGate::Full) => {
+                                        tracing::debug!("mesh inbound dial left unanswered: every handshake slot is held");
+                                        incoming.ignore();
                                     }
                                     (_, SourceGate::LeaveUnanswered) => {
                                         incoming.ignore();
@@ -2438,21 +2572,9 @@ impl MeshTransport for IrohTransport {
                             // "accept() only errs when the endpoint closed"
                             // invariant must keep meaning THE TRANSPORT) or
                             // report closure.
-                            while let Some(res) = inflight.next().await {
-                                match res {
-                                    Ok(Ok((conn, slot))) => return Ok(self.candidate(conn, slot)),
-                                    Ok(Err(e)) => tracing::debug!(
-                                        error = %e,
-                                        "mesh inbound handshake failed (admission reject or transport error)"
-                                    ),
-                                    Err(e) => {
-                                        #[cfg(test)]
-                                        self.handshakes_expired.fetch_add(1, Ordering::Relaxed);
-                                        tracing::debug!(
-                                            error = %e,
-                                            "mesh inbound handshake failed (its deadline elapsed)"
-                                        )
-                                    }
+                            while let Some(ended) = inflight.next().await {
+                                if let Some(candidate) = self.settle(ended, held) {
+                                    return Ok(candidate);
                                 }
                             }
                             let (successor, current_generation) = self.current_with_generation();
@@ -2465,24 +2587,11 @@ impl MeshTransport for IrohTransport {
                         }
                     }
                 }
-                Some(res) = inflight.next() => match res {
-                    Ok(Ok((conn, slot))) => return Ok(self.candidate(conn, slot)),
-                    // An intended H1 rejection and a systemic failure (ALPN
-                    // mismatch, clock skew rejecting every member) look the
-                    // same to a silent loop — keep the error visible.
-                    Ok(Err(e)) => tracing::debug!(
-                        error = %e,
-                        "mesh inbound handshake failed (admission reject or transport error)"
-                    ),
-                    Err(e) => {
-                        #[cfg(test)]
-                        self.handshakes_expired.fetch_add(1, Ordering::Relaxed);
-                        tracing::debug!(
-                            error = %e,
-                            "mesh inbound handshake failed (its deadline elapsed)"
-                        )
+                Some(ended) = inflight.next() => {
+                    if let Some(candidate) = self.settle(ended, held) {
+                        return Ok(candidate);
                     }
-                },
+                }
             }
         }
     }
@@ -2494,7 +2603,7 @@ pub struct IrohConn {
 }
 
 impl IrohTransport {
-    fn candidate(&self, conn: Connection, slot: Option<SourceSlot>) -> Candidate {
+    fn candidate(&self, conn: Connection, slot: Option<Arc<SourceSlot>>) -> Candidate {
         Candidate {
             conn: Arc::new(IrohConn::admitted(conn, slot)),
             side: ConnSide::Incoming,
@@ -2512,10 +2621,10 @@ impl IrohTransport {
 }
 
 impl IrohConn {
-    /// An accepted connection. A source's hold on its share is released when
-    /// the CONNECTION closes, watched through a weak handle, so neither a
+    /// An accepted connection. It lets go of its source's share when the
+    /// CONNECTION closes, watched through a weak handle, so neither a
     /// held application handle nor the watch keeps it alive.
-    fn admitted(conn: Connection, slot: Option<SourceSlot>) -> Self {
+    fn admitted(conn: Connection, slot: Option<Arc<SourceSlot>>) -> Self {
         if let Some(slot) = slot {
             let closed = conn.weak_handle().closed();
             tokio::spawn(async move {
@@ -2666,6 +2775,10 @@ mod tests {
     struct AdmitsOnly(MeshId);
 
     impl MembershipView for AdmitsOnly {
+        fn is_member(&self, id: &MeshId) -> bool {
+            self.admits(id)
+        }
+
         fn admits(&self, id: &MeshId) -> bool {
             *id == self.0
         }
@@ -2708,6 +2821,7 @@ mod tests {
         let view = RwLock::new(set);
         assert!(!view.admits(&lapsed), "a lapsed member is refused");
         assert!(view.admits(&live), "an in-window member is admitted");
+        assert!(view.is_member(&live) && !view.is_member(&lapsed));
         let hook = AdmissionHook::new(Arc::new(view));
         assert!(hook.refuses_non_member(&lapsed));
         assert!(!hook.refuses_non_member(&live));
@@ -4307,6 +4421,10 @@ mod tests {
     }
 
     impl MembershipView for LocalSlotEmptiesMidHandshake {
+        fn is_member(&self, _: &MeshId) -> bool {
+            true
+        }
+
         fn admits(&self, _: &MeshId) -> bool {
             true
         }
@@ -4761,9 +4879,15 @@ mod tests {
     struct CountingView {
         asked: std::sync::atomic::AtomicUsize,
         refuse_first: std::sync::atomic::AtomicUsize,
+        /// Whom it lets in are strangers to it, as to the snapshot door.
+        knows_nobody: AtomicBool,
     }
 
     impl MembershipView for CountingView {
+        fn is_member(&self, _: &MeshId) -> bool {
+            !self.knows_nobody.load(Ordering::Relaxed)
+        }
+
         fn admits(&self, _id: &MeshId) -> bool {
             let n = self.asked.fetch_add(1, Ordering::Relaxed);
             n >= self.refuse_first.load(Ordering::Relaxed)
@@ -4842,6 +4966,39 @@ mod tests {
         );
     }
 
+    /// What is logged while a guard of [`capture`](Self::capture) lives.
+    #[derive(Clone, Default)]
+    struct Lines(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Lines {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Lines {
+        fn capture(&self, most: tracing::Level) -> tracing::subscriber::DefaultGuard {
+            let writer = self.clone();
+            tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_max_level(most)
+                    .with_ansi(false)
+                    .with_writer(move || writer.clone())
+                    .finish(),
+            )
+        }
+
+        fn with(&self, what: &str) -> Vec<String> {
+            let all = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+            let lines = all.lines().filter(|line| line.contains(what));
+            lines.map(str::to_string).collect()
+        }
+    }
+
     /// A loopback server under `cap` that accepts and HOLDS every admitted
     /// connection until `release` is notified per connection.
     struct CapRig {
@@ -4898,19 +5055,38 @@ mod tests {
         }
 
         fn around(server: Arc<IrohTransport>, view: Arc<CountingView>) -> Self {
-            let held = Arc::new(tokio::sync::Mutex::new(Vec::new()));
-            let (s, h) = (server.clone(), held.clone());
-            let task = tokio::spawn(async move {
+            let mut rig = Self {
+                server,
+                view,
+                held: Arc::default(),
+                task: tokio::spawn(async {}),
+            };
+            rig.accepts();
+            rig
+        }
+
+        /// Starts the accept loop, whose connections go to `held`.
+        fn accepts(&mut self) {
+            let (s, h) = (self.server.clone(), self.held.clone());
+            self.task = tokio::spawn(async move {
                 while let Ok(Candidate { conn, .. }) = s.accept().await {
                     h.lock().await.push(conn);
                 }
             });
-            Self {
-                server,
-                view,
-                held,
-                task,
-            }
+        }
+
+        /// From now on an ended handshake keeps its slot for a minute: longer than
+        /// what a test looks at meanwhile can take, on a slow machine too.
+        fn keeps_slots_for_a_minute(&self) {
+            *self.server.ended_handshake_hold.lock().unwrap() = Duration::from_secs(60);
+        }
+
+        /// Gives back at once what ended handshakes keep.
+        async fn gives_the_kept_slots_back(&mut self) {
+            self.task.abort();
+            let _ = (&mut self.task).await;
+            self.server.inflight.lock().await.held.clear();
+            self.accepts();
         }
 
         /// A fresh-key raw client's dial; `Ok` holds the client's connection.
@@ -4957,8 +5133,10 @@ mod tests {
         }
     }
 
+    /// Ten seconds: a slot can come back only [`ENDED_HANDSHAKE_HOLD`] after a
+    /// shortened deadline of three.
     async fn until(what: &str, mut f: impl FnMut() -> bool) {
-        for _ in 0..200 {
+        for _ in 0..400 {
             if f() {
                 return;
             }
@@ -5248,8 +5426,8 @@ mod tests {
         relay.abort();
         let _ = relay.await;
         // Sampled once per pass until the deadline ends the handshake: while the
-        // expiry count reads 0, the share must read 1. The share's release and
-        // the count are one poll of `accept`, and this runtime runs one task
+        // expiry count reads 0, the share must read 1. The share is released
+        // `ENDED_HANDSHAKE_HOLD` after the count, and this runtime runs one task
         // at a time, so a correct transport cannot fail here. A release inside
         // the last sampling interval (25 ms or more: the sleep sets no upper
         // bound) before the deadline is not seen.
@@ -5475,7 +5653,8 @@ mod tests {
     }
 
     /// Owed release-readiness/t13/108: an inbound handshake that never
-    /// completes gives its slot back by the deadline, so after as many such
+    /// completes is ended by the deadline and then gives its slot back
+    /// ([`ENDED_HANDSHAKE_HOLD`] later), so after as many such
     /// handshakes have started as there are slots, an honest member's dial is
     /// still accepted. Each stalled dialer reaches the server through a
     /// forwarder that passes the first datagram and drops the rest. The
@@ -5556,42 +5735,16 @@ mod tests {
 
     /// Owed release-readiness/t13/109: an endpoint whose handshake slots are
     /// all held says so at WARN, with counts and no address, and does not say
-    /// it again when they fill again within the minute. Twice as many stalled
-    /// dials as slots wait before the first accept; a shortened deadline then
-    /// ends the first ones, so the rest fill the slots a second time. The
-    /// endpoint is a seat's, its shares as wide as the slots, so that one address
-    /// can hold them all; a relay box's line is pinned in agora's `relay_shares`.
+    /// it again when they fill again within the minute. Stalled dials fill the
+    /// slots, a shortened deadline ends them, and once every slot has come back
+    /// as many dials fill them a second time. The endpoint is a seat's, its
+    /// shares as wide as the slots, so that one address can hold them all; a
+    /// relay box's line is pinned in agora's `relay_shares`.
     /// The proven and relayed counts are not exercised here.
     #[tokio::test]
     async fn an_endpoint_whose_handshake_slots_are_all_held_says_so() {
-        #[derive(Clone, Default)]
-        struct Lines(Arc<Mutex<Vec<u8>>>);
-        impl std::io::Write for Lines {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(bytes);
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
         let lines = Lines::default();
-        let writer = lines.clone();
-        let _guard = tracing::subscriber::set_default(
-            tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::WARN)
-                .with_ansi(false)
-                .with_writer(move || writer.clone())
-                .finish(),
-        );
-        let said = || -> Vec<String> {
-            String::from_utf8(lines.0.lock().unwrap().clone())
-                .unwrap()
-                .lines()
-                .filter(|l| l.contains("every inbound mesh handshake slot is held"))
-                .map(str::to_string)
-                .collect()
-        };
+        let _guard = lines.capture(tracing::Level::WARN);
 
         let secret = random_secret();
         let id = *secret.public().as_bytes();
@@ -5616,33 +5769,44 @@ mod tests {
             .find(|addr| addr.is_ipv4())
             .expect("a loopback v4 socket");
         server.handshake_deadline = Duration::from_secs(2);
-        let dials = 2 * MAX_INFLIGHT_HANDSHAKES;
-        let (_rig, mut passed) = stalled_dialers(dials, false, id, v4).await;
-        for _ in 0..dials {
-            tokio::time::timeout(Duration::from_secs(10), passed.recv())
-                .await
-                .expect("rig: every forwarder passes a first datagram")
-                .expect("rig: a forwarder ended early");
-        }
         let server = Arc::new(server);
         let accept_loop = {
             let server = server.clone();
             tokio::spawn(async move { while server.accept().await.is_ok() {} })
         };
-        // As `until`, but a failure says how many had started (owed release-readiness/t13/214).
-        let mut count = 0;
-        for _ in 0..200 {
-            count = server.handshakes_started.load(Ordering::Relaxed);
-            if count >= dials {
-                break;
+        for filling in 1..=2 {
+            slots_come_back(&server).await;
+            if filling == 2 {
+                // So that all of these are held together, however slowly they come.
+                *server.ended_handshake_hold.lock().unwrap() = Duration::from_secs(60);
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+            let dials = filling * MAX_INFLIGHT_HANDSHAKES;
+            let (_rig, mut passed) = stalled_dialers(MAX_INFLIGHT_HANDSHAKES, false, id, v4).await;
+            for _ in 0..MAX_INFLIGHT_HANDSHAKES {
+                tokio::time::timeout(Duration::from_secs(10), passed.recv())
+                    .await
+                    .expect("rig: every forwarder passes a first datagram")
+                    .expect("rig: a forwarder ended early");
+            }
+            // As `until`, but a failure says how many had started (owed release-readiness/t13/214).
+            let mut count = 0;
+            for _ in 0..200 {
+                count = server.handshakes_started.load(Ordering::Relaxed);
+                if count >= dials {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            assert!(
+                count >= dials,
+                "never: the slots filled {filling} times: {count} of {dials} handshakes started"
+            );
         }
-        assert!(
-            count >= dials,
-            "never: the slots filled a second time: {count} of {dials} handshakes started"
-        );
-        let said = said();
+        until("every slot is held a second time", || {
+            server.handshake_counts.lock().unwrap().all() == MAX_INFLIGHT_HANDSHAKES
+        })
+        .await;
+        let said = lines.with("every inbound mesh handshake slot is held");
         assert_eq!(said.len(), 1, "one line for two fillings: {said:?}");
         assert!(said[0].contains(" WARN mesh: "), "{said:?}");
         assert!(
@@ -5653,7 +5817,8 @@ mod tests {
         accept_loop.abort();
     }
 
-    /// The handshakes in flight: unproven, proven, relayed.
+    /// The handshakes that hold a slot, in flight or ended: unproven, proven,
+    /// relayed.
     fn in_flight(counts: &Mutex<HandshakeCounts>) -> (usize, usize, usize) {
         let held = counts.lock().unwrap();
         (
@@ -5995,6 +6160,7 @@ mod tests {
         }
         assert_eq!(rig.asked(), asked + 1, "the attempt reached the hook");
         until("the refused handshake counted", || resolved() == 2).await;
+        slots_come_back(&rig.server).await;
 
         assert!(rig.dial_alpn(b"proxenos/not-served/1").await.is_err());
         until("the failed handshake counted", || resolved() == 3).await;
@@ -6022,6 +6188,312 @@ mod tests {
         }
     }
 
+    /// Whose ended handshake gives its slot back at once.
+    #[test]
+    fn a_slot_comes_back_at_once_for_a_member_or_the_id_the_relay_named() {
+        let [member, a, b] =
+            [1u8, 2, 3].map(|seed| iroh::SecretKey::from_bytes(&[seed; 32]).public());
+        for (relay_named, completed_as, at_once) in [
+            // Direct: a member's, a stranger's, refused or failed.
+            (None, Some(member), true),
+            (None, Some(a), false),
+            (None, None, false),
+            // By relay: under the relay's id, a member's or another, refused or failed.
+            (Some(a), Some(a), true),
+            (Some(a), Some(member), true),
+            (Some(a), Some(b), false),
+            (Some(a), None, false),
+            (Some(member), None, false),
+        ] {
+            assert_eq!(
+                slot_comes_back_at_once(relay_named, completed_as, |id| id == member.as_bytes()),
+                at_once,
+                "{relay_named:?} {completed_as:?}"
+            );
+        }
+    }
+
+    /// Waits until no handshake holds a slot of `server`'s.
+    async fn slots_come_back(server: &IrohTransport) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while in_flight(&server.handshake_counts) != (0, 0, 0) {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("every slot comes back");
+    }
+
+    /// Waits until one handshake of `rig`'s has ended, on its own or by its
+    /// deadline, and then until its slot has come back.
+    async fn one_ends_and_its_slot_comes_back(rig: &CapRig) {
+        one_handshake_ends(rig).await;
+        slots_come_back(&rig.server).await;
+    }
+
+    async fn one_handshake_ends(rig: &CapRig) {
+        let ended = || {
+            let by_deadline = rig.server.handshakes_expired.load(Ordering::Relaxed);
+            rig.server.handshakes_counted() + by_deadline as u64
+        };
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while ended() == 0 {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("the handshake ends");
+        assert_eq!(ended(), 1);
+    }
+
+    /// A handshake that the server fails, that the dialer fails or that the
+    /// admission hook refuses keeps its slot for three seconds after its end.
+    /// Each bound is read from before the dial, so a slow machine cannot fail it.
+    #[tokio::test]
+    async fn an_ended_handshake_keeps_its_slot_for_three_seconds() {
+        let fresh = || CapRig::start_sharing(SourceCap::off(), ONE_PER_SOURCE);
+
+        let rig = fresh().await;
+        let began = Instant::now();
+        assert!(rig.dial_alpn(b"proxenos/not-served/1").await.is_err());
+        one_ends_and_its_slot_comes_back(&rig).await;
+        assert!(
+            began.elapsed() >= ENDED_HANDSHAKE_HOLD,
+            "the server failed it"
+        );
+
+        let rig = fresh().await;
+        let began = Instant::now();
+        let elsewhere =
+            EndpointAddr::new(random_secret().public()).with_ip_addr(rig.server.bound_sockets()[0]);
+        let dialer = raw_stranger_endpoint(random_secret()).await;
+        let dial = tokio::time::timeout(Duration::from_secs(10), dialer.connect(elsewhere, ALPN));
+        assert!(dial.await.expect("the dial ends").is_err(), "another key");
+        one_ends_and_its_slot_comes_back(&rig).await;
+        assert!(
+            began.elapsed() >= ENDED_HANDSHAKE_HOLD,
+            "the dialer failed it"
+        );
+
+        let rig = fresh().await;
+        rig.view.refuse_first.store(1, Ordering::Relaxed);
+        let began = Instant::now();
+        // The client's side can finish before the server's hook refuses it.
+        let _refused = rig.dial().await;
+        one_ends_and_its_slot_comes_back(&rig).await;
+        assert_eq!(
+            (rig.asked(), rig.held().await),
+            (1, 0),
+            "the hook refused it"
+        );
+        assert!(
+            began.elapsed() >= ENDED_HANDSHAKE_HOLD,
+            "the hook refused it"
+        );
+    }
+
+    /// The three seconds run from the handshake's end, not from its start: one
+    /// that its deadline ends after four seconds keeps its slot for seven.
+    #[tokio::test]
+    async fn a_handshake_that_ends_late_keeps_its_slot_from_its_end() {
+        let deadline = Duration::from_secs(4);
+        let rig = one_per_source_until(deadline).await;
+        let began = Instant::now();
+        drop(stall_one(&rig).await);
+        one_ends_and_its_slot_comes_back(&rig).await;
+        assert_eq!(rig.server.handshakes_expired.load(Ordering::Relaxed), 1);
+        let kept = began.elapsed();
+        assert!(kept >= deadline + ENDED_HANDSHAKE_HOLD, "{kept:?}");
+    }
+
+    /// A finished handshake under a member's id has given its slot back by the time
+    /// its connection is handed on. Where the view knows no members, as the
+    /// snapshot door's, it keeps the slot and its source's share, also when the
+    /// connection has closed; the connection itself does not wait.
+    #[tokio::test]
+    async fn a_finished_handshake_keeps_its_slot_only_for_a_stranger() {
+        let rig = CapRig::start_sharing(SourceCap::off(), ONE_PER_SOURCE).await;
+        let _open = rig.dial().await.expect("a member's dial");
+        rig.until_held(1).await;
+        assert_eq!(in_flight(&rig.server.handshake_counts), (0, 0, 0));
+
+        let cap = SourceCap::new(1);
+        let mut rig = CapRig::start(cap.clone()).await;
+        rig.view.knows_nobody.store(true, Ordering::Relaxed);
+        rig.keeps_slots_for_a_minute();
+        let (client, conn) = rig.dial().await.expect("a stranger's dial");
+        rig.until_held(1).await;
+        conn.close(0u32.into(), b"done");
+        client.close().await;
+        // The connection's own part of the share goes within these two seconds.
+        for _ in 0..80 {
+            assert_eq!(in_flight(&rig.server.handshake_counts), (0, 1, 0));
+            assert_eq!(cap.live_sources(), 1, "the share is kept with the slot");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        rig.gives_the_kept_slots_back().await;
+        until("the source's share released", || cap.live_sources() == 0).await;
+        let _again = rig.dial().await.expect("the address may connect again");
+    }
+
+    /// While every slot is held a dial is left unanswered: it does not wait in the
+    /// endpoint's queue, and it is not refused. Eight dialers whose forwarders pass
+    /// one datagram and an honest one come while 64 ended handshakes keep the slots;
+    /// once those are back only the honest one is taken, since it sends again.
+    #[tokio::test]
+    async fn a_dial_that_finds_every_slot_held_is_left_unanswered() {
+        let mut server = IrohTransport::bind_at(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::with_view(Arc::new(CountingView::default())),
+            BindAddr::Exactly(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+            None,
+            SourceCap::off(),
+            None,
+        )
+        .await
+        .unwrap();
+        server.handshake_deadline = Duration::from_secs(2);
+        let lines = Lines::default();
+        let _guard = lines.capture(tracing::Level::DEBUG);
+        let mut rig = CapRig::around(Arc::new(server), Arc::default());
+        rig.keeps_slots_for_a_minute();
+        let (id, v4) = (rig.server.local_id(), rig.server.bound_sockets()[0]);
+        let ended = |n| {
+            let server = rig.server.clone();
+            move || server.handshakes_expired.load(Ordering::Relaxed) == n
+        };
+        let (_first, _passed) = stalled_dialers(8, false, id, v4).await;
+        until("eight slots are kept by ended handshakes", ended(8)).await;
+        let (_rest, _passed) = stalled_dialers(MAX_INFLIGHT_HANDSHAKES - 8, false, id, v4).await;
+        until(
+            "every slot is kept by an ended handshake",
+            ended(MAX_INFLIGHT_HANDSHAKES),
+        )
+        .await;
+        // Never 64 in flight at once: the line counts the kept slots too.
+        let full = lines.with("every inbound mesh handshake slot is held");
+        assert_eq!(full.len(), 1, "{full:?}");
+
+        let unanswered = || lines.with("left unanswered: every handshake slot is held");
+        let (_over, _passed) = stalled_dialers(8, false, id, v4).await;
+        until("the eight are left unanswered", || unanswered().len() == 8).await;
+        let honest = tokio::spawn(async move {
+            let client = raw_stranger_endpoint(random_secret()).await;
+            let addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&id).unwrap());
+            let dial = client.connect(addr.with_ip_addr(v4), ALPN);
+            let conn = tokio::time::timeout(Duration::from_secs(40), dial).await;
+            (client, conn)
+        });
+        until("so is the honest one", || unanswered().len() > 8).await;
+        rig.gives_the_kept_slots_back().await;
+        let (_client, conn) = honest.await.unwrap();
+        let _honest = conn
+            .expect("the dial ends")
+            .expect("it gets in once a slot is back");
+        rig.until_held(1).await;
+        assert_eq!(
+            rig.server.handshakes_started.load(Ordering::Relaxed),
+            MAX_INFLIGHT_HANDSHAKES + 1
+        );
+        assert_eq!(
+            rig.server.recipe.source_cap.refused(),
+            0,
+            "no answer at all"
+        );
+    }
+
+    /// Ended handshakes count for their source: after as many failed dials as its
+    /// share of eight the address's next one is refused, and a dial from another
+    /// source is taken.
+    #[tokio::test]
+    async fn failed_dials_of_one_source_use_up_its_share_and_no_others() {
+        let server = IrohTransport::bind_at(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::with_view(Arc::new(CountingView::default())),
+            BindAddr::LoopbackOnly,
+            None,
+            SourceCap::off(),
+            Some(HandshakeShares {
+                unproven: 0,
+                ..SEAT_HANDSHAKE_SHARES
+            }),
+        )
+        .await
+        .unwrap();
+        let bound = server.bound_sockets();
+        let v4 = *bound.iter().find(|a| a.is_ipv4()).expect("a v4 socket");
+        let v6 = bound.iter().find(|a| a.is_ipv6()).expect("a v6 socket");
+        let v6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, v6.port()));
+        let rig = CapRig::around(Arc::new(server), Arc::default());
+        rig.keeps_slots_for_a_minute();
+        let id = iroh::PublicKey::from_bytes(&rig.server.local_id()).unwrap();
+        let dial = |to: SocketAddr, alpn: &'static [u8]| async move {
+            let dialer = raw_stranger_endpoint(random_secret()).await;
+            let addr = EndpointAddr::new(id).with_ip_addr(to);
+            let dial = tokio::time::timeout(Duration::from_secs(10), dialer.connect(addr, alpn));
+            dial.await
+                .expect("the dial ends")
+                .map(|conn| (dialer, conn))
+        };
+        let failed = (0..8).map(|_| dial(v4, b"proxenos/not-served/1"));
+        for failed in futures_util::future::join_all(failed).await {
+            assert!(failed.is_err(), "a protocol that is not served");
+        }
+        assert_eq!(in_flight(&rig.server.handshake_counts), (0, 8, 0));
+        assert!(dial(v4, ALPN).await.is_err(), "the ninth of one source");
+        assert!(rig.server.recipe.source_cap.refused() >= 1);
+        let _other = dial(v6, ALPN).await.expect("another source's dial");
+    }
+
+    /// After a rebind the successor takes dials at once, also while an ended
+    /// handshake of the endpoint before it still keeps its slot.
+    #[tokio::test]
+    async fn a_rebind_does_not_wait_for_the_slots_that_ended_handshakes_keep() {
+        let two = Some(HandshakeShares {
+            unproven: 0,
+            per_source: 2,
+        });
+        let rig = CapRig::start_sharing(SourceCap::off(), two).await;
+        rig.keeps_slots_for_a_minute();
+        assert!(rig.dial_alpn(b"proxenos/not-served/1").await.is_err());
+        one_handshake_ends(&rig).await;
+        // The rebind itself returns only when the old endpoint has closed.
+        let (server, before) = (rig.server.clone(), rig.server.bound_sockets());
+        let rebind = tokio::spawn(async move { server.rebind(RelayMode::Disabled).await });
+        until("the successor is bound", || {
+            rig.server.bound_sockets() != before
+        })
+        .await;
+        let _next = rig.dial().await.expect("the successor's first dial");
+        rig.until_held(1).await;
+        assert_eq!(
+            in_flight(&rig.server.handshake_counts),
+            (0, 1, 0),
+            "the ended handshake still keeps its slot"
+        );
+        let rebound = rebind.await.expect("the rebind's task");
+        rebound.expect("an OS-chosen port rebinds");
+    }
+
+    /// A dropped transport gives back at once what ended handshakes keep.
+    #[tokio::test]
+    async fn a_dropped_transport_keeps_no_ended_handshakes_slot() {
+        let mut rig = CapRig::start_sharing(SourceCap::off(), ONE_PER_SOURCE).await;
+        let counts = rig.server.handshake_counts.clone();
+        rig.keeps_slots_for_a_minute();
+        assert!(rig.dial_alpn(b"proxenos/not-served/1").await.is_err());
+        one_handshake_ends(&rig).await;
+        rig.task.abort();
+        let _ = (&mut rig.task).await;
+        assert_eq!(in_flight(&counts), (0, 1, 0));
+        drop(rig);
+        assert_eq!(in_flight(&counts), (0, 0, 0));
+    }
+
     /// A handshake the deadline ends is not counted as resolved; the next one
     /// from the same source, which completes, is.
     #[tokio::test]
@@ -6033,6 +6505,7 @@ mod tests {
         })
         .await;
         assert_eq!(rig.server.handshakes_counted(), 0);
+        slots_come_back(&rig.server).await;
         let _next = rig.dial().await.expect("after the deadline");
         until("the completed handshake counted", || {
             rig.server.handshakes_counted() == 1
@@ -6058,7 +6531,7 @@ mod tests {
     }
 
     /// A stalled handshake holds its source's one place, so the address's next
-    /// dial is refused; the deadline ends it and gives the place back.
+    /// dial is refused; the deadline ends it, and the place comes back after that.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_gives_its_place_back() {
         let rig = one_per_source_until(Duration::from_secs(3)).await;
@@ -6070,7 +6543,7 @@ mod tests {
         assert!(rig.server.recipe.source_cap.refused() >= 1);
         // Its dialer would re-send, and could take the place again.
         drop(stalled);
-        until("the deadline gave the place back", || {
+        until("the place came back after the deadline", || {
             in_flight(&rig.server.handshake_counts) == (0, 0, 0)
         })
         .await;

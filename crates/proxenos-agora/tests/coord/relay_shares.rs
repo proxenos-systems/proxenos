@@ -30,6 +30,7 @@ use tokio::task::JoinSet;
 
 use crate::door::*;
 use crate::door_slots_measure::on_relay;
+use crate::replace::{Carrier, direct_dialer};
 use crate::{PATIENCE, fetch, publish, secret, snapshot_bytes};
 
 /// Every inbound handshake slot of one endpoint.
@@ -289,6 +290,10 @@ impl MembershipView for CountsAsked {
         self.slots.admits(id)
     }
 
+    fn is_member(&self, id: &MeshId) -> bool {
+        self.slots.is_member(id)
+    }
+
     fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         self.slots.relayed_meshes(id)
@@ -370,6 +375,79 @@ async fn an_empty_slots_seats_cannot_keep_another_mesh_from_filling_its_own() {
     rig.stop().await;
 }
 
+/// One dial through `carrier`'s relay connection under `seed`'s own key: it is let
+/// in, and closed.
+async fn is_let_in(carrier: &Carrier, seed: u8) {
+    let at = iroh::EndpointAddr::new(secret(COORD_SEED).public()).with_ip_addr(carrier.at);
+    let dialer = direct_dialer(secret(seed)).await;
+    let dial = tokio::time::timeout(PATIENCE, dialer.connect(at, COORD_ALPN));
+    let conn = dial.await.expect("the dial ends").expect("and is let in");
+    conn.close(0u32.into(), b"");
+    dialer.close().await;
+}
+
+/// While a slot warms, the coordinator lets in any key. A handshake that finishes
+/// under another key than its relay connection's keeps its place for three seconds,
+/// so after four of them the connection's next one waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_finished_handshake_under_another_key_keeps_its_place_while_a_slot_warms() {
+    let mut rig = Rig::start().await;
+    let coordinator = rig.coordinator(RELAYED).await;
+    on_relay(&coordinator).await;
+    let warming = MeshRoot::generate();
+    rig.registry.get_or_create(
+        &warming.root_public_sec1(),
+        proxenos_agora::boot::now_unix(),
+    );
+    let carrier = Carrier::start(&rig, MEMBER_SEED, &rig.token).await;
+    let three = Duration::from_secs(3);
+    let mut round = 0;
+    let took = loop {
+        round += 1;
+        assert!(round <= 10, "rig: four dials take three seconds each time");
+        let began = tokio::time::Instant::now();
+        for seed in 0x71..=0x74 {
+            is_let_in(&carrier, seed).await;
+        }
+        // Else the first one's place may be back before the fifth asks for it.
+        let in_time = began.elapsed() < three;
+        is_let_in(&carrier, 0x75).await;
+        if in_time {
+            break began.elapsed();
+        }
+        // Every place of this round is back before the next.
+        tokio::time::sleep(three + Duration::from_secs(1)).await;
+    };
+    println!("OTHER KEYS|the fifth finished after {took:?}, round {round}");
+    assert!(took >= three, "{took:?}");
+    rig.stop().await;
+}
+
+/// The same under the connection's own key, which is not a member's: such a
+/// handshake gives its place back at once, so of twelve in a row none is left
+/// unanswered, though the share is four.
+#[tokio::test]
+async fn a_finished_handshake_under_the_relays_key_gives_its_place_back_at_once() {
+    let captured = crate::Captured::default();
+    let _guard = captured.install();
+    let mut rig = Rig::start().await;
+    let coordinator = rig.coordinator(RELAYED).await;
+    on_relay(&coordinator).await;
+    let warming = MeshRoot::generate();
+    rig.registry.get_or_create(
+        &warming.root_public_sec1(),
+        proxenos_agora::boot::now_unix(),
+    );
+    assert!(!rig.registry.is_member(&id(0x71)), "rig: nobody's member");
+    let carrier = Carrier::start(&rig, 0x71, &token_for(&warming)).await;
+    for _ in 0..12 {
+        is_let_in(&carrier, 0x71).await;
+    }
+    let unanswered = journal_lines(&captured, "relayed dials left unanswered");
+    assert_eq!(unanswered, Vec::<String>::new());
+    rig.stop().await;
+}
+
 /// A first flight's second datagram, alone, starts an attempt that holds a place of
 /// its endpoint's share: four of them, and a whole flight is left unanswered. When
 /// the first datagram of one of them comes after all, as from a dialer that goes on
@@ -428,11 +506,14 @@ async fn a_mesh_at_its_share() -> (Rig, MeshRoot, IrohTransport, Arc<IrohTranspo
 
 /// A dial left unanswered gets in by itself if a place comes back in time: its dialer
 /// sends its first flight again, after waits that grow from one second to seven. The
-/// places come back at the stalled dials' deadline, inside the one dial's own limit.
+/// places come back three seconds after the stalled dials' deadline, inside the one
+/// dial's own limit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unanswered_dial_gets_in_when_a_place_comes_back() {
     let (rig, crowd, honest, _coordinator, _stalled) = a_mesh_at_its_share().await;
-    tokio::time::sleep(Duration::from_secs(8)).await;
+    // So the places come back about 18 s into the dial: between its tries at 15 s and
+    // at 21 s, and well inside its limit.
+    tokio::time::sleep(Duration::from_secs(14)).await;
     let began = tokio::time::Instant::now();
     let served = tokio::time::timeout(
         proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE,

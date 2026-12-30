@@ -1,25 +1,105 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The `config.toml` lines that a join PRINTS for the person to paste, on a mesh
-//! with no relay: local discovery and the peers. They are not among the settings
-//! that the join's own file may hold (`join_file.rs`), and the join writes nothing
-//! to `config.toml`.
+//! The `config.toml` lines that a join PRINTS for the person to paste; the join writes
+//! nothing to that file. On a mesh with no relay: local discovery and the peers, which
+//! the join's own file may not hold (`join_file.rs`). On a mesh with a relay, when the
+//! join writes no settings: the coordinator's entry and the entitlement pair of the
+//! built-in ring in use, or why they are not needed.
 
 use std::fmt::Write as _;
 use std::path::Path;
 
 use proxenos_mesh_cert::AuthorizedSet;
 
-use super::settings::UnsavedPair;
+use super::settings::{self, UnsavedPair};
+use crate::config::MeshFileConfig;
+use crate::join_file::Entitlement;
+
+/// What `config.toml` has for the mesh already.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Typed {
+    NoTable,
+    /// A `[mesh]` table that names no coordinator and serves none.
+    Table,
+    /// A `[mesh]` table that does one of the two.
+    Coordinator,
+}
+
+impl Typed {
+    pub fn of(mesh: Option<&MeshFileConfig>) -> Typed {
+        let Some(mesh) = mesh else {
+            return Typed::NoTable;
+        };
+        let named = mesh.coordinators.as_ref().is_some_and(|c| !c.is_empty());
+        if named || mesh.serve_coordinator == Some(true) {
+            Typed::Coordinator
+        } else {
+            Typed::Table
+        }
+    }
+}
+
+/// What `config.toml` has in its own `[mesh.entitlement]` table.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TypedPair {
+    NoTable,
+    Table,
+    /// A table with `managed_suffixes = []`, the person's word for no relay vouchers.
+    Off,
+}
+
+impl TypedPair {
+    pub fn of(mesh: Option<&MeshFileConfig>) -> TypedPair {
+        let Some(table) = mesh.and_then(|mesh| mesh.entitlement.as_ref()) else {
+            return TypedPair::NoTable;
+        };
+        if table.managed_suffixes.as_ref().is_some_and(Vec::is_empty) {
+            TypedPair::Off
+        } else {
+            TypedPair::Table
+        }
+    }
+}
+
+/// Whether the relays in use are the reason, which `relay_selection` decides.
+fn by_relays(reason: &str) -> bool {
+    [
+        settings::NOT_SELECTED,
+        settings::BOTH_RINGS,
+        settings::RING_BESIDE_OWN,
+    ]
+    .contains(&reason)
+}
+
+/// Before a pair to set, wherever the same text names `relay_selection`.
+const ONLY_IF: &str = "Do the next step only if you do not change relay_selection. ";
+
+/// What puts a refusal right: for the relays in use, the setting that decides them; on a
+/// mesh with no relay, a join that names no coordinator.
+fn way_on(reason: &str, config: &Path) -> String {
+    if by_relays(reason) {
+        format!(
+            "relay_selection, under [mesh] in {}, sets which relays this machine uses; if it is not \
+             there, the machine uses all of them. Set it and join again",
+            config.display()
+        )
+    } else if reason == settings::NO_SIGNED_RELAY {
+        "Join again without the coordinator line".to_string()
+    } else {
+        "Join again once that is put right".to_string()
+    }
+}
 
 /// What a join says when it refused the settings and no earlier settings file is
 /// there. The values that it refused are not repeated: the entry is a form, which
 /// the daemon's start refuses until it is filled in. The coordinator's own machine
-/// gets the line that serves the coordinator instead. `mesh_table`: `config` has a
-/// `[mesh]` table, and a second one would be no TOML. `pair`: what to say of the
-/// entitlement address and suffix that the person gave.
-pub fn refused(reason: &str, config: &Path, mesh_table: bool, pair: Option<UnsavedPair>) -> String {
+/// gets the line that serves the coordinator instead. `typed`: a second `[mesh]` table
+/// would be no TOML, and a coordinator that is there needs no form. With both rings in use
+/// there is none either: it would go round the refusal. `pair`: what to say
+/// of the entitlement address and suffix that the person gave.
+pub fn refused(reason: &str, config: &Path, typed: Typed, pair: Option<UnsavedPair>) -> String {
+    let mesh_table = typed != Typed::NoTable;
     let shown = config.display();
     let (state, table) = if mesh_table {
         (
@@ -37,7 +117,7 @@ pub fn refused(reason: &str, config: &Path, mesh_table: bool, pair: Option<Unsav
             "[mesh]\n\n",
         )
     };
-    let mut text = if reason == super::settings::THIS_MACHINE {
+    let mut text = if reason == settings::THIS_MACHINE {
         // Joining again would give the same answer.
         if mesh_table {
             format!(
@@ -51,24 +131,34 @@ pub fn refused(reason: &str, config: &Path, mesh_table: bool, pair: Option<Unsav
                  to {shown}:\n\n[mesh]\nserve_coordinator = true\n"
             )
         }
+    } else if typed == Typed::Coordinator || reason == settings::BOTH_RINGS {
+        if reason == settings::NO_COORDINATOR {
+            format!(
+                "{state} That table names a coordinator already, or this machine serves it. If \
+                 that is right for this mesh, add no coordinator.\n"
+            )
+        } else {
+            format!("{state} {}.\n", way_on(reason, config))
+        }
     } else {
+        let way = way_on(reason, config);
         format!(
-            "{state} Join again once that is put right, or add these lines to {shown} yourself, \
-             with the two values filled in:\n\n\
+            "{state} {way}, or add these lines to {shown} yourself, with the two values filled \
+             in:\n\n\
              {table}[[mesh.coordinators]]\n\
              endpoint_id = \"<the coordinator's id, 64 hex characters>\"\n\
              relay_url = \"<the address of that coordinator's relay>\"\n\n\
              Without a coordinator, this machine will not learn of membership changes from one.\n"
         )
     };
-    if reason == super::settings::NO_COORDINATOR {
+    if reason == settings::NO_COORDINATOR && typed != Typed::Coordinator {
         text.push_str(
             "If this machine itself serves the coordinator, leave that entry out: its line is \
              serve_coordinator = true, under [mesh].\n",
         );
     }
     if let Some(pair) = pair {
-        text.push_str(&pair_not_saved(pair, config));
+        text.push_str(&pair_not_saved(reason, pair, config));
     }
     text
 }
@@ -85,7 +175,7 @@ pub fn refused_beside(
          was.\n",
         earlier.display()
     );
-    if reason == super::settings::THIS_MACHINE || reason == super::settings::NO_COORDINATOR {
+    if reason == settings::THIS_MACHINE || reason == settings::NO_COORDINATOR {
         // The earlier file alone may hold a pair, and leaving removes that file.
         text.push_str(
             "If this machine is to serve the coordinator, run `proxd leave` and join again: the join \
@@ -93,36 +183,125 @@ pub fn refused_beside(
              suffix of your own at the earlier join, `proxd leave` removes them too: note them \
              first and give them again, and the join then says what becomes of them.\n",
         );
+    } else {
+        text.push_str(&way_on(reason, config));
+        text.push_str(".\n");
     }
     if let Some(pair) = pair {
-        text.push_str(&pair_not_saved(pair, config));
+        text.push_str(&pair_not_saved(reason, pair, config));
     }
     text
 }
 
-/// The pair's values are not repeated: nobody has confirmed the address's host.
-pub fn pair_not_saved(pair: UnsavedPair, config: &Path) -> String {
+/// The pair's values are not repeated: nobody has confirmed the address's host. `reason`: as
+/// in [`ring_pair`], a pair to set is only for the relays as they are.
+pub fn pair_not_saved(reason: &str, pair: UnsavedPair, config: &Path) -> String {
+    let only_if = if by_relays(reason) { ONLY_IF } else { "" };
     let what = match pair {
+        UnsavedPair::NoRelay => ": this machine uses no relay.".to_string(),
+        UnsavedPair::NotSelected => format!(
+            ": relay_selection in {} leaves out the relay that the suffix covers.",
+            config.display()
+        ),
+        UnsavedPair::NotCoordinators => {
+            ": the suffix does not cover the relay of the coordinator.".to_string()
+        }
         UnsavedPair::CoversNone => {
             ": that suffix covers none of the relays that this machine uses.".to_string()
         }
         UnsavedPair::NotNeeded => {
-            ": this machine uses Proxenos's own relays, which need no entitlement address of your \
+            ": this machine uses managed relays, which need no entitlement address of your \
              own."
                 .to_string()
         }
+        UnsavedPair::Printed => ".".to_string(),
         UnsavedPair::OnlyOne => format!(
-            ": this machine also uses Proxenos's own relays, and it can have only one entitlement \
+            ": this machine also uses managed relays, and it can have only one entitlement \
              address at a time. Which relays it uses is set by relay_selection in {}.",
             config.display()
         ),
         UnsavedPair::MayBeNeeded => format!(
-            ". If this mesh's relays need them, set them under [mesh.entitlement] in {}, as url = \
+            ". {only_if}If this mesh's relays need them, set them under [mesh.entitlement] in {}, as url = \
              \"<the address>\" and managed_suffixes = [\"<the suffix>\"].",
             config.display()
         ),
     };
     format!("\nThe entitlement address and suffix given are not saved{what}\n")
+}
+
+/// After the join wrote its settings: what is typed in `config` wins over them, and would
+/// ask another service for the vouchers of the coordinator's relay.
+pub fn wrong_address(relay: &str, config: &Path) -> String {
+    format!(
+        "The relay vouchers for {relay} will be asked for at the wrong address: the \
+         [mesh.entitlement] settings in {} win over this join's, and url there is not the one for \
+         that relay, or is not set. Remove the url and managed_suffixes lines there to use this \
+         join's settings.\n",
+        config.display()
+    )
+}
+
+/// The pair of the built-in ring in use, filled in, where the daemon would not use it as
+/// things stand. `typed`: a second `[mesh.entitlement]` table would be no TOML, and vouchers
+/// that the person turned off stay off unless they choose. `reason` and `given`, the answer
+/// on the pair that the person gave: where one of the two names `relay_selection`, the pair
+/// is only for the relays as they are. Typed, it would win over the one that the next join
+/// saves.
+pub fn ring_pair(
+    reason: &str,
+    given: Option<UnsavedPair>,
+    pair: &Entitlement,
+    config: &Path,
+    typed: TypedPair,
+) -> String {
+    let shown = config.display();
+    let [production, _] = crate::entitlement::built_in_pairs();
+    let relay = if *pair == production {
+        "a managed relay"
+    } else {
+        "a managed beta relay"
+    };
+    let off = if typed == TypedPair::Off {
+        format!(
+            "In {shown}, managed_suffixes = [] turns relay vouchers off. Do the next step only if \
+             you want to turn them on. "
+        )
+    } else {
+        String::new()
+    };
+    let by_given = matches!(given, Some(UnsavedPair::OnlyOne | UnsavedPair::NotSelected));
+    let only_if = if by_relays(reason) || by_given {
+        ONLY_IF
+    } else {
+        ""
+    };
+    let (step, header) = if typed != TypedPair::NoTable {
+        (
+            format!(
+                "In {shown}, make these the url and managed_suffixes lines of the \
+                 [mesh.entitlement] table:"
+            ),
+            "",
+        )
+    } else {
+        (
+            format!("Add these lines to {shown}:"),
+            "[mesh.entitlement]\n",
+        )
+    };
+    let suffixes: Vec<String> = pair
+        .managed_suffixes
+        .iter()
+        .map(|suffix| format!("\"{suffix}\""))
+        .collect();
+    format!(
+        "\nThis machine uses {relay}. {off}{only_if}{step}\n\n\
+         {header}url = \"{}\"\nmanaged_suffixes = [{}]\n\n\
+         The daemon then gets its relay vouchers from that address. The address receives the root \
+         public key of this mesh and the network address of this machine.\n",
+        pair.url,
+        suffixes.join(", ")
+    )
 }
 
 /// What `proxd join` says, on its own line after the printed lines, when it
@@ -171,7 +350,9 @@ pub fn no_relay_lines(
         "\n# This mesh has no relay. On EACH other machine, add this machine to its \
          config.toml (and\n# `lan_discovery = true` under [mesh] if that machine is a Mac), \
          and let this machine's address\n# through that machine's firewall:\n#\n\
-         # [[mesh.peers]]\n# endpoint_id = \"{}\"\n",
+         # [[mesh.peers]]\n# endpoint_id = \"{}\"\n#\n\
+         # Then restart the Proxenos daemon on that machine. It reads config.toml only when\n\
+         # it starts.\n",
         proxenos_types::hex(this_machine)
     );
     text
@@ -200,7 +381,8 @@ mod tests {
             ("log_level = \"info\"\n", false),
             ("[mesh]\nrelay_selection = [\"own\"]\n", true),
         ] {
-            let text = refused("the reason", &path, table, None);
+            let typed = if table { Typed::Table } else { Typed::NoTable };
+            let text = refused("the reason", &path, typed, None);
             assert!(text.contains("the reason"), "{text}");
             assert_eq!(text.contains("does not turn the mesh on"), !table, "{text}");
             assert_eq!(text.contains("runs on what"), table, "{text}");
@@ -242,7 +424,8 @@ mod tests {
         let path = rig.state_dir.join("config.toml");
         let reason = "the coordinator given is this machine";
         for table in [false, true] {
-            let text = refused(reason, &path, table, None);
+            let typed = if table { Typed::Table } else { Typed::NoTable };
+            let text = refused(reason, &path, typed, None);
             assert!(text.contains(reason), "{text}");
             for form in ["Join again", "[[mesh.coordinators]]", "<"] {
                 assert!(!text.contains(form), "{form}: {text}");
@@ -274,10 +457,10 @@ mod tests {
         const COVERS_NONE: &str = "The entitlement address and suffix given are not saved: that \
                                    suffix covers none of the relays that this machine uses.\n";
         const NOT_NEEDED: &str = "The entitlement address and suffix given are not saved: this \
-                                  machine uses Proxenos's own relays, which need no entitlement \
+                                  machine uses managed relays, which need no entitlement \
                                   address of your own.\n";
         const ONLY_ONE: &str = "The entitlement address and suffix given are not saved: this \
-                                machine also uses Proxenos's own relays, and it can have only one \
+                                machine also uses managed relays, and it can have only one \
                                 entitlement address at a time. Which relays it uses is set by \
                                 relay_selection in /state/config.toml.\n";
         const MAY_BE_NEEDED: &str = "The entitlement address and suffix given are not saved. If \
@@ -302,8 +485,8 @@ mod tests {
                 Some(UnsavedPair::MayBeNeeded),
             ] {
                 for (file, text) in [
-                    (false, refused(reason, config, false, pair)),
-                    (false, refused(reason, config, true, pair)),
+                    (false, refused(reason, config, Typed::NoTable, pair)),
+                    (false, refused(reason, config, Typed::Table, pair)),
                     (true, refused_beside(reason, earlier, config, pair)),
                 ] {
                     for (sentence, due) in [
@@ -333,7 +516,7 @@ mod tests {
         let rig = Rig::new();
         let path = rig.state_dir.join("config.toml");
         let pair = Some(UnsavedPair::MayBeNeeded);
-        let text = refused(super::super::settings::THIS_MACHINE, &path, true, pair);
+        let text = refused(settings::THIS_MACHINE, &path, Typed::Table, pair);
         let (url, suffixes) = (
             "url = \"<the address>\"",
             "managed_suffixes = [\"<the suffix>\"]",
@@ -388,6 +571,14 @@ mod tests {
             };
             assert!(text.starts_with(&head), "is_mac={is_mac}:\n{text}");
             assert_eq!(text.matches("lan_discovery = true\n").count(), 1, "{text}");
+            // Last, and a comment: the lines are pasted whole.
+            assert!(
+                text.ends_with(
+                    "\"\n#\n# Then restart the Proxenos daemon on that machine. It reads \
+                     config.toml only when\n# it starts.\n"
+                ),
+                "{text}"
+            );
             assert!(
                 text.contains(&format!(
                     "endpoint_id = \"{}\"",

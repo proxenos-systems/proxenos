@@ -4,6 +4,10 @@
 # existing `[mesh]` table. Every table denies unknown keys, so a typo is a
 # startup refusal; `proxenos-daemon`'s config test loads this exact file.
 #
+# If you use `proxd join`, take only the `[[mesh.coordinators]]` table from here.
+# The join saves the entitlement lines or prints them. With two `[mesh.entitlement]`
+# tables, the daemon does not start.
+#
 # What is NOT here: the relay. `[mesh] relay_urls` is bootstrap-only. Once a
 # snapshot installs, the SIGNED relay ceiling governs, so a seat reaches the
 # beta relay only through a ceremony that names it in its relay set

@@ -419,7 +419,7 @@ fn join_with(
     );
     if let Ok(settings) = &settings
         && let Some(pair) = &settings.entitlement
-        && *pair != crate::entitlement::built_in_pair()
+        && !crate::entitlement::built_in_pairs().contains(pair)
     {
         confirm_host(pair, given.confirm_entitlement_host, prompt)?;
     }
@@ -487,14 +487,18 @@ fn join_with(
             // What the daemon will ask vouchers for, by the rule of its own start.
             let merged = crate::join_file::merge(file.mesh, Some(written.clone()));
             let table = merged.mesh.as_ref().and_then(|m| m.entitlement.as_ref());
-            let in_force = crate::entitlement::Settings::resolve(table).managed_suffixes;
+            let in_force = crate::entitlement::Settings::resolve(table);
             if set.relays().is_empty() {
                 writeln!(out)?;
                 print_no_relay_lines(state_dir, &set, &endpoint_id, out)?;
             } else if let Some(coordinator) = &written.coordinator {
                 let relay = &coordinator.relay_url;
-                if proxenos_mesh::relay_url_is_managed(relay, &in_force) {
-                    // A voucher will be asked for: nothing to say.
+                let vouchers = settings::vouchers(&in_force, relay);
+                if vouchers == settings::Vouchers::Right {
+                    // The right one will be asked for: nothing to say.
+                } else if vouchers == settings::Vouchers::WrongAddress {
+                    let config = state_dir.join("config.toml");
+                    write!(out, "{}", config_lines::wrong_address(relay, &config))?;
                 } else if merged.entitlement_from == crate::join_file::Source::Config {
                     writeln!(
                         out,
@@ -509,7 +513,7 @@ fn join_with(
                         "No relay voucher will be asked for {relay}: it is outside this machine's \
                          relay-subscription settings. If that relay needs a subscription, run \
                          `proxd join` again with the --entitlement-url and --managed-suffix that \
-                         its notice gives (for the beta relays, the tester notice)."
+                         its notice gives."
                     )?;
                 }
                 writeln!(out, "Start the daemon.")?;
@@ -525,9 +529,20 @@ fn join_with(
         Err(reason) => {
             let no_relay = set.relays().is_empty();
             let config = state_dir.join("config.toml");
-            let pair = own_pair
-                .as_ref()
-                .map(|given| settings::unsaved_pair(&set, selection, given));
+            let typed = config_lines::Typed::of(file.mesh.as_ref());
+            let typed_pair = config_lines::TypedPair::of(file.mesh.as_ref());
+            // What the daemon would use as things stand. A settings file that does not
+            // read stops its start, and that start says so.
+            let earlier = crate::join_file::load(state_dir).ok().flatten();
+            let merged = crate::join_file::merge(file.mesh, earlier);
+            let table = merged.mesh.as_ref().and_then(|m| m.entitlement.as_ref());
+            let in_force = crate::entitlement::Settings::resolve(table);
+            let mesh = merged.mesh.as_ref();
+            let selection = mesh.and_then(|m| m.relay_selection.as_deref());
+            let pair = own_pair.as_ref().map(|given| {
+                let hint = received.coordinator.as_ref();
+                settings::unsaved_pair(&set, selection, hint, given, &in_force, &endpoint_id)
+            });
             if paths.settings.exists() {
                 write!(
                     out,
@@ -540,7 +555,11 @@ fn join_with(
                 if received.coordinator.is_some() {
                     writeln!(out, "{}", config_lines::IGNORED_HINT)?;
                     if let Some(pair) = pair {
-                        write!(out, "{}", config_lines::pair_not_saved(pair, &config))?;
+                        write!(
+                            out,
+                            "{}",
+                            config_lines::pair_not_saved(&reason, pair, &config)
+                        )?;
                     }
                 } else {
                     writeln!(out, "No settings file is written: {reason}.")?;
@@ -549,7 +568,14 @@ fn join_with(
                 write!(
                     out,
                     "{}",
-                    config_lines::refused(&reason, &config, mesh.is_some(), pair)
+                    config_lines::refused(&reason, &config, typed, pair)
+                )?;
+            }
+            if let Some(ring) = settings::ring_pair_to_set(&set, selection, &in_force) {
+                write!(
+                    out,
+                    "{}",
+                    config_lines::ring_pair(&reason, pair, &ring, &config, typed_pair)
                 )?;
             }
         }

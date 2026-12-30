@@ -11,8 +11,9 @@
 //! plist's `ProgramArguments` (editing those would force an app update
 //! or a hand-edit of a system file).
 //!
-//! Precedence is **flag ▸ env ▸ config file ▸ built-in default**: the
-//! file only supplies a setting that neither a CLI flag nor an
+//! Precedence is **flag ▸ env ▸ config file ▸ the join's file ▸ built-in
+//! default** (`join.toml`, which `proxd join` writes: `join_file.rs`): the
+//! config file only supplies a setting that neither a CLI flag nor an
 //! environment variable set, so the dev loop (today's flags +
 //! `PROXENOS_*` env) keeps working byte-for-byte. The file lives beside
 //! the rest of the daemon's state (`node-name`, `socket-path`,
@@ -21,8 +22,9 @@
 //! client-side (the state-dir override can't live in a state-dir file:
 //! the app needs the state dir to find it — chicken-and-egg).
 //!
-//! This is the one sanctioned daemon-behaviour addition of the
-//! distribution milestone (design-notes decision 6; the recorded
+//! This file is the one sanctioned daemon-behaviour addition of the
+//! distribution milestone; the join's file came later, under a rule of its own
+//! (invariants.md) (design-notes decision 6; the recorded
 //! acceptance-#10 brush — a deliberate, planned-up-front decision).
 
 use crate::cli::{Args, BackendChoice};

@@ -261,18 +261,24 @@ mod tests {
         assert_eq!(from_stdin(&block("")).unwrap().coordinator, None);
     }
 
-    /// The block as the phone writes it: LLM Root's tests hold it to the same
-    /// committed text.
+    /// The block that the phone writes, which LLM Root's tests hold to the same
+    /// committed text, and the same block with a coordinator.
     #[test]
     fn the_phones_block_is_taken_whole() {
         let file: serde_json::Value =
             serde_json::from_str(include_str!("../../tests/vectors/join-phone-v1.json")).unwrap();
-        let block = &file["block"];
-        let hex = |name: &str| block[name].as_str().unwrap().to_owned();
-        let got = from_stdin(block["text"].as_str().unwrap()).unwrap();
-        assert_eq!(proxenos_types::hex(&got.root_pub), hex("root_pub_hex"));
-        assert_eq!(proxenos_types::hex(&got.snapshot), hex("snapshot_hex"));
-        assert_eq!(got.coordinator, None);
+        for (name, with_coordinator) in [("block", false), ("block_with_coordinator", true)] {
+            let block = &file[name];
+            let value = |key: &str| block[key].as_str().unwrap().to_owned();
+            let got = from_stdin(&value("text")).unwrap();
+            assert_eq!(proxenos_types::hex(&got.root_pub), value("root_pub_hex"));
+            assert_eq!(proxenos_types::hex(&got.snapshot), value("snapshot_hex"));
+            let hint = with_coordinator.then(|| CoordinatorHint {
+                endpoint_id: value("coordinator_id_hex"),
+                relay_url: value("coordinator_relay_url"),
+            });
+            assert_eq!(got.coordinator, hint, "{name}");
+        }
     }
 
     /// Every malformed block refuses, each for its own reason.

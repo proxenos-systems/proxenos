@@ -5129,16 +5129,16 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   dialer proves its address (QUIC Retry) before it takes a slot. One proven
   source, an IPv4 address or an IPv6 /48, holds at most 8; a machine with several
   sources holds more. The count is of handshakes, not connections, and each is
-  released when the accept loop sees its handshake end, however it ends, or when
-  the transport is dropped. A relayed dial has no address: it counts by the
+  released when its slot comes back (below), or when the transport is dropped. A
+  relayed dial has no address: it counts by the
   endpoint id that the relay names, and one id holds at most 32. Past that it is
   left unanswered: its dialer sends again after waits that grow from one second to
   seven, and gets in on the same dial if a slot frees in time, otherwise on its next
   one. The relay's word is not verified yet: a wrong id can cost the endpoint it
   names its share, and admits nobody. Not every
   dialer is asked for the proof: a member that dials by relay and directly at once
-  would leave a slot held until the handshake deadline each time (measured at iroh
-  1.7.0).
+  would leave a handshake that only the handshake deadline ends each time (measured
+  at iroh 1.7.0).
 - **A relay's coordinator shares out its 64 handshake slots among relayed dials.**
   One endpoint id holds at most 4. On a hosted relay one mesh holds at most 16,
   whichever of its endpoints dial, and once 48 slots are held, direct dials counted
@@ -5154,6 +5154,28 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   another mesh over a real relay, by
   `one_endpoint_over_the_relay_cannot_hold_every_slot` and
   `one_mesh_over_the_relay_cannot_hold_every_slot`.
+- **An ended handshake keeps its slot for 3 seconds**, unless it finished under a
+  member's key or, by relay, under the very key that the relay named. This holds at
+  every mesh endpoint: a seat, a relay's coordinator and the snapshot door, which
+  knows no members, so there every handshake keeps its slot. On a hosted relay, an
+  endpoint that a slot lets in while it warms is not a member. Until the slot comes
+  back it counts in the shares above, and the connection cap of its address counts it
+  too. While all 64 slots are held a new dial is left unanswered; its dialer sends
+  again by itself until that dial ends. So the slots bound how many attempts that
+  keep their slot an endpoint takes in a given time. An endpoint that is replaced
+  does not wait for these slots. The 3 seconds are a choice. Pinned by
+  `an_ended_handshake_keeps_its_slot_for_three_seconds`,
+  `a_handshake_that_ends_late_keeps_its_slot_from_its_end`,
+  `a_finished_handshake_keeps_its_slot_only_for_a_stranger`,
+  `a_slot_comes_back_at_once_for_a_member_or_the_id_the_relay_named`,
+  `a_finished_handshake_under_the_relays_key_gives_its_place_back_at_once`,
+  `a_warming_slot_makes_nobody_a_member`,
+  `a_dial_that_finds_every_slot_held_is_left_unanswered`,
+  `failed_dials_of_one_source_use_up_its_share_and_no_others`,
+  `a_rebind_does_not_wait_for_the_slots_that_ended_handshakes_keep`,
+  `a_dropped_transport_keeps_no_ended_handshakes_slot`,
+  `the_doors_view_admits_everybody_and_knows_no_member` and
+  `a_finished_handshake_under_another_key_keeps_its_place_while_a_slot_warms`.
 - **A hosted relay replaces its coordinator's endpoint** after 450,000 arrivals, at most
   once in 2 minutes. An arrival is a relay connection that the gate lets in, a direct dial
   to the coordinator whose handshake finishes, is refused or fails, or a dial by relay

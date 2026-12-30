@@ -46,6 +46,9 @@ only cross-cutting rules.
   IPv4 address, an IPv6 /48); at most 32 relayed ones per endpoint id, then
   unanswered. A relay's coordinator gives relayed dials 4 per endpoint id and,
   hosted, 16 per mesh, the last 16 only to a mesh that holds none.
+- An ended handshake keeps its slot 3 s at every mesh endpoint, unless it
+  finished under a member's key or, by relay, under the key that the relay
+  named; at the snapshot door every one does.
 - A hosted relay replaces its coordinator's endpoint after 450,000 arrivals, at
   most every 2 minutes, the old one out of the relay first (two 5 s waits, then
   anyway, logged if still held); slots, revocations and relay connections stay.
