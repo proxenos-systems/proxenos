@@ -73,6 +73,41 @@ export function stepOne(
   };
 }
 
+/** One of the three lists that the page reads: whether it was read on this
+ * connection, and why the newest read of it failed. */
+export type ListRead = { read: boolean; error: string | null };
+export type SetupLists = { backends: ListRead; pools: ListRead; routes: ListRead };
+
+export const unreadLists = (): SetupLists => ({
+  backends: { read: false, error: null },
+  pools: { read: false, error: null },
+  routes: { read: false, error: null },
+});
+
+/** A list after a read of it that failed with `error`, or did not. What was
+ * read once stays known. */
+export const afterRead = (before: ListRead, error: string | null): ListRead => ({
+  read: before.read || error === null,
+  error,
+});
+
+/** What the steps can say with the lists that were read, and their errors: an
+ * unread list is no empty one. `providers`: the servers and providers, for the
+ * rows of step 2 and for step 3. `launch`: step 4's line. */
+export function whatIsKnown(
+  { backends, pools, routes }: SetupLists,
+  localModel: boolean,
+  hostedForAgents: boolean,
+): { providers: boolean; launch: boolean; stepTwoError: string; stepThreeError: string } {
+  return {
+    providers: backends.read,
+    // The route's box counts only without a local model, for a provider.
+    launch: backends.read && pools.read && (localModel || !hostedForAgents || routes.read),
+    stepTwoError: backends.error ?? pools.error ?? "",
+    stepThreeError: (backends.read ? null : backends.error) ?? routes.error ?? "",
+  };
+}
+
 const bare = (address: string) => address.replace(/\/+$/, "");
 /** One server under all its spellings: without a path such as /v1, and with
  * localhost and ::1 as 127.0.0.1. */
@@ -82,26 +117,28 @@ function sameServer(address: string): string {
   if (["localhost", "[::1]"].includes(url.hostname)) url.hostname = "127.0.0.1";
   return url.origin;
 }
+export const isModelServer = (b: BackendView): boolean => MODEL_SERVERS.includes(b.kind);
+
 /** Whether a model server is already added at `address`. */
 export const isAdded = (backends: BackendView[], address: string): boolean =>
-  backends.some(
-    (b) => MODEL_SERVERS.includes(b.kind) && sameServer(b.endpoint_url) === sameServer(address),
-  );
+  backends.some((b) => isModelServer(b) && sameServer(b.endpoint_url) === sameServer(address));
 const models = (n: number) => `${n} model${n === 1 ? "" : "s"}`;
 
 /** Each added model server, then each address that answers and is not added.
- * `addedAt` holds when a server was added on this page. */
+ * `pools` is `null` while the models were not read: an added server then has no
+ * row, which would say that it has none. `addedAt` holds when a server was
+ * added on this page. */
 export function serverRows(
   backends: BackendView[],
-  pools: PoolView[],
+  pools: PoolView[] | null,
   looks: ModelServerLook[],
   addedAt: Record<string, number>,
   now: number,
 ): ServerRow[] {
-  const added = backends.filter((b) => MODEL_SERVERS.includes(b.kind));
+  const added = pools === null ? [] : backends.filter(isModelServer);
   const rows = added.map((b): ServerRow => {
     const address = bare(b.endpoint_url);
-    const own = pools.filter((p) => p.backend_instance === b.id);
+    const own = (pools ?? []).filter((p) => p.backend_instance === b.id);
     const count = own.length;
     const row = { key: b.id, address, add: null, refresh: true };
     if (count > 0 && b.reachability === "unreachable") {

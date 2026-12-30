@@ -9,6 +9,8 @@ import type { PoolView } from "../src/lib/bindings/PoolView";
 import {
   CONTEXT_LINE,
   FIRST_MODELS_MS,
+  type SetupLists,
+  afterRead,
   builtInLine,
   hasHostedModel,
   hasLocalModel,
@@ -21,6 +23,8 @@ import {
   servesAgents,
   serverRows,
   stepOne,
+  unreadLists,
+  whatIsKnown,
   withHosted,
 } from "../src/lib/setup";
 
@@ -95,6 +99,76 @@ describe("the daemon of step 1, while nothing is connected", () => {
   });
 });
 
+describe("the three lists, each read for itself", () => {
+  const good = { read: true, error: null };
+  const all: SetupLists = { backends: good, pools: good, routes: good };
+  const failed = (list: keyof SetupLists): SetupLists => ({
+    ...all,
+    [list]: { read: false, error: `${list} failed` },
+  });
+
+  it("keeps a list that was read once, and says when a later read fails", () => {
+    const unread = unreadLists().pools;
+    expect(unread).toEqual({ read: false, error: null });
+    expect(afterRead(unread, "why")).toEqual({ read: false, error: "why" });
+    const read = afterRead(afterRead(unread, "why"), null);
+    expect(read).toEqual({ read: true, error: null });
+    expect(afterRead(read, "why")).toEqual({ read: true, error: "why" });
+  });
+
+  it("says nothing before the first answer, and no error", () => {
+    expect(whatIsKnown(unreadLists(), false, false)).toEqual({
+      providers: false,
+      launch: false,
+      stepTwoError: "",
+      stepThreeError: "",
+    });
+    expect(whatIsKnown(all, false, true)).toEqual({
+      providers: true,
+      launch: true,
+      stepTwoError: "",
+      stepThreeError: "",
+    });
+  });
+
+  it("without the servers and providers shows neither, and the error in both steps", () => {
+    expect(whatIsKnown(failed("backends"), false, false)).toEqual({
+      providers: false,
+      launch: false,
+      stepTwoError: "backends failed",
+      stepThreeError: "backends failed",
+    });
+  });
+
+  it("without the models leaves step 3 alone, and step 4 empty", () => {
+    expect(whatIsKnown(failed("pools"), false, false)).toEqual({
+      providers: true,
+      launch: false,
+      stepTwoError: "pools failed",
+      stepThreeError: "",
+    });
+  });
+
+  it("without the route leaves out only what the box decides", () => {
+    const known = (localModel: boolean, hosted: boolean) =>
+      whatIsKnown(failed("routes"), localModel, hosted);
+    expect(known(true, true)).toEqual({
+      providers: true,
+      launch: true,
+      stepTwoError: "",
+      stepThreeError: "routes failed",
+    });
+    expect(known(false, false).launch).toBe(true);
+    expect(known(false, true).launch).toBe(false);
+  });
+
+  it("says in step 2 alone that a later read of the servers failed", () => {
+    const later = { ...all, backends: { read: true, error: "why" } };
+    const known = whatIsKnown(later, true, false);
+    expect([known.providers, known.stepTwoError, known.stepThreeError]).toEqual([true, "why", ""]);
+  });
+});
+
 describe("the model servers of step 2", () => {
   it("shows one row for each server found, two at once too", () => {
     const rows = serverRows([], [], [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
@@ -109,6 +183,11 @@ describe("the model servers of step 2", () => {
     expect(rows.map((r) => [r.text, r.ok, r.add])).toEqual([
       [`Something answers at ${A}, but this page can't add it.`, false, null],
     ]);
+  });
+
+  it("gives an added server no row while the models were not read", () => {
+    const rows = serverRows([backend("a")], null, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
+    expect(rows.map((r) => [r.address, r.add])).toEqual([[B, "lm_studio"]]);
   });
 
   it("counts the models of that server alone", () => {

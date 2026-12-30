@@ -35,17 +35,21 @@
     AGENTS_ROUTE,
     CONTEXT_LINE,
     FIRST_MODELS_MS,
+    afterRead,
     hasHostedModel,
     hasLocalModel,
     hostedLine,
     isAdded,
     isHosted,
+    isModelServer,
     launchLine,
     noServerLine,
     providerLine,
     servesAgents,
     serverRows,
     stepOne,
+    unreadLists,
+    whatIsKnown,
     withHosted,
   } from "../setup";
   import { markOnboarded, ui } from "../ui.svelte";
@@ -126,7 +130,12 @@
   let addedAt: Record<string, number> = $state({});
   let now = $state(Date.now());
 
-  const rows = $derived(serverRows(backends, pools, looks, addedAt, now));
+  /** Which of the lists below were read on this connection, and which failed. */
+  let lists = $state(unreadLists());
+
+  const rows = $derived(
+    serverRows(backends, lists.pools.read ? pools : null, looks, addedAt, now),
+  );
   const localModel = $derived(hasLocalModel(backends, pools));
 
   // ---- registered-backend facts (drive the "already done" states) ----
@@ -142,9 +151,7 @@
   let hostedError: string | null = $state(null);
   /** The route the built-in recipes ask for; `null` when there is none. */
   let agentsRoute: RouteAlias | null = $state(null);
-  /** Whether the three lists were read on this connection: until then an empty
-   * one does not mean that there is nothing. */
-  let listsRead = $state(false);
+  const known = $derived(whatIsKnown(lists, localModel, agentsCanUseHosted));
   let routeBusy = $state(false);
   let routeError: string | null = $state(null);
   let hostedSkipped = $state(false);
@@ -188,30 +195,34 @@
     const mine = ++readCount;
     if (!daemon.status.connected) {
       reading = false;
-      listsRead = false;
+      lists = unreadLists();
       backends = [];
       pools = [];
       agentsRoute = null;
       return;
     }
     reading = true;
-    try {
-      const [b, p, routes] = await Promise.all([
-        backendsList(),
-        poolsList(),
-        routeAliasesList(),
-      ]);
-      if (mine !== readCount) return;
-      backends = b;
-      pools = p;
-      agentsRoute = routes.find((r) => r.name === AGENTS_ROUTE) ?? null;
-      now = Date.now();
-      listsRead = true;
-    } catch {
-      // Best-effort; the pane still works for fresh registration.
-    } finally {
-      if (mine === readCount) reading = false;
+    // Each for itself: one that fails does not hide what the others say.
+    const [b, p, r] = await Promise.allSettled([
+      backendsList(),
+      poolsList(),
+      routeAliasesList(),
+    ]);
+    if (mine !== readCount) return;
+    reading = false;
+    if (b.status === "fulfilled") backends = b.value;
+    if (p.status === "fulfilled") pools = p.value;
+    if (r.status === "fulfilled") {
+      agentsRoute = r.value.find((route) => route.name === AGENTS_ROUTE) ?? null;
     }
+    const why = (list: PromiseSettledResult<unknown>) =>
+      list.status === "rejected" ? describeError(list.reason) : null;
+    lists = {
+      backends: afterRead(lists.backends, why(b)),
+      pools: afterRead(lists.pools, why(p)),
+      routes: afterRead(lists.routes, why(r)),
+    };
+    now = Date.now();
   }
 
   /** Counts the looks, so only the newest one's answer is kept: a new
@@ -471,7 +482,7 @@
         <p class="muted">Start the daemon first (step 1).</p>
       {:else}
         <p class="muted">Proxenos uses the models of a model server on this computer.</p>
-        {#each listsRead ? rows : [] as row (row.key)}
+        {#each known.providers ? rows : [] as row (row.key)}
           <div class="server">
             <p class={row.ok ? "ok-line" : "muted"}>
               {#if row.ok}<span class="glyph-ok"><Icon name="done" label="done" /></span>{/if}
@@ -497,7 +508,7 @@
             {/if}
           </div>
         {/each}
-        {#if listsRead && looked && looks.every((l) => !l.answers) && (rows.length === 0 || lookedFor.trim())}
+        {#if known.providers && looked && looks.every((l) => !l.answers) && (!backends.some(isModelServer) || lookedFor.trim())}
           <p class="muted">{noServerLine(lookedFor)}</p>
         {/if}
         <div class="row">
@@ -508,9 +519,7 @@
           <input class="mono" placeholder="http://127.0.0.1:8000" bind:value={typed} />
           <button class="btn" disabled={looking} onclick={() => look()}>Check</button>
         </details>
-        {#if serverError}
-          <p class="error">{serverError}</p>
-        {/if}
+        {@render errorLine(serverError ?? known.stepTwoError)}
       {/if}
     </div>
   </li>
@@ -553,11 +562,8 @@
             route <span class="mono">{AGENTS_ROUTE}</span>. You can change it
             here or in Routing.
           </p>
-          {#if routeError}
-            <p class="error">{routeError}</p>
-          {/if}
         {/if}
-      {:else if !listsRead}
+      {:else if !known.providers}
         <!-- What is added is not known yet. -->
       {:else if skippedHere}
         <p class="muted">Skipped. You can add one here at any time.</p>
@@ -635,6 +641,9 @@
           <div class="callout">{hostedError}</div>
         {/if}
       {/if}
+      {#if daemon.status.connected}
+        {@render errorLine(routeError ?? known.stepThreeError)}
+      {/if}
     </div>
   </li>
 
@@ -648,7 +657,7 @@
         />
       </h2>
       <p class="muted">
-        {daemon.status.connected && !listsRead
+        {daemon.status.connected && !known.launch
           ? "\u00a0"
           : launchLine(
               daemon.status.connected,
@@ -684,6 +693,12 @@
   <span class="sr-only">
     {stepDone[i] ? "Done:" : i === currentStep ? "Current step:" : "Later step:"}
   </span>
+{/snippet}
+
+<!-- A step's error. Its line is there without one too, so that an error does
+     not move the steps below. -->
+{#snippet errorLine(text: string)}
+  <p class="error">{text || "\u00a0"}</p>
 {/snippet}
 
 <style>
