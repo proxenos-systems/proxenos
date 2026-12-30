@@ -450,7 +450,7 @@
 <section>
   <h2 aria-labelledby="{uid}-h4">
     <span id="{uid}-h4">Auto-refresh</span><Info
-      text="How often the live-data views (pools, credentials, recipes) re-read from the daemon in the background, and how often relative times tick. The routing-decision feed always streams live. Set to Off to refresh only with each pane's Refresh button."
+      text="How often the live-data views (pools, credentials, recipes, Setup) re-read from the daemon in the background, and how often relative times tick. The routing-decision feed always streams live. Set to Off to refresh only with each pane's Refresh button."
     />
   </h2>
   <div class="field">

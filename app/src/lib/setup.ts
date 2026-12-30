@@ -24,6 +24,12 @@ const HOSTED_FOR_AGENTS = [...FOR_CLAUDE_CODE, ...FOR_PI_AND_OPENCODE];
  * asks each server every 5 seconds unless it is told otherwise. */
 export const FIRST_MODELS_MS = 15_000;
 
+/** How often the page reads the lists again, `0` for not at all: as Settings
+ * says, but every 2 seconds while something just added has yet to show its
+ * models. That belongs to the person's press, so it holds with "Off" too. */
+export const readEvery = (waiting: boolean, refreshMs: number): number =>
+  waiting ? 2000 : refreshMs;
+
 /** One model server on the page. `add` is the kind to add it as. `key` is the
  * added server's id: the daemon may hold two at one address, and the page's
  * list breaks on a key that comes twice. */

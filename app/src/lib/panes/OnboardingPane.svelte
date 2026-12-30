@@ -45,6 +45,7 @@
     launchLine,
     noServerLine,
     providerLine,
+    readEvery,
     servesAgents,
     serverRows,
     stepOne,
@@ -368,22 +369,18 @@
   });
 
   // What the daemon holds is read again while the page is open, so a server
-  // that is turned off does not keep its check mark: every 5 seconds, as often
-  // as proxd asks each server, and more often while a server or provider that
-  // was just added has yet to show its models.
+  // that is turned off does not keep its check mark.
   const waiting = $derived(
     Object.values(addedAt).some((at) => now - at < FIRST_MODELS_MS),
   );
   $effect(() => {
-    if (!connected) return;
-    const t = setInterval(
-      () => {
-        now = Date.now();
-        // Not over a slow read, nor while the box in step 3 is being set.
-        if (!reading && !routeBusy) void refreshBackends();
-      },
-      waiting ? 2000 : 5000,
-    );
+    const ms = readEvery(waiting, settings.refreshMs);
+    if (!connected || !ms) return;
+    const t = setInterval(() => {
+      now = Date.now();
+      // Not over a slow read, nor while the box in step 3 is being set.
+      if (!reading && !routeBusy) void refreshBackends();
+    }, ms);
     return () => clearInterval(t);
   });
 </script>

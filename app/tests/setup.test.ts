@@ -20,6 +20,7 @@ import {
   launchLine,
   noServerLine,
   providerLine,
+  readEvery,
   servesAgents,
   serverRows,
   stepOne,
@@ -166,6 +167,18 @@ describe("the three lists, each read for itself", () => {
     const later = { ...all, backends: { read: true, error: "why" } };
     const known = whatIsKnown(later, true, false);
     expect([known.providers, known.stepTwoError, known.stepThreeError]).toEqual([true, "why", ""]);
+  });
+});
+
+describe("how often the lists are read again", () => {
+  it("is what Settings says, and not at all when it says Off", () => {
+    expect([5_000, 10_000, 60_000, 0].map((ms) => readEvery(false, ms))).toEqual([
+      5_000, 10_000, 60_000, 0,
+    ]);
+  });
+
+  it("is every 2 seconds after something was added, with Off too", () => {
+    expect([60_000, 0].map((ms) => readEvery(true, ms))).toEqual([2_000, 2_000]);
   });
 });
 
