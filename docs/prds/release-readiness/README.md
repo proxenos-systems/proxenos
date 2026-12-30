@@ -6554,6 +6554,10 @@ were authored by the building session.)*
     **Update (2026-12-29, #1175):** a member list that waits for its turn keeps the slot as well.
     Once the slot is marked, no further list is taken, so the two ticks count from the end of that
     turn.
+
+    **Update (2026-12-29):** not only a member list keeps the slot. Any certificate pass that runs or
+    waits for its turn does: for a list, for a heal, for an offer at the door. A marked slot starts
+    no new pass, so the two ticks count from the end of the last one.
   - **The pins, proved to discriminate** (head 65246aa3):
     - `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks`, in which the door's intake
       holds the decision lock at every tick. S16 (`door_offer` ignores the mark) `20261201-015913Z-60950-000000` MET, 1 run,
