@@ -132,6 +132,12 @@ export function daemonConnect(stateDir?: string): Promise<DaemonStatus> {
   return invoke<DaemonStatus>("daemon_connect", { stateDir: stateDir ?? null });
 }
 
+/** Whether a daemon listens on the socket path that all daemons of this user
+ * share, whatever their state folder. */
+export function daemonSocketTaken(): Promise<boolean> {
+  return invoke<boolean>("daemon_socket_taken");
+}
+
 /** Current connection snapshot; pings so a dead daemon reads as
  * disconnected. */
 export function daemonStatus(): Promise<DaemonStatus> {

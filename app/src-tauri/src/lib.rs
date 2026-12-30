@@ -140,6 +140,7 @@ pub fn run() {
         .on_window_event(close_guard::on_window_event)
         .invoke_handler(tauri::generate_handler![
             daemon::daemon_connect,
+            daemon::daemon_socket_taken,
             daemon::daemon_status,
             daemon::daemon_disconnect,
             daemon::daemon_capabilities,

@@ -875,6 +875,10 @@ pub struct LaunchAgentStatus {
     /// Whether launch-at-login can be managed here (running from a
     /// bundle with a sibling `proxd`).
     pub available: bool,
+    /// Whether the app, without an override in Settings, looks for its daemon
+    /// in the default state dir, the one the login item's daemon uses. False
+    /// when `PROXENOS_STATE_DIR` names another.
+    pub default_dir: bool,
     /// Whether the daemon is registered to start at login (the toggle is
     /// on): on macOS the LaunchAgent plist is installed; on Linux systemd
     /// reports the user unit ENABLED — not merely that the unit file
@@ -981,8 +985,8 @@ pub struct FleetSelectionStatus {
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes
-/// (`"disconnected"`, `"io"`, `"missing_capability"`) when it didn't
-/// reach the daemon.
+/// (`"disconnected"`, `"io"`, `"missing_capability"`, `"not_running"`:
+/// no daemon listens) when it didn't reach the daemon.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct AppError {

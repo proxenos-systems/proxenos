@@ -9,6 +9,7 @@ import type { BackendView } from "./bindings/BackendView";
 import type { ModelServerLook } from "./bindings/ModelServerLook";
 import type { PoolView } from "./bindings/PoolView";
 import type { RouteAlias } from "./bindings/RouteAlias";
+import type { ConnectFailure } from "./daemon.svelte";
 
 /** The kinds that are a model server, here or on the local network. */
 const MODEL_SERVERS = ["mlx", "lm_studio", "vllm", "llama_cpp", "lemonade"];
@@ -35,23 +36,41 @@ export type ServerRow = {
   refresh: boolean;
 };
 
-/** Step 1 without a connection: its line, its button, and whether the button
- * starts the daemon (it then says so below, as the login item goes on). */
-export type StepOne = { line: string; button: string; starts: boolean };
+/** Step 1 without a connection: its line, its button, whether the button
+ * starts the daemon (it then says so below, as the login item goes on), and
+ * its error. */
+export type StepOne = { line: string; button: string; starts: boolean; error: string };
 
 /** What step 1 says while nothing is connected. `own`: this app starts the
- * daemon it connects to. `failed`: the last attempt to connect failed; without
- * one the page cannot know whether a daemon runs. `loaded`: the login service
- * reports the daemon. */
-export function stepOne(own: boolean, failed: boolean, loaded: boolean): StepOne {
-  if (!own || !failed) return { line: "Not connected yet.", button: "Connect", starts: false };
-  return loaded
-    ? {
-        line: "The app can't connect to the daemon.",
-        button: "Try again",
-        starts: false,
-      }
-    : { line: "The daemon is not running.", button: "Start the daemon", starts: true };
+ * daemon it connects to. `failure`: why the last attempt to connect failed;
+ * without one the page cannot know whether a daemon runs. `loginItem`: whether
+ * the login service reports the daemon, and what it says of it. `error`: the
+ * connection's own error line, empty where nobody has asked for a daemon. */
+export function stepOne(
+  own: boolean,
+  failure: ConnectFailure | null,
+  loginItem: { running: boolean; notice: string | null },
+  error: string,
+): StepOne {
+  if (!own || !failure) {
+    return { line: "Not connected yet.", button: "Connect", starts: false, error };
+  }
+  // Only where nobody listens may a daemon be started.
+  if (failure.nobody && !loginItem.running) {
+    return {
+      line: "The daemon is not running.",
+      button: "Start the daemon",
+      starts: true,
+      error: "",
+    };
+  }
+  return {
+    line: "The app can't connect to the daemon.",
+    button: "Try again",
+    starts: false,
+    // Where nobody listens, the login item may know why.
+    error: (failure.nobody ? loginItem.notice : null) ?? failure.error,
+  };
 }
 
 const bare = (address: string) => address.replace(/\/+$/, "");

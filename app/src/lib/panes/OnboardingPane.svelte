@@ -54,7 +54,9 @@
   /** Whether this app starts the daemon it connects to: an installed app
    * with a daemon of its own, on the default state folder. */
   const ownDaemon = $derived(
-    proxdRefresh.loginItem?.available === true && !settings.stateDir,
+    proxdRefresh.loginItem?.available === true &&
+      proxdRefresh.loginItem.default_dir &&
+      !settings.stateDir,
   );
   let starting = $state(false);
   let startProblem: string | null = $state(null);
@@ -64,8 +66,12 @@
   const first = $derived(
     stepOne(
       ownDaemon,
-      daemon.connectFailed,
-      proxdRefresh.loginItem?.running === true && !starting,
+      starting ? { nobody: true, error: "" } : daemon.connectFailure,
+      {
+        running: proxdRefresh.loginItem?.running === true && !starting,
+        notice: proxdRefresh.loginItem?.notice ?? null,
+      },
+      daemon.error ?? "",
     ),
   );
 
@@ -80,21 +86,24 @@
     starting = true;
     startProblem = null;
     try {
-      // A daemon started by hand may run by now: the login item would start
-      // a second one beside it.
-      await connect();
-      if (daemon.status.connected) return;
       // Afresh: turning the login item on would restart a daemon that runs.
       await readLoginItem();
+      // Right before the start: a daemon started by hand may run by now, here
+      // or with another folder, and the login item would start one beside it.
+      await connect();
+      if (daemon.status.connected) return;
       // The line above the button then says so, and why it does not connect.
-      if (proxdRefresh.loginItem?.running) return;
+      if (!daemon.connectFailure?.nobody || proxdRefresh.loginItem?.running) return;
       await setLoginItem(true);
       if (proxdRefresh.switchError) {
         startProblem = `The daemon did not start: ${proxdRefresh.switchError}`;
         return;
       }
       if (!(await connectWithin(8))) {
-        startProblem = "The daemon was started, but it does not answer yet.";
+        // It listens, but refuses this app: step 1 then says why.
+        if (daemon.connectFailure?.nobody) {
+          startProblem = "The daemon was started, but it does not answer yet.";
+        }
         // It may have ended since it was started.
         await readLoginItem();
       }
@@ -160,16 +169,8 @@
   ]);
   const currentStep = $derived(stepDone.findIndex((d) => !d));
 
-  // Where a daemon is to be started, "no daemon answers" is no error. Where
-  // one should run, the login item may know why it does not.
   const stepOneError = $derived(
-    daemon.status.connected || starting
-      ? ""
-      : !ownDaemon
-        ? (daemon.error ?? "")
-        : (startProblem ??
-          (first.starts ? null : (proxdRefresh.loginItem?.notice ?? daemon.error)) ??
-          ""),
+    daemon.status.connected || starting ? "" : (startProblem ?? first.error),
   );
 
   // The subscription-token refusal, surfaced kindly before submit (the
@@ -348,9 +349,10 @@
   // Whether the daemon runs is read again as the connection comes or goes, or
   // fails: the page says it while there is none.
   const connected = $derived(daemon.status.connected);
+  const connectFailed = $derived(daemon.connectFailure !== null);
   $effect(() => {
     void connected;
-    void daemon.connectFailed;
+    void connectFailed;
     void readLoginItem();
   });
 

@@ -47,25 +47,51 @@ const look = (address: string, engine: string | null, answers = true) => ({
 const NOW = 1_000_000;
 
 describe("the daemon of step 1, while nothing is connected", () => {
+  const nobody = { nobody: true, error: "no daemon" };
+  const refused = { nobody: false, error: "refused" };
+  const off = { running: false, notice: null };
+  const on = { running: true, notice: null };
+
   it("says only what the page knows", () => {
-    const unknown = { line: "Not connected yet.", button: "Connect", starts: false };
+    const unknown = (error: string) => ({
+      line: "Not connected yet.",
+      button: "Connect",
+      starts: false,
+      error,
+    });
     // Another daemon than this app's, whatever is known of it.
-    for (const [failed, loaded] of [[false, false], [false, true], [true, false], [true, true]]) {
-      expect(stepOne(false, failed, loaded)).toEqual(unknown);
+    for (const failure of [null, nobody, refused]) {
+      for (const item of [off, on]) {
+        expect(stepOne(false, failure, item, "its error")).toEqual(unknown("its error"));
+      }
     }
     // After a disconnect nobody has asked: it may well run.
-    expect(stepOne(true, false, false)).toEqual(unknown);
-    expect(stepOne(true, false, true)).toEqual(unknown);
-    expect(stepOne(true, true, false)).toEqual({
+    expect(stepOne(true, null, off, "")).toEqual(unknown(""));
+    expect(stepOne(true, null, on, "")).toEqual(unknown(""));
+  });
+
+  it("offers to start a daemon only where nobody listens", () => {
+    expect(stepOne(true, nobody, off, "no daemon")).toEqual({
       line: "The daemon is not running.",
       button: "Start the daemon",
       starts: true,
+      error: "",
     });
-    expect(stepOne(true, true, true)).toEqual({
+    const cannot = (error: string) => ({
       line: "The app can't connect to the daemon.",
       button: "Try again",
       starts: false,
+      error,
     });
+    expect(stepOne(true, nobody, on, "")).toEqual(cannot("no daemon"));
+    expect(stepOne(true, refused, off, "")).toEqual(cannot("refused"));
+    expect(stepOne(true, refused, on, "")).toEqual(cannot("refused"));
+  });
+
+  it("lets the login item say why its daemon does not listen, not why one refuses", () => {
+    const item = { running: true, notice: "its daemon is gone" };
+    expect(stepOne(true, nobody, item, "").error).toBe("its daemon is gone");
+    expect(stepOne(true, refused, item, "").error).toBe("refused");
   });
 });
 

@@ -10,8 +10,10 @@ import {
   daemonCapabilities,
   daemonConnect,
   daemonDisconnect,
+  daemonSocketTaken,
   daemonStatus,
   describeError,
+  isAppError,
   type DaemonStatus,
   type SessionCapability,
 } from "./ipc";
@@ -29,15 +31,24 @@ const DISCONNECTED: DaemonStatus = {
   socket_path: null,
 };
 
+/** Said when nobody listens in this app's folder, but somebody does on the
+ * socket that all daemons of one user share: one more would knock it out. */
+export const OTHER_DAEMON =
+  "Another Proxenos daemon of yours is running, with a different state folder. Stop it first, or enter its folder in Settings.";
+
+/** Why an attempt to connect failed. `nobody`: no daemon listens, and one may
+ * be started. */
+export type ConnectFailure = { nobody: boolean; error: string };
+
 export const daemon = $state({
   status: DISCONNECTED as DaemonStatus,
   capabilities: [] as SessionCapability[],
   busy: false,
   error: null as string | null,
-  /** Whether the last attempt to connect failed. False again once one has
-   * succeeded, so it is false after a disconnect or a dropped session: the
+  /** Why the last attempt to connect failed. `null` again once one has
+   * succeeded, so it is `null` after a disconnect or a dropped session: the
    * daemon may well run then, and nobody has asked it. */
-  connectFailed: false,
+  connectFailure: null as ConnectFailure | null,
 });
 
 async function transition(op: () => Promise<DaemonStatus>) {
@@ -72,10 +83,23 @@ async function transition(op: () => Promise<DaemonStatus>) {
 }
 
 export async function connect(): Promise<void> {
-  // Honor the operator's state-dir override (Settings → Connection); an
-  // empty override means the per-OS default.
-  await transition(() => daemonConnect(settings.stateDir || undefined));
-  daemon.connectFailed = !daemon.status.connected;
+  let nobody = false;
+  await transition(async () => {
+    try {
+      // Honor the operator's state-dir override (Settings → Connection); an
+      // empty override means the per-OS default.
+      return await daemonConnect(settings.stateDir || undefined);
+    } catch (e) {
+      if (isAppError(e) && e.code === "not_running") {
+        if (await daemonSocketTaken()) throw OTHER_DAEMON;
+        nobody = true;
+      }
+      throw e;
+    }
+  });
+  daemon.connectFailure = daemon.status.connected
+    ? null
+    : { nobody, error: daemon.error ?? "" };
 }
 
 /** Connect, and try again once a second up to `tries` times: a daemon that
@@ -90,16 +114,16 @@ export async function connectWithin(tries: number): Promise<boolean> {
 }
 
 /** Connect once as the app opens. No daemon there is no error yet: nobody
- * has asked for one. */
+ * has asked for one. Any other failure is one. */
 export async function connectAtOpen(): Promise<void> {
   await connect();
-  if (!daemon.status.connected) daemon.error = null;
+  if (daemon.connectFailure?.nobody) daemon.error = null;
 }
 
 /** Forget the last attempt to connect: the state folder was changed since, and
  * nobody has asked the daemon there. */
 export function forgetAttempt(): void {
-  daemon.connectFailed = false;
+  daemon.connectFailure = null;
   daemon.error = null;
 }
 
