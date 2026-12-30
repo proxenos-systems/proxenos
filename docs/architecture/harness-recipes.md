@@ -345,8 +345,9 @@ and not over the kernel command line, so it may hold spaces, quotes and line bre
   proxd stops. A sandbox that ends, or whose channel is lost, in the few seconds in
   which a command is stopped at its time limit can still be reported as launched
   (`future/0341`).
-  So can one whose end proxd does not see, such as a guest reset on macOS
-  and perhaps on Windows, at any time while the command runs.
+  So can a sandbox whose end stops the command with a signal before its row closes,
+  and one whose end proxd does not see, such as a guest reset on macOS and perhaps on
+  Windows, at any time while the command runs.
 - **Where it is reported.** `recipe.launched` holds a word (`ran`, `failed`,
   `wall_clock`) and the exit code. The launch's answer also has the last 1 KiB
   of the command's output, and `recipe launch` prints one line. The log and the

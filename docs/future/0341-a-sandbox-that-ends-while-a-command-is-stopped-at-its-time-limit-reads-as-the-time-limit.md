@@ -1,4 +1,4 @@
-# future/0341 — A sandbox that ends while a command is stopped at its time limit reads as the time limit
+# future/0341 — A sandbox that ends while a command is stopped, at its time limit or by a signal, is reported as if it still ran
 
 > **Status:** Open
 > **Kind:** limitation

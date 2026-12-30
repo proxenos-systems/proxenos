@@ -713,7 +713,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0340](./0340-an-openssh-update-that-adds-a-server-key-reads-as-a-host-key-mismatch.md)** An OpenSSH update that adds a server key reads as a host key mismatch on every other machine — Open · hardening. None.
 
-**[0341](./0341-a-sandbox-that-ends-while-a-command-is-stopped-at-its-time-limit-reads-as-the-time-limit.md)** A sandbox that ends while a command is stopped at its time limit reads as the time limit — Open · limitation. Not blocking. A recipe launch can report a sandbox as launched that has just ended.
+**[0341](./0341-a-sandbox-that-ends-while-a-command-is-stopped-at-its-time-limit-reads-as-the-time-limit.md)** A sandbox that ends while a command is stopped, at its time limit or by a signal, is reported as if it still ran — Open · limitation. Not blocking. A recipe launch can report a sandbox as launched that has just ended.
 
 **[0342](./0342-joining-is-the-only-way-into-a-mesh.md)** Joining is the only way into a mesh — Open · deferred-feature. Not blocking. Planned for after the first testers. It is a breaking change for machines whose mesh is turned on by `config.toml` alone. A plan goes to the operator before any code.
 
