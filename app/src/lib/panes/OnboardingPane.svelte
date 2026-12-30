@@ -328,11 +328,18 @@
     } catch (e) {
       routeError = refused = `The setting was not changed: ${describeError(e)}`;
     } finally {
-      await refreshBackends();
+      const read = refreshBackends();
+      const mine = readCount;
+      await read;
       box.checked = agentsRoute?.allow_hosted ?? false;
-      // It stays also if that read has failed. Or the answer was lost, but the
-      // change was made.
-      routeError = agentsRoute?.allow_hosted === allowed ? null : refused;
+      if (agentsRoute?.allow_hosted === allowed) {
+        // It was made, also if its answer was lost.
+        routeError = null;
+      } else if (mine === readCount) {
+        // It stays also if that read has failed. After a newer read, or
+        // Refresh, the line stays as that left it.
+        routeError = refused;
+      }
       routeBusy = false;
     }
   }
@@ -740,6 +747,12 @@
   .body > .step1-state,
   .body .error-slot {
     max-width: none;
+  }
+
+  /* One line is all that shows: it is filled up to the edge, and a long word
+     does not widen the column. */
+  .body .error-slot {
+    word-break: break-all;
   }
 
   /* The rail (D8): numbered markers joined by a line; the current step's
