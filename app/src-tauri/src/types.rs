@@ -182,7 +182,7 @@ pub enum JobResultView {
     RecipeLaunch {
         sandbox_id: String,
         /// How the install command for the agent instructions ended; `None` = the recipe
-        /// has none, or the daemon is older than they are.
+        /// has none or has them switched off, or the daemon is older than they are.
         agent_instructions_report: Option<AgentInstructionsReportView>,
     },
 }
@@ -610,6 +610,8 @@ pub struct AgentInstructionsView {
     /// anything else is the user's own.
     #[ts(type = "string | null")]
     pub text: Option<String>,
+    /// Switched off: a launch does not run the command, and the recipe keeps it.
+    pub off: bool,
 }
 
 /// What the daemon ships for the agent instructions: the editor shows the text
@@ -841,7 +843,7 @@ pub struct RecipeLaunchEvent {
     pub recipe_name: String,
     pub sandbox_id: String,
     /// `AgentInstructionsReportView::result`; `None` = the recipe had no agent
-    /// instructions, or an entry from before them.
+    /// instructions or had them switched off, or an entry from before them.
     pub agent_instructions_result: Option<String>,
     pub agent_instructions_exit_code: Option<i32>,
 }

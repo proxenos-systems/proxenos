@@ -187,6 +187,7 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
         agent_instructions: Some(AgentInstructions {
             command: agent_instructions::CLAUDE_CODE.into(),
             text: None,
+            off: false,
         }),
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
@@ -674,6 +675,7 @@ fn openai_broker_recipe(
         agent_instructions: Some(AgentInstructions {
             command: install_command.into(),
             text: None,
+            off: false,
         }),
         credential_handles: vec![],
         endpoint_config: EndpointConfig {

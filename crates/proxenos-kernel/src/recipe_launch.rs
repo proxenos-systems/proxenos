@@ -150,7 +150,7 @@ pub struct LaunchOutcome {
     /// step.
     pub setup_report: Option<ExecutionReport>,
     /// How the install command for the agent instructions ended; `None` when the
-    /// recipe has none.
+    /// recipe has none or has them switched off.
     pub agent_instructions: Option<AgentInstructionsOutcome>,
 }
 
@@ -641,7 +641,7 @@ pub async fn recipe_launch_until(
     }
 
     // ---- the agent instructions (future/0214) ------------------------------
-    let agent_instructions = match &recipe.agent_instructions {
+    let agent_instructions = match recipe.agent_instructions.as_ref().filter(|i| !i.off) {
         Some(instructions) => {
             // After a setup the sandbox is no longer booting.
             let ready_wait = if setup_report.is_some() {

@@ -116,6 +116,9 @@ message AgentInstructionsProto {
   // "" = no text (the command still runs and empties an earlier text).
   // Anything else = the user's own text.
   optional string text = 2;
+  // true = switched off: a launch runs no command, and the recipe keeps the
+  // command and the text. Absent and false are the same.
+  bool off = 3;
 }
 
 message HarnessRecipeProto {

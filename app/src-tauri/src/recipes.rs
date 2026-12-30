@@ -160,6 +160,7 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
             .map(|n| AgentInstructionsView {
                 command: n.command.clone(),
                 text: n.text.clone(),
+                off: n.off,
             }),
         credential_handles: r
             .credential_handles
@@ -291,6 +292,7 @@ fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
         agent_instructions: v.agent_instructions.as_ref().map(|n| AgentInstructions {
             command: n.command.clone(),
             text: n.text.clone(),
+            off: n.off,
         }),
         credential_handles: v
             .credential_handles
@@ -2385,11 +2387,13 @@ mod tests {
     /// with it the recipe's content hash (`future/0214`).
     #[test]
     fn recipe_editor_keeps_the_agent_instructions_it_does_not_show() {
-        for text in [None, Some(""), Some("my own\ntext")] {
+        let texts = [None, Some(""), Some("my own\ntext")];
+        for (text, off) in texts.into_iter().flat_map(|t| [(t, false), (t, true)]) {
             let mut recipe = proxenos_recipes::claude_code_broker_recipe();
             recipe.agent_instructions = Some(AgentInstructions {
                 command: "printf '%s\\n' \"$PROXENOS_INSTRUCTIONS\" > instructions.md".into(),
                 text: text.map(Into::into),
+                off,
             });
             let returned = view_to_recipe(&recipe_view(&recipe).unwrap()).unwrap();
             assert_eq!(returned.agent_instructions, recipe.agent_instructions);

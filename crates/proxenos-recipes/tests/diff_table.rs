@@ -362,6 +362,7 @@ fn the_instructions_command_and_text_record_their_names_alone() {
             r.agent_instructions = Some(AgentInstructions {
                 command: command.into(),
                 text: text.map(Into::into),
+                off: false,
             });
         })
     };
@@ -378,6 +379,34 @@ fn the_instructions_command_and_text_record_their_names_alone() {
     changed_only(
         &diff(&instructed("a", Some("")), &instructed("a", Some("mine"))),
         "agent_instructions.text",
+    );
+}
+
+/// The switch is recorded with its values, and the command and the text that the
+/// recipe keeps are not named with it. Removing what is switched off does not
+/// read as switching it on.
+#[test]
+fn switching_the_instructions_off_and_on_names_the_switch_alone() {
+    let instructed = |off| {
+        edited(|r| {
+            r.agent_instructions = Some(AgentInstructions {
+                command: "a".into(),
+                text: Some("mine".into()),
+                off,
+            });
+        })
+    };
+    for (old, new) in [(false, true), (true, false)] {
+        let d = diff(&instructed(old), &instructed(new));
+        assert_eq!(d.changed_fields, ["agent_instructions.off"]);
+        assert_eq!(d.changes.len(), 1);
+        assert_eq!(d.changes[0].old_value, old.to_string());
+        assert_eq!(d.changes[0].new_value, new.to_string());
+    }
+    let removed = diff(&instructed(true), &edited(|r| r.agent_instructions = None));
+    assert_eq!(
+        removed.changed_fields,
+        ["agent_instructions.command", "agent_instructions.text"]
     );
 }
 
@@ -478,6 +507,7 @@ fn every_descriptor_field_is_classified() {
     let AgentInstructionsProto {
         command: _,
         text: _,
+        off: _,
     } = AgentInstructionsProto::default();
     let NetworkPolicyProto {
         allowed_destinations: _,
@@ -514,6 +544,7 @@ fn every_descriptor_field_is_classified() {
         "agent_approval",
         "agent_instructions.command",
         "agent_instructions.text",
+        "agent_instructions.off",
     ]
     .into_iter()
     .collect();
@@ -553,6 +584,7 @@ fn a_changed_field_carries_a_change_entry_iff_value_recorded() {
         r.agent_instructions = Some(AgentInstructions {
             command: "a-command".into(),
             text: Some("a text".into()),
+            off: true,
         });
         r.endpoint_config.base_url = "http://localhost:1".into();
         r.endpoint_config.api_flavor = ApiFlavor::OpenAiCompatible;

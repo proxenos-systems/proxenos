@@ -164,6 +164,9 @@ pub struct AgentInstructions {
     /// it. `Some("")` = no text: the command still runs, so the text of an
     /// earlier launch is emptied. Anything else is the user's own text.
     pub text: Option<String>,
+    /// Switched off: a launch runs no command, as without instructions. The
+    /// command and the text stay here, so that switching on again brings them back.
+    pub off: bool,
 }
 
 impl AgentInstructions {

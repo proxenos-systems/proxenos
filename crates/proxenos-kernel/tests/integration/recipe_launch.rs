@@ -1216,6 +1216,7 @@ fn with_instructions(name: &str, text: Option<&str>) -> HarnessRecipe {
     r.agent_instructions = Some(proxenos_recipes::AgentInstructions {
         command: "place \"$PROXENOS_INSTRUCTIONS\"".into(),
         text: text.map(Into::into),
+        off: false,
     });
     r
 }
@@ -1282,6 +1283,28 @@ async fn the_install_command_runs_after_the_setup_with_its_text_in_that_execs_en
         assert_eq!(row.agent_instructions_result, "ran");
         assert_eq!(row.agent_instructions_exit_code, Some(0));
     }
+}
+
+/// Instructions that are switched off are as none: no exec, and nothing about it in the
+/// launch's outcome and row.
+#[tokio::test]
+async fn instructions_that_are_switched_off_run_nothing() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let mut r = with_instructions("with-instructions", Some("mine"));
+    r.setup_command = recipe("with-instructions").setup_command;
+    r.agent_instructions.as_mut().unwrap().off = true;
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+    let outcome = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    let execs = fake.execs.lock().unwrap().clone();
+    assert_eq!(execs.len(), 1, "the setup alone");
+    assert_eq!(execs[0].1.argv[0], "npm");
+    assert!(outcome.agent_instructions.is_none());
+    let row = launched_payload(&h.audit).await;
+    assert_eq!(row.agent_instructions_result, "");
+    assert_eq!(row.agent_instructions_exit_code, None);
 }
 
 /// Whatever becomes of the install command, the launch goes on, and its row and

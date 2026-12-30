@@ -535,8 +535,9 @@ message RecipeLaunchedPayload {
   // future/0214: how the install command for the agent instructions ended.
   // Append-only words:
   // "ran" (exit code 0), "failed", "wall_clock" (not done at its time limit).
-  // Empty = the recipe has no agent instructions, or an event from before the field. Never
-  // the command's output, which can hold a secret.
+  // Empty = the recipe has no agent instructions or has them switched off, or an
+  // event from before the field. Never the command's output, which can hold a
+  // secret.
   string agent_instructions_result = 10;
   // The install command's exit code, where it has one: absent after a signal, at
   // the time limit, with its output lost, and when it never ran; -1 if the guest

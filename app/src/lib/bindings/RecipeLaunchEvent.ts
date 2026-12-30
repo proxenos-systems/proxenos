@@ -16,6 +16,6 @@ sequence: number,
 timestamp: string, recipe_id: string, recipe_name: string, sandbox_id: string, 
 /**
  * `AgentInstructionsReportView::result`; `None` = the recipe had no agent
- * instructions, or an entry from before them.
+ * instructions or had them switched off, or an entry from before them.
  */
 agent_instructions_result: string | null, agent_instructions_exit_code: number | null, };

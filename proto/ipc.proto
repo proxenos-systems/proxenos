@@ -1384,7 +1384,8 @@ message LaunchRecipeResponse {
   // command; empty when the recipe declares no setup step.
   bytes setup_report_payload = 8;
   // future/0214: how the install command for the agent instructions ended; absent
-  // when the recipe has none. A failed one is no failed launch.
+  // when the recipe has none or has them switched off. A failed one is no failed
+  // launch.
   AgentInstructionsReportProto agent_instructions_report = 9;
 }
 

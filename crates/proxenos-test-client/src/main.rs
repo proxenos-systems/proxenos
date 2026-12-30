@@ -4554,10 +4554,12 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             Err(_) => "<unknown rung>",
         },
         // future/0214: null = no agent instructions; a null text in it = the
-        // default text of the proxd that launches, "" = none.
+        // default text of the proxd that launches, "" = none. off = the recipe
+        // keeps them, and a launch installs nothing.
         "agent_instructions": r.agent_instructions.as_ref().map(|n| json!({
             "command": n.command,
             "text": n.text,
+            "off": n.off,
         })),
         // Handle REFS only — a credential id + target env var; a recipe row
         // (and so this dump) never holds key material.
@@ -5261,6 +5263,7 @@ mod register_instructions_tests {
         Some(AgentInstructions {
             command: preset.command.into(),
             text: None,
+            off: false,
         })
     }
 
@@ -5425,14 +5428,15 @@ mod register_approval_tests {
             agent_instructions: Some(recipesproto::AgentInstructionsProto {
                 command: "place it".into(),
                 text: None,
+                off: true,
             }),
             ..Default::default()
         };
         let j = recipe_summary_json(&r);
         assert_eq!(
             j["agent_instructions"],
-            json!({ "command": "place it", "text": null }),
-            "a null text is the default one"
+            json!({ "command": "place it", "text": null, "off": true }),
+            "a null text is the default one, and off is always there"
         );
         assert_eq!(
             j["limits"],

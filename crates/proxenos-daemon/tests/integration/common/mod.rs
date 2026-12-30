@@ -2131,6 +2131,7 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     recipe_proto.agent_instructions = Some(recipes_proto::AgentInstructionsProto {
         command: "printf '%s' \"$PROXENOS_INSTRUCTIONS\" > /harness/instructions.txt".into(),
         text: Some(own_text.into()),
+        off: false,
     });
     let expected_policy = recipe_proto.network_policy.clone();
     let recipe_id = recipe_register(&mut d, &cap, recipe_proto).await?;

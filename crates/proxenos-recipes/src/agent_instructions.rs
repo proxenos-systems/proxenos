@@ -147,6 +147,7 @@ mod tests {
                 agent_instructions: Some(AgentInstructions {
                     command: preset.command.into(),
                     text: None,
+                    off: false,
                 }),
                 ..crate::claude_code_broker_recipe()
             };

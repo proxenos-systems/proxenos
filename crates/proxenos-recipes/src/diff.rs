@@ -56,6 +56,7 @@ pub const VOCABULARY: &[(&str, FieldClass)] = &[
     ("agent_brokering", FieldClass::ValueRecorded),
     ("agent_forward_target", FieldClass::ValueRecorded),
     ("agent_instructions.command", FieldClass::ChangedOnly),
+    ("agent_instructions.off", FieldClass::ValueRecorded),
     ("agent_instructions.text", FieldClass::ChangedOnly),
     ("credential_handles", FieldClass::ValueRecorded),
     ("enabled", FieldClass::ValueRecorded),
@@ -201,12 +202,21 @@ pub fn diff(old: &HarnessRecipe, new: &HarnessRecipe) -> RecipeDiff {
     // Adding instructions with the default text names only the command: there is no
     // stored text on either side.
     let parts = |i: &Option<AgentInstructions>| match i.clone() {
-        Some(AgentInstructions { command, text }) => (Some(command), text),
-        None => (None, None),
+        Some(AgentInstructions { command, text, off }) => (Some(command), text, Some(off)),
+        None => (None, None, None),
     };
-    let ((old_command, old_text), (new_command, new_text)) =
+    let ((old_command, old_text, old_off), (new_command, new_text, new_off)) =
         (parts(&old.agent_instructions), parts(agent_instructions));
     d.changed_only("agent_instructions.command", old_command != new_command);
+    // Removing them is not switching them on: the command's name says it.
+    let old_off = old_off.unwrap_or(false);
+    let new_off = new_off.unwrap_or(old_off);
+    d.scalar(
+        "agent_instructions.off",
+        &old_off,
+        &new_off,
+        bool::to_string,
+    );
     d.changed_only("agent_instructions.text", old_text != new_text);
     d.scalar(
         "endpoint_config.base_url",

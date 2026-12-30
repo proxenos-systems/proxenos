@@ -33,6 +33,7 @@ fn with_instructions(name: &str) -> proxenos_recipes::HarnessRecipe {
         agent_instructions: Some(proxenos_recipes::AgentInstructions {
             command: "install the text".into(),
             text: None,
+            off: false,
         }),
         ..recipe(name)
     }

@@ -186,6 +186,7 @@ async fn a_full_list_of_launches_with_long_setup_output_still_fits_one_frame() {
     chatty.agent_instructions = Some(proxenos_recipes::AgentInstructions {
         command: "a chatty install".into(),
         text: None,
+        off: false,
     });
     conn.send(&proto::ClientFrame {
         request_id: 3,

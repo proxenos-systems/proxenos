@@ -80,6 +80,7 @@ pub fn recipe_to_proto(r: &HarnessRecipe) -> proto::HarnessRecipeProto {
             .map(|n| proto::AgentInstructionsProto {
                 command: n.command.clone(),
                 text: n.text.clone(),
+                off: n.off,
             }),
         credential_handles: r
             .credential_handles
@@ -143,6 +144,7 @@ pub fn proto_to_recipe(p: proto::HarnessRecipeProto) -> Result<HarnessRecipe, Re
         agent_instructions: p.agent_instructions.map(|n| AgentInstructions {
             command: n.command,
             text: n.text,
+            off: n.off,
         }),
         credential_handles: p
             .credential_handles
@@ -586,18 +588,31 @@ mod tests {
         AgentInstructions {
             command: "printf '%s\\n' \"$PROXENOS_INSTRUCTIONS\" > instructions.md\n".into(),
             text: text.map(Into::into),
+            off: false,
+        }
+    }
+
+    fn switched_off(text: Option<&str>) -> AgentInstructions {
+        AgentInstructions {
+            off: true,
+            ..instructions(text)
         }
     }
 
     /// The default text, no text and an own text are three things on the wire
-    /// and in the hash, and none of them is a recipe without instructions.
+    /// and in the hash, each also when it is switched off, and none of them is a
+    /// recipe without instructions.
     #[test]
     fn the_instructions_default_empty_and_own_text_stay_apart() {
+        let own = "two\nlines, a \"quote\" and $HOME";
         let states = [
             None,
             Some(instructions(None)),
             Some(instructions(Some(""))),
-            Some(instructions(Some("two\nlines, a \"quote\" and $HOME"))),
+            Some(instructions(Some(own))),
+            Some(switched_off(None)),
+            Some(switched_off(Some(""))),
+            Some(switched_off(Some(own))),
         ];
         let mut hashes = std::collections::HashSet::new();
         for agent_instructions in states {
@@ -611,6 +626,33 @@ mod tests {
                 "{agent_instructions:?} hashes like another state"
             );
         }
+    }
+
+    /// Instructions that are on are stored as before there was a switch, so no
+    /// stored recipe's hash changes.
+    #[test]
+    fn instructions_that_are_on_store_no_switch() {
+        let on = recipe_to_proto(&HarnessRecipe {
+            agent_instructions: Some(instructions(Some("mine"))),
+            ..sample()
+        });
+        let sent = on.agent_instructions.unwrap().encode_to_vec();
+        let mut before = Vec::new();
+        prost::encoding::string::encode(1, &instructions(None).command, &mut before);
+        prost::encoding::string::encode(2, &"mine".to_string(), &mut before);
+        assert_eq!(sent, before);
+        // The field's number in the recipe, too: a new name must not move it.
+        let alone = proto::HarnessRecipeProto {
+            agent_instructions: recipe_to_proto(&HarnessRecipe {
+                agent_instructions: Some(instructions(Some("mine"))),
+                ..sample()
+            })
+            .agent_instructions,
+            ..Default::default()
+        };
+        let mut field_28 = Vec::new();
+        prost::encoding::bytes::encode(28, &before, &mut field_28);
+        assert_eq!(alone.encode_to_vec(), field_28);
     }
 
     /// A rung this build does not know is refused on decode — never narrowed
@@ -704,6 +746,7 @@ mod tests {
                     r.agent_instructions = Some(AgentInstructions {
                         command: " \n".into(),
                         text: None,
+                        off: false,
                     })
                 },
                 "command is blank",
@@ -713,6 +756,7 @@ mod tests {
                     r.agent_instructions = Some(AgentInstructions {
                         command: "x".repeat(crate::AGENT_INSTRUCTIONS_MAX_BYTES + 1),
                         text: None,
+                        off: false,
                     })
                 },
                 "over 16 KiB",
@@ -730,6 +774,7 @@ mod tests {
                     r.agent_instructions = Some(AgentInstructions {
                         command: "true\0".into(),
                         text: None,
+                        off: false,
                     })
                 },
                 "NUL",

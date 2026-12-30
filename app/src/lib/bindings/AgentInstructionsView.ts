@@ -13,4 +13,8 @@ command: string,
  * `None` = the default text of the proxd that launches; `""` = no text;
  * anything else is the user's own.
  */
-text: string | null, };
+text: string | null, 
+/**
+ * Switched off: a launch does not run the command, and the recipe keeps it.
+ */
+off: boolean, };

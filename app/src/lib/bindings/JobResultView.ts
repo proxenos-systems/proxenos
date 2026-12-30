@@ -9,6 +9,6 @@ import type { AgentInstructionsReportView } from "./AgentInstructionsReportView"
 export type JobResultView = { "kind": "pool_calibrate", tok_per_s: number, measured_at_concurrency: number, } | { "kind": "recipe_launch", sandbox_id: string, 
 /**
  * How the install command for the agent instructions ended; `None` = the recipe
- * has none, or the daemon is older than they are.
+ * has none or has them switched off, or the daemon is older than they are.
  */
 agent_instructions_report: AgentInstructionsReportView | null, };
