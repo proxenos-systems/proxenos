@@ -96,10 +96,8 @@ There are no published builds yet: today every platform runs from a source build
 - **Model backends:** local oMLX (Apple Silicon), LM Studio and llama.cpp (any
   platform) and vLLM (CUDA-class GPUs); hosted Anthropic and OpenRouter (through
   the OpenAI-compatible adapter), behind the hosted opt-in. Not yet: Ollama, Lemonade.
-- **Harnesses:** Claude Code, Pi and OpenCode are seeded recipes. Claude Code's
-  brokered run is recorded on all four sandbox backends; Pi and OpenCode are recorded on
-  macOS. On Linux both have answered when opened from the app, but their recorded runs are
-  still open there, and on Windows too. Hermes can be registered but is not seeded.
+- **Harnesses:** Claude Code, Pi and OpenCode are seeded recipes. Hermes can be registered
+  but is not seeded. Details: [`docs/architecture/harness-recipes.md`](docs/architecture/harness-recipes.md).
 - **The mesh** joins macOS, Linux and Windows machines. Its root key lives on an iPhone
   with a Secure Enclave, in the **LLM Root** app ([`ios/`](ios/); Proxenos Root in older
   docs), which is not in the App Store yet. An Android root app is designed but not built.
@@ -236,8 +234,8 @@ Proxenos is three generations deep:
 
 - **Generation Α — Argos (the v1.0 track).** The single-machine broker is
   feature-complete, extended since by the LM Studio and llama.cpp backends, the Linux
-  app + AppImage, the Pi + OpenCode harnesses, and the Windows-native sandbox. Every one
-  of the four sandbox backends has a **recorded end-to-end flagship** on real hardware —
+  app + AppImage, the Pi + OpenCode harnesses, and the Windows-native sandbox. Each of the
+  three sandbox backends has a **recorded end-to-end flagship** on real hardware —
   a real Claude Code, sandboxed, running real inference through the brokered endpoint.
 - **Generation Β — Byzantion (the mesh).** Phases 1–10 are closed: transport, fleet
   coordination, cross-machine identity, fleet-aware routing, discovery + the embedded

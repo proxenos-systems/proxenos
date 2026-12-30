@@ -1393,7 +1393,10 @@ AND **egress containment end-to-end**: a CONNECT to a non-allowlisted cloud host
 (`network.connection_denied/destination_not_in_policy`) — so cloud inference is
 structurally impossible, not just absent from the policy. The Linux twin
 (`live_recipe_launch_pi_broker_flagship`, `recipes_live_e2e.rs`) is the deferred
-device milestone.
+device milestone. Another Linux run is recorded, on **2026-07-16** with vLLM
+(`live_recipe_launch_pi_broker_vllm`, the close of `vllm/M3` in
+`docs/prds/byzantion/vllm-backend.md`): a real tool call, and the same cloud host
+denied. It ran in the container sandbox, which has since been removed (ADR 0039).
 
 **Open questions — CLOSED live 2026-08-16** (AVF sandbox on `mac-dev`, against a
 fleet carrying local oMLX pools plus odin-dev's vLLM pools over the mesh):
