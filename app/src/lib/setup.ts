@@ -111,6 +111,23 @@ export function startsToFail(
   return { stepTwo: starts("backends") || starts("pools"), stepThree: starts("routes") };
 }
 
+/** A change of the box in step 3 that was refused: what it asked for, and why. */
+export interface RefusedChange {
+  asked: boolean;
+  why: string;
+}
+
+/** What a read of the lists leaves of it. It goes when the route holds what was
+ * asked for: then only the answer was lost. And it goes when a newer read
+ * starts to fail; the change's `own` read does not take it away. */
+export const refusedAfter = (
+  refused: RefusedChange | null,
+  route: RouteAlias | null,
+  routesStartToFail: boolean,
+  own: boolean,
+): RefusedChange | null =>
+  route?.allow_hosted === refused?.asked || (routesStartToFail && !own) ? null : refused;
+
 /** What the steps can say with the lists that were read, and their errors: an
  * unread list is no empty one. `providers`: the servers and providers, for the
  * rows of step 2 and for step 3. `launch`: step 4's line. A local model stays

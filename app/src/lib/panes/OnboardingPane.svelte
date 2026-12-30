@@ -35,6 +35,7 @@
     AGENTS_ROUTE,
     CONTEXT_LINE,
     FIRST_MODELS_MS,
+    type RefusedChange,
     afterRead,
     hasHostedModel,
     hasLocalModel,
@@ -45,6 +46,7 @@
     noServerLine,
     providerLine,
     readEvery,
+    refusedAfter,
     servesAgents,
     serverRows,
     startsToFail,
@@ -171,7 +173,7 @@
     ),
   );
   let routeBusy = $state(false);
-  let routeError: string | null = $state(null);
+  let refused: RefusedChange | null = $state(null);
   let hostedSkipped = $state(false);
   /** The session the skip was made on: a skip is a choice for THAT daemon,
    * so a dropped connection or a different daemon/state dir (a new
@@ -209,7 +211,8 @@
   let readCount = 0;
   let reading = false;
 
-  async function refreshBackends() {
+  /** `own`: the read that follows a change of the box in step 3. */
+  async function refreshBackends(own = false) {
     const mine = ++readCount;
     if (!daemon.status.connected) {
       reading = false;
@@ -242,7 +245,7 @@
     };
     const starts = startsToFail(lists, next);
     if (starts.stepTwo) serverError = null;
-    if (starts.stepThree) routeError = null;
+    refused = refusedAfter(refused, agentsRoute, starts.stepThree, own);
     lists = next;
     now = Date.now();
   }
@@ -250,7 +253,7 @@
   /** The person asks for the lists anew: what an action said before is old. */
   function refresh() {
     serverError = null;
-    routeError = null;
+    refused = null;
     void refreshBackends();
   }
 
@@ -310,9 +313,8 @@
    * holds: after a refused change it would stay as it was clicked. */
   async function allowHosted(box: HTMLInputElement) {
     const allowed = box.checked;
-    let refused: string | null = null;
     routeBusy = true;
-    routeError = null;
+    refused = null;
     readCount++;
     reading = false;
     try {
@@ -326,20 +328,10 @@
         agentsRoute = route;
       }
     } catch (e) {
-      routeError = refused = `The setting was not changed: ${describeError(e)}`;
+      refused = { asked: allowed, why: describeError(e) };
     } finally {
-      const read = refreshBackends();
-      const mine = readCount;
-      await read;
+      await refreshBackends(true);
       box.checked = agentsRoute?.allow_hosted ?? false;
-      if (agentsRoute?.allow_hosted === allowed) {
-        // It was made, also if its answer was lost.
-        routeError = null;
-      } else if (mine === readCount) {
-        // It stays also if that read has failed. After a newer read, or
-        // Refresh, the line stays as that left it.
-        routeError = refused;
-      }
       routeBusy = false;
     }
   }
@@ -386,7 +378,7 @@
       untrack(() => {
         // What an earlier start said is no longer so.
         startProblem = null;
-        routeError = null;
+        refused = null;
         void look();
       });
     } else {
@@ -679,7 +671,9 @@
         {/if}
       {/if}
       {#if daemon.status.connected}
-        {@render errorLine(routeError ?? known.stepThreeError)}
+        {@render errorLine(
+          refused ? `The setting was not changed: ${refused.why}` : known.stepThreeError,
+        )}
       {/if}
     </div>
   </li>
