@@ -910,8 +910,15 @@ HANDOFF_SYMBOLS='(^|[^A-Za-z0-9_])Link[[:space:]]*(<[^>]*>)?[[:space:]]*\(|openU
 #   CeremonyRequest.swift    one interpolated URL the request parser builds
 #                            for display (`"https://\(host…)…"`); it is in
 #                            SIGNING_FILES, so check 3 freezes its bytes.
+#   ProxenosRelay.swift      exactly the beta relay's address (this check,
+#                            below): the app signs it and never opens it.
 # A NEW file holding a literal is a FAIL that a human must justify.
-URL_LITERAL_HOLDERS='EntitlementClient.swift SubscriptionView.swift CeremonyRequest.swift'
+URL_LITERAL_HOLDERS='EntitlementClient.swift SubscriptionView.swift CeremonyRequest.swift ProxenosRelay.swift'
+# The relay that a build can add: every quoted text of that file, in order (the
+# relay's name, its address, its region, the coordinator's id), all in the
+# beta arm. The production build names no relay while it offers no access.
+PROXENOS_RELAY="$APP_DIR/ProxenosRelay.swift"
+RELAY_BETA="usw1-1 https://usw1-1.relay.beta.proxenos.systems us-west 7b430383ad6895d193f66ac4db41475e51c36ddd946819f8a93cc1f44b34823b"
 # The one shape a policy-link site may take; the destination is then compared
 # against the pinned pair.
 POLICY_LINK_SHAPE='^[0-9]+:[[:space:]]*Link\("[^"]*", destination: URL\(string: "[^"]*"\)!\)$'
@@ -967,6 +974,19 @@ sv_literals="$(grep -oE '"[^"]*://[^"]*"' "$SUBSCRIPTION_VIEW" 2>/dev/null | tr 
 policy_pair="$(printf '%s\n' "$POLICY_TERMS" "$POLICY_PRIVACY" | sort | paste -sd' ' -)"
 [ "$sv_literals" = "$policy_pair" ] \
   || reason6 "the quoted URL literals in $(basename "$SUBSCRIPTION_VIEW") are '${sv_literals:-none}', expected exactly the pinned policy URLs '$policy_pair'"
+
+# ProxenosRelay.swift: one ring block, and the pinned texts in its beta arm
+# alone. Nothing outside that arm is quoted, comments included.
+relay_scan="$(ring_scan "$PROXENOS_RELAY" '"[^"]+"' 2>/dev/null || true)"
+relay_directives="$(directives_of "$relay_scan")"
+[ "$relay_directives" = "$RING_DIRECTIVES" ] \
+  || reason6 "compilation directives in $(basename "$PROXENOS_RELAY") are not exactly '#if $RING_FLAG / #else / #endif' (found: ${relay_directives:-none})"
+relay_stray="$(printf '%s\n' "$relay_scan" | grep -E '^[023] ' | head -1 | cut -c3-162 || true)"
+[ -z "$relay_stray" ] \
+  || reason6 "a quoted text in $(basename "$PROXENOS_RELAY") outside the $RING_FLAG arm: $relay_stray"
+relay_beta="$(printf '%s\n' "$relay_scan" | grep '^1 ' | grep -oE '"[^"]+"' | tr -d '"' | paste -sd' ' - || true)"
+[ "$relay_beta" = "$RELAY_BETA" ] \
+  || reason6 "the $RING_FLAG arm's texts in $(basename "$PROXENOS_RELAY") are '${relay_beta:-none}', expected exactly '$RELAY_BETA'"
 
 if [ -z "$why6" ]; then
   pass "system URL hand-offs are exactly the two pinned policy links, both in $(basename "$SUBSCRIPTION_VIEW"); URL literals only in the holders ($URL_LITERAL_HOLDERS)"

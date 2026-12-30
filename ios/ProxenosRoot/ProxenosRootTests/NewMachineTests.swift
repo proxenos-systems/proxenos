@@ -38,7 +38,7 @@ private func record(
 }
 
 /// A software key that runs `before` each signature, which may throw.
-private final class WatchedSigner: RootSigner {
+final class WatchedSigner: RootSigner {
     private let key = SoftwareSigner()
     var before: () throws -> Void = {}
     private(set) var signatures = 0
@@ -54,7 +54,7 @@ private final class WatchedSigner: RootSigner {
 
 /// A healthy store that runs `beforeLoad` ahead of each read, which may throw,
 /// and `aroundSave` with the save itself.
-private final class WatchedStore: BaselineStore {
+final class PhoneStore: BaselineStore {
     private let healthy: AnchorBackedBaselineStore
     var beforeLoad: () throws -> Void = {}
     var aroundSave: (() throws -> Void) throws -> Void = { try $0() }
@@ -74,8 +74,8 @@ private struct MadeUp: Error {}
 
 /// One phone: a new `start()` is the app started again on it.
 @MainActor
-private struct Phone {
-    let store: WatchedStore
+struct Phone {
+    let store: PhoneStore
     let files = SignedFiles.temporary()
     let signer = WatchedSigner()
     let adds = PendingAdds(
@@ -83,17 +83,16 @@ private struct Phone {
             .appendingPathComponent("adds-\(UUID().uuidString)", isDirectory: true)
             .appendingPathComponent("PendingAdds.json"))
 
-    init(_ baseline: Baseline = record()) { store = WatchedStore(baseline) }
+    init(_ baseline: Baseline = record()) { store = PhoneStore(baseline) }
 
-    func start(refusesNewKeys: Bool = false, readsKey: Bool = true) -> CeremonyModel {
+    func start(relay: ProxenosRelay? = nil, readsKey: Bool = true) -> CeremonyModel {
         let root = RootKey(
             stored: { _ in
                 guard readsKey else { throw MadeUp() }
                 return signer
             }, loadOrCreate: { _ in signer })
         let model = CeremonyModel(
-            store: store, files: files, root: root, adds: adds,
-            refusesNewKeys: refusesNewKeys)
+            store: store, files: files, root: root, adds: adds, relay: relay)
         model.rootExists = true
         return model
     }
@@ -412,13 +411,57 @@ struct NewMachineTests {
         let code = try phone.code(1, epoch: 5)
         model.lastError = nil
         #expect(model.enterCode(code, for: machine) == nil)
-        #expect(model.lastError != nil && model.waiting.map(\.uuid) == [machine.uuid])
+        // The real reason, not that the files cannot be read: they can.
+        let said = try #require(model.lastError?.message)
+        #expect(said != AddMachineCopy.cannotCheck("studio"))
+        #expect(said != AddMachineCopy.noFiles("studio"))
+        #expect(model.waiting.map(\.uuid) == [machine.uuid])
 
         try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
         let withoutKey = phone.start(readsKey: false)
         #expect(withoutKey.enterCode(code, for: machine) == nil)
         #expect(withoutKey.lastError?.message == RootCopy.unreadableKey)
 
+        #expect(model.enterCode(code, for: machine) == .joined)
+    }
+
+    /// The newest list's code is noted. An older list's files can be read again,
+    /// but the code from them cannot be noted: the machine can have joined with
+    /// that list.
+    @Test func aCodeOfAnOlderListThatCannotBeNotedIsNotCalledWrong() throws {
+        let phone = Phone()
+        let model = phone.start()
+        let files = FileManager.default
+        func allow(_ mode: Int, _ folder: URL) throws {
+            try files.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+        }
+        let noted = phone.adds.file.deletingLastPathComponent()
+        let older = phone.files.folder(epoch: 4)
+        defer {
+            try? allow(0o700, noted)
+            try? allow(0o700, older)
+        }
+        try phone.review(1, name: "studio", on: model)
+        phone.store.aroundSave = { save in
+            try save()
+            try allow(0o500, noted)
+        }
+        model.approveAndSign()
+        phone.store.aroundSave = { try $0() }
+        let machine = try #require(model.waiting.first)
+        let code = try phone.code(1, epoch: 4)
+        try allow(0o700, noted)
+        try allow(0, older)
+        model.lastError = nil
+        model.renew()
+        model.approveAndSign()
+        #expect(try phone.adds.all().first?.codes.keys.map { $0 } == [5])
+
+        try allow(0o700, older)
+        try allow(0o500, noted)
+        #expect(model.enterCode(code, for: machine) == nil)
+        #expect(model.lastError != nil && model.waiting.map(\.uuid) == [machine.uuid])
+        try allow(0o700, noted)
         #expect(model.enterCode(code, for: machine) == .joined)
     }
 
@@ -839,7 +882,7 @@ struct JoinQuestionTests {
     }
 }
 
-/// The refusal that waits for the relay add (owed release-readiness/t14/10).
+/// The refusal of the builds that can add the relay (owed release-readiness/t14/10).
 @MainActor
 struct RequestFileRuleTests {
     private func request(
@@ -870,26 +913,45 @@ struct RequestFileRuleTests {
             try RequestFileRule.check(request(), against: record)
             try RequestFileRule.check(request(key: publicKey(12).uppercased()), against: record)
             try RequestFileRule.check(request(relays: []), against: record)
-            // An identity reset: no other way is left to sign.
-            try RequestFileRule.check(request(adds: true), against: nil)
         }
     }
 
-    @Test func itIsOffUntilThePhoneCanAddARelay() {
-        #expect(!RequestFileRule.refusesNewKeys)
-        let today = Phone().start(refusesNewKeys: RequestFileRule.refusesNewKeys)
-        today.openFromFile(request(adds: true))
-        #expect(today.screens == [.review] && today.lastError == nil)
+    /// An identity reset is the only way left to sign then. A file that names
+    /// members cannot be signed there, and is told so at once.
+    @Test func withoutAMemberListOnlyAnAllNewFileIsTaken() {
+        let allNew = CeremonyRequest(
+            version: 5, ceremonyID: "from-a-computer", installedEpoch: 3, existing: [],
+            new: [.init(endpointIDHex: publicKey(1), capabilityPubkeyHex: publicKey(2))],
+            relays: [])
+        #expect(throws: Never.self) { try RequestFileRule.check(allNew, against: nil) }
+        for named in [request(), request(adds: true)] {
+            #expect(throws: CeremonyError.existingMembersWithoutBaseline) {
+                try RequestFileRule.check(named, against: nil)
+            }
+        }
+        // A new root is no such phone: its list is there and empty.
+        #expect(throws: RequestFileRule.Refusal.addsAMachine) {
+            try RequestFileRule.check(
+                allNew, against: record(epoch: 0, members: false, relays: []))
+        }
+    }
 
-        let later = Phone().start(refusesNewKeys: true)
-        later.openFromFile(request(adds: true))
-        #expect(later.screens.isEmpty && later.request == nil)
+    /// This suite runs the production app, which offers no relay.
+    @Test func onlyABuildThatCanAddTheRelayRefuses() {
+        #expect(ProxenosRelay.offered == nil)
+        let production = Phone().start(relay: .offered)
+        production.openFromFile(request(adds: true))
+        #expect(production.screens == [.review] && production.lastError == nil)
+
+        let beta = Phone().start(relay: .madeUp)
+        beta.openFromFile(request(adds: true))
+        #expect(beta.screens.isEmpty && beta.request == nil)
         #expect(
-            later.lastError?.message
+            beta.lastError?.message
                 == RequestFileRule.Refusal.addsAMachine.errorDescription)
-        later.lastError = nil
-        later.openFromFile(request(relays: []))
-        #expect(later.screens == [.review] && later.lastError == nil)
+        beta.lastError = nil
+        beta.openFromFile(request(relays: []))
+        #expect(beta.screens == [.review] && beta.lastError == nil)
     }
 }
 

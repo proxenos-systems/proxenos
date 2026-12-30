@@ -106,19 +106,26 @@ struct NewMemberSummary: View {
     var readdOf: String? = nil
     /// The members that last held its endpoint and its capability key.
     var holderLines: [String] = []
+    /// The coordinator of the relay that this app has built in.
+    var isRelayCoordinator = false
 
     /// A re-enrollment when the keys are those of a member this request
     /// removes and no other member is named for them; else a re-added machine
     /// when the last holder of the endpoint gave it up by its removal, here or
     /// earlier, whatever the key; else a new machine, whose holder lines name
     /// any other member. The full sentence for each is in the change's detail.
-    static func heading(reenrollmentOf prior: String?, readdOf removed: String?) -> String {
+    static func heading(
+        reenrollmentOf prior: String?, readdOf removed: String?, isRelayCoordinator: Bool = false
+    ) -> String {
+        if isRelayCoordinator { return RelayCopy.coordinator }
         if let prior { return ApprovalShortCopy.reenroll(prior) }
         return removed.map(ApprovalShortCopy.readdMachine) ?? ApprovalShortCopy.addMachine
     }
 
     var heading: String {
-        Self.heading(reenrollmentOf: reenrollmentOf, readdOf: readdOf)
+        Self.heading(
+            reenrollmentOf: reenrollmentOf, readdOf: readdOf,
+            isRelayCoordinator: isRelayCoordinator)
     }
 
     var body: some View {
@@ -133,12 +140,20 @@ struct NewMemberSummary: View {
                     (reenrollmentOf == nil ? ApprovalGlyph.added : .reenrolled).image
                 }
                 .font(reenrollmentOf == nil ? .callout.bold() : .callout)
+                if isRelayCoordinator {
+                    Text(verbatim: RelayCopy.coordinatorMeans).font(.footnote)
+                    Text(verbatim: RelayCopy.coordinatorIsKnown).font(.footnote)
+                }
                 if let enrollsAs {
                     Text(verbatim: "Will enroll as \(enrollsAs)")
                         .font(.footnote.monospaced())
                         .foregroundStyle(.secondary)
                 }
-                Text(NewMemberCopy.endpointLine(endpointIDHex))
+                Text(
+                    verbatim: isRelayCoordinator
+                        ? RelayCopy.grouped(endpointIDHex)
+                        : NewMemberCopy.endpointLine(endpointIDHex)
+                )
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
                 // "" is no key, as in NewMemberCopy.capabilityLine: the

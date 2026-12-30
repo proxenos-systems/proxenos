@@ -58,18 +58,11 @@ struct PendingAdds {
     }
 
     func all() throws -> [PendingAdd] {
-        // `fileExists` also says no when it could not look.
         do {
-            _ = try FileManager.default.attributesOfItem(atPath: file.path)
-        } catch CocoaError.fileReadNoSuchFile {
-            return []
+            return try KeptFile.read([PendingAdd].self, at: file) ?? []
         } catch {
             throw Failure.unreadable
         }
-        guard let bytes = FileManager.default.contents(atPath: file.path),
-            let adds = try? JSONDecoder().decode([PendingAdd].self, from: bytes)
-        else { throw Failure.unreadable }
-        return adds
     }
 
     /// Before the signing. A second try at the same signing replaces the first.
@@ -135,9 +128,53 @@ struct PendingAdds {
             at: file, to: file.appendingPathExtension("unreadable-\(time)"))
     }
 
-    private func save(_ adds: [PendingAdd]) throws {
+    private func save(_ adds: [PendingAdd]) throws { try KeptFile.write(adds, to: file) }
+}
+
+/// The machines that were in the mesh when this phone signed the relay into it:
+/// they do not find the relay by themselves. The record does not say when a
+/// member came, so this is one more file beside the waiting list. It holds ids
+/// alone, and a phone backup holds it too.
+///
+/// It is written before that signing and replaced each time. A signing that was
+/// given up leaves a note that nobody reads: the relay is not in the record, and
+/// the next signing that brings it writes the note anew.
+struct BeforeTheRelay {
+    struct NotSaved: Error {}
+
+    let file: URL
+
+    init(beside adds: PendingAdds) {
+        file = adds.file.deletingLastPathComponent()
+            .appendingPathComponent("BeforeTheRelay.json")
+    }
+
+    /// `nil` without a note. One that cannot be read is an error.
+    func ids() throws -> [String]? { try KeptFile.read([String].self, at: file) }
+
+    func replace(with ids: [String]) throws {
+        do { try KeptFile.write(ids, to: file) } catch { throw NotSaved() }
+    }
+}
+
+private enum KeptFile {
+    /// `nil` only when there is no file.
+    static func read<Value: Decodable>(_ type: Value.Type, at file: URL) throws -> Value? {
+        // `fileExists` also says no when it could not look.
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: file.path)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+        guard let bytes = FileManager.default.contents(atPath: file.path) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return try JSONDecoder().decode(type, from: bytes)
+    }
+
+    static func write<Value: Encodable>(_ value: Value, to file: URL) throws {
         try FileManager.default.createDirectory(
             at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(adds).write(to: file, options: .atomic)
+        try JSONEncoder().encode(value).write(to: file, options: .atomic)
     }
 }

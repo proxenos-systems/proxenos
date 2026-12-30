@@ -53,20 +53,21 @@ anyone.
 
 ## Joining, and keeping your mesh alive
 
-- **The operator sets up your mesh with you.** The desktop app can't do it
-  yet: its ceremony composer only handles changes that touch no grants, and
-  the tool that composes a new mesh doesn't ship in any download. So
-  onboarding is a session with the operator.
-- **Check four things on the phone before you sign your mesh's first member
-  list.** The "Add machine" rows are your machines plus one. Each of your
-  machines' rows shows the first 16 characters of the endpoint id and of the
-  capability key that `proxd identity` printed on that machine. The
-  remaining row is the beta relay's coordinator: it reads "No capability
-  key" and shows `7b430383ad6895d1`. Its whole endpoint id is
-  `7b430383ad6895d193f66ac4db41475e51c36ddd946819f8a93cc1f44b34823b`. The
-  relay's row reads `usw1-1 · Relay authorized` and
-  `https://usw1-1.relay.beta.proxenos.systems  (us-west)`. If one of these
-  is not so, close without signing and tell the operator.
+- **You set up your mesh on your phone.** Create the root in LLM Root Beta. Then
+  tap **Add the managed relay** and sign. Then tap **Add a machine** for each
+  machine. The guide [Adding a machine](../user/adding-a-machine.md) has every
+  step.
+- **The operator adds the access to the relay, in a session with you.** After
+  you have signed the relay, send the operator the two files that the app shares
+  for list 1. Connect your machines after the operator says that the access is
+  there.
+- **Check the relay before you sign it.** The review shows the relay's row,
+  `usw1-1 · Relay authorized` and
+  `https://usw1-1.relay.beta.proxenos.systems  (us-west)`. It also shows the
+  relay's coordinator with its whole id,
+  `7b430383ad6895d193f66ac4db41475e51c36ddd946819f8a93cc1f44b34823b`, in groups
+  of four. The app has both built in. If you see something else, close without
+  signing and tell the operator.
 - **What the coordinator does.** Your phone signs the list of machines in your
   mesh, but it isn't always on, and it sends the list nowhere itself. Once a
   new list is on one of your machines, the coordinator gets it from there,

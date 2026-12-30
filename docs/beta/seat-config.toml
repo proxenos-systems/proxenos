@@ -5,6 +5,8 @@
 # startup refusal; `proxenos-daemon`'s config test loads this exact file.
 #
 # If you use `proxd join`, take only the `[[mesh.coordinators]]` table from here.
+# With a join file from LLM Root Beta, take nothing from here: that file names the
+# coordinator, and a table in `config.toml` wins over it.
 # The join saves the entitlement lines or prints them. With two `[mesh.entitlement]`
 # tables, the daemon does not start.
 #

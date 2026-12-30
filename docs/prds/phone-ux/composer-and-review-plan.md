@@ -342,11 +342,13 @@ plan above:
   says why.
 
 An Android app that composes a renewal follows these rules. "Add a machine" follows them too,
-with the exceptions that rule 1 names (changed on 2026-12-29, with its screens):
+with the exceptions that rules 1 and 2 name (changed on 2026-12-29, with its screens):
 
 1. `existing` holds every member of the phone's own record, with the keys on record; a member
    without a capability key stays without one. `new` is empty in a renewal. "Add a machine" puts
-   one machine there, whose eight words the person has entered. One kind of member can be left
+   one machine there, whose eight words the person has entered. "Add the managed relay" puts the
+   relay's coordinator there. It has no capability key, and its id is built into the app, so no
+   words are entered. One kind of member can be left
    out: a machine that was added on this phone and whose join code was never entered. The phone
    asks about each one before it prepares a request, and leaves it out only on the answer "Take
    it out". The review shows it as a removed member, like any other. It does not say "check with
@@ -354,7 +356,8 @@ with the exceptions that rule 1 names (changed on 2026-12-29, with its screens):
    that a member gave up, in this request or an earlier one, the review names that member, and
    **Close without signing** is the prominent action.
 2. `relays` is the record's list, as it is, an empty one too. A record WITHOUT a list refuses: it
-   is never read as "no relays", because the signing would take every relay away.
+   is never read as "no relays", because the signing would take every relay away. "Add the managed
+   relay" adds the one relay that its build names, and nothing else changes.
 3. `grants` is the op `none`. A renewal never moves a grant or its end date.
 4. `installed_epoch` is the epoch that this phone last signed. It proves nothing about the
    machines; a restored phone still asks for both installed numbers.

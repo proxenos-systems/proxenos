@@ -267,7 +267,10 @@ Per proxd seat:
    against §3's record. `--transition` is NOT the tool here: its
    request carries the installed epoch, and a fresh phone refuses it
    (`epochBehindFleet`).
-2. **Import on the NEW app** (§4's gate). EXPECT: the fresh root's
+2. **Import on the NEW app** (§4's gate). LLM Root Beta refuses this file
+   from the build on that can add the managed relay: see the re-pair steps
+   in [`tools/fleet/test-mesh.md`](../../../tools/fleet/test-mesh.md),
+   step 3. EXPECT: the fresh root's
    baseline (nothing signed yet; the test mesh's 2026-09-30 genesis went
    through this screen, test-mesh.md §Setup 4 **(verify)** — a fresh root
    that asks for "last signed" numbers is answered 0 and 0, because it has
