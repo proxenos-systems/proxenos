@@ -8,6 +8,7 @@
 | rr-setup-scan-1 | 2026-12-29 | Arbiter, under the operator's standing word: the disclosure scan's stops on three lines of `onboarding.rs` that name a public product are answered for this branch. [§](#rr-setup-scan-1--the-scans-stops-on-a-model-servers-name) |
 | rr-operator-3587 | 2026-12-29 | Operator: two sentences on how long a model's context must be are approved, one in Setup and one in Sandboxes. [§](#rr-operator-3587--how-long-a-models-context-must-be) |
 | rr-operator-3595 | 2026-12-29 | Operator: without a local model, Setup's last step says which agents answer and who gets their prompts. [§](#rr-operator-3595--who-gets-the-prompts-without-a-local-model) |
+| rr-setup-scan-2 | 2026-12-29 | Arbiter, under the operator's standing word: the disclosure scan's stops on two dated notes that name public products are answered for this branch. [§](#rr-setup-scan-2--the-scans-stops-on-two-dated-notes) |
 
 ### rr-operator-3279 — no model server is named in Setup
 
@@ -88,3 +89,13 @@
 - **Decision:** Yes, letter for letter: an agent uses the hosted provider if it can, its prompts then go to that provider, and if it cannot, it may give no answer.
 - **Why:** What was shown: the old and the new sentence. The new one also names who gets the prompts.
 - **Supersedes:** rr-operator-3282, as far as the line of Setup's last step goes
+
+### rr-setup-scan-2 — the scan's stops on two dated notes
+
+- **Date:** 2026-12-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Two closed phase documents, those of v1.0/phase-9 and v1.0/phase-10, each get a dated note that names a kind of model server. The disclosure scan stops at these two lines. May they stay?
+- **Decision:** Yes, for this branch only: two lines, each by its hash, answered in the same way as in rr-setup-scan-1. Any other line, or a changed one, still stops. The scan itself is not changed.
+- **Why:** The names are public products', and the goals that the notes stand under name them already. By the operator's standing word the arbiter settles stops of this kind after reading each line.
+- **Supersedes:** none
