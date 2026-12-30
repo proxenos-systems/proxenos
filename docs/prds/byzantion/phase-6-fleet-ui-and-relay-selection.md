@@ -834,7 +834,7 @@ gets a surface).**
 
 > **Amended (phone-ux, 2026-12-30, rr-operator-3544):** LLM Root also
 > prepares the request for the managed relay that its build names. It
-> holds that relay and the relay's coordinator.
+> adds that relay and the relay's coordinator to the list.
 
 *What lands where:* `app/src-tauri/src/ceremony.rs` — the composer
 (pure v3 JSON emission + mint-rule validation) + a

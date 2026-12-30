@@ -66,6 +66,8 @@ Each machine then gets the relay's settings when it joins.
 
 If your mesh had machines before the relay, the phone shows the steps for them.
 You find these steps again under **Connect your machines** on the first screen.
+A machine that still waits for its join code has its own steps. Tap it on the
+first screen.
 
 ## 1. Show the machine's identity
 

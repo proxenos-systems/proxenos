@@ -341,8 +341,9 @@ plan above:
 - **A refusal opens no review.** It does not end in the review's record-problem state: the tap
   says why.
 
-An Android app that composes a renewal follows these rules. "Add a machine" follows them too,
-with the exceptions that rules 1 and 2 name (changed on 2026-12-29, with its screens):
+An Android app that composes a renewal follows these rules. "Add a machine" and "Add the managed
+relay" follow them too, with the exceptions that rules 1, 2 and 7 name (changed on 2026-12-29 and
+on 2026-12-30, with their screens):
 
 1. `existing` holds every member of the phone's own record, with the keys on record; a member
    without a capability key stays without one. `new` is empty in a renewal. "Add a machine" puts
@@ -356,8 +357,10 @@ with the exceptions that rules 1 and 2 name (changed on 2026-12-29, with its scr
    that a member gave up, in this request or an earlier one, the review names that member, and
    **Close without signing** is the prominent action.
 2. `relays` is the record's list, as it is, an empty one too. A record WITHOUT a list refuses: it
-   is never read as "no relays", because the signing would take every relay away. "Add the managed
-   relay" adds the one relay that its build names, and nothing else changes.
+   is never read as "no relays", because the signing would take every relay away. The one
+   exception is a new root, which has signed nothing: "Add a machine" and "Add the managed relay"
+   start it with an empty list. "Add the managed relay" adds the one relay that its build names,
+   and nothing else changes.
 3. `grants` is the op `none`. A renewal never moves a grant or its end date.
 4. `installed_epoch` is the epoch that this phone last signed. It proves nothing about the
    machines; a restored phone still asks for both installed numbers.
@@ -365,9 +368,9 @@ with the exceptions that rules 1 and 2 name (changed on 2026-12-29, with its scr
 6. The request passes the same validation as one from a file before the review opens. A record
    that fails it (an old name in the place of an id, one key in two roles) refuses with the same
    words.
-7. A record that is missing, unreadable or went backwards refuses, and so does one without
-   members. A refusal opens nothing, and a request that is open stays as it is, with the names
-   typed into it. The same holds for an error later, when the review reads the record again
+7. A record that is missing, unreadable or went backwards refuses, and so does a renewal of one
+   without members. A refusal opens nothing, and a request that is open stays as it is, with the
+   names typed into it. The same holds for an error later, when the review reads the record again
    (changed on 2026-12-28 by #1165: as #1152 built it, that error left no request open).
 8. The review says where its request came from. It goes by what this phone last signed: a change
    that was signed and never installed is renewed with the rest, and the review shows no row for
