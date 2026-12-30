@@ -40,6 +40,10 @@ The setups name our model as the default, and the live tests lose their flags. T
 app itself: launch each recipe there, type one question, and get an answer from a local model. The recipes in that
 test are newly seeded or newly registered ones; a recipe stored before the change still has the fault.
 
+Closed on 2026-12-30 with less than that, by the operator's decision (rr-operator-3597): OpenCode was not opened from the
+app on a Mac. One live test still names provider and model on the command line, Pi against vLLM on Linux
+(`drive_live_pi_broker_vllm`), so it would not see this fault.
+
 The check with several tool calls in a row (`docs/architecture/harness-recipes.md`, OpenCode) was run again with the
 shipped OpenCode version, 2.5.1, on 2026-12-29, on macOS with one local model: ten runs, all right. The model's
 effective window (that check's point 6) was not measured.
