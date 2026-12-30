@@ -55,21 +55,25 @@ printf '%s\n' "$PROXENOS_NOTE" > proxenos-note.md
 /// Hermes reads one value of its `config.yaml`. The value is set by Hermes's own
 /// writer, which keeps the user's comments (`hermes config set` drops them). The
 /// copy beside it says which value is ours, so one of the user's own stays; it is
-/// kept with its line ends as they are, to compare equal. An unchanged text
-/// writes nothing.
+/// kept with its line ends as they are, to compare equal. A new text is on the
+/// disk in a second file before the value is set, and that file then takes the
+/// copy's place: stopped at any step, the value is still one that a file of ours
+/// holds. An unchanged text sets no value.
 pub(crate) const HERMES: &str = r#"cd /harness/hermes-agent
 venv/bin/python -c '
 import os, yaml
 from utils import atomic_roundtrip_yaml_update as put
 home = os.environ["HERMES_HOME"]
-cfg, last = home + "/config.yaml", home + "/proxenos-note.md"
+cfg, last, next = home + "/config.yaml", home + "/proxenos-note.md", home + "/proxenos-note.next"
 new = os.environ["PROXENOS_NOTE"]
-old = open(last, newline="").read() if os.path.exists(last) else ""
+def text(path): return open(path, newline="").read() if os.path.exists(path) else ""
 now = (yaml.safe_load(open(cfg)).get("agent") or {}).get("environment_hint") or ""
-if now not in ("", old, new): raise SystemExit("agent.environment_hint holds a text of your own: it stays, the note is not placed")
+if now not in ("", new, text(last), text(next)): raise SystemExit("agent.environment_hint holds a text of your own: it stays, the note is not placed")
+if now and now == text(next): os.replace(next, last)
+if os.path.lexists(next): os.unlink(next)
+with open(next, "w", newline="") as f: f.write(new); f.flush(); os.fsync(f.fileno())
 if now != new: put(cfg, "agent.environment_hint", new)
-if os.path.lexists(last): os.unlink(last)
-open(last, "w", newline="").write(new)'"#;
+os.replace(next, last)'"#;
 
 /// A command that Proxenos ships, and the agent it is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,77 +307,176 @@ mod tests {
         }
 
         /// Hermes's own writer and its YAML reader are stood in for by JSON, which
-        /// a YAML reader reads too: this pins which value is replaced, not how.
-        #[test]
-        fn hermes_replaces_our_value_and_keeps_one_of_the_users() {
-            let python = ["python3", "python"].into_iter().find(|p| {
-                Command::new(p)
-                    .arg("--version")
-                    .output()
-                    .is_ok_and(|o| o.status.success())
-            });
-            let Some(python) = python else {
-                deferred("Python");
-                return;
-            };
-            let home = tempfile::TempDir::new().unwrap();
-            let app = home.path().join("hermes-agent");
-            std::fs::create_dir_all(&app).unwrap();
-            std::fs::write(app.join("yaml.py"), "from json import load as safe_load\n").unwrap();
-            std::fs::write(
-                app.join("utils.py"),
-                "import json\n\
-                 def atomic_roundtrip_yaml_update(path, key, value):\n\
-                 \x20   c = json.load(open(path))\n\
-                 \x20   a, b = key.split(\".\")\n\
-                 \x20   c.setdefault(a, {})[b] = value\n\
-                 \x20   json.dump(c, open(path, \"w\"))\n\
-                 \x20   open(path + \".writes\", \"a\").write(\"w\")\n",
-            )
-            .unwrap();
-            let config = home.path().join("config.yaml");
-            std::fs::write(&config, r#"{"agent": {"other": 1}}"#).unwrap();
-            let command = HERMES
-                .replace("/harness/hermes-agent", app.to_str().unwrap())
-                .replace("venv/bin/python", python);
-            let run = |text: &str| {
+        /// a YAML reader reads too: this pins which value is replaced, not how. The
+        /// stand-in also ends the command after the step that `STOP_AT` counts.
+        const YAML_PY: &str = r#"
+import builtins, os
+from json import load as safe_load
+at, done = int(os.environ["STOP_AT"]), 0
+def step():
+    global done
+    done += 1
+    if done == at: os._exit(77)
+def then_step(real):
+    def call(*a, **k):
+        result = real(*a, **k)
+        step()
+        return result
+    return call
+real_open = builtins.open
+def opened(path, mode="r", **k):
+    f = real_open(path, mode, **k)
+    if mode == "w": step()
+    return f
+builtins.open = opened
+os.fsync, os.replace, os.unlink = map(then_step, (os.fsync, os.replace, os.unlink))
+"#;
+        const UTILS_PY: &str = r#"
+import json, yaml
+def atomic_roundtrip_yaml_update(path, key, value):
+    c = json.load(yaml.real_open(path))
+    a, b = key.split(".")
+    c.setdefault(a, {})[b] = value
+    with yaml.real_open(path, "w") as f: json.dump(c, f)
+    yaml.real_open(path + ".writes", "a").write("w")
+    yaml.step()
+"#;
+        const STOPPED: i32 = 77;
+
+        struct HermesRig {
+            home: tempfile::TempDir,
+            python: &'static str,
+            command: String,
+        }
+
+        impl HermesRig {
+            /// `None` without a Python.
+            fn new() -> Option<Self> {
+                let python = ["python3", "python"].into_iter().find(|p| {
+                    Command::new(p)
+                        .arg("--version")
+                        .output()
+                        .is_ok_and(|o| o.status.success())
+                });
+                let Some(python) = python else {
+                    deferred("Python");
+                    return None;
+                };
+                let home = tempfile::TempDir::new().unwrap();
+                let app = home.path().join("hermes-agent");
+                std::fs::create_dir_all(&app).unwrap();
+                std::fs::write(app.join("yaml.py"), YAML_PY).unwrap();
+                std::fs::write(app.join("utils.py"), UTILS_PY).unwrap();
+                std::fs::write(
+                    home.path().join("config.yaml"),
+                    r#"{"agent": {"other": 1}}"#,
+                )
+                .unwrap();
+                let command = HERMES
+                    .replace("/harness/hermes-agent", app.to_str().unwrap())
+                    .replace("venv/bin/python", python);
+                Some(Self {
+                    home,
+                    python,
+                    command,
+                })
+            }
+
+            fn path(&self, name: &str) -> std::path::PathBuf {
+                self.home.path().join(name)
+            }
+
+            /// Run the command, ended after its step `stop` (0 = not).
+            fn run_until(&self, text: &str, stop: u32) -> Output {
                 Command::new("/bin/sh")
-                    .args(["-e", "-c", &command])
-                    .env("HERMES_HOME", home.path())
+                    .args(["-e", "-c", &self.command])
+                    .env("HERMES_HOME", self.home.path())
+                    .env("STOP_AT", stop.to_string())
                     .env(AGENT_INSTRUCTIONS_ENV, text)
                     .output()
                     .unwrap()
-            };
-            let hint = |want: &str| {
-                let now = Command::new(python)
+            }
+
+            fn run(&self, text: &str) -> Output {
+                self.run_until(text, 0)
+            }
+
+            /// The value is `want`, and no second file of ours is left.
+            fn placed(&self, want: &str) {
+                self.value_is(want);
+                assert!(self.path("proxenos-note.next").symlink_metadata().is_err());
+            }
+
+            fn value_is(&self, want: &str) {
+                let now = Command::new(self.python)
                     .args([
                         "-c",
                         "import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))\
                          [\"agent\"][\"environment_hint\"])",
                     ])
-                    .arg(&config)
+                    .arg(self.path("config.yaml"))
                     .output()
                     .unwrap();
                 assert_eq!(String::from_utf8(now.stdout).unwrap(), want);
-            };
-            let writes = || read(&home.path().join("config.yaml.writes")).len();
-            ok(&run(FIRST));
-            hint(FIRST);
-            ok(&run(FIRST));
-            assert_eq!(writes(), 1, "the same text writes nothing");
-            for text in [CR_LF, CR, SECOND, ""] {
-                ok(&run(text));
-                hint(text);
             }
-            a_link_at_our_name_is_not_followed(&home.path().join("proxenos-note.md"), || {
-                run(FIRST)
-            });
+        }
+
+        #[test]
+        fn hermes_replaces_our_value_and_keeps_one_of_the_users() {
+            let Some(rig) = HermesRig::new() else { return };
+            let writes = || read(&rig.path("config.yaml.writes")).len();
+            ok(&rig.run(FIRST));
+            rig.placed(FIRST);
+            ok(&rig.run(FIRST));
+            assert_eq!(writes(), 1, "the same text sets no value");
+            for text in [CR_LF, CR, SECOND, ""] {
+                ok(&rig.run(text));
+                rig.placed(text);
+            }
+            a_link_at_our_name_is_not_followed(&rig.path("proxenos-note.md"), || rig.run(FIRST));
+            let elsewhere = rig.path("elsewhere.md");
+            std::fs::write(&elsewhere, "not ours").unwrap();
+            std::os::unix::fs::symlink(&elsewhere, rig.path("proxenos-note.next")).unwrap();
+            ok(&rig.run(SECOND));
+            rig.placed(SECOND);
+            assert_eq!(read(&elsewhere), "not ours");
             let mine = r#"{"agent": {"environment_hint": "mine"}}"#;
-            std::fs::write(&config, mine).unwrap();
-            let refused = run(FIRST);
+            std::fs::write(rig.path("config.yaml"), mine).unwrap();
+            let refused = rig.run(FIRST);
             assert!(!refused.status.success());
             assert!(String::from_utf8_lossy(&refused.stderr).contains("a text of your own"));
-            assert_eq!(read(&config), mine);
+            assert_eq!(read(&rig.path("config.yaml")), mine);
+        }
+
+        /// A sandbox can end while the command runs. Whatever the last step was,
+        /// a later launch places another text and does not take ours for the
+        /// user's. This stops a process, whose writes stay; what the disk keeps of
+        /// them when the whole guest is killed is not tried here.
+        #[test]
+        fn hermes_places_a_later_text_after_a_stop_at_any_step() {
+            /// Second file made, written, value set.
+            const VALUE_SET: u32 = 3;
+            for earlier_stop in [0, VALUE_SET] {
+                let mut stop = 1;
+                loop {
+                    let Some(rig) = HermesRig::new() else { return };
+                    ok(&rig.run(FIRST));
+                    if earlier_stop > 0 {
+                        let ended = rig.run_until(CR_LF, earlier_stop);
+                        assert_eq!(ended.status.code(), Some(STOPPED));
+                        rig.value_is(CR_LF);
+                    }
+                    let ended = rig.run_until(SECOND, stop);
+                    if ended.status.success() {
+                        assert!(stop > VALUE_SET + 1, "every step was a stop once");
+                        break;
+                    }
+                    assert_eq!(ended.status.code(), Some(STOPPED), "step {stop}");
+                    ok(&rig.run("the last"));
+                    rig.placed("the last");
+                    stop += 1;
+                }
+            }
         }
     }
 }
