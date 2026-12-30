@@ -8,6 +8,7 @@ import type { BackendView } from "../src/lib/bindings/BackendView";
 import type { PoolView } from "../src/lib/bindings/PoolView";
 import type { RouteAlias } from "../src/lib/bindings/RouteAlias";
 import {
+  type ActionErrors,
   CONTEXT_LINE,
   FIRST_MODELS_MS,
   type SetupLists,
@@ -20,12 +21,12 @@ import {
   isHosted,
   launchLine,
   noServerLine,
+  nothingSaid,
   providerLine,
   readEvery,
-  refusedAfter,
+  saidAfter,
   servesAgents,
   serverRows,
-  startsToFail,
   stepFour,
   stepOne,
   unreadLists,
@@ -123,49 +124,85 @@ describe("the three lists, each read for itself", () => {
     expect(afterRead(read, "why")).toEqual({ read: true, error: "why" });
   });
 
-  it("shows why a list can't be read in place of an older error, once", () => {
-    const before = (list: keyof SetupLists, error: string | null, read = true) => ({
+  describe("what an action said, after a read of the lists", () => {
+    const route = (allow_hosted: boolean) => ({ allow_hosted }) as RouteAlias;
+    const fails = (list: keyof SetupLists, error = "why", read = true): SetupLists => ({
       ...all,
       [list]: { read, error },
     });
-    const starts = (from: SetupLists, to: SetupLists) => {
-      const { stepTwo, stepThree } = startsToFail(from, to);
-      return [stepTwo, stepThree];
+    /** Both steps have an error, set while the read number 5 was the newest. */
+    const said: ActionErrors = {
+      stepTwo: { why: "not added", read: 5 },
+      stepThree: { asked: true, why: "refused", read: 5 },
     };
-    const steps = { backends: [true, false], pools: [true, false], routes: [false, true] };
-    for (const list of ["backends", "pools", "routes"] as const) {
-      const now = before(list, "why");
-      expect(starts(all, now), list).toEqual(steps[list]);
-      expect(starts(unreadLists(), before(list, "why", false)), list).toEqual(steps[list]);
-      // The reason stands there: nothing goes without one in its place.
-      const known = whatIsKnown(now, false, false);
-      expect([known.stepTwoError, known.stepThreeError].map((e) => e === "why")).toEqual(steps[list]);
-      // An action that fails after that is the newer one, and a good read says nothing.
-      expect(starts(now, before(list, "another reason")), list).toEqual([false, false]);
-      expect(starts(now, all), list).toEqual([false, false]);
-    }
-    expect(starts(all, all)).toEqual([false, false]);
-  });
+    /** Which of the two are left after a read. The route is not as asked for. */
+    const left = (read: number, before: SetupLists, after: SetupLists) => {
+      const { stepTwo, stepThree } = saidAfter(said, read, before, after, route(false));
+      expect([null, said.stepTwo]).toContain(stepTwo);
+      expect([null, said.stepThree]).toContain(stepThree);
+      return [stepTwo !== null, stepThree !== null];
+    };
+    const both = [true, true];
+    /** What is left when the error of the step that rests on `list` goes. */
+    const without = { backends: [false, true], pools: [false, true], routes: [true, false] };
+    const names = ["backends", "pools", "routes"] as const;
 
-  it("keeps a refused change of the box until something newer says more", () => {
-    const route = (allow_hosted: boolean) => ({ allow_hosted }) as RouteAlias;
-    for (const asked of [true, false]) {
-      const refused = { asked, why: "why" };
-      const after = (allowed: boolean | null, fails: boolean, own: boolean) =>
-        refusedAfter(refused, allowed === null ? null : route(allowed), fails, own);
-      // Its own read may fail, and later ones that say the same change nothing.
-      expect(after(!asked, true, true)).toBe(refused);
-      expect(after(!asked, false, true)).toBe(refused);
-      expect(after(!asked, false, false)).toBe(refused);
-      expect(after(null, false, true)).toBe(refused);
-      // A newer read has a reason of its own.
-      expect(after(!asked, true, false)).toBeNull();
-      // The change was made after all: whichever read says so.
-      expect(after(asked, false, true)).toBeNull();
-      expect(after(asked, false, false)).toBeNull();
-    }
-    // Without one nothing appears.
-    for (const own of [true, false]) expect(refusedAfter(null, route(true), false, own)).toBeNull();
+    it("stays when a read that was under way ends, well or not", () => {
+      for (const list of names) {
+        expect(left(5, all, fails(list)), list).toEqual(both);
+        expect(left(4, all, fails(list)), list).toEqual(both);
+        expect(left(5, unreadLists(), fails(list, "why", false)), list).toEqual(both);
+        expect(left(5, fails(list), all), list).toEqual(both);
+      }
+      expect(left(5, all, all)).toEqual(both);
+    });
+
+    it("gives way to the reason of a read that began later and starts to fail", () => {
+      for (const list of names) {
+        expect(left(6, all, fails(list)), list).toEqual(without[list]);
+        expect(left(6, unreadLists(), fails(list, "why", false)), list).toEqual(without[list]);
+        // The reason stands there: nothing goes without one in its place.
+        const known = whatIsKnown(fails(list), false, false);
+        expect([known.stepTwoError, known.stepThreeError].map((e) => e !== "why")).toEqual(
+          without[list],
+        );
+      }
+    });
+
+    it("stays while the lists go on failing, and when a later read goes well", () => {
+      for (const list of names) {
+        // They failed already when the action did.
+        expect(left(6, fails(list), fails(list, "another reason")), list).toEqual(both);
+        expect(left(6, fails(list), all), list).toEqual(both);
+        // The read that was under way fails, and so does the next one.
+        const first = saidAfter(said, 5, all, fails(list), route(false));
+        expect(saidAfter(first, 6, fails(list), fails(list), route(false)), list).toEqual(said);
+      }
+      expect(left(6, all, all)).toEqual(both);
+    });
+
+    it("a refused change goes when the route holds what was asked for", () => {
+      for (const asked of [true, false]) {
+        const refused = { asked, why: "refused", read: 5 };
+        const after = (read: number, holds: RouteAlias | null) =>
+          saidAfter({ ...said, stepThree: refused }, read, all, all, holds);
+        // Its own read, or a later one.
+        for (const read of [5, 6]) {
+          expect(after(read, route(asked))).toEqual({ ...said, stepThree: null });
+          expect(after(read, route(!asked)).stepThree).toBe(refused);
+          expect(after(read, null).stepThree).toBe(refused);
+        }
+      }
+    });
+
+    it("nothing appears where nothing was said", () => {
+      for (const holds of [route(true), route(false), null]) {
+        expect(saidAfter(nothingSaid(), 6, all, fails("routes"), holds)).toEqual({
+          stepTwo: null,
+          stepThree: null,
+        });
+      }
+    });
   });
 
   it("says nothing before the first answer, and no error", () => {

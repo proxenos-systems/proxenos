@@ -35,7 +35,6 @@
     AGENTS_ROUTE,
     CONTEXT_LINE,
     FIRST_MODELS_MS,
-    type RefusedChange,
     afterRead,
     hasHostedModel,
     hasLocalModel,
@@ -44,12 +43,12 @@
     isHosted,
     isModelServer,
     noServerLine,
+    nothingSaid,
     providerLine,
     readEvery,
-    refusedAfter,
+    saidAfter,
     servesAgents,
     serverRows,
-    startsToFail,
     stepFour,
     stepOne,
     unreadLists,
@@ -126,7 +125,6 @@
   let looks: ModelServerLook[] = $state([]);
   let looking = $state(false);
   let looked = $state(false);
-  let serverError: string | null = $state(null);
   let adding: string | null = $state(null);
   /** The address field, and the one the last look was for. */
   let typed = $state("");
@@ -136,6 +134,9 @@
 
   /** Which of the lists below were read on this connection, and which failed. */
   let lists = $state(unreadLists());
+  /** What actions said in steps 2 and 3. A read takes it away in `saidAfter`
+   * alone, the person and a new connection in `forget`. */
+  let said = $state(nothingSaid());
 
   const rows = $derived(
     serverRows(
@@ -173,7 +174,6 @@
     ),
   );
   let routeBusy = $state(false);
-  let refused: RefusedChange | null = $state(null);
   let hostedSkipped = $state(false);
   /** The session the skip was made on: a skip is a choice for THAT daemon,
    * so a dropped connection or a different daemon/state dir (a new
@@ -211,8 +211,7 @@
   let readCount = 0;
   let reading = false;
 
-  /** `own`: the read that follows a change of the box in step 3. */
-  async function refreshBackends(own = false) {
+  async function refreshBackends() {
     const mine = ++readCount;
     if (!daemon.status.connected) {
       reading = false;
@@ -243,17 +242,19 @@
       pools: afterRead(lists.pools, why(p)),
       routes: afterRead(lists.routes, why(r)),
     };
-    const starts = startsToFail(lists, next);
-    if (starts.stepTwo) serverError = null;
-    refused = refusedAfter(refused, agentsRoute, starts.stepThree, own);
+    said = saidAfter(said, mine, lists, next, agentsRoute);
     lists = next;
     now = Date.now();
   }
 
-  /** The person asks for the lists anew: what an action said before is old. */
+  /** What actions said before is old: the person asks for the lists anew, or
+   * the connection is another one. */
+  function forget() {
+    said = nothingSaid();
+  }
+
   function refresh() {
-    serverError = null;
-    refused = null;
+    forget();
     void refreshBackends();
   }
 
@@ -265,9 +266,8 @@
    * read what the daemon holds: an added server may be off by now. */
   async function look() {
     const mine = ++lookCount;
-    void refreshBackends();
+    refresh();
     looking = true;
-    serverError = null;
     const address = typed;
     try {
       const found = await modelServerLook(address.trim() || undefined);
@@ -276,15 +276,16 @@
       lookedFor = address;
       looked = true;
     } catch (e) {
-      if (mine === lookCount) serverError = describeError(e);
+      if (mine === lookCount) said.stepTwo = { why: describeError(e), read: readCount };
     } finally {
       if (mine === lookCount) looking = false;
     }
   }
 
   async function addServer(address: string, engine: string) {
+    const session = daemon.status.session_id;
     adding = address;
-    serverError = null;
+    said.stepTwo = null;
     try {
       // It may have been added elsewhere, or the page could not read what is
       // added: a second one could not be removed here.
@@ -303,7 +304,10 @@
       addedAt[address] = Date.now();
       await refreshBackends();
     } catch (e) {
-      serverError = describeError(e);
+      // Not what an earlier daemon said.
+      if (session === daemon.status.session_id) {
+        said.stepTwo = { why: describeError(e), read: readCount };
+      }
     } finally {
       adding = null;
     }
@@ -313,8 +317,9 @@
    * holds: after a refused change it would stay as it was clicked. */
   async function allowHosted(box: HTMLInputElement) {
     const allowed = box.checked;
+    const session = daemon.status.session_id;
     routeBusy = true;
-    refused = null;
+    said.stepThree = null;
     readCount++;
     reading = false;
     try {
@@ -328,9 +333,12 @@
         agentsRoute = route;
       }
     } catch (e) {
-      refused = { asked: allowed, why: describeError(e) };
+      if (session === daemon.status.session_id) {
+        // The read below belongs to the change.
+        said.stepThree = { asked: allowed, why: describeError(e), read: readCount + 1 };
+      }
     } finally {
-      await refreshBackends(true);
+      await refreshBackends();
       box.checked = agentsRoute?.allow_hosted ?? false;
       routeBusy = false;
     }
@@ -340,6 +348,7 @@
     if (oatRefused) return;
     hostedBusy = true;
     hostedError = null;
+    said.stepThree = null;
     try {
       await hostedRegister({
         provider,
@@ -378,12 +387,11 @@
       untrack(() => {
         // What an earlier start said is no longer so.
         startProblem = null;
-        refused = null;
         void look();
       });
     } else {
       // The next daemon may hold something else.
-      untrack(() => void refreshBackends());
+      untrack(() => refresh());
     }
   });
 
@@ -548,7 +556,7 @@
           <input class="mono" placeholder="http://127.0.0.1:8000" bind:value={typed} />
           <button class="btn" disabled={looking} onclick={() => look()}>Check</button>
         </details>
-        {@render errorLine(serverError ?? known.stepTwoError)}
+        {@render errorLine(said.stepTwo?.why ?? known.stepTwoError)}
       {/if}
     </div>
   </li>
@@ -672,7 +680,9 @@
       {/if}
       {#if daemon.status.connected}
         {@render errorLine(
-          refused ? `The setting was not changed: ${refused.why}` : known.stepThreeError,
+          said.stepThree
+            ? `The setting was not changed: ${said.stepThree.why}`
+            : known.stepThreeError,
         )}
       {/if}
     </div>

@@ -99,34 +99,48 @@ export const afterRead = (before: ListRead, error: string | null): ListRead => (
   error,
 });
 
-/** Whether the newest read of a list that step 2 or step 3 rests on has failed,
- * and the one before had not. What an action said in that step then goes: a step
- * shows what happened last. */
-export function startsToFail(
+/** What an action said in a step when it failed, and the number of the newest
+ * read of the lists that may not take it away. */
+export interface ActionError {
+  why: string;
+  read: number;
+}
+
+/** A change of the box in step 3 that was refused, and what it asked for. Its
+ * own read, which follows it, is a part of it: `read` is that one's number. */
+export interface RefusedChange extends ActionError {
+  asked: boolean;
+}
+
+export interface ActionErrors {
+  stepTwo: ActionError | null;
+  stepThree: RefusedChange | null;
+}
+
+export const nothingSaid = (): ActionErrors => ({ stepTwo: null, stepThree: null });
+
+/** What the read number `read` leaves of what actions said: a step shows what
+ * happened last. An action's error goes only when a list of its step starts to
+ * fail in a read that began after it. One that was under way takes nothing
+ * away, however it ends. A refused change also goes when the route holds what
+ * was asked for: then only the answer was lost. */
+export function saidAfter(
+  { stepTwo, stepThree }: ActionErrors,
+  read: number,
   before: SetupLists,
   after: SetupLists,
-): { stepTwo: boolean; stepThree: boolean } {
-  const starts = (list: keyof SetupLists) =>
-    before[list].error === null && after[list].error !== null;
-  return { stepTwo: starts("backends") || starts("pools"), stepThree: starts("routes") };
-}
-
-/** A change of the box in step 3 that was refused: what it asked for, and why. */
-export interface RefusedChange {
-  asked: boolean;
-  why: string;
-}
-
-/** What a read of the lists leaves of it. It goes when the route holds what was
- * asked for: then only the answer was lost. And it goes when a newer read
- * starts to fail; the change's `own` read does not take it away. */
-export const refusedAfter = (
-  refused: RefusedChange | null,
   route: RouteAlias | null,
-  routesStartToFail: boolean,
-  own: boolean,
-): RefusedChange | null =>
-  route?.allow_hosted === refused?.asked || (routesStartToFail && !own) ? null : refused;
+): ActionErrors {
+  const goes = (said: ActionError | null, lists: (keyof SetupLists)[]) =>
+    said !== null &&
+    read > said.read &&
+    lists.some((list) => before[list].error === null && after[list].error !== null);
+  const changed = route?.allow_hosted === stepThree?.asked;
+  return {
+    stepTwo: goes(stepTwo, ["backends", "pools"]) ? null : stepTwo,
+    stepThree: goes(stepThree, ["routes"]) || changed ? null : stepThree,
+  };
+}
 
 /** What the steps can say with the lists that were read, and their errors: an
  * unread list is no empty one. `providers`: the servers and providers, for the
