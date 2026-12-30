@@ -32,11 +32,13 @@ export const readEvery = (waiting: boolean, refreshMs: number): number =>
 
 /** One model server on the page. `add` is the kind to add it as. `key` is the
  * added server's id: the daemon may hold two at one address, and the page's
- * list breaks on a key that comes twice. */
+ * list breaks on a key that comes twice. `place`: a longer sentence whose space
+ * the row keeps while it says less. */
 export type ServerRow = {
   key: string;
   address: string;
   text: string;
+  place: string | null;
   ok: boolean;
   add: string | null;
   refresh: boolean;
@@ -100,7 +102,9 @@ export const afterRead = (before: ListRead, error: string | null): ListRead => (
 /** What the steps can say with the lists that were read, and their errors: an
  * unread list is no empty one. `providers`: the servers and providers, for the
  * rows of step 2 and for step 3. `launch`: step 4's line. A local model stays
- * known; that there is none is said only when the newest reads went well. */
+ * known; that there is none is said only when the newest reads went well. A
+ * failed read changes what is said and nothing that is laid out: what may not be
+ * said keeps its place, or the steps would move. */
 export function whatIsKnown(
   { backends, pools, routes }: SetupLists,
   localModel: boolean,
@@ -137,7 +141,8 @@ const models = (n: number) => `${n} model${n === 1 ? "" : "s"}`;
  * `pools` is `null` while the models were not read: an added server then has no
  * row, which would say that it has none. `poolsOld`: the newest read of them
  * failed, so a server without a model in the old list may have some.
- * `addedAt` holds when a server was added on this page. */
+ * `addedAt` holds when a server was added on this page. A server without a
+ * model has one place, whatever is said of it. */
 export function serverRows(
   backends: BackendView[],
   pools: PoolView[] | null,
@@ -151,7 +156,7 @@ export function serverRows(
     const address = bare(b.endpoint_url);
     const own = (pools ?? []).filter((p) => p.backend_instance === b.id);
     const count = own.length;
-    const row = { key: b.id, address, add: null, refresh: true };
+    const row = { key: b.id, address, place: null, add: null, refresh: true };
     if (count > 0 && b.reachability === "unreachable") {
       return {
         ...row,
@@ -168,14 +173,18 @@ export function serverRows(
             text: `The server at ${address} is added. All its models are turned off in Pools.`,
           };
     }
-    if (poolsOld || now - (addedAt[address] ?? -Infinity) < FIRST_MODELS_MS) {
-      return { ...row, ok: false, text: `The server at ${address} is added. Looking for its models…` };
+    const none = `No model found at ${address} yet. Load one in your model server, then press Refresh.`;
+    if (now - (addedAt[address] ?? -Infinity) < FIRST_MODELS_MS) {
+      return {
+        ...row,
+        ok: false,
+        text: `The server at ${address} is added. Looking for its models…`,
+        place: none,
+      };
     }
-    return {
-      ...row,
-      ok: false,
-      text: `No model found at ${address} yet. Load one in your model server, then press Refresh.`,
-    };
+    return poolsOld
+      ? { ...row, ok: false, text: `The server at ${address} is added.`, place: none }
+      : { ...row, ok: false, text: none };
   });
   for (const look of looks) {
     const address = bare(look.address);
@@ -186,6 +195,7 @@ export function serverRows(
       text: look.engine
         ? `Model server found at ${address}.`
         : `Something answers at ${address}, but this page can't add it.`,
+      place: null,
       ok: look.engine !== null,
       add: look.engine,
       refresh: false,
@@ -255,7 +265,17 @@ export function withHosted(route: RouteAlias, allowed: boolean): RouteAlias {
   return { ...route, allow_hosted: allowed };
 }
 
-/** Step 4's line. */
+/** Step 4's line, and whether it may be said (`whatIsKnown`). */
+export const stepFour = (
+  connected: boolean,
+  known: boolean,
+  localModel: boolean,
+  hosted: boolean,
+): { text: string; said: boolean } => ({
+  text: launchLine(connected, localModel, hosted),
+  said: !connected || known,
+});
+
 export function launchLine(connected: boolean, localModel: boolean, hosted: boolean): string {
   if (!connected) return "Start the daemon first (step 1).";
   if (localModel) {

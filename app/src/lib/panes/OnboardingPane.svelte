@@ -42,12 +42,12 @@
     isAdded,
     isHosted,
     isModelServer,
-    launchLine,
     noServerLine,
     providerLine,
     readEvery,
     servesAgents,
     serverRows,
+    stepFour,
     stepOne,
     unreadLists,
     whatIsKnown,
@@ -160,6 +160,15 @@
   /** The route the built-in recipes ask for; `null` when there is none. */
   let agentsRoute: RouteAlias | null = $state(null);
   const known = $derived(whatIsKnown(lists, localModel, agentsCanUseHosted));
+  // `$derived.by`: a closure sees the route's declared type.
+  const ready = $derived.by(() =>
+    stepFour(
+      daemon.status.connected,
+      known.launch,
+      localModel,
+      hasHostedModel(backends, pools) && (agentsRoute?.allow_hosted ?? false),
+    ),
+  );
   let routeBusy = $state(false);
   let routeError: string | null = $state(null);
   let hostedSkipped = $state(false);
@@ -488,10 +497,13 @@
         <p class="muted">Proxenos uses the models of a model server on this computer.</p>
         {#each known.providers ? rows : [] as row (row.key)}
           <div class="server">
-            <p class={row.ok ? "ok-line" : "muted"}>
-              {#if row.ok}<span class="glyph-ok"><Icon name="done" label="done" /></span>{/if}
-              {row.text}
-            </p>
+            <div class="stack">
+              {#if row.place}<p class="muted unsaid">{row.place}</p>{/if}
+              <p class={row.ok ? "ok-line" : "muted"}>
+                {#if row.ok}<span class="glyph-ok"><Icon name="done" label="done" /></span>{/if}
+                {row.text}
+              </p>
+            </div>
             {#if row.add}
               <button
                 class="btn primary"
@@ -660,15 +672,7 @@
           text="Each built-in recipe runs one agent in a sandbox and opens it in a terminal. All three use your models. The first answer can take several minutes, for example on a computer without a graphics card."
         />
       </h2>
-      <p class="muted">
-        {daemon.status.connected && !known.launch
-          ? "\u00a0"
-          : launchLine(
-              daemon.status.connected,
-              localModel,
-              hasHostedModel(backends, pools) && (agentsRoute?.allow_hosted ?? false),
-            )}
-      </p>
+      <p class="muted" class:unsaid={!ready.said}>{ready.text}</p>
       {#if daemon.status.connected}
         <p class="muted">{CONTEXT_LINE}</p>
       {/if}
@@ -828,6 +832,21 @@
   .server p {
     margin: 0 0 8px;
     overflow-wrap: anywhere;
+  }
+
+  /* Neither seen nor read out, but its space stays: a failed read moves
+     nothing. */
+  .unsaid {
+    visibility: hidden;
+  }
+
+  /* All in one place, as high as the highest of them. */
+  .stack {
+    display: grid;
+  }
+
+  .stack > p {
+    grid-area: 1 / 1;
   }
 
   .check {

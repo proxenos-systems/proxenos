@@ -23,6 +23,7 @@ import {
   readEvery,
   servesAgents,
   serverRows,
+  stepFour,
   stepOne,
   unreadLists,
   whatIsKnown,
@@ -267,10 +268,23 @@ describe("the model servers of step 2", () => {
   it("does not say from an old list of models that a server has none", () => {
     const text = (pools: PoolView[], old: boolean) =>
       serverRows([backend("a")], pools, old, [], {}, NOW)[0].text;
-    expect(text([], true)).toBe(`The server at ${A} is added. Looking for its models…`);
+    expect(text([], true)).toBe(`The server at ${A} is added.`);
     expect(text([], false)).toMatch(/^No model found/);
     // Those that were read stay known.
     expect(text([pool("a")], true)).toBe(`The server at ${A} is added. 1 model found.`);
+  });
+
+  it("keeps one place for a server without a model, whatever is said of it", () => {
+    const row = (old: boolean, now: number) =>
+      serverRows([backend("a")], [], old, [], { [A]: NOW }, now)[0];
+    const none = `No model found at ${A} yet. Load one in your model server, then press Refresh.`;
+    const looking = { text: `The server at ${A} is added. Looking for its models…`, place: none };
+    const later = NOW + FIRST_MODELS_MS;
+    // The page does look in these 15 seconds, also when a read fails.
+    expect(row(false, NOW)).toMatchObject(looking);
+    expect(row(true, NOW)).toMatchObject(looking);
+    expect(row(true, later)).toMatchObject({ text: `The server at ${A} is added.`, place: none });
+    expect(row(false, later)).toMatchObject({ text: none, place: null });
   });
 
   it("does not call an added server that is off ready", () => {
@@ -391,6 +405,66 @@ describe("the launch of step 4", () => {
     expect(launchLine(true, false, true)).toBe(
       "No local model yet (step 2). An agent uses your hosted provider if it can (step 3), and its prompts then go to that provider. If it cannot, it may give no answer.",
     );
+  });
+});
+
+describe("a read that fails after good ones", () => {
+  const hosted = backend("h", { kind: "openai_compatible", endpoint_url: "https://h.example" });
+  const states: Record<string, [BackendView[], PoolView[]]> = {
+    "nothing added": [[], []],
+    "a hosted provider alone": [[hosted], [pool("h")]],
+    "a server without a model": [[backend("a")], []],
+    "a server with models": [[backend("a")], [pool("a")]],
+    "a server with models that is off": [
+      [backend("a", { reachability: "unreachable" })],
+      [pool("a")],
+    ],
+    "a server found and not added": [[backend("b", { endpoint_url: B })], [pool("b")]],
+    "a server without a model, and a hosted provider": [[backend("a"), hosted], [pool("h")]],
+  };
+  const names = ["backends", "pools", "routes"] as const;
+  /** The seven ways in which one, two or all of the three reads fail. */
+  const ways = [1, 2, 3, 4, 5, 6, 7].map((n) => names.filter((_, i) => n & (1 << i)));
+
+  /** What the page lays out, and what of it is seen. */
+  function page([backends, pools]: [BackendView[], PoolView[]], lists: SetupLists, added: number) {
+    const local = hasLocalModel(backends, pools);
+    const known = whatIsKnown(lists, local, backends.some(servesAgents));
+    const looks = [look(A, "mlx")];
+    const rows = serverRows(backends, pools, lists.pools.error !== null, looks, { [A]: added }, NOW);
+    const last = stepFour(true, known.launch, local, hasHostedModel(backends, pools));
+    return {
+      laidOut: [
+        known.providers,
+        rows.map(({ key, text, place, ok, add, refresh }) => [key, place ?? text, ok, add, refresh]),
+        last.text,
+      ],
+      seen: [...rows.map((r) => r.text), last.said ? last.text : ""],
+    };
+  }
+
+  it.each(Object.entries(states))("moves nothing, with %s", (_, state) => {
+    const read = { read: true, error: null };
+    const good: SetupLists = { backends: read, pools: read, routes: read };
+    // Added long ago, and just now.
+    for (const added of [0, NOW]) {
+      const before = page(state, good, added);
+      for (const way of ways) {
+        const lists = { ...good };
+        for (const list of way) lists[list] = afterRead(good[list], "why");
+        const after = page(state, lists, added);
+        expect(after.laidOut, `${way}`).toEqual(before.laidOut);
+        // That something is not there is no longer said once the models are old.
+        if (way.includes("pools")) {
+          expect(after.seen.filter((text) => /^No (local )?model/.test(text))).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it("leaves step 4 without a connection as it is", () => {
+    const first = { text: "Start the daemon first (step 1).", said: true };
+    expect(stepFour(false, false, false, false)).toEqual(first);
   });
 });
 
