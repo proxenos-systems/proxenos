@@ -19,8 +19,8 @@
 //! tables run on every lane; the read and the writes are `file_acl`'s
 //! (Windows). `proxenos-store`'s `Store::open` judges the directory and the
 //! files it opens; [`read_trusted_file`] judges a file the daemon reads before
-//! or beside the store (`config.toml`, gortyn/phase-8 Astra review A8-01) on
-//! the handle it reads through, and [`read_trusted_file_and_dir`] judges the
+//! or beside the store (`config.toml`, gortyn/phase-8 Astra review A8-01, and
+//! `join.toml`) on the handle it reads through, and [`read_trusted_file_and_dir`] judges the
 //! mesh trust chain and the SSH host pins, and the directory holding each
 //! (Astra review A8-02), at every read the daemon trusts.
 
