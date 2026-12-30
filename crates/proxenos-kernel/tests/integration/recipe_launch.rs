@@ -1214,7 +1214,7 @@ fn with_instructions(name: &str, text: Option<&str>) -> HarnessRecipe {
     let mut r = recipe(name);
     r.setup_command = None;
     r.agent_instructions = Some(proxenos_recipes::AgentInstructions {
-        command: "place \"$PROXENOS_NOTE\"".into(),
+        command: "place \"$PROXENOS_INSTRUCTIONS\"".into(),
         text: text.map(Into::into),
     });
     r
@@ -1262,10 +1262,10 @@ async fn the_install_command_runs_after_the_setup_with_its_text_in_that_execs_en
         let install = &execs[1].1;
         assert_eq!(
             install.argv,
-            ["/bin/sh", "-e", "-c", "place \"$PROXENOS_NOTE\""]
+            ["/bin/sh", "-e", "-c", "place \"$PROXENOS_INSTRUCTIONS\""]
         );
         assert_eq!(install.env.len(), 1);
-        assert_eq!(install.env[0].name, "PROXENOS_NOTE");
+        assert_eq!(install.env[0].name, "PROXENOS_INSTRUCTIONS");
         match &install.env[0].value {
             EnvValue::Literal(text) => assert_eq!(text, want),
             other => panic!("expected the text, got {other:?}"),
@@ -1274,7 +1274,7 @@ async fn the_install_command_runs_after_the_setup_with_its_text_in_that_execs_en
         assert!(
             !fake.creates.lock().unwrap()[0]
                 .spec_env_names
-                .contains(&"PROXENOS_NOTE".to_string()),
+                .contains(&"PROXENOS_INSTRUCTIONS".to_string()),
             "the text is no variable of the sandbox"
         );
         assert_eq!(outcome.agent_instructions.unwrap().result.as_str(), "ran");
@@ -1363,7 +1363,7 @@ async fn an_install_command_that_fails_never_fails_the_launch() {
         let log = log.text();
         let warns: Vec<&str> = log
             .lines()
-            .filter(|l| l.contains("note to the agent was not placed"))
+            .filter(|l| l.contains("agent instructions were not installed"))
             .collect();
         assert_eq!(warns.len(), 1, "{what}: {log}");
         for named in [

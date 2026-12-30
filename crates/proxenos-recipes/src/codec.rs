@@ -584,7 +584,7 @@ mod tests {
 
     fn instructions(text: Option<&str>) -> AgentInstructions {
         AgentInstructions {
-            command: "printf '%s\\n' \"$PROXENOS_NOTE\" > instructions.md\n".into(),
+            command: "printf '%s\\n' \"$PROXENOS_INSTRUCTIONS\" > instructions.md\n".into(),
             text: text.map(Into::into),
         }
     }

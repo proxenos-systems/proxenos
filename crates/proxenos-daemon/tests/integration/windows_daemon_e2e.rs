@@ -362,10 +362,10 @@ async fn run(pipe: &str) -> Result<()> {
     // quotes and line breaks, none of which the kernel command line could carry.
     let text = "one \"two\" 'three' $HOME `id` %s \\n a=b\n\n  line three";
     let mut with_env = sbx::ExecCommandProto::decode(
-        build_exec_sh_payload("printf '%s' \"$PROXENOS_NOTE\"", 30_000).as_slice(),
+        build_exec_sh_payload("printf '%s' \"$PROXENOS_INSTRUCTIONS\"", 30_000).as_slice(),
     )?;
     with_env.env = vec![sbx::EnvEntryProto {
-        name: "PROXENOS_NOTE".into(),
+        name: "PROXENOS_INSTRUCTIONS".into(),
         value: Some(sbx::EnvValueProto {
             value: Some(sbx::env_value_proto::Value::Literal(text.into())),
         }),

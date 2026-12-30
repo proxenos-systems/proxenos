@@ -2129,7 +2129,7 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     // its one exec. This one holds what a kernel command line could not carry.
     let own_text = "one \"two\" 'three' $HOME `id` %s \\n a=b\n\n  line three";
     recipe_proto.agent_instructions = Some(recipes_proto::AgentInstructionsProto {
-        command: "printf '%s' \"$PROXENOS_NOTE\" > /harness/instructions.txt".into(),
+        command: "printf '%s' \"$PROXENOS_INSTRUCTIONS\" > /harness/instructions.txt".into(),
         text: Some(own_text.into()),
     });
     let expected_policy = recipe_proto.network_policy.clone();
@@ -2211,7 +2211,7 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
             d,
             &launched.sandbox_id,
             &recipe_sh(
-                "cat /harness/instructions.txt && test -z \"${PROXENOS_NOTE+set}\"",
+                "cat /harness/instructions.txt && test -z \"${PROXENOS_INSTRUCTIONS+set}\"",
                 15_000,
             ),
             &launched.exec_capability_id,

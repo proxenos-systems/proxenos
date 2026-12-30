@@ -2388,7 +2388,7 @@ mod tests {
         for text in [None, Some(""), Some("my own\ntext")] {
             let mut recipe = proxenos_recipes::claude_code_broker_recipe();
             recipe.agent_instructions = Some(AgentInstructions {
-                command: "printf '%s\\n' \"$PROXENOS_NOTE\" > instructions.md".into(),
+                command: "printf '%s\\n' \"$PROXENOS_INSTRUCTIONS\" > instructions.md".into(),
                 text: text.map(Into::into),
             });
             let returned = view_to_recipe(&recipe_view(&recipe).unwrap()).unwrap();

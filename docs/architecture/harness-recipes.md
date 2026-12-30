@@ -332,7 +332,7 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
 ### The agent instructions
 
 After the setup, a launch runs the install command as `/bin/sh -e -c <command>`,
-for at most 60 seconds, with the text in the variable `PROXENOS_NOTE` of that
+for at most 60 seconds, with the text in the variable `PROXENOS_INSTRUCTIONS` of that
 one exec. The text goes over the control channel and not over the kernel
 command line, so it may hold spaces, quotes and line breaks.
 

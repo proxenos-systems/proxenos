@@ -416,13 +416,13 @@ async fn vm_create_exec_destroy_round_trip() {
         argv: vec![
             "/bin/sh".into(),
             "-c".into(),
-            "printf '%s' \"${PROXENOS_NOTE-unset}\"".into(),
+            "printf '%s' \"${PROXENOS_INSTRUCTIONS-unset}\"".into(),
         ],
         env,
         ..echo_hello()
     };
     let note = EnvEntry {
-        name: "PROXENOS_NOTE".into(),
+        name: "PROXENOS_INSTRUCTIONS".into(),
         value: EnvValue::Literal(text.into()),
     };
     for (env, want) in [(vec![note], text), (vec![], "unset")] {

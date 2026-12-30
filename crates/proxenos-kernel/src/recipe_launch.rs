@@ -668,7 +668,7 @@ pub async fn recipe_launch_until(
                     result = ended.result.as_str(),
                     exit_code = ?ended.exit_code,
                     detail = %ended.detail,
-                    "the recipe's note to the agent was not placed; the launch goes on"
+                    "the agent instructions were not installed; the launch continues"
                 );
             }
             Some(ended)
@@ -902,7 +902,7 @@ async fn place_agent_instructions(
             if !goes_on(kernel, sandbox.id, stop).await {
                 return Err(SandboxError::NotFound.into());
             }
-            tracing::warn!(sandbox_id = %sandbox.id, error = %e, "a store fault stopped the note's command");
+            tracing::warn!(sandbox_id = %sandbox.id, error = %e, "a store fault stopped the install command for the agent instructions");
             return Ok(not_run(
                 "proxd's own store failed, so the command did not run".into(),
             ));

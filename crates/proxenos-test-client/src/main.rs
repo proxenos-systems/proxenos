@@ -4348,7 +4348,7 @@ fn unix_nanos() -> u64 {
         .unwrap_or(0)
 }
 
-/// Why the launch's note to the agent was not placed, in one line, or `None`
+/// Why the launch's agent instructions were not installed, in one line, or `None`
 /// when it ran or the recipe has none (`future/0214`). The end of the command's
 /// own output goes along, without characters that could steer a terminal.
 fn install_failure_line(r: &proto::LaunchRecipeResponse) -> Option<String> {
@@ -4374,7 +4374,7 @@ fn install_failure_line(r: &proto::LaunchRecipeResponse) -> Option<String> {
     .filter(|s| !s.is_empty())
     .collect();
     Some(format!(
-        "The note to the agent was not placed: {}",
+        "Agent instructions not installed: {}",
         why.join(": ")
     ))
 }
@@ -4398,7 +4398,7 @@ fn launch_response_to_json(r: &proto::LaunchRecipeResponse) -> anyhow::Result<Va
         "exec_capability_id": r.exec_capability_id,
         "entrypoint": r.entrypoint,
         "setup_report": setup_report,
-        // null = the recipe has no note to the agent.
+        // null = the recipe has no agent instructions.
         "agent_instructions_report": r.agent_instructions_report.as_ref().map(|n| json!({
             "result": n.result,
             "exit_code": n.exit_code,
@@ -4553,7 +4553,7 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             Ok(cap_proto::AgentApprovalProto::AgentApprovalPrompt) => "prompt",
             Err(_) => "<unknown rung>",
         },
-        // future/0214: null = no note to the agent; a null text in it = the
+        // future/0214: null = no agent instructions; a null text in it = the
         // default text of the proxd that launches, "" = none.
         "agent_instructions": r.agent_instructions.as_ref().map(|n| json!({
             "command": n.command,
@@ -6697,9 +6697,9 @@ mod audit_payload_tests {
         );
     }
 
-    /// future/0214: `recipe launch` says on stderr why a note was not placed, and
-    /// nothing when it ran or there is none. What the command printed cannot
-    /// steer the terminal.
+    /// future/0214: `recipe launch` says on stderr why the instructions were not
+    /// installed, and nothing when the command ran or there is none. What it printed
+    /// cannot steer the terminal.
     #[test]
     fn instructions_that_were_not_installed_are_one_plain_line() {
         let report =
@@ -6729,11 +6729,11 @@ mod audit_payload_tests {
                 b"first\nln: \x1b[2Jx: File exists\n\n"
             ))
             .as_deref(),
-            Some("The note to the agent was not placed: exit code 1: ln:  [2Jx: File exists")
+            Some("Agent instructions not installed: exit code 1: ln:  [2Jx: File exists")
         );
         assert_eq!(
             install_failure_line(&report("wall_clock", None, "it took too long", b"")).as_deref(),
-            Some("The note to the agent was not placed: it took too long")
+            Some("Agent instructions not installed: it took too long")
         );
         let json = launch_response_to_json(&report("failed", Some(1), "", b"no")).unwrap();
         assert_eq!(json["agent_instructions_report"]["result"], "failed");

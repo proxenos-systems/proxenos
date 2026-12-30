@@ -16,7 +16,7 @@ use crate::types::AgentInstructions;
 /// The variable that hands the text to the install command. It is a variable of
 /// that one exec, sent over the control channel, so it may hold spaces and line
 /// breaks. A variable of the sandbox could not: it rides the kernel command line.
-pub const AGENT_INSTRUCTIONS_ENV: &str = "PROXENOS_NOTE";
+pub const AGENT_INSTRUCTIONS_ENV: &str = "PROXENOS_INSTRUCTIONS";
 
 /// The default text. A recipe never stores it: the launch sends the one of the
 /// proxd that runs. The two paths are pinned against the names proxd writes.
@@ -35,22 +35,22 @@ When you report a refused step, give the reason from that file.";
 
 /// Claude Code reads every file in its rules folder, so ours is one of its own.
 pub(crate) const CLAUDE_CODE: &str = r#"mkdir -p "$HOME/.claude/rules"
-rm -f "$HOME/.claude/rules/proxenos-note.md"
-printf '%s\n' "$PROXENOS_NOTE" > "$HOME/.claude/rules/proxenos-note.md""#;
+rm -f "$HOME/.claude/rules/proxenos-instructions.md"
+printf '%s\n' "$PROXENOS_INSTRUCTIONS" > "$HOME/.claude/rules/proxenos-instructions.md""#;
 
 /// OpenCode reads the files that `instructions` names, so ours is a file and an
 /// entry there. The setup writes `opencode.json` anew at every launch.
 pub(crate) const OPENCODE: &str = r#"cd "$HOME/.config/opencode"
-rm -f proxenos-note.md
-printf '%s\n' "$PROXENOS_NOTE" > proxenos-note.md
-node -e 'const fs=require("fs"),f="opencode.json",n=process.cwd()+"/proxenos-note.md",c=JSON.parse(fs.readFileSync(f));c.instructions=[...new Set([...(c.instructions||[]),n])];fs.writeFileSync(f,JSON.stringify(c,null,2))'"#;
+rm -f proxenos-instructions.md
+printf '%s\n' "$PROXENOS_INSTRUCTIONS" > proxenos-instructions.md
+node -e 'const fs=require("fs"),f="opencode.json",n=process.cwd()+"/proxenos-instructions.md",c=JSON.parse(fs.readFileSync(f));c.instructions=[...new Set([...(c.instructions||[]),n])];fs.writeFileSync(f,JSON.stringify(c,null,2))'"#;
 
 /// Pi reads one file. Ours lies beside it and that file is a link to it, so a
 /// file of the user's own is never written: the command says so and fails.
 pub(crate) const PI: &str = r#"cd "$HOME/.pi/agent"
-rm -f proxenos-note.md
-printf '%s\n' "$PROXENOS_NOTE" > proxenos-note.md
-[ APPEND_SYSTEM.md -ef proxenos-note.md ] || if [ -e APPEND_SYSTEM.md ] || [ -L APPEND_SYSTEM.md ]; then echo "APPEND_SYSTEM.md is a file of your own: it stays, the note is not placed" >&2; exit 1; else ln -s proxenos-note.md APPEND_SYSTEM.md; fi"#;
+rm -f proxenos-instructions.md
+printf '%s\n' "$PROXENOS_INSTRUCTIONS" > proxenos-instructions.md
+[ APPEND_SYSTEM.md -ef proxenos-instructions.md ] || if [ -e APPEND_SYSTEM.md ] || [ -L APPEND_SYSTEM.md ]; then echo "APPEND_SYSTEM.md is your own file. Proxenos did not change it and did not install the agent instructions." >&2; exit 1; else ln -s proxenos-instructions.md APPEND_SYSTEM.md; fi"#;
 
 /// Hermes reads one value of its `config.yaml`. The value is set by Hermes's own
 /// writer, which keeps the user's comments (`hermes config set` drops them). The
@@ -64,11 +64,11 @@ venv/bin/python -c '
 import os, yaml
 from utils import atomic_roundtrip_yaml_update as put
 home = os.environ["HERMES_HOME"]
-cfg, last, next = home + "/config.yaml", home + "/proxenos-note.md", home + "/proxenos-note.next"
-new = os.environ["PROXENOS_NOTE"]
+cfg, last, next = home + "/config.yaml", home + "/proxenos-instructions.md", home + "/proxenos-instructions.next"
+new = os.environ["PROXENOS_INSTRUCTIONS"]
 def text(path): return open(path, newline="").read() if os.path.exists(path) else ""
 now = (yaml.safe_load(open(cfg)).get("agent") or {}).get("environment_hint") or ""
-if now not in ("", new, text(last), text(next)): raise SystemExit("agent.environment_hint holds a text of your own: it stays, the note is not placed")
+if now not in ("", new, text(last), text(next)): raise SystemExit("agent.environment_hint contains your own text. Proxenos did not change it and did not install the agent instructions.")
 if now and now == text(next): os.replace(next, last)
 if os.path.lexists(next): os.unlink(next)
 with open(next, "w", newline="") as f: f.write(new); f.flush(); os.fsync(f.fileno())
@@ -226,10 +226,13 @@ mod tests {
             std::fs::write(rules.join("mine.md"), "mine").unwrap();
             for text in [FIRST, SECOND, ""] {
                 ok(&sh(CLAUDE_CODE, home.path(), text));
-                assert_eq!(read(&rules.join("proxenos-note.md")), format!("{text}\n"));
+                assert_eq!(
+                    read(&rules.join("proxenos-instructions.md")),
+                    format!("{text}\n")
+                );
             }
             assert_eq!(read(&rules.join("mine.md")), "mine");
-            a_link_at_our_name_is_not_followed(&rules.join("proxenos-note.md"), || {
+            a_link_at_our_name_is_not_followed(&rules.join("proxenos-instructions.md"), || {
                 sh(CLAUDE_CODE, home.path(), FIRST)
             });
         }
@@ -244,7 +247,7 @@ mod tests {
                 ok(&sh(PI, home.path(), text));
                 assert_eq!(read(&place), format!("{text}\n"));
             }
-            a_link_at_our_name_is_not_followed(&dir.join("proxenos-note.md"), || {
+            a_link_at_our_name_is_not_followed(&dir.join("proxenos-instructions.md"), || {
                 sh(PI, home.path(), FIRST)
             });
             std::fs::remove_file(&place).unwrap();
@@ -253,7 +256,7 @@ mod tests {
                 let refused = sh(PI, home.path(), FIRST);
                 assert!(!refused.status.success(), "the launch is told");
                 let why = String::from_utf8_lossy(&refused.stderr);
-                assert!(why.contains("a file of your own"), "{why}");
+                assert!(why.contains("is your own file"), "{why}");
             };
             refused();
             assert_eq!(read(&place), "mine");
@@ -287,16 +290,19 @@ mod tests {
             .unwrap();
             for text in [FIRST, SECOND, ""] {
                 ok(&sh(OPENCODE, home.path(), text));
-                assert_eq!(read(&dir.join("proxenos-note.md")), format!("{text}\n"));
+                assert_eq!(
+                    read(&dir.join("proxenos-instructions.md")),
+                    format!("{text}\n")
+                );
                 let settings = read(&settings);
                 assert_eq!(
-                    settings.matches("proxenos-note.md").count(),
+                    settings.matches("proxenos-instructions.md").count(),
                     1,
                     "{settings}"
                 );
                 assert!(settings.contains("\"mine.md\"") && settings.contains("\"provider\""));
             }
-            a_link_at_our_name_is_not_followed(&dir.join("proxenos-note.md"), || {
+            a_link_at_our_name_is_not_followed(&dir.join("proxenos-instructions.md"), || {
                 sh(OPENCODE, home.path(), FIRST)
             });
             // A file with comments is not plain JSON: it stays as it is.
@@ -404,7 +410,11 @@ def atomic_roundtrip_yaml_update(path, key, value):
             /// The value is `want`, and no second file of ours is left.
             fn placed(&self, want: &str) {
                 self.value_is(want);
-                assert!(self.path("proxenos-note.next").symlink_metadata().is_err());
+                assert!(
+                    self.path("proxenos-instructions.next")
+                        .symlink_metadata()
+                        .is_err()
+                );
             }
 
             fn value_is(&self, want: &str) {
@@ -433,10 +443,12 @@ def atomic_roundtrip_yaml_update(path, key, value):
                 ok(&rig.run(text));
                 rig.placed(text);
             }
-            a_link_at_our_name_is_not_followed(&rig.path("proxenos-note.md"), || rig.run(FIRST));
+            a_link_at_our_name_is_not_followed(&rig.path("proxenos-instructions.md"), || {
+                rig.run(FIRST)
+            });
             let elsewhere = rig.path("elsewhere.md");
             std::fs::write(&elsewhere, "not ours").unwrap();
-            std::os::unix::fs::symlink(&elsewhere, rig.path("proxenos-note.next")).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, rig.path("proxenos-instructions.next")).unwrap();
             ok(&rig.run(SECOND));
             rig.placed(SECOND);
             assert_eq!(read(&elsewhere), "not ours");
@@ -444,7 +456,7 @@ def atomic_roundtrip_yaml_update(path, key, value):
             std::fs::write(rig.path("config.yaml"), mine).unwrap();
             let refused = rig.run(FIRST);
             assert!(!refused.status.success());
-            assert!(String::from_utf8_lossy(&refused.stderr).contains("a text of your own"));
+            assert!(String::from_utf8_lossy(&refused.stderr).contains("contains your own text"));
             assert_eq!(read(&rig.path("config.yaml")), mine);
         }
 
