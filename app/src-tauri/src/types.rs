@@ -179,7 +179,29 @@ pub enum JobResultView {
     },
     /// `recipe_launch`'s provisioned sandbox (consumed by the 8.5
     /// recipes pane; decoded here so the job surface is complete).
-    RecipeLaunch { sandbox_id: String },
+    RecipeLaunch {
+        sandbox_id: String,
+        /// How the install command for the agent instructions ended; `None` = the recipe
+        /// has none, or the daemon is older than they are.
+        agent_instructions_report: Option<AgentInstructionsReportView>,
+    },
+}
+
+/// How a launch's install command for the agent instructions ended (`future/0214`).
+/// Only the launch's own answer has the output: the audit log never holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AgentInstructionsReportView {
+    /// `"ran"` | `"failed"` | `"wall_clock"` (append-only).
+    pub result: String,
+    pub exit_code: Option<i32>,
+    /// The daemon's own words where an exit code says nothing; else empty.
+    pub detail: String,
+    /// The end of what the command printed, as plain text. The sandbox chose
+    /// these characters: show them as text, never as markup or links.
+    pub stdout: String,
+    /// As `stdout`.
+    pub stderr: String,
 }
 
 /// One async job as the app tracks it (v1.0/8.2 registry semantics:
@@ -590,6 +612,33 @@ pub struct AgentInstructionsView {
     pub text: Option<String>,
 }
 
+/// What the daemon ships for the agent instructions: the editor shows the text
+/// that a launch will use, and not one of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AgentInstructionsDefaultsView {
+    pub text: String,
+    pub presets: Vec<AgentInstructionsPresetView>,
+}
+
+/// An install command that the daemon ships, word for word as a recipe stores it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AgentInstructionsPresetView {
+    /// The agent's name, for a person to read.
+    pub agent: String,
+    pub command: String,
+}
+
+/// The answer to `recipes_list`.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeListView {
+    pub recipes: Vec<RecipeView>,
+    /// `None` = a daemon from before the agent instructions.
+    pub agent_instructions_defaults: Option<AgentInstructionsDefaultsView>,
+}
+
 /// One harness recipe, projected for the recipes pane (v1.0/8.5) —
 /// the FULL descriptor, both a command result and a command input
 /// (the editor round-trips it through the canonical domain
@@ -791,6 +840,10 @@ pub struct RecipeLaunchEvent {
     pub recipe_id: String,
     pub recipe_name: String,
     pub sandbox_id: String,
+    /// `AgentInstructionsReportView::result`; `None` = the recipe had no agent
+    /// instructions, or an entry from before them.
+    pub agent_instructions_result: Option<String>,
+    pub agent_instructions_exit_code: Option<i32>,
 }
 
 /// One launch-time `(role, host path)` mount argument (the recipe

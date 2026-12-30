@@ -230,11 +230,14 @@
   async function load(): Promise<boolean> {
     const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
     try {
-      [recipes, sandboxes, launches] = await Promise.all([
+      const [list, running, launched] = await Promise.all([
         recipesList(),
         sandboxesList(false),
         recipeLaunchesRecent(),
       ]);
+      recipes = list.recipes;
+      sandboxes = running;
+      launches = launched;
       listSession = session;
       listed = true;
       errors.read = null;

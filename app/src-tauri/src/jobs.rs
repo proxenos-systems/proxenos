@@ -14,7 +14,7 @@
 //! doors run the sync internals' gates verbatim, daemon-side.
 
 use crate::daemon::DaemonState;
-use crate::types::{AppError, JobResultView, JobView};
+use crate::types::{AgentInstructionsReportView, AppError, JobResultView, JobView};
 use prost::Message;
 use proxenos_proto::ipc as proto;
 use std::time::Duration;
@@ -29,6 +29,32 @@ pub const JOB_CHANGED_EVENT: &str = "job-changed";
 /// How often a watcher polls its job. Sub-second keeps the UI honest
 /// without crowding the shared session connection.
 const POLL_INTERVAL: Duration = Duration::from_millis(750);
+
+/// The most the app shows of each of an install command's two streams. proxd sends
+/// 1 KiB of both together, so this cuts nothing of its own.
+const INSTALL_OUTPUT_LIMIT: usize = 1024;
+
+/// What a sandbox's command printed, as text: its end, without the control
+/// characters that are neither a line break nor a tab.
+fn printed(out: &[u8]) -> String {
+    let end = &out[out.len().saturating_sub(INSTALL_OUTPUT_LIMIT)..];
+    String::from_utf8_lossy(end)
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
+fn agent_instructions_report_view(
+    r: proto::AgentInstructionsReportProto,
+) -> AgentInstructionsReportView {
+    AgentInstructionsReportView {
+        stdout: printed(&r.stdout),
+        stderr: printed(&r.stderr),
+        result: r.result,
+        exit_code: r.exit_code,
+        detail: r.detail,
+    }
+}
 
 /// Project a wire `JobProto` to the pane DTO, decoding the result
 /// payload with the sync response codec for its kind (one codec, both
@@ -49,6 +75,9 @@ fn job_view(j: &proto::JobProto) -> JobView {
                 .ok()
                 .map(|r| JobResultView::RecipeLaunch {
                     sandbox_id: r.sandbox_id,
+                    agent_instructions_report: r
+                        .agent_instructions_report
+                        .map(agent_instructions_report_view),
                 }),
             // An unknown kind is a daemon newer than the app: state and
             // timestamps still render; the result stays undecoded.
@@ -206,6 +235,68 @@ mod tests {
                 assert_eq!(measured_at_concurrency, 1);
             }
             other => panic!("expected PoolCalibrate result, got {other:?}"),
+        }
+    }
+
+    fn launch_report(
+        report: Option<proto::AgentInstructionsReportProto>,
+    ) -> Option<AgentInstructionsReportView> {
+        let mut j = base_job();
+        j.kind = "recipe_launch".into();
+        j.state = "completed".into();
+        j.result_payload = proto::LaunchRecipeResponse {
+            sandbox_id: "s1".into(),
+            agent_instructions_report: report,
+            ..Default::default()
+        }
+        .encode_to_vec();
+        match job_view(&j).result {
+            Some(JobResultView::RecipeLaunch {
+                sandbox_id,
+                agent_instructions_report,
+            }) => {
+                assert_eq!(sandbox_id, "s1");
+                agent_instructions_report
+            }
+            other => panic!("expected RecipeLaunch result, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn completed_launch_brings_the_instructions_report() {
+        assert_eq!(launch_report(None), None);
+        let report = proto::AgentInstructionsReportProto {
+            result: "failed".into(),
+            exit_code: Some(3),
+            detail: "why".into(),
+            stdout: b"one\n\ttwo".to_vec(),
+            stderr: b"three".to_vec(),
+        };
+        let view = AgentInstructionsReportView {
+            result: "failed".into(),
+            exit_code: Some(3),
+            detail: "why".into(),
+            stdout: "one\n\ttwo".into(),
+            stderr: "three".into(),
+        };
+        assert_eq!(launch_report(Some(report)), Some(view));
+    }
+
+    /// The sandbox chooses these bytes: the app shows no more than the end, and
+    /// nothing in it that is not text.
+    #[test]
+    fn an_install_commands_output_is_bounded_plain_text() {
+        let mut out = vec![b'x'; 5000];
+        out.extend_from_slice(b"\x1b[31mred\x07\r\n\xffend");
+        let view = launch_report(Some(proto::AgentInstructionsReportProto {
+            stdout: out.clone(),
+            stderr: out,
+            ..Default::default()
+        }))
+        .unwrap();
+        for shown in [view.stdout, view.stderr] {
+            assert!(shown.ends_with("x[31mred\n\u{fffd}end"), "{shown:?}");
+            assert_eq!(shown.matches('x').count(), 1024 - 15);
         }
     }
 

@@ -19,6 +19,7 @@ import type { RouteAlias } from "./bindings/RouteAlias";
 import type { DryRunOutcome } from "./bindings/DryRunOutcome";
 import type { CredentialView } from "./bindings/CredentialView";
 import type { CredentialUsageEvent } from "./bindings/CredentialUsageEvent";
+import type { RecipeListView } from "./bindings/RecipeListView";
 import type { RecipeView } from "./bindings/RecipeView";
 import type { RecipeWriteCheck } from "./bindings/RecipeWriteCheck";
 import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
@@ -78,6 +79,7 @@ export type {
   DryRunOutcome,
   CredentialView,
   CredentialUsageEvent,
+  RecipeListView,
   RecipeView,
   RecipeWriteCheck,
   AllowedDestinationView,
@@ -507,9 +509,10 @@ export function credentialUsage(): Promise<CredentialUsageEvent[]> {
   return invoke<CredentialUsageEvent[]>("credential_usage");
 }
 
-/** Every recipe, disabled included. */
-export function recipesList(): Promise<RecipeView[]> {
-  return invoke<RecipeView[]>("recipes_list");
+/** Every recipe, disabled included, and what the daemon ships for the agent
+ * instructions. */
+export function recipesList(): Promise<RecipeListView> {
+  return invoke<RecipeListView>("recipes_list");
 }
 
 /** Create (`recipe.id === ""`) or update in place (non-empty id) a recipe;

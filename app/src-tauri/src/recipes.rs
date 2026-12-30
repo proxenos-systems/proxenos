@@ -27,11 +27,11 @@
 use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
 use crate::types::{
-    AgentInstructionsView, AllowedDestinationView, AppError, CredentialHandleRefView,
-    EgressGroupPresenceView, EgressGroupToggleView, EgressGroupView, EndpointConfigView,
-    EnvVarView, LaunchMountArg, LaunchPlanView, LaunchRoleView, MemoryOvercommit,
-    RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView, RecipeWriteCheck,
-    RowMembershipView, SandboxView,
+    AgentInstructionsDefaultsView, AgentInstructionsPresetView, AgentInstructionsView,
+    AllowedDestinationView, AppError, CredentialHandleRefView, EgressGroupPresenceView,
+    EgressGroupToggleView, EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg,
+    LaunchPlanView, LaunchRoleView, MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView,
+    RecipeListView, RecipeMountView, RecipeView, RecipeWriteCheck, RowMembershipView, SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{
@@ -420,11 +420,40 @@ async fn update_on(
 
 // ---- commands ---------------------------------------------------------------
 
-/// Every recipe, disabled included (the operator axis stays visible).
+fn recipe_list_view(r: proto::ListRecipesResponse) -> Result<RecipeListView, AppError> {
+    let recipes = r
+        .recipes
+        .into_iter()
+        .map(|p| {
+            let domain = proto_to_recipe(p)
+                .map_err(|e| AppError::local("io", format!("decode recipe: {e}")))?;
+            recipe_view(&domain)
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(RecipeListView {
+        recipes,
+        agent_instructions_defaults: r.agent_instructions_defaults.map(|d| {
+            AgentInstructionsDefaultsView {
+                text: d.text,
+                presets: d
+                    .presets
+                    .into_iter()
+                    .map(|p| AgentInstructionsPresetView {
+                        agent: p.agent,
+                        command: p.command,
+                    })
+                    .collect(),
+            }
+        }),
+    })
+}
+
+/// Every recipe, disabled included (the operator axis stays visible), and what
+/// the daemon ships for the agent instructions.
 #[tauri::command]
 pub async fn recipes_list(
     state: tauri::State<'_, DaemonState>,
-) -> Result<Vec<RecipeView>, AppError> {
+) -> Result<RecipeListView, AppError> {
     let mut slot = state.lock().await;
     let session = slot
         .as_mut()
@@ -441,14 +470,7 @@ pub async fn recipes_list(
     let proto::server_frame::Body::ListRecipes(r) = resp else {
         return Err(AppError::local("io", "unexpected response to ListRecipes"));
     };
-    r.recipes
-        .into_iter()
-        .map(|p| {
-            let domain = proto_to_recipe(p)
-                .map_err(|e| AppError::local("io", format!("decode recipe: {e}")))?;
-            recipe_view(&domain)
-        })
-        .collect()
+    recipe_list_view(r)
 }
 
 // ---- the write guard (PRD ux.md 0142 option C, ruled 2026-10-13) ----------
@@ -1151,6 +1173,21 @@ pub async fn sandbox_destroy(
     Ok(())
 }
 
+/// `None` for an entry whose payload does not decode.
+fn launch_event(e: &proto::AuditEntry) -> Option<RecipeLaunchEvent> {
+    let p = audit_proto::RecipeLaunchedPayload::decode(e.payload.as_slice()).ok()?;
+    Some(RecipeLaunchEvent {
+        sequence: e.sequence,
+        timestamp: e.timestamp.clone(),
+        recipe_id: p.recipe_id,
+        recipe_name: p.name,
+        sandbox_id: p.sandbox_id,
+        agent_instructions_result: (!p.agent_instructions_result.is_empty())
+            .then_some(p.agent_instructions_result),
+        agent_instructions_exit_code: p.agent_instructions_exit_code,
+    })
+}
+
 /// The full `recipe.launched` stream, sequence-ascending — the
 /// sandbox→recipe correlation (the payload links recipe id → name →
 /// sandbox id; only fully-provisioned launches emit it).
@@ -1163,19 +1200,7 @@ pub async fn recipe_launches_recent(
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
     let entries = query_all_of_kind(session, "recipe.launched").await?;
-    Ok(entries
-        .iter()
-        .filter_map(|e| {
-            let p = audit_proto::RecipeLaunchedPayload::decode(e.payload.as_slice()).ok()?;
-            Some(RecipeLaunchEvent {
-                sequence: e.sequence,
-                timestamp: e.timestamp.clone(),
-                recipe_id: p.recipe_id,
-                recipe_name: p.name,
-                sandbox_id: p.sandbox_id,
-            })
-        })
-        .collect())
+    Ok(entries.iter().filter_map(launch_event).collect())
 }
 
 // ---- egress groups (release-readiness F3) ----------------------------------
@@ -2377,6 +2402,67 @@ mod tests {
         without.agent_instructions = None;
         let returned = view_to_recipe(&recipe_view(&without).unwrap()).unwrap();
         assert_eq!(returned.agent_instructions, None);
+    }
+
+    /// The list brings the daemon's own text and commands as they are, and says
+    /// when a daemon sends none.
+    #[test]
+    fn the_recipe_list_brings_what_the_daemon_ships_for_the_instructions() {
+        let sent = |defaults| proto::ListRecipesResponse {
+            recipes: vec![recipe_to_proto(
+                &proxenos_recipes::claude_code_broker_recipe(),
+            )],
+            agent_instructions_defaults: defaults,
+        };
+        let list = recipe_list_view(sent(Some(proto::AgentInstructionsDefaultsProto {
+            text: "read this\nfirst".into(),
+            presets: vec![proto::AgentInstructionsPresetProto {
+                agent: "Pi".into(),
+                command: "place it".into(),
+            }],
+        })))
+        .unwrap();
+        assert_eq!(list.recipes.len(), 1);
+        let defaults = AgentInstructionsDefaultsView {
+            text: "read this\nfirst".into(),
+            presets: vec![AgentInstructionsPresetView {
+                agent: "Pi".into(),
+                command: "place it".into(),
+            }],
+        };
+        assert_eq!(list.agent_instructions_defaults, Some(defaults));
+
+        let older = recipe_list_view(sent(None)).unwrap();
+        assert_eq!(older.recipes.len(), 1);
+        assert_eq!(older.agent_instructions_defaults, None);
+    }
+
+    /// A launch's row carries the install command's word and exit code; one without
+    /// says nothing, and exit code 0 is not the same as none.
+    #[test]
+    fn a_launch_row_says_how_its_install_command_ended() {
+        let row = |result: &str, exit_code| {
+            let payload = audit_proto::RecipeLaunchedPayload {
+                sandbox_id: "s1".into(),
+                agent_instructions_result: result.into(),
+                agent_instructions_exit_code: exit_code,
+                ..Default::default()
+            };
+            let event = launch_event(&proto::AuditEntry {
+                payload: payload.encode_to_vec(),
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(event.sandbox_id, "s1");
+            (
+                event.agent_instructions_result,
+                event.agent_instructions_exit_code,
+            )
+        };
+        assert_eq!(row("", None), (None, None));
+        assert_eq!(row("ran", Some(0)), (Some("ran".into()), Some(0)));
+        assert_eq!(row("failed", Some(3)), (Some("failed".into()), Some(3)));
+        assert_eq!(row("wall_clock", None), (Some("wall_clock".into()), None));
     }
 
     // ---- the editor's CPU ladder (operator ruling, 2026-10-01) ----
