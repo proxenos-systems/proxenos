@@ -136,20 +136,26 @@ In three cases you also add lines to `config.toml` before you start the daemon:
 - **Your mesh has a relay, and what the phone gave you doesn't name its
   coordinator.** The two files never do. `proxd join` then writes no
   `join.toml`. It says so and prints the lines to add, with two values to fill
-  in: take them, and any subscription lines, from what the relay's operator
-  gives you. If this machine is itself the coordinator, the next point holds
-  instead.
+  in: take them from what the relay's operator gives you. A managed relay is a
+  relay that Proxenos Systems PBC operates. If the relay is a managed beta
+  relay, `proxd join` also prints the lines for its entitlement address, already
+  filled in. For a relay of another operator, take any subscription lines from
+  that operator too. If this machine is itself the coordinator, the next point
+  holds instead.
 - **This machine is itself the coordinator.** The `[mesh]` table must have the
   line `serve_coordinator = true`, if it isn't there yet. `proxd join` then
   saves no entitlement address either: if your relays need the one you gave, set
-  it under `[mesh.entitlement]`, as shown below. In the file, `[mesh]` with that
+  it under `[mesh.entitlement]`, as shown below. For a managed beta relay,
+  `proxd join` prints those lines, already filled in. In the file, `[mesh]` with that
   line under it comes first and `[mesh.entitlement]` below it: a line belongs to
   the table that it stands under.
 - **Your mesh has no relay.** See [A mesh with no relay](#a-mesh-with-no-relay).
 
-**A relay of your own with its own entitlement service.** Proxenos's own
-relays need nothing here. For another service, give its address and the host
-name that your relays' names end in:
+**A relay of your own with its own entitlement service.** For managed
+relays, beta and production, do not give these arguments: `proxd join` knows
+their addresses. The entitlement service of a managed relay receives your mesh's
+root public key and this machine's network address. For another service, give its
+address and the host name that your relays' names end in:
 
 ```
 proxd join --entitlement-url https://entitlement.example.org --managed-suffix relay.example.org -
@@ -166,6 +172,10 @@ wins over both. It looks like this:
 url = "https://entitlement.example.org"
 managed_suffixes = ["relay.example.org"]
 ```
+
+**To use only some of your mesh's relays,** name them under `[mesh]` in
+`config.toml`, for example `relay_selection = ["usw1-1"]`. Without this line, the
+machine uses all of them.
 
 **What the coordinator does, if your mesh has one.** Your phone signs the
 list of machines in your mesh, but it isn't always on, and it sends the list

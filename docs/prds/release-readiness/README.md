@@ -725,7 +725,9 @@ pinned its issuer.
   167-173`) — once a snapshot installs, the signed relay ceiling governs. So
   the beta test mesh reaches the beta relay through a ceremony that names it
   in its relay set. The phone is the one place the entitlement origin is a
-  build constant.
+  build constant. *2026-12-29: `proxd` has the entitlement addresses of both
+  rings built in now, and `proxd join` saves or prints the one that fits the
+  relays in use. What `[mesh.entitlement]` in `config.toml` sets still wins.*
 - **Testers** get `comp add <hash> --until <≤ 90 days>` on the beta box.
   Sandbox purchases are evidence, and optional for testers.
 - **The production hostname today runs SANDBOX with the throwaway ids** —

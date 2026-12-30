@@ -22,6 +22,10 @@ pub const THIS_MACHINE: &str = "the coordinator given is this machine";
 /// [`resolve`]'s reason when nothing named a coordinator, as the two files never do.
 pub const NO_COORDINATOR: &str = "the snapshot signs relays but no coordinator was given";
 
+/// [`resolve`]'s reason when the relays in use are of both built-in rings.
+pub const BOTH_RINGS: &str = "this machine uses managed beta relays and managed production \
+                              relays, and it can have only one entitlement address";
+
 /// The checked settings, for the join's file.
 #[derive(Debug, Default, PartialEq)]
 pub struct Settings {
@@ -80,15 +84,23 @@ pub fn resolve(
     if set.relays().is_empty() {
         return Err("a coordinator was given, but the snapshot signs no relay".into());
     }
+    let id = hint.and_then(|hint| decode_hex32(&hint.endpoint_id));
+    if id.as_ref() == Some(this_machine) {
+        return Err(THIS_MACHINE.into());
+    }
+    // Before the coordinator is judged: with both rings in use none is right, and the join
+    // must not ask for one.
+    let rings = crate::entitlement::built_in_pairs();
+    let in_use = |ring: &Entitlement| effective.iter().any(|url| covers(ring, url));
+    if rings.iter().all(in_use) {
+        return Err(BOTH_RINGS.into());
+    }
     let Some(hint) = hint else {
         return Err(NO_COORDINATOR.into());
     };
-    let Some(id) = decode_hex32(&hint.endpoint_id) else {
+    let Some(id) = id else {
         return Err("the coordinator's id is not 64 hex characters".into());
     };
-    if &id == this_machine {
-        return Err(THIS_MACHINE.into());
-    }
     if !set.contains(&id) {
         return Err("the coordinator given is not a member of the verified snapshot".into());
     }
@@ -104,24 +116,21 @@ pub fn resolve(
             "the coordinator's relay is not selected by this machine's relay_selection".into(),
         );
     }
-    let built_in = crate::entitlement::built_in_pair();
-    let on_built_in = |url: &str| relay_url_is_managed(url, &built_in.managed_suffixes);
-    let entitlement = if on_built_in(relay) {
-        if given.is_some_and(|given| *given != built_in) {
+    let entitlement = if let Some(ring) = rings.iter().find(|ring| covers(ring, relay)) {
+        if given.is_some_and(|given| given != ring) {
             return Err(
                 "the entitlement address and suffix given are not those of the coordinator's \
                  relay: leave the two arguments out"
                     .into(),
             );
         }
-        Some(built_in)
-    } else if effective.iter().any(|url| on_built_in(url)) {
+        Some(ring.clone())
+    } else if rings.iter().any(in_use) {
         return Err(
-            "the coordinator's relay is not one of Proxenos's, but another selected relay is"
-                .into(),
+            "the coordinator's relay is not a managed relay, but another selected relay is".into(),
         );
     } else {
-        if given.is_some_and(|given| !relay_url_is_managed(relay, &given.managed_suffixes)) {
+        if given.is_some_and(|given| !covers(given, relay)) {
             return Err("the coordinator's relay is not under the suffix given".into());
         }
         given.cloned()
@@ -133,6 +142,10 @@ pub fn resolve(
         }),
         entitlement,
     })
+}
+
+fn covers(pair: &Entitlement, url: &str) -> bool {
+    relay_url_is_managed(url, &pair.managed_suffixes)
 }
 
 /// The signed relays that `relay_selection` names, all of them when it is absent.
@@ -149,38 +162,106 @@ fn relays_in_use<'a>(set: &'a AuthorizedSet, relay_selection: Option<&[String]>)
 pub enum UnsavedPair {
     /// Its suffix covers no relay that this machine uses.
     CoversNone,
-    /// It covers no relay but the built-in pair's, which no setting has to name.
+    /// It covers a relay of a built-in ring, and the pair in force serves a relay of that
+    /// ring: no address of the person's own is needed.
     NotNeeded,
-    /// It covers a relay that this machine uses, and a relay of the built-in pair is
-    /// in use too.
+    /// It covers a relay of a built-in ring, and the join prints that ring's pair to set
+    /// ([`ring_pair_to_set`]).
+    Printed,
+    /// It covers a relay that this machine uses, and a relay of a built-in ring is in use
+    /// beside one that needs another pair.
     OnlyOne,
-    /// It covers a relay that this machine uses, and none of the built-in pair's is
-    /// in use: the person decides.
+    /// It covers a relay that this machine uses, and every relay in use is outside the
+    /// built-in rings: the person decides.
     MayBeNeeded,
 }
 
-/// Judged by the pair and the relays that this machine uses alone, never by the
-/// reason for writing no settings: [`resolve`] can end before it looks at the pair.
+/// What the pair in force gets for one relay.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Vouchers {
+    Right,
+    /// Those of another service. A relay of a built-in ring takes the ones of its own
+    /// ring's service alone, so its suffix beside another address, or beside the default
+    /// one, is not enough.
+    WrongAddress,
+    None,
+}
+
+pub fn vouchers(in_force: &crate::entitlement::Settings, url: &str) -> Vouchers {
+    let rings = crate::entitlement::built_in_pairs();
+    let ring = rings.iter().find(|ring| covers(ring, url));
+    if !relay_url_is_managed(url, &in_force.managed_suffixes) {
+        Vouchers::None
+    } else if ring.is_none_or(|ring| same_url(&in_force.url, &ring.url)) {
+        Vouchers::Right
+    } else {
+        Vouchers::WrongAddress
+    }
+}
+
+fn serves(in_force: &crate::entitlement::Settings, url: &str) -> bool {
+    vouchers(in_force, url) == Vouchers::Right
+}
+
+/// The pair of the one built-in ring in use, if the daemon would get no voucher for any
+/// relay in use. `in_force`: the pair that the daemon would use as things stand. A join
+/// that writes no settings prints the ring's pair, as the daemon never chooses between the
+/// rings: with no settings it uses production's. A pair in force that serves a relay in use
+/// is not to be replaced, and with both rings in use no one pair is right.
+pub fn ring_pair_to_set(
+    set: &AuthorizedSet,
+    relay_selection: Option<&[String]>,
+    in_force: &crate::entitlement::Settings,
+) -> Option<Entitlement> {
+    let in_use = relays_in_use(set, relay_selection);
+    if in_use.iter().any(|url| serves(in_force, url)) {
+        return None;
+    }
+    let mut rings = crate::entitlement::built_in_pairs()
+        .into_iter()
+        .filter(|ring| in_use.iter().any(|url| covers(ring, url)));
+    let ring = rings.next()?;
+    rings.next().is_none().then_some(ring)
+}
+
+/// Judged by the pair, the relays that this machine uses and the pair in force alone,
+/// never by the reason for writing no settings: [`resolve`] can end before it looks at
+/// the pair.
 pub fn unsaved_pair(
     set: &AuthorizedSet,
     relay_selection: Option<&[String]>,
     given: &Entitlement,
+    in_force: &crate::entitlement::Settings,
 ) -> UnsavedPair {
     let in_use = relays_in_use(set, relay_selection);
-    let built_in = crate::entitlement::built_in_pair();
-    let covers = |pair: &Entitlement, url: &str| relay_url_is_managed(url, &pair.managed_suffixes);
-    let (proxenos, others): (Vec<&str>, Vec<&str>) =
-        in_use.into_iter().partition(|url| covers(&built_in, url));
-    if others.iter().any(|url| covers(given, url)) {
-        if proxenos.is_empty() {
-            UnsavedPair::MayBeNeeded
-        } else {
+    let rings = crate::entitlement::built_in_pairs();
+    let on_a_ring = |url: &&str| rings.iter().any(|ring| covers(ring, url));
+    let both_rings = rings
+        .iter()
+        .all(|ring| in_use.iter().any(|url| covers(ring, url)));
+    let ring_served = in_use
+        .iter()
+        .any(|url| on_a_ring(url) && serves(in_force, url));
+    let (covered, left_out): (Vec<&str>, Vec<&str>) =
+        in_use.into_iter().partition(|url| covers(given, url));
+    if covered.is_empty() {
+        UnsavedPair::CoversNone
+    } else if !covered.iter().any(on_a_ring) {
+        if left_out.iter().any(on_a_ring) {
             UnsavedPair::OnlyOne
+        } else {
+            UnsavedPair::MayBeNeeded
         }
-    } else if proxenos.iter().any(|url| covers(given, url)) {
+    } else if both_rings {
+        UnsavedPair::OnlyOne
+    } else if ring_pair_to_set(set, relay_selection, in_force).is_some() {
+        UnsavedPair::Printed
+    } else if ring_served && covered.iter().all(on_a_ring) {
+        // The ring's own pair serves all its relays, so no other address is needed. A typed
+        // table can still leave one of them out.
         UnsavedPair::NotNeeded
     } else {
-        UnsavedPair::CoversNone
+        UnsavedPair::OnlyOne
     }
 }
 

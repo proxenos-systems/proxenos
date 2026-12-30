@@ -12,6 +12,30 @@ use std::path::Path;
 use proxenos_mesh_cert::AuthorizedSet;
 
 use super::settings::UnsavedPair;
+use crate::config::MeshFileConfig;
+use crate::join_file::Entitlement;
+
+/// What `config.toml` has in its own `[mesh.entitlement]` table.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TypedPair {
+    NoTable,
+    Table,
+    /// A table with `managed_suffixes = []`, the person's word for no relay vouchers.
+    Off,
+}
+
+impl TypedPair {
+    pub fn of(mesh: Option<&MeshFileConfig>) -> TypedPair {
+        let Some(table) = mesh.and_then(|mesh| mesh.entitlement.as_ref()) else {
+            return TypedPair::NoTable;
+        };
+        if table.managed_suffixes.as_ref().is_some_and(Vec::is_empty) {
+            TypedPair::Off
+        } else {
+            TypedPair::Table
+        }
+    }
+}
 
 /// What a join says when it refused the settings and no earlier settings file is
 /// there. The values that it refused are not repeated: the entry is a form, which
@@ -51,6 +75,9 @@ pub fn refused(reason: &str, config: &Path, mesh_table: bool, pair: Option<Unsav
                  to {shown}:\n\n[mesh]\nserve_coordinator = true\n"
             )
         }
+    } else if reason == super::settings::BOTH_RINGS {
+        // A form for a coordinator would go round the refusal.
+        format!("{state} Join again once that is put right.\n")
     } else {
         format!(
             "{state} Join again once that is put right, or add these lines to {shown} yourself, \
@@ -107,12 +134,13 @@ pub fn pair_not_saved(pair: UnsavedPair, config: &Path) -> String {
             ": that suffix covers none of the relays that this machine uses.".to_string()
         }
         UnsavedPair::NotNeeded => {
-            ": this machine uses Proxenos's own relays, which need no entitlement address of your \
+            ": this machine uses managed relays, which need no entitlement address of your \
              own."
                 .to_string()
         }
+        UnsavedPair::Printed => ".".to_string(),
         UnsavedPair::OnlyOne => format!(
-            ": this machine also uses Proxenos's own relays, and it can have only one entitlement \
+            ": this machine also uses managed relays, and it can have only one entitlement \
              address at a time. Which relays it uses is set by relay_selection in {}.",
             config.display()
         ),
@@ -123,6 +151,78 @@ pub fn pair_not_saved(pair: UnsavedPair, config: &Path) -> String {
         ),
     };
     format!("\nThe entitlement address and suffix given are not saved{what}\n")
+}
+
+/// After the join wrote its settings: what is typed in `config` wins over them, and would
+/// ask another service for the vouchers of the coordinator's relay.
+pub fn wrong_address(relay: &str, config: &Path) -> String {
+    format!(
+        "The relay vouchers for {relay} will be asked for at the wrong address: the \
+         [mesh.entitlement] settings in {} win over this join's, and url there is not the one for \
+         that relay, or is not set. Remove the url and managed_suffixes lines there to use this \
+         join's settings.\n",
+        config.display()
+    )
+}
+
+/// The pair of the built-in ring in use, filled in, where the daemon would not use it as
+/// things stand. `typed`: a second `[mesh.entitlement]` table would be no TOML, and vouchers
+/// that the person turned off stay off unless they choose. `given`, the answer on the pair
+/// that the person gave: where it names `relay_selection`, the pair is only for the relays
+/// as they are. Typed, it would win over the one that the next join saves.
+pub fn ring_pair(
+    given: Option<UnsavedPair>,
+    pair: &Entitlement,
+    config: &Path,
+    typed: TypedPair,
+) -> String {
+    let shown = config.display();
+    let [production, _] = crate::entitlement::built_in_pairs();
+    let relay = if *pair == production {
+        "a managed relay"
+    } else {
+        "a managed beta relay"
+    };
+    let off = if typed == TypedPair::Off {
+        format!(
+            "In {shown}, managed_suffixes = [] turns relay vouchers off. Do the next step only if \
+             you want to turn them on. "
+        )
+    } else {
+        String::new()
+    };
+    let only_if = if given == Some(UnsavedPair::OnlyOne) {
+        "Do the next step only if you do not change relay_selection. "
+    } else {
+        ""
+    };
+    let (step, header) = if typed != TypedPair::NoTable {
+        (
+            format!(
+                "In {shown}, make these the url and managed_suffixes lines of the \
+                 [mesh.entitlement] table:"
+            ),
+            "",
+        )
+    } else {
+        (
+            format!("Add these lines to {shown}:"),
+            "[mesh.entitlement]\n",
+        )
+    };
+    let suffixes: Vec<String> = pair
+        .managed_suffixes
+        .iter()
+        .map(|suffix| format!("\"{suffix}\""))
+        .collect();
+    format!(
+        "\nThis machine uses {relay}. {off}{only_if}{step}\n\n\
+         {header}url = \"{}\"\nmanaged_suffixes = [{}]\n\n\
+         The daemon then gets its relay vouchers from that address. The address receives the root \
+         public key of this mesh and the network address of this machine.\n",
+        pair.url,
+        suffixes.join(", ")
+    )
 }
 
 /// What `proxd join` says, on its own line after the printed lines, when it
@@ -274,10 +374,10 @@ mod tests {
         const COVERS_NONE: &str = "The entitlement address and suffix given are not saved: that \
                                    suffix covers none of the relays that this machine uses.\n";
         const NOT_NEEDED: &str = "The entitlement address and suffix given are not saved: this \
-                                  machine uses Proxenos's own relays, which need no entitlement \
+                                  machine uses managed relays, which need no entitlement \
                                   address of your own.\n";
         const ONLY_ONE: &str = "The entitlement address and suffix given are not saved: this \
-                                machine also uses Proxenos's own relays, and it can have only one \
+                                machine also uses managed relays, and it can have only one \
                                 entitlement address at a time. Which relays it uses is set by \
                                 relay_selection in /state/config.toml.\n";
         const MAY_BE_NEEDED: &str = "The entitlement address and suffix given are not saved. If \

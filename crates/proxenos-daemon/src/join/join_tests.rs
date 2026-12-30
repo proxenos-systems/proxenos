@@ -1080,6 +1080,7 @@ fn a_hint_on_a_mesh_with_no_signed_relay_is_ignored_and_the_no_relay_lines_print
 }
 
 const PROD: &str = "https://eu1.relay.proxenos.systems/";
+const BETA: &str = "https://usw1-1.relay.beta.proxenos.systems/";
 pub(super) const OWN: &str = "https://one.relay.example.org/";
 
 fn settings_path(rig: &Rig) -> PathBuf {
@@ -1168,7 +1169,8 @@ fn a_join_writes_its_settings_file_and_leaves_config_toml_alone() {
         proxenos_types::hex(&Member::other(1).endpoint_id)
     );
     assert_eq!(got.relay_url, PROD);
-    assert_eq!(file.entitlement, Some(crate::entitlement::built_in_pair()));
+    let [production, _] = crate::entitlement::built_in_pairs();
+    assert_eq!(file.entitlement, Some(production));
 
     let text = std::fs::read_to_string(settings_path(&rig)).unwrap();
     for words in ["`proxd join`", "`proxd leave`", "config.toml"] {
@@ -1191,6 +1193,314 @@ fn a_join_writes_its_settings_file_and_leaves_config_toml_alone() {
     assert!(String::from_utf8(left).unwrap().contains("join.toml"));
     let after = std::fs::read(rig.state_dir.join("config.toml")).unwrap();
     assert_eq!(after, config, "config.toml is the person's");
+}
+
+/// The beta relays bring their pair with them, as production's do: with the pair as
+/// arguments or without, nobody is asked for a host, and the file holds the beta one.
+#[test]
+fn a_join_on_a_beta_relay_asks_for_no_host_and_saves_the_beta_pair() {
+    let beta = (
+        "https://entitlement.beta.proxenos.systems",
+        "relay.beta.proxenos.systems",
+    );
+    for given_too in [false, true] {
+        let rig = Rig::new();
+        let root = rig.root_pub();
+        let list = list(&rig, 1, &[relay("usw1-1", BETA)]);
+        let fingerprint = fp(&root);
+        let given = Given {
+            root_fingerprint: Some(&fingerprint),
+            entitlement_url: given_too.then_some(beta.0),
+            managed_suffix: given_too.then_some(beta.1),
+            confirm_entitlement_host: None,
+        };
+        let run = run_given(
+            &rig,
+            &block(&root, &list, &coordinator(1, BETA)),
+            &given,
+            None,
+        );
+        run.result
+            .as_ref()
+            .unwrap_or_else(|e| panic!("arguments {given_too}: {e:#}"));
+        assert!(run.prompts.is_empty(), "{:?}", run.prompts);
+        let pair = written(&rig).expect("a settings file").entitlement;
+        let pair = pair.expect("the beta pair");
+        assert_eq!(
+            (pair.url.as_str(), pair.managed_suffixes),
+            (beta.0, vec![beta.1.into()])
+        );
+        assert!(
+            !run.all_output.contains("[mesh"),
+            "nothing to paste: {}",
+            run.all_output
+        );
+    }
+}
+
+/// Without settings of the join's, a daemon uses the pair that config.toml or an earlier
+/// join gives, else production's. So a join that writes none prints the pair of the one
+/// ring of Proxenos's in use, where the daemon's covers no relay in use. Followed as
+/// printed, the lines make it ask for that ring's vouchers.
+#[test]
+fn a_join_without_new_settings_prints_the_pair_that_the_relays_in_use_lack() {
+    /// The service, its suffix, a relay, and what the join calls that relay.
+    type Ring = (&'static str, &'static str, &'static str, &'static str);
+    const PRODUCTION: Ring = (
+        "https://entitlement.proxenos.systems",
+        "relay.proxenos.systems",
+        PROD,
+        "This machine uses a managed relay. ",
+    );
+    const BETAS: Ring = (
+        "https://entitlement.beta.proxenos.systems",
+        "relay.beta.proxenos.systems",
+        BETA,
+        "This machine uses a managed beta relay. ",
+    );
+    #[derive(Clone, Copy, Debug)]
+    enum Printed {
+        ATable(Ring),
+        TheTwoLines(Ring),
+        Nothing,
+    }
+    use Printed::{ATable, Nothing, TheTwoLines};
+    const HEADER: &str = "[mesh.entitlement]\n";
+    const OWN_SELECTED: &str = "relay_selection = [\"own\"]\n";
+    const OTHER_SUFFIX: &str = "managed_suffixes = [\"relay.example.org\"]\n";
+    const BETA_SUFFIX: &str = "managed_suffixes = [\"relay.beta.proxenos.systems\"]\n";
+    const OTHER_URL: &str = "url = \"https://entitlement.example.org\"\n";
+    const OFF: &str = "managed_suffixes = []\n";
+    let pair = |ring: Ring| {
+        format!(
+            "url = \"{}\"\nmanaged_suffixes = [\"{}\"]\n",
+            ring.0, ring.1
+        )
+    };
+    let beta = || relay("usw1-1", BETA);
+    let prod = || relay("eu1", PROD);
+    let own = || relay("own", OWN);
+    let table = |lines: &str| format!("{HEADER}{lines}");
+    let select = |name: &str| format!("relay_selection = [\"{name}\"]\n");
+    let none = String::new;
+    // The config file, the relays, whether an earlier join's settings with a pair for the
+    // own relay are there, whether the block names this machine as the coordinator (else:
+    // the two files), and what is printed.
+    #[rustfmt::skip]
+    let rows = [
+        (none(), vec![beta()], false, false, ATable(BETAS)),
+        (none(), vec![beta()], false, true, ATable(BETAS)),
+        (none(), vec![beta(), own()], false, false, ATable(BETAS)),
+        (select("usw1-1"), vec![beta(), own()], true, false, ATable(BETAS)),
+        (select("usw1-1"), vec![beta(), own()], true, true, ATable(BETAS)),
+        (select("eu1"), vec![prod(), own()], true, false, ATable(PRODUCTION)),
+        (select("eu1"), vec![prod(), own()], true, true, ATable(PRODUCTION)),
+        (table("refresh_secs = 7200\n"), vec![beta()], false, false, TheTwoLines(BETAS)),
+        (table(OTHER_SUFFIX), vec![beta()], false, true, TheTwoLines(BETAS)),
+        (table(OTHER_SUFFIX), vec![prod()], false, false, TheTwoLines(PRODUCTION)),
+        // One of the two alone: the daemon would ask the wrong service for this relay.
+        (table(BETA_SUFFIX), vec![beta()], false, false, TheTwoLines(BETAS)),
+        (table(OTHER_URL), vec![prod()], false, true, TheTwoLines(PRODUCTION)),
+        (table(OFF), vec![beta()], false, false, TheTwoLines(BETAS)),
+        (table(OFF), vec![prod()], false, true, TheTwoLines(PRODUCTION)),
+        (table(&pair(BETAS)), vec![beta()], false, false, Nothing),
+        // The pair in force is right for the own relay: it is not to be replaced.
+        (table(OTHER_SUFFIX), vec![beta(), own()], false, false, Nothing),
+        (table(OTHER_SUFFIX), vec![prod(), own()], false, true, Nothing),
+        (none(), vec![beta(), own()], true, false, Nothing),
+        (none(), vec![beta(), prod()], false, false, Nothing),
+        (none(), vec![prod()], false, false, Nothing),
+        (OWN_SELECTED.into(), vec![beta(), own()], false, false, Nothing),
+    ];
+    for (config, relays, beside, itself, want) in rows {
+        let rig = Rig::new();
+        let root = rig.root_pub();
+        let list = list(&rig, 1, &relays);
+        let case = format!("{config:?}, {} relays, {beside}, {itself}", relays.len());
+        let fingerprint = fp(&root);
+        let given = Given {
+            root_fingerprint: Some(&fingerprint),
+            ..Given::default()
+        };
+        if beside {
+            rig.config(OWN_SELECTED);
+            let with_pair = Given {
+                entitlement_url: Some("https://entitlement.example.org"),
+                managed_suffix: Some("relay.example.org"),
+                confirm_entitlement_host: Some("entitlement.example.org"),
+                ..given
+            };
+            let text = block(&root, &list, &coordinator(1, OWN));
+            run_given(&rig, &text, &with_pair, None).result.unwrap();
+        }
+        rig.config(&config);
+        let files = tempfile::TempDir::new().unwrap();
+        let [root_file, list_file] = phone_files(files.path(), &root, &list);
+        let run = if itself {
+            let me = proxenos_types::hex(&rig.me.endpoint_id);
+            let hint = format!("coordinator {me} {}\n", relays[0].url);
+            run_given(&rig, &block(&root, &list, &hint), &given, None)
+        } else {
+            let two_files = [Input::File(&root_file), Input::File(&list_file)];
+            run_inputs(&rig, &two_files, "", &given, None)
+        };
+        run.result
+            .as_ref()
+            .unwrap_or_else(|e| panic!("{case}: {e:#}"));
+        let out = &run.all_output;
+        assert_eq!(settings_path(&rig).exists(), beside, "{case}: {out}");
+        let (ring, whole) = match want {
+            ATable(ring) => (ring, true),
+            TheTwoLines(ring) => (ring, false),
+            Nothing => {
+                for words in [
+                    HEADER,
+                    "url = \"https://entitlement",
+                    "This machine uses a managed",
+                ] {
+                    assert!(!out.contains(words), "{case}, {words}: {out}");
+                }
+                continue;
+            }
+        };
+        let lines = pair(ring);
+        assert!(out.contains(&format!("\n{lines}")), "{case}: {out}");
+        assert_eq!(
+            out.contains(&format!("\n{HEADER}{lines}")),
+            whole,
+            "{case}: {out}"
+        );
+        assert!(out.contains(ring.3), "{case}: {out}");
+        // Vouchers that the person turned off are theirs to turn on.
+        let off = format!(
+            " relay. In {}, managed_suffixes = [] turns relay vouchers off. Do the next step \
+             only if you want to turn them on. In ",
+            rig.state_dir.join("config.toml").display()
+        );
+        assert_eq!(out.contains(&off), config.contains(OFF), "{case}: {out}");
+
+        // The service that the daemon would ask for that relay's voucher.
+        let asked = || {
+            let mesh = crate::config::load(&rig.state_dir).unwrap().mesh;
+            let merged = crate::join_file::merge(mesh, written(&rig)).mesh.unwrap();
+            let used = crate::entitlement::Settings::resolve(merged.entitlement.as_ref());
+            proxenos_mesh::relay_url_is_managed(ring.2, &used.managed_suffixes).then_some(used.url)
+        };
+        let service = Some(ring.0.to_string());
+        assert_ne!(asked(), service, "{case}: before the lines");
+        rig.config(&if whole {
+            format!("{config}\n{HEADER}{lines}")
+        } else {
+            let typed = [OTHER_SUFFIX, BETA_SUFFIX, OTHER_URL, OFF];
+            typed
+                .iter()
+                .fold(config, |rest, line| rest.replace(line, ""))
+                + &lines
+        });
+        assert_eq!(asked(), service, "{case}: with the lines");
+    }
+}
+
+/// The pair of a ring wins over the next join's once it is typed. So where the join also
+/// names relay_selection, its lines are only for a person who does not change it.
+#[test]
+fn a_rings_pair_is_conditional_where_the_join_names_relay_selection() {
+    const ONLY_IF: &str = "Do the next step only if you do not change relay_selection. ";
+    let none = String::new;
+    let own_pair = Some("relay.example.org");
+    let mistyped = Some("realy.example.org");
+    let off = "[mesh.entitlement]\nmanaged_suffixes = []\n";
+    let rig = Rig::new();
+    let me = proxenos_types::hex(&rig.me.endpoint_id);
+    let itself = format!("coordinator {me} {OWN}\n");
+    for (config, hint, suffix, conditional) in [
+        ("", none(), None, false),
+        ("", none(), own_pair, true),
+        ("", itself.clone(), own_pair, true),
+        ("", itself, None, false),
+        ("", none(), mistyped, false),
+        (off, none(), None, false),
+        (off, none(), own_pair, true),
+    ] {
+        rig.config(config);
+        let root = rig.root_pub();
+        let list = list(&rig, 1, &[relay("usw1-1", BETA), relay("own", OWN)]);
+        let fingerprint = fp(&root);
+        let given = Given {
+            root_fingerprint: Some(&fingerprint),
+            entitlement_url: suffix.map(|_| "https://entitlement.example.org"),
+            managed_suffix: suffix,
+            confirm_entitlement_host: None,
+        };
+        let run = run_given(&rig, &block(&root, &list, &hint), &given, None);
+        let case = format!("{config:?}, {hint:?}, {suffix:?}");
+        run.result
+            .as_ref()
+            .unwrap_or_else(|e| panic!("{case}: {e:#}"));
+        assert!(!settings_path(&rig).exists(), "{case}");
+        let out = &run.all_output;
+        assert!(
+            out.contains("entitlement.beta.proxenos.systems"),
+            "{case}: {out}"
+        );
+        assert_eq!(
+            out.contains("relay_selection in "),
+            conditional,
+            "{case}: {out}"
+        );
+        assert_eq!(out.contains(ONLY_IF), conditional, "{case}: {out}");
+        if config == off && conditional {
+            let both = format!("only if you want to turn them on. {ONLY_IF}In ");
+            assert!(out.contains(&both), "{case}: {out}");
+        }
+        leave(&rig.state_dir, &mut Vec::new()).unwrap();
+    }
+}
+
+/// With relays of both rings in use, a coordinator set by hand would leave one ring
+/// without vouchers. So the join shows no form for one, whatever the block names, and says
+/// what to change first. The coordinator's own machine has its own line to add.
+#[test]
+fn a_join_over_both_rings_shows_no_form_for_a_coordinator() {
+    let both = "relay_selection = [\"eu1\", \"usw1-1\"]\n";
+    for (config, hint) in [
+        ("", coordinator(1, PROD)),
+        ("", coordinator(1, BETA)),
+        ("", String::new()),
+        ("", format!("coordinator abcd {PROD}\n")),
+        ("", coordinator(7, PROD)),
+        ("", coordinator(1, "https://gone.relay.example.net/")),
+        ("", coordinator(1, OWN)),
+        (both, coordinator(1, OWN)),
+    ] {
+        let rig = Rig::new();
+        rig.config(config);
+        let relays = [relay("eu1", PROD), relay("usw1-1", BETA), relay("own", OWN)];
+        let run = join_list(&rig, &list(&rig, 1, &relays), &hint);
+        run.result.as_ref().unwrap();
+        let (out, case) = (&run.all_output, format!("{config:?}, {hint:?}"));
+        assert!(
+            out.contains("only one entitlement address"),
+            "{case}: {out}"
+        );
+        assert!(out.contains("oin again"), "{case}: {out}");
+        for form in [
+            "[[mesh.coordinators]]",
+            "add these lines",
+            "Without a",
+            "leave that entry out",
+        ] {
+            assert!(!out.contains(form), "{case}, {form}: {out}");
+        }
+    }
+    let rig = Rig::new();
+    let me = proxenos_types::hex(&rig.me.endpoint_id);
+    let list = list(&rig, 1, &[relay("eu1", PROD), relay("usw1-1", BETA)]);
+    let run = join_list(&rig, &list, &format!("coordinator {me} {PROD}\n"));
+    run.result.as_ref().unwrap();
+    let out = &run.all_output;
+    assert!(out.contains("serve_coordinator = true"), "{out}");
+    assert!(!out.contains("[[mesh.coordinators]]"), "{out}");
 }
 
 /// Refused settings write no file and say why; the trust files are installed, and
@@ -1572,13 +1882,13 @@ fn a_joined_machine_that_becomes_the_coordinator_is_led_to_its_line() {
 fn a_join_never_tells_the_person_to_set_a_pair_that_its_relays_cannot_use() {
     const COVERS_NONE: &str = "given are not saved: that suffix covers none of the relays that \
                                this machine uses.";
-    const NOT_NEEDED: &str = "given are not saved: this machine uses Proxenos's own relays, which \
+    const NOT_NEEDED: &str = "given are not saved: this machine uses managed relays, which \
                               need no entitlement address of your own.";
-    const ONLY_ONE: &str = "given are not saved: this machine also uses Proxenos's own relays, and \
+    const ONLY_ONE: &str = "given are not saved: this machine also uses managed relays, and \
                             it can have only one entitlement address at a time. Which relays it \
                             uses is set by relay_selection in ";
     let own_service = ("https://entitlement.example.org", "relay.example.org");
-    let built_in = crate::entitlement::built_in_pair();
+    let [built_in, _] = crate::entitlement::built_in_pairs();
     let built_in = (built_in.url.as_str(), built_in.managed_suffixes[0].as_str());
     for (relays, mine, (url, suffix), reason, said) in [
         (
@@ -1697,7 +2007,15 @@ fn a_pair_of_the_earlier_join_given_again_after_leave_gets_its_answer() {
         let out = &run.all_output;
         assert!(out.contains("run `proxd leave` and join again"), "{out}");
         assert!(out.contains("note them first and give them again"), "{out}");
-        assert!(!out.contains("[mesh.entitlement]"), "{out}");
+        // Never the earlier pair to set by hand: only production's, where its relay alone
+        // is in use and the earlier pair does not cover it.
+        assert!(!out.contains("set them under"), "{out}");
+        assert!(!out.contains("entitlement.example.org"), "{out}");
+        assert_eq!(
+            out.contains("[mesh.entitlement]\nurl = \"https://entitlement.proxenos.systems\"\n"),
+            selection.contains("eu1"),
+            "{selection:?}: {out}"
+        );
 
         leave(&rig.state_dir, &mut Vec::new()).unwrap();
         let run = run_inputs(&rig, &two_files, "", &with_pair, None);
@@ -1925,18 +2243,42 @@ fn a_typed_entitlement_table_over_both_rings_does_not_admit_the_mix() {
 }
 
 /// What the file alone does not tell the person: no voucher will be asked for a
-/// relay outside the settings in force, or no relay is in use at all.
+/// relay outside the settings in force, or the wrong service will be asked for it, or no
+/// relay is in use at all.
 #[test]
 fn a_join_says_when_no_voucher_or_no_relay_will_be_used() {
     const NO_VOUCHER: &str = "No relay voucher will be asked for";
     const TYPED_WINS: &str = "win over this join's, and they do not cover that relay";
     const NO_RELAY: &str = "relay_selection selects none of them";
+    const WRONG_ADDRESS: &str = "will be asked for at the wrong address: the [mesh.entitlement] \
+                                 settings in ";
+    const REMOVE: &str = "win over this join's, and url there is not the one for that relay, or is \
+                          not set. Remove the url and managed_suffixes lines there to use this \
+                          join's settings.\nStart the daemon.\n";
+    let beta_suffix = "[mesh.entitlement]\nmanaged_suffixes = [\"relay.beta.proxenos.systems\"]\n";
+    let own_address = "[mesh.entitlement]\nurl = \"https://entitlement.example.org\"\n";
+    let beta = format!("{beta_suffix}url = \"https://entitlement.beta.proxenos.systems/\"\n");
     let elsewhere = "[mesh.entitlement]\nmanaged_suffixes = [\"relay.example.net\"]\n";
     let covered = "[mesh.entitlement]\nmanaged_suffixes = [\"relay.example.org\"]\n";
     for (config, url, hint, said) in [
         ("", OWN, coordinator(1, OWN), &[NO_VOUCHER][..]),
         (covered, OWN, coordinator(1, OWN), &[]),
         ("", PROD, coordinator(1, PROD), &[]),
+        ("", BETA, coordinator(1, BETA), &[]),
+        (beta.as_str(), BETA, coordinator(1, BETA), &[]),
+        // One of the two alone, on the relay of a ring.
+        (
+            beta_suffix,
+            BETA,
+            coordinator(1, BETA),
+            &[WRONG_ADDRESS, REMOVE],
+        ),
+        (
+            own_address,
+            PROD,
+            coordinator(1, PROD),
+            &[WRONG_ADDRESS, REMOVE],
+        ),
         // The typed settings win, also over the pair that this join writes.
         (
             covered,
@@ -1962,7 +2304,7 @@ fn a_join_says_when_no_voucher_or_no_relay_will_be_used() {
         let run = join_list(&rig, &list(&rig, 1, &[relay("one", url)]), &hint);
         run.result.as_ref().unwrap();
         assert!(written(&rig).is_some(), "{}", run.all_output);
-        for words in [NO_VOUCHER, TYPED_WINS, NO_RELAY] {
+        for words in [NO_VOUCHER, TYPED_WINS, NO_RELAY, WRONG_ADDRESS, REMOVE] {
             let want = said.contains(&words);
             assert_eq!(
                 run.all_output.contains(words),

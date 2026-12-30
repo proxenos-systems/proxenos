@@ -775,8 +775,9 @@ step 7, and remove the comp grant (A9) if it was added. If `proxd join` has
 been run on a machine by then, undo the joins first (after step 6).
 
 **Before the session.** The tester's proxd and desktop app come from a build
-that holds coordinator roles part 1 whole (DIST-18), and every other line of
-the list "Before outside distribution" in
+that holds coordinator roles part 1 whole (DIST-18) and whose `proxd join`
+knows the beta relays (step 6 needs the entitlement lines that it prints), and
+every other line of the list "Before outside distribution" in
 `docs/prds/release-readiness/README.md` holds for what the tester gets,
 except what only this session can show (owed t13/85, point 4). Send the tester
 `first-request.example.json`, `seat-config.toml` and the relay's three
@@ -868,10 +869,11 @@ off before step 2, and on again at the end of step 6.
    asks for 16 characters: the tester types the Fingerprint from "Show root
    key QR + fingerprint", not the "Public key" line of the phone's first
    screen. With these two files `proxd join` writes no settings file, and
-   says so. Add a `[mesh]` line and the lines of
-   [`seat-config.toml`](seat-config.toml) to the machine's `config.toml`,
-   with agora-beta's endpoint id in place of the zeros, and leave out the
-   coordinator lines that `proxd join` prints: their values are not filled in.
+   says so. Add the `[mesh]` line and the `[mesh.entitlement]` lines that it
+   prints to the machine's `config.toml`. Leave out the coordinator lines that
+   it prints: their values are not filled in. In their place, add the
+   `[[mesh.coordinators]]` lines of [`seat-config.toml`](seat-config.toml),
+   with agora-beta's endpoint id in place of the zeros.
    Then turn the switch on again. The join code it shows at the end is not
    needed: the phone asks for one only when the machine was added on the
    phone. Then the tester opens the app's Fleet pane: under
