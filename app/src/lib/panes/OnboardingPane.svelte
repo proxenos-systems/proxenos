@@ -300,6 +300,8 @@
         looks = looks.map((l) => (l.address === address ? again : l));
         return;
       }
+      // Not to another daemon: what was read above is the earlier one's.
+      if (session !== daemon.status.session_id) return;
       await localEngineRegister(engine, address);
       addedAt[address] = Date.now();
       await refreshBackends();
@@ -328,6 +330,8 @@
       const held = (await routeAliasesList()).find((r) => r.name === AGENTS_ROUTE);
       if (held) {
         const route = withHosted(held, allowed);
+        // As in `addServer`.
+        if (session !== daemon.status.session_id) return;
         await routeAliasSet(route);
         // Kept even if the read below fails.
         agentsRoute = route;
