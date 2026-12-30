@@ -24,9 +24,7 @@ export interface EndedLaunch {
 }
 
 export class LaunchErrors {
-  /** What the person's last change on the page ran into. Only their next
-   * action takes it away. */
-  page: string | null = $state(null);
+  private pageLine: { text: string } | null = $state(null);
   /** Why the lists on the page could not be read, until a read works. */
   read: string | null = $state(null);
   /** What went wrong with launches, their terminals or their workspace folders,
@@ -35,6 +33,15 @@ export class LaunchErrors {
   launch: Reason[] = $state([]);
   /** When the person destroyed which sandbox. */
   private gone = new Map<string, number>();
+
+  /** What the person's last change on the page ran into. Only their next
+   * action takes it away. The same words set again are a new line. */
+  get page(): string | null {
+    return this.pageLine?.text ?? null;
+  }
+  set page(text: string | null) {
+    this.pageLine = text === null ? null : { text };
+  }
 
   /** The person pressed Refresh or attaches by hand, or another daemon
    * answers: the lines go. */
@@ -45,9 +52,9 @@ export class LaunchErrors {
   /** Notes the lines that stand now, and returns what takes exactly these away.
    * A launch calls it once it has begun, so a refused one changes nothing. */
   standing(): () => void {
-    const { page, launch } = this;
+    const { pageLine, launch } = this;
     return () => {
-      if (this.page === page) this.page = null;
+      if (this.pageLine === pageLine) this.pageLine = null;
       this.launch = this.launch.filter((r) => !launch.includes(r));
     };
   }

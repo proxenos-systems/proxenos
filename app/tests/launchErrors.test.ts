@@ -76,10 +76,11 @@ describe("why a launch failed", () => {
     expect(errors.page).toBe(null);
     const folder = "pi: the workspace folder was not remembered: the disk is full";
     expect(texts(errors)).toEqual([folder]);
-    // Two launches were asked at once, and the page has a new error since.
-    errors.page = "timed out";
+    // Two launches were asked at once, and the page has a new error since, in
+    // the words of the old one.
+    errors.page = "sandbox not found";
     second();
-    expect(errors.page).toBe("timed out");
+    expect(errors.page).toBe("sandbox not found");
     expect(texts(errors)).toEqual([folder]);
   });
 
