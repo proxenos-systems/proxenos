@@ -308,6 +308,12 @@ impl MembershipView for AdmitAny {
         true
     }
 
+    /// It knows no members, so every handshake keeps its slot for a while after
+    /// its end.
+    fn is_member(&self, _: &MeshId) -> bool {
+        false
+    }
+
     /// The door is on no relay.
     fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
         Vec::new()
@@ -782,14 +788,15 @@ mod tests {
     use std::task::{Context, Poll};
 
     use proxenos_ipc::{
-        CloseCause, MeshConn, MeshError, MeshId, MeshStream, PathMetrics, PlainMeshStream,
+        CloseCause, MembershipView as _, MeshConn, MeshError, MeshId, MeshStream, PathMetrics,
+        PlainMeshStream,
     };
     use proxenos_mesh_cert::VerifierPolicy;
     use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 
     use super::{
-        DoorBounds, DoorCounters, DoorRefusal, ENDPOINT_CLOSE_BOUND, REFUSAL_CODE, SnapshotDoor,
-        close_within,
+        AdmitAny, DoorBounds, DoorCounters, DoorRefusal, ENDPOINT_CLOSE_BOUND, REFUSAL_CODE,
+        SnapshotDoor, close_within,
     };
     use crate::events::EventLog;
     use crate::slots::SlotRegistry;
@@ -866,6 +873,13 @@ mod tests {
         );
         assert_eq!(*conn.closes.lock().unwrap(), vec![REFUSAL_CODE]);
         assert_eq!(door.counters().refused(DoorRefusal::Unread), 1);
+    }
+
+    /// The door lets anybody in and knows nobody.
+    #[test]
+    fn the_doors_view_admits_everybody_and_knows_no_member() {
+        assert!(AdmitAny.admits(&[7; 32]));
+        assert!(!AdmitAny.is_member(&[7; 32]));
     }
 
     /// Every refusal step has its fixed name on the event line (the table is

@@ -24403,6 +24403,10 @@ mod tests {
                 self.set.admits(id)
             }
 
+            fn is_member(&self, id: &MeshId) -> bool {
+                self.set.is_member(id)
+            }
+
             fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]> {
                 self.set.relayed_meshes(id)
             }

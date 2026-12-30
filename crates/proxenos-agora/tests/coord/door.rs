@@ -414,6 +414,10 @@ impl proxenos_ipc::MembershipView for SetAnd {
         *id == self.extra || self.set.contains(id)
     }
 
+    fn is_member(&self, id: &proxenos_ipc::MeshId) -> bool {
+        self.admits(id)
+    }
+
     fn relayed_meshes(&self, _: &proxenos_ipc::MeshId) -> Vec<[u8; 32]> {
         Vec::new()
     }

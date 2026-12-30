@@ -995,8 +995,9 @@ rule does not change.
    snapshot.
 7. **Order and bounds.** Before any handshake, the box's door and coordinator endpoints
    refuse a new connection from a validated source address that already holds its share
-   of live connections; the cap counts live connections only, keeps nothing after they
-   close, and does not count a relayed connection. A share turned on by a re-read counts
+   of live connections; the cap counts live connections, and a handshake for 3 seconds
+   after its end unless it finished under a member's key; it keeps nothing after that,
+   and does not count a relayed connection. A share turned on by a re-read counts
    only the connections accepted after it; a source's connections accepted while it was
    off are never counted, so until they close that source can hold them in addition to
    its share. The share is a relay configuration

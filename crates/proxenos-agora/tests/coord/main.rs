@@ -738,6 +738,9 @@ async fn the_single_mesh_coordinator_refuses_a_member_whose_cert_lapsed_after_th
         installed().read().unwrap().contains(&id_lapsed),
         "the rig: the install admitted it"
     );
+    let view = proxenos_agora::coord::SingleMeshAdmission(installed());
+    let view: &dyn proxenos_ipc::MembershipView = &view;
+    assert!(view.is_member(&id_live) && !view.is_member(&id_lapsed));
 
     let dir = tempfile::tempdir().unwrap();
     let key = agora_key(dir.path());

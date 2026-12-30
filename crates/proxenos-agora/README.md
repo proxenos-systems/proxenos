@@ -207,7 +207,9 @@ door_per_source_live_conns = 4   # the door's; absent means 4
   not counted; a dial of the coordinator's address directly is counted, per
   source. Read, not run: a seat with `direct_hints`, or whose relay hint its
   relay ceiling strips, dials directly and so is counted. A source's count
-  falls when its connection closes; nothing is kept after.
+  falls when its connection closes, but no sooner than 3 seconds after its
+  handshake ended, unless that finished under a member's key (the door knows no
+  members); nothing is kept after.
 - **What a refused client sees:** its connection attempt is refused before
   any handshake. The dial fails; nothing on the wire names the cap. A first
   direct attempt from an address not yet proved is answered with QUIC's retry
