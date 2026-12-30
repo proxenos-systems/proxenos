@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The `config.toml` lines that a join PRINTS for the person to paste, on a mesh
-//! with no relay: local discovery and the peers. They are not among the settings
-//! that the join's own file may hold (`join_file.rs`), and the join writes nothing
-//! to `config.toml`.
+//! The `config.toml` lines that a join PRINTS for the person to paste; the join writes
+//! nothing to that file. On a mesh with no relay: local discovery and the peers, which
+//! the join's own file may not hold (`join_file.rs`). On a mesh with a relay, when the
+//! join writes no settings: the coordinator's entry and the entitlement pair of the
+//! built-in ring in use, or why they are not needed.
 
 use std::fmt::Write as _;
 use std::path::Path;

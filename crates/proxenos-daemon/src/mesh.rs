@@ -2,7 +2,8 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! `[mesh]` config-table wiring (byzantion/1.3): convert the unconditional
-//! serde shape ([`MeshFileConfig`]) into the supervisor's
+//! serde shape ([`MeshFileConfig`]), which holds `config.toml`'s table and the
+//! join's settings merged (`join_file.rs`), into the supervisor's
 //! [`proxenos_mesh::MeshConfig`]. Wiring only — validation errors here fail
 //! daemon startup (a present `[mesh]` table means the operator wants mesh; a
 //! half-working mesh would betray that intent), and all supervisor logic

@@ -545,6 +545,14 @@ production binds the primary IPv4 (B0b) and agora-beta the second one.
 
 **Undo:** delete `/etc/proxenos-agora-beta/`.
 
+**Keep `transport.key` if you rebuild the relay.** The coordinator's endpoint id
+comes from this key. The member list of each tester's mesh names that id, and so
+do the settings of each machine. With another key, no machine reaches the
+coordinator until its mesh has a new member list and the machine has new
+settings. So the new host gets the key of the old one. The two relays must never
+run at the same time with it. When the new relay runs, delete the key on the old
+host. This page has no commands for these steps yet.
+
 ### B5. Retention, before the first start
 
 Set this before agora-beta starts for the first time, so no tester's
