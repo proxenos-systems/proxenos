@@ -98,7 +98,7 @@ There are no published builds yet: today every platform runs from a source build
   the OpenAI-compatible adapter), behind the hosted opt-in. Not yet: Ollama, Lemonade.
 - **Harnesses:** Claude Code, Pi and OpenCode are seeded recipes. Claude Code's
   brokered run is recorded on all four sandbox backends; Pi and OpenCode are recorded on
-  macOS, with their Linux runs not yet recorded. Hermes can be registered but is not seeded.
+  macOS and Linux, not yet on Windows. Hermes can be registered but is not seeded.
 - **The mesh** joins macOS, Linux and Windows machines. Its root key lives on an iPhone
   with a Secure Enclave, in the **LLM Root** app ([`ios/`](ios/); Proxenos Root in older
   docs), which is not in the App Store yet. An Android root app is designed but not built.

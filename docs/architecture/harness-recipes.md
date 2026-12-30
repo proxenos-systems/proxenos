@@ -1512,9 +1512,15 @@ Pi). OpenCode is therefore seeded as a default. The
 `opencode-linux-arm64` optional dep resolved in the Debian-trixie guest.
 
 Treat any swap of `{model, engine, OpenCode version}` as invalidating the result.
-The result above is for OpenCode 1.17.11. With 2.5.1 (2026-12-28, macOS, one
-local model) a launch read a file with a tool and answered; the multi-turn check
-has not been run again.
+That result is for OpenCode 1.17.11. **With 2.5.1, points 1 to 5 passed again on
+2026-12-29**, in an AVF sandbox from the built-in recipe, with oMLX and
+Qwen4-35B-A3B (6-bit): ten runs of `opencode run` without `-m`, all ten right.
+Three had the task of the runbook above. In four, each file named the next one,
+so five or six tool calls followed one another. Three asked for an answer without
+a tool. No run hung, each tool called was one that the request offered, and every
+request with tools asked for a stream. Point 6 was not measured: the engine
+lists a window of 1,048,576 tokens, and the largest request had 23,940 bytes.
+With 2.5.1 the gate has not been run on Linux or Windows.
 Other operator open questions: the `models`-map key form (does OpenCode forward
 the bare model id the broker's alias router expects?); the native-binary variant
 on the guest base (Debian-trixie/glibc → the glibc `opencode-linux-{x64,arm64}`

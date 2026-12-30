@@ -16,6 +16,8 @@
 > The recipes install Pi 1.10.0 and `@opencode/cli` 2.5.1 now. A test of both
 > from the app, and OpenCode's check with several tool calls in a row, are owed
 > (release-readiness `t4/21`).*
+> *Update (2026-12-29): both were run; release-readiness `t4/21` says where, and
+> what nobody has seen yet.*
 > **Priority:** v1.x leaf. Pure **harness integration** on top of shipped machinery —
 > it touches none of the mesh one-way doors (ADRs 0010, 0011, 0012, 0014) and none of the routing
 > trunk, so it **parallelizes the v2 coordinator work** rather than competing with it.
