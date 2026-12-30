@@ -161,7 +161,9 @@
     );
   });
   let groupToggling = $state(false);
-  /** The editor saves. */
+  /** The editor saves. No button of the page opens a dialog meanwhile: the
+   * save's late error would stand behind it, and a second editor of the same
+   * recipe would hold its old revision. */
   let busy = $state(false);
   /** The CPU dropdown's millicore choices: 1 core, then every even
    * count up to this host's CPU count (built Rust-side, where its unit
@@ -888,7 +890,7 @@
       notesKey = presenceKey;
       presenceFailed = false;
     } catch (e) {
-      dialogError = describeError(e);
+      if (editing === target) dialogError = describeError(e);
     } finally {
       groupToggling = false;
     }
@@ -1044,7 +1046,7 @@
       >
         Refresh
       </button>
-      <button class="btn primary" onclick={() => openEditor(null)}>
+      <button class="btn primary" disabled={busy} onclick={() => openEditor(null)}>
         New recipe
       </button>
     </div>
@@ -1139,15 +1141,15 @@
             <td class="row-actions">
               <button
                 class="btn small primary"
-                disabled={!r.enabled}
+                disabled={busy || !r.enabled}
                 onclick={() => openLaunch(r)}
               >
                 Launch
               </button>
-              <button class="btn small" onclick={() => openEditor(r)}>
+              <button class="btn small" disabled={busy} onclick={() => openEditor(r)}>
                 Edit
               </button>
-              <button class="btn small" onclick={() => removeRecipe(r)}>
+              <button class="btn small" disabled={busy} onclick={() => removeRecipe(r)}>
                 Remove
               </button>
             </td>
