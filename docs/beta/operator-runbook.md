@@ -550,8 +550,13 @@ comes from this key. The member list of each tester's mesh names that id, and so
 do the settings of each machine. With another key, no machine reaches the
 coordinator until its mesh has a new member list and the machine has new
 settings. So the new host gets the key of the old one. The two relays must never
-run at the same time with it. When the new relay runs, delete the key on the old
-host. This page has no commands for these steps yet.
+run at the same time with it. Keep this order: stop and disable the relay on the
+old host, copy the key, and start the relay on the new host. Only when B6 shows
+agora-beta's endpoint id as the new relay's `coordinator_id`, delete the key on
+the old host and any copy made on the way. If the old host is lost, the key is
+lost too, since B6 deletes the other copies. The relay then needs a new key,
+each mesh a new member list, and each machine new settings. This page has no
+commands for these steps yet.
 
 ### B5. Retention, before the first start
 
@@ -631,12 +636,14 @@ dead time service agora would never start.
 ```
 ! git -C ~/workspace/proxenos show <sha>:docs/beta/proxenos-agora-beta.service | ssh root@<beta relay IP> 'cat > /etc/systemd/system/proxenos-agora-beta.service'
 ! ssh root@<fsn1> 'systemctl cat proxenos-agora' | diff - <(ssh root@<beta relay IP> 'systemctl cat proxenos-agora-beta')
-! ssh root@<beta relay IP> 'systemctl daemon-reload && systemctl enable --now proxenos-agora-beta && sleep 15 && journalctl -u proxenos-agora-beta -n 40 --no-pager | grep -E "issuer pin loaded|boot-seeded slot|ZERO|certificate|error|WARN"'
+! ssh root@<beta relay IP> 'systemctl daemon-reload && systemctl enable --now proxenos-agora-beta && sleep 15 && journalctl -u proxenos-agora-beta -n 40 --no-pager | grep -E "coordinator up|issuer pin loaded|boot-seeded slot|ZERO|certificate|error|WARN"'
 ```
 
 The diff should show only names, paths, the restart delay, and what
 production carries as drop-ins: the time-sync target and the memory limit.
 Expect all of these:
+- `agora coordinator up`, with agora-beta's endpoint id (B3) as its
+  `coordinator_id`. No other line shows which key the relay runs on;
 - `issuer pin loaded issuer_key_id=<the BETA id from A3>`, and exactly one
   such line;
 - `boot-seeded slot loaded (hosted) members=<N> epoch=<the B3 epoch>
@@ -668,9 +675,9 @@ Then, from the Mac:
 ! curl -sI https://usw1-1.relay.beta.proxenos.systems/ | head -1
 ```
 
-Once the relay is running on its key, delete the Mac's copies of
+Once that `coordinator_id` is the right one, delete the Mac's copies of
 agora-beta's two private keys, by exact name, with a listing before and
-after:
+after. With another id, delete nothing:
 
 ```
 ! ls -l ~/rr-beta-artifacts/

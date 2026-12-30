@@ -457,7 +457,7 @@
 
 **[227](./227-an-audit-read-with-a-filter-copies-its-rows-to-a-temporary-table-before-it-gives-the-first.md)** an audit read with a filter copies its rows to a temporary table before it gives the first — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/228: unfiled -->
+**[228](./228-proxd-join-leaves-five-small-things-unsaid-or-unclear.md)** `proxd join` leaves five small things unsaid or unclear — Owed · defect · minor · second-opinion.
 
 <!-- owed/release-readiness/t13/229: unfiled -->
 

@@ -35,6 +35,11 @@ and the member list, but writes no `join.toml`, and prints lines for `config.tom
 - **A coordinator whose relay does not fit this machine's other relays:** `relay_selection` leaves that relay out, or it
   is not one of Proxenos's relays while another relay that this machine uses is.
 
+Also without a `join.toml`: a machine that uses beta relays and production relays of Proxenos together, whether the join
+names a coordinator or not. It can have only one entitlement address, so the join prints no such lines and asks for a
+`relay_selection` that names relays of one kind. Only a join that names this machine itself as the coordinator still
+gets the first case's line, and is not told of the mix (owed `release-readiness/t13/228`).
+
 In every other case where the join installs those two but refuses the settings, what it was given is wrong: it says
 why, and a join with the right values writes the file. If only the writing of `join.toml` failed or was cut off, the
 way on is the same join again. A join can also refuse before it installs anything, because of what is on the machine

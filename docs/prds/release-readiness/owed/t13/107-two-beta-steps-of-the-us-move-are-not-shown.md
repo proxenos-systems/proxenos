@@ -41,3 +41,8 @@ signs with the matching key is shown by the seats that the relay admits.*
 *2026-12-29: `proxd join` knows the beta relays now (rr-operator-3511). It saves their entitlement
 address and suffix, or prints them. The template keeps the same values. This answers the question at
 the end of the first note.*
+
+*2026-12-29: still true of the first note: the app has no built-in set of managed relays, and a seat's relays
+come from the member list that the phone signs. No longer true: that a tester's seat gets the entitlement
+address and the relay suffix from the template. `proxd` has them built in, and `proxd join` saves or prints them.
+The coordinator still comes from the template.*
