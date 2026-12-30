@@ -260,8 +260,8 @@ You can run `proxd join` again on a machine that is already in the mesh, for
 example to write its settings again:
 
 - with the member list the machine already has, it writes `join.toml` again,
-  unless this machine uses a relay and what you give doesn't name another machine
-  as its coordinator;
+  unless the settings do not fit (see
+  [What `proxd join` refuses](#what-proxd-join-refuses));
 - with a newer list, it takes the list if there is no `join.toml`. If there is
   one, run `proxd leave` first, then join;
 - with an older list it refuses: that could bring back a machine you removed.

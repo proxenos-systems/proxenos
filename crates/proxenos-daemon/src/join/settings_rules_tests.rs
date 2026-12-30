@@ -170,7 +170,9 @@ fn neither_built_in_suffix_covers_a_relay_of_the_other_ring() {
 /// pair that cannot be right for them is never shown as one to set by hand.
 #[test]
 fn an_unsaved_pair_is_judged_by_the_relays_in_use_whatever_the_reason() {
-    use UnsavedPair::{CoversNone, MayBeNeeded, NotNeeded, OnlyOne, Printed};
+    use UnsavedPair::{
+        CoversNone, MayBeNeeded, NoRelay, NotCoordinators, NotNeeded, NotSelected, OnlyOne, Printed,
+    };
     const TWO: &str = "https://two.relay.example.net/";
     let rig = Rig::new();
     let prod = || relay("eu1", PROD);
@@ -192,10 +194,11 @@ fn an_unsaved_pair_is_judged_by_the_relays_in_use_whatever_the_reason() {
     );
     #[rustfmt::skip]
     let rows: Vec<Row> = vec![
-        ("uses no relay", vec![], None, None, own_pair(), CoversNone),
-        ("uses no relay", vec![own()], Some("none"), None, own_pair(), CoversNone),
-        ("the snapshot signs no relay", vec![], None, at(OWN), own_pair(), CoversNone),
-        ("the snapshot signs no relay", vec![], None, at(PROD), ring(), CoversNone),
+        ("uses no relay", vec![], None, None, own_pair(), NoRelay),
+        ("uses no relay", vec![own()], Some("none"), None, own_pair(), NotSelected),
+        ("uses no relay", vec![own()], Some("none"), None, mistyped(), NoRelay),
+        ("the snapshot signs no relay", vec![], None, at(OWN), own_pair(), NoRelay),
+        ("the snapshot signs no relay", vec![], None, at(PROD), ring(), NoRelay),
         (NO_COORDINATOR, vec![own()], None, None, own_pair(), MayBeNeeded),
         (NO_COORDINATOR, vec![own()], None, None, mistyped(), CoversNone),
         (NO_COORDINATOR, vec![prod()], None, None, own_pair(), CoversNone),
@@ -203,8 +206,9 @@ fn an_unsaved_pair_is_judged_by_the_relays_in_use_whatever_the_reason() {
         (NO_COORDINATOR, vec![prod(), own()], None, None, own_pair(), OnlyOne),
         (NO_COORDINATOR, vec![prod(), own()], None, None, ring(), NotNeeded),
         (NO_COORDINATOR, vec![prod(), own()], Some("own"), None, own_pair(), MayBeNeeded),
-        (NO_COORDINATOR, vec![prod(), own()], Some("own"), None, ring(), CoversNone),
-        (NO_COORDINATOR, vec![prod(), own()], Some("eu1"), None, own_pair(), CoversNone),
+        (NO_COORDINATOR, vec![prod(), own()], Some("own"), None, ring(), NotSelected),
+        (NO_COORDINATOR, vec![prod(), own()], Some("eu1"), None, own_pair(), NotSelected),
+        (NO_COORDINATOR, vec![prod(), own()], Some("eu1"), None, mistyped(), CoversNone),
         // Without settings the daemon uses production's pair, so the beta one has to be set.
         (NO_COORDINATOR, vec![beta()], None, None, beta_ring(), Printed),
         (NO_COORDINATOR, vec![beta(), own()], None, None, beta_ring(), Printed),
@@ -222,13 +226,15 @@ fn an_unsaved_pair_is_judged_by_the_relays_in_use_whatever_the_reason() {
         (THIS_MACHINE, vec![prod()], None, me(PROD), ring(), NotNeeded),
         (THIS_MACHINE, vec![prod(), own()], None, me(OWN), own_pair(), OnlyOne),
         (THIS_MACHINE, vec![prod(), own()], Some("own"), me(OWN), own_pair(), MayBeNeeded),
-        (THIS_MACHINE, vec![prod(), own()], Some("own"), me(OWN), ring(), CoversNone),
+        // No pair is saved there, so the relay that the block names is not the cause.
+        (THIS_MACHINE, vec![own(), relay("two", TWO)], None, me(TWO), own_pair(), MayBeNeeded),
+        (THIS_MACHINE, vec![prod(), own()], Some("own"), me(OWN), ring(), NotSelected),
         ("not a member", vec![own()], None, Some(hint(&stranger, OWN)), own_pair(), MayBeNeeded),
         ("not a member", vec![prod()], None, Some(hint(&stranger, PROD)), ring(), NotNeeded),
         ("not one the snapshot signs", vec![own()], None, at(PROD), own_pair(), MayBeNeeded),
         ("not one the snapshot signs", vec![prod()], None, at(OWN), own_pair(), CoversNone),
         ("not selected", vec![prod(), own()], Some("own"), at(PROD), own_pair(), MayBeNeeded),
-        ("not selected", vec![prod(), own()], Some("own"), at(PROD), ring(), CoversNone),
+        ("not selected", vec![prod(), own()], Some("own"), at(PROD), ring(), NotSelected),
         ("not those of the coordinator's relay", vec![prod()], None, at(PROD), own_pair(), CoversNone),
         ("not those of the coordinator's relay", vec![prod(), own()], None, at(PROD), own_pair(), OnlyOne),
         ("another selected relay is", vec![prod(), own()], None, at(OWN), own_pair(), OnlyOne),
@@ -236,9 +242,11 @@ fn an_unsaved_pair_is_judged_by_the_relays_in_use_whatever_the_reason() {
         ("another selected relay is", vec![prod(), own()], None, at(OWN), mistyped(), CoversNone),
         ("not under the suffix given", vec![own()], None, at(OWN), mistyped(), CoversNone),
         ("not under the suffix given", vec![own()], None, at(OWN), ring(), CoversNone),
-        ("not under the suffix given", vec![prod(), own()], Some("own"), at(OWN), ring(), CoversNone),
+        ("not under the suffix given", vec![prod(), own()], Some("own"), at(OWN), ring(), NotSelected),
         // The pair is right for the other relay in use; a machine has only one pair.
-        ("not under the suffix given", vec![own(), relay("two", TWO)], None, at(TWO), own_pair(), MayBeNeeded),
+        ("not under the suffix given", vec![own(), relay("two", TWO)], None, at(TWO), own_pair(), NotCoordinators),
+        ("not a member", vec![own(), relay("two", TWO)], None, Some(hint(&stranger, TWO)), own_pair(), NotCoordinators),
+        (NO_COORDINATOR, vec![own(), relay("two", TWO)], None, None, own_pair(), MayBeNeeded),
     ];
     let config = std::path::Path::new("/state/config.toml");
     let mut wrong = Vec::new();
@@ -251,12 +259,19 @@ fn an_unsaved_pair_is_judged_by_the_relays_in_use_whatever_the_reason() {
             .expect_err("settings for a row without any");
         assert!(reason.contains(words), "{words}: {reason}");
         let row = format!("{words}, {} relays, {selection:?}, {given:?}", relays.len());
-        let got = unsaved_pair(&set, selection, &given, &in_force(&ring()));
+        let got = unsaved_pair(
+            &set,
+            selection,
+            hint.as_ref(),
+            &given,
+            &in_force(&ring()),
+            me,
+        );
         if got != want {
             wrong.push(format!("{row}: {got:?}, not {want:?}"));
         }
         for text in [
-            config_lines::refused(&reason, config, true, Some(got)),
+            config_lines::refused(&reason, config, config_lines::Typed::Table, Some(got)),
             config_lines::refused_beside(&reason, config, config, Some(got)),
         ] {
             assert!(text.contains("given are not saved"), "{row}: {text}");
@@ -339,7 +354,7 @@ fn a_rings_pair_is_printed_only_where_the_pair_in_force_covers_no_relay_in_use()
         let relays: Vec<RelayEntry> = named.map(|(i, url)| relay(&format!("r{i}"), url)).collect();
         let set = set(&rig, &relays);
         let used = in_force(used);
-        let got = unsaved_pair(&set, None, given, &used);
+        let got = unsaved_pair(&set, None, None, given, &used, &rig.me.endpoint_id);
         assert_eq!(got, want, "{row}");
         let printed = ring_pair_to_set(&set, None, &used);
         assert_eq!(printed.as_ref(), want_printed, "{row}");
@@ -348,7 +363,7 @@ fn a_rings_pair_is_printed_only_where_the_pair_in_force_covers_no_relay_in_use()
             Printed => "are not saved.\n",
             _ => "only one entitlement address at a time",
         };
-        let text = config_lines::pair_not_saved(got, config);
+        let text = config_lines::pair_not_saved("", got, config);
         assert!(text.contains(words), "{row}: {text}");
     }
 }

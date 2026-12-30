@@ -529,7 +529,7 @@ fn join_with(
         Err(reason) => {
             let no_relay = set.relays().is_empty();
             let config = state_dir.join("config.toml");
-            let mesh_table = file.mesh.is_some();
+            let typed = config_lines::Typed::of(file.mesh.as_ref());
             let typed_pair = config_lines::TypedPair::of(file.mesh.as_ref());
             // What the daemon would use as things stand. A settings file that does not
             // read stops its start, and that start says so.
@@ -539,9 +539,10 @@ fn join_with(
             let in_force = crate::entitlement::Settings::resolve(table);
             let mesh = merged.mesh.as_ref();
             let selection = mesh.and_then(|m| m.relay_selection.as_deref());
-            let pair = own_pair
-                .as_ref()
-                .map(|given| settings::unsaved_pair(&set, selection, given, &in_force));
+            let pair = own_pair.as_ref().map(|given| {
+                let hint = received.coordinator.as_ref();
+                settings::unsaved_pair(&set, selection, hint, given, &in_force, &endpoint_id)
+            });
             if paths.settings.exists() {
                 write!(
                     out,
@@ -554,7 +555,11 @@ fn join_with(
                 if received.coordinator.is_some() {
                     writeln!(out, "{}", config_lines::IGNORED_HINT)?;
                     if let Some(pair) = pair {
-                        write!(out, "{}", config_lines::pair_not_saved(pair, &config))?;
+                        write!(
+                            out,
+                            "{}",
+                            config_lines::pair_not_saved(&reason, pair, &config)
+                        )?;
                     }
                 } else {
                     writeln!(out, "No settings file is written: {reason}.")?;
@@ -563,14 +568,14 @@ fn join_with(
                 write!(
                     out,
                     "{}",
-                    config_lines::refused(&reason, &config, mesh_table, pair)
+                    config_lines::refused(&reason, &config, typed, pair)
                 )?;
             }
             if let Some(ring) = settings::ring_pair_to_set(&set, selection, &in_force) {
                 write!(
                     out,
                     "{}",
-                    config_lines::ring_pair(pair, &ring, &config, typed_pair)
+                    config_lines::ring_pair(&reason, pair, &ring, &config, typed_pair)
                 )?;
             }
         }

@@ -1402,23 +1402,29 @@ fn a_join_without_new_settings_prints_the_pair_that_the_relays_in_use_lack() {
 }
 
 /// The pair of a ring wins over the next join's once it is typed. So where the join also
-/// names relay_selection, its lines are only for a person who does not change it.
+/// names relay_selection, for its own reason or for the pair given, its lines are only for
+/// a person who does not change it.
 #[test]
 fn a_rings_pair_is_conditional_where_the_join_names_relay_selection() {
     const ONLY_IF: &str = "Do the next step only if you do not change relay_selection. ";
     let none = String::new;
     let own_pair = Some("relay.example.org");
     let mistyped = Some("realy.example.org");
+    let beta_selected = "relay_selection = [\"usw1-1\"]\n";
     let off = "[mesh.entitlement]\nmanaged_suffixes = []\n";
     let rig = Rig::new();
     let me = proxenos_types::hex(&rig.me.endpoint_id);
     let itself = format!("coordinator {me} {OWN}\n");
     for (config, hint, suffix, conditional) in [
         ("", none(), None, false),
+        ("", coordinator(1, OWN), None, true),
         ("", none(), own_pair, true),
         ("", itself.clone(), own_pair, true),
-        ("", itself, None, false),
+        ("", itself.clone(), None, false),
         ("", none(), mistyped, false),
+        (beta_selected, none(), own_pair, true),
+        (beta_selected, itself, own_pair, true),
+        (off, coordinator(1, OWN), None, true),
         (off, none(), None, false),
         (off, none(), own_pair, true),
     ] {
@@ -1444,7 +1450,8 @@ fn a_rings_pair_is_conditional_where_the_join_names_relay_selection() {
             "{case}: {out}"
         );
         assert_eq!(
-            out.contains("relay_selection in "),
+            out.contains("relay_selection in ")
+                || out.contains("relay_selection, under [mesh] in "),
             conditional,
             "{case}: {out}"
         );
@@ -1882,6 +1889,7 @@ fn a_joined_machine_that_becomes_the_coordinator_is_led_to_its_line() {
 fn a_join_never_tells_the_person_to_set_a_pair_that_its_relays_cannot_use() {
     const COVERS_NONE: &str = "given are not saved: that suffix covers none of the relays that \
                                this machine uses.";
+    const NO_RELAY: &str = "given are not saved: this machine uses no relay.";
     const NOT_NEEDED: &str = "given are not saved: this machine uses managed relays, which \
                               need no entitlement address of your own.";
     const ONLY_ONE: &str = "given are not saved: this machine also uses managed relays, and \
@@ -1917,7 +1925,7 @@ fn a_join_never_tells_the_person_to_set_a_pair_that_its_relays_cannot_use() {
             false,
             own_service,
             config_lines::IGNORED_HINT,
-            COVERS_NONE,
+            NO_RELAY,
         ),
     ] {
         let rig = Rig::new();
@@ -1952,16 +1960,258 @@ fn a_join_never_tells_the_person_to_set_a_pair_that_its_relays_cannot_use() {
             let run = run_given(&rig, &text, &given, None);
             run.result.as_ref().unwrap();
             let out = &run.all_output;
-            // Beside earlier settings, a mesh with no relay has the general words.
-            if !(beside && relays.is_empty()) {
-                assert!(out.contains(reason), "{out}");
-            }
+            // Beside earlier settings, a mesh with no relay has words of its own.
+            let reason = if beside && relays.is_empty() {
+                "Join again without the coordinator line."
+            } else {
+                reason
+            };
+            assert!(out.contains(reason), "{out}");
             assert!(out.contains(said), "{reason}, beside {beside}: {out}");
             assert!(!out.contains("set them under"), "{out}");
             assert!(!out.contains(url), "a value is repeated: {out}");
             assert!(run.prompts.is_empty(), "{:?}", run.prompts);
             assert_eq!(std::fs::read(settings_path(&rig)).ok(), earlier);
         }
+    }
+}
+
+/// A form for a coordinator, and the sentence that this machine learns of no change,
+/// are for a config file that names none.
+#[test]
+fn a_join_shows_no_form_where_the_config_file_has_a_coordinator() {
+    let id = proxenos_types::hex(&Member::other(2).endpoint_id);
+    let named = format!("[[mesh.coordinators]]\nendpoint_id = \"{id}\"\nrelay_url = \"{PROD}\"\n");
+    let relays = [relay("eu1", PROD), relay("own", OWN)];
+    for (config, hint, form, way_on) in [
+        (
+            String::new(),
+            String::new(),
+            true,
+            "Join again once that is put right",
+        ),
+        (
+            named.clone(),
+            String::new(),
+            false,
+            "If that is right for this mesh, add no coordinator.",
+        ),
+        (
+            "serve_coordinator = true\n".into(),
+            String::new(),
+            false,
+            "If that is right for this mesh, add no coordinator.",
+        ),
+        (
+            named,
+            coordinator(7, PROD),
+            false,
+            "Join again once that is put right.",
+        ),
+    ] {
+        let rig = Rig::new();
+        rig.config(&config);
+        let run = join_list(&rig, &list(&rig, 1, &relays), &hint);
+        run.result.as_ref().unwrap();
+        let out = &run.all_output;
+        for words in [
+            "[[mesh.coordinators]]",
+            "will not learn of membership changes",
+        ] {
+            assert_eq!(out.contains(words), form, "{config:?}, {words}: {out}");
+        }
+        assert!(out.contains(way_on), "{config:?}: {out}");
+        assert!(out.contains("No settings file is written"), "{out}");
+    }
+}
+
+/// Where the relays in use are the reason, the join names the setting that decides
+/// which they are, with an earlier settings file or without.
+#[test]
+fn a_join_refused_for_the_relays_in_use_names_relay_selection() {
+    let selected = "relay_selection = [\"own\"]\n";
+    for (config, relays, hint, reason) in [
+        (
+            selected,
+            vec![relay("eu1", PROD), relay("own", OWN)],
+            coordinator(1, PROD),
+            "is not selected",
+        ),
+        (
+            "",
+            vec![relay("eu1", PROD), relay("own", OWN)],
+            coordinator(1, OWN),
+            "another selected relay is",
+        ),
+        (
+            "",
+            vec![relay("eu1", PROD), relay("usw1-1", BETA)],
+            coordinator(1, PROD),
+            "only one entitlement address",
+        ),
+    ] {
+        for beside in [false, true] {
+            let rig = Rig::new();
+            let list = list(&rig, 1, &relays);
+            if beside {
+                rig.config("relay_selection = [\"eu1\"]\n");
+                join_list(&rig, &list, &coordinator(1, PROD))
+                    .result
+                    .unwrap();
+            }
+            rig.config(config);
+            let run = join_list(&rig, &list, &hint);
+            run.result.as_ref().unwrap();
+            let out = &run.all_output;
+            assert!(out.contains(reason), "{out}");
+            assert_eq!(out.contains("stays as it was"), beside, "{out}");
+            let step = format!(
+                "relay_selection, under [mesh] in {}, sets which relays this machine uses; if it is \
+                 not there, the machine uses all of them. Set it and join again",
+                rig.state_dir.join("config.toml").display()
+            );
+            assert_eq!(out.matches(&step).count(), 1, "{reason}, {beside}: {out}");
+        }
+    }
+}
+
+/// As for a ring's pair: the one that the person gave and is told how to set.
+#[test]
+fn a_given_pair_to_set_is_conditional_where_the_join_names_relay_selection() {
+    let relays = [relay("eu1", PROD), relay("own", OWN)];
+    for (hint, only_if) in [
+        (
+            coordinator(1, PROD),
+            "Do the next step only if you do not change relay_selection. ",
+        ),
+        (String::new(), ""),
+    ] {
+        for beside in [false, true] {
+            let rig = Rig::new();
+            rig.config("relay_selection = [\"own\"]\n");
+            let root = rig.root_pub();
+            let list = list(&rig, 1, &relays);
+            if beside {
+                join_list(&rig, &list, &coordinator(1, OWN)).result.unwrap();
+            }
+            let fingerprint = fp(&root);
+            let given = Given {
+                root_fingerprint: Some(&fingerprint),
+                entitlement_url: Some("https://entitlement.example.org"),
+                managed_suffix: Some("relay.example.org"),
+                confirm_entitlement_host: None,
+            };
+            let run = run_given(&rig, &block(&root, &list, &hint), &given, None);
+            run.result.as_ref().unwrap();
+            let out = &run.all_output;
+            assert_eq!(out.contains("stays as it was"), beside, "{out}");
+            assert_eq!(
+                out.contains("relay_selection, under [mesh] in "),
+                !only_if.is_empty(),
+                "{out}"
+            );
+            let step = format!("are not saved. {only_if}If this mesh's relays need them, set them");
+            assert!(out.contains(&step), "{beside}: {out}");
+        }
+    }
+}
+
+/// The earlier settings can name a coordinator on a relay that the list no longer signs.
+/// The step that the join names then replaces them.
+#[test]
+fn a_join_without_the_coordinator_line_replaces_the_settings_of_a_relay_that_is_gone() {
+    let rig = Rig::new();
+    let first = list(&rig, 1, &[relay("eu1", PROD)]);
+    join_list(&rig, &first, &coordinator(1, PROD))
+        .result
+        .unwrap();
+    let earlier = written(&rig).unwrap();
+    assert!(earlier.coordinator.is_some());
+    // proxd has received a list with no relay since.
+    let second = list(&rig, 2, &[]);
+    std::fs::write(rig.path("snapshot.kept.bin"), &second).unwrap();
+
+    let run = join_list(&rig, &second, &coordinator(1, PROD));
+    run.result.as_ref().unwrap();
+    let out = &run.all_output;
+    assert!(
+        out.contains("stays as it was.\nJoin again without the coordinator line.\n"),
+        "{out}"
+    );
+    assert!(!out.contains("once that is put right"), "{out}");
+    assert_eq!(written(&rig).unwrap(), earlier);
+
+    let run = join_list(&rig, &second, "");
+    run.result.as_ref().unwrap();
+    let out = &run.all_output;
+    assert!(out.contains("This mesh's settings are in "), "{out}");
+    let now = written(&rig).unwrap();
+    assert!(
+        now.coordinator.is_none() && now.entitlement.is_none(),
+        "{out}"
+    );
+}
+
+/// Why a pair that was given does not fit: each cause by its own name, and never a step
+/// to set the pair.
+#[test]
+fn a_join_names_the_cause_that_keeps_a_given_pair_from_fitting() {
+    const TWO: &str = "https://two.relay.example.net/";
+    let own = || relay("own", OWN);
+    let two = || relay("two", TWO);
+    for (config, relays, hint, cause) in [
+        (
+            "",
+            vec![],
+            coordinator(1, OWN),
+            "this machine uses no relay.",
+        ),
+        (
+            "relay_selection = [\"two\"]\n",
+            vec![own(), two()],
+            String::new(),
+            "leaves out the relay that the suffix covers.",
+        ),
+        (
+            "relay_selection = [\"none\"]\n",
+            vec![own()],
+            String::new(),
+            "leaves out the relay that the suffix covers.",
+        ),
+        (
+            "",
+            vec![two()],
+            String::new(),
+            "that suffix covers none of the relays that this machine uses.",
+        ),
+        (
+            "",
+            vec![own(), two()],
+            coordinator(1, TWO),
+            "the suffix does not cover the relay of the coordinator.",
+        ),
+    ] {
+        let rig = Rig::new();
+        rig.config(config);
+        let root = rig.root_pub();
+        let list = list(&rig, 1, &relays);
+        let fingerprint = fp(&root);
+        let given = Given {
+            root_fingerprint: Some(&fingerprint),
+            entitlement_url: Some("https://entitlement.example.org"),
+            managed_suffix: Some("relay.example.org"),
+            confirm_entitlement_host: None,
+        };
+        let run = run_given(&rig, &block(&root, &list, &hint), &given, None);
+        run.result.as_ref().unwrap();
+        let out = &run.all_output;
+        assert!(
+            out.contains("The entitlement address and suffix given are not saved: "),
+            "{cause}: {out}"
+        );
+        assert!(out.contains(cause), "{cause}: {out}");
+        assert!(!out.contains("set them under"), "{cause}: {out}");
+        assert!(run.prompts.is_empty(), "{:?}", run.prompts);
     }
 }
 
@@ -1975,7 +2225,7 @@ fn a_pair_of_the_earlier_join_given_again_after_leave_gets_its_answer() {
         (own, "set them under [mesh.entitlement] in "),
         (
             "relay_selection = [\"eu1\"]\n",
-            "that suffix covers none of the relays that this machine uses.",
+            "leaves out the relay that the suffix covers.",
         ),
         ("", "it can have only one entitlement address at a time."),
     ] {

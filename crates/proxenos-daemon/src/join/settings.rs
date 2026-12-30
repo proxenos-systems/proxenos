@@ -22,9 +22,18 @@ pub const THIS_MACHINE: &str = "the coordinator given is this machine";
 /// [`resolve`]'s reason when nothing named a coordinator, as the two files never do.
 pub const NO_COORDINATOR: &str = "the snapshot signs relays but no coordinator was given";
 
-/// [`resolve`]'s reason when the relays in use are of both built-in rings.
+/// [`resolve`]'s reason when a coordinator was named on a mesh with no relay. A join that
+/// names none writes its settings there.
+pub const NO_SIGNED_RELAY: &str = "a coordinator was given, but the snapshot signs no relay";
+
+/// [`resolve`]'s reasons that hang on which relays this machine uses. What the join says
+/// names the setting that decides it.
+pub const NOT_SELECTED: &str =
+    "the coordinator's relay is not selected by this machine's relay_selection";
 pub const BOTH_RINGS: &str = "this machine uses managed beta relays and managed production \
                               relays, and it can have only one entitlement address";
+pub const RING_BESIDE_OWN: &str =
+    "the coordinator's relay is not a managed relay, but another selected relay is";
 
 /// The checked settings, for the join's file.
 #[derive(Debug, Default, PartialEq)]
@@ -82,7 +91,7 @@ pub fn resolve(
         };
     }
     if set.relays().is_empty() {
-        return Err("a coordinator was given, but the snapshot signs no relay".into());
+        return Err(NO_SIGNED_RELAY.into());
     }
     let id = hint.and_then(|hint| decode_hex32(&hint.endpoint_id));
     if id.as_ref() == Some(this_machine) {
@@ -104,17 +113,11 @@ pub fn resolve(
     if !set.contains(&id) {
         return Err("the coordinator given is not a member of the verified snapshot".into());
     }
-    let signed = set.relays().iter().map(|r| r.url.as_str());
-    let Some(relay) = signed
-        .into_iter()
-        .find(|url| same_url(url, &hint.relay_url))
-    else {
+    let Some(relay) = signed_relay(set, hint) else {
         return Err("the coordinator's relay is not one the snapshot signs".into());
     };
     if !effective.contains(&relay) {
-        return Err(
-            "the coordinator's relay is not selected by this machine's relay_selection".into(),
-        );
+        return Err(NOT_SELECTED.into());
     }
     let entitlement = if let Some(ring) = rings.iter().find(|ring| covers(ring, relay)) {
         if given.is_some_and(|given| given != ring) {
@@ -126,9 +129,7 @@ pub fn resolve(
         }
         Some(ring.clone())
     } else if rings.iter().any(in_use) {
-        return Err(
-            "the coordinator's relay is not a managed relay, but another selected relay is".into(),
-        );
+        return Err(RING_BESIDE_OWN.into());
     } else {
         if given.is_some_and(|given| !covers(given, relay)) {
             return Err("the coordinator's relay is not under the suffix given".into());
@@ -142,6 +143,12 @@ pub fn resolve(
         }),
         entitlement,
     })
+}
+
+/// The signed list's own spelling of the coordinator's relay.
+fn signed_relay<'a>(set: &'a AuthorizedSet, hint: &CoordinatorHint) -> Option<&'a str> {
+    let mut signed = set.relays().iter().map(|r| r.url.as_str());
+    signed.find(|url| same_url(url, &hint.relay_url))
 }
 
 fn covers(pair: &Entitlement, url: &str) -> bool {
@@ -160,8 +167,15 @@ fn relays_in_use<'a>(set: &'a AuthorizedSet, relay_selection: Option<&[String]>)
 /// What a join that writes no settings says of the pair that the person gave.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UnsavedPair {
-    /// Its suffix covers no relay that this machine uses.
+    /// This machine uses no relay.
+    NoRelay,
+    /// Its suffix covers a signed relay, which `relay_selection` leaves out.
+    NotSelected,
+    /// Its suffix covers no signed relay.
     CoversNone,
+    /// It covers a relay that this machine uses, but not that of the coordinator, which is
+    /// another machine.
+    NotCoordinators,
     /// It covers a relay of a built-in ring, and the pair in force serves a relay of that
     /// ring: no address of the person's own is needed.
     NotNeeded,
@@ -230,8 +244,10 @@ pub fn ring_pair_to_set(
 pub fn unsaved_pair(
     set: &AuthorizedSet,
     relay_selection: Option<&[String]>,
+    hint: Option<&CoordinatorHint>,
     given: &Entitlement,
     in_force: &crate::entitlement::Settings,
+    this_machine: &[u8; 32],
 ) -> UnsavedPair {
     let in_use = relays_in_use(set, relay_selection);
     let rings = crate::entitlement::built_in_pairs();
@@ -244,11 +260,23 @@ pub fn unsaved_pair(
         .any(|url| on_a_ring(url) && serves(in_force, url));
     let (covered, left_out): (Vec<&str>, Vec<&str>) =
         in_use.into_iter().partition(|url| covers(given, url));
+    // This machine as the coordinator saves no pair at all, whichever relay it named.
+    let coordinators = hint
+        .filter(|hint| decode_hex32(&hint.endpoint_id).as_ref() != Some(this_machine))
+        .and_then(|hint| signed_relay(set, hint));
     if covered.is_empty() {
-        UnsavedPair::CoversNone
+        if set.relays().iter().any(|relay| covers(given, &relay.url)) {
+            UnsavedPair::NotSelected
+        } else if left_out.is_empty() {
+            UnsavedPair::NoRelay
+        } else {
+            UnsavedPair::CoversNone
+        }
     } else if !covered.iter().any(on_a_ring) {
         if left_out.iter().any(on_a_ring) {
             UnsavedPair::OnlyOne
+        } else if coordinators.is_some_and(|relay| left_out.contains(&relay)) {
+            UnsavedPair::NotCoordinators
         } else {
             UnsavedPair::MayBeNeeded
         }
