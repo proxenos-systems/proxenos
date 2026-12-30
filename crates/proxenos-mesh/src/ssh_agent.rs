@@ -175,7 +175,8 @@ pub const AGENT_MAX_INNER_MESSAGE_LEN: usize = 262_144;
 /// and expiry ends THAT STREAM ONLY — a broken stream is not authority to
 /// close a connection.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
-// A dial under this bound must not outlast the accept side's handshake deadline.
+// A dial under this bound must not outlast the accept side's handshake deadline;
+// by relay to a seat it can (`SEAT_RELAYED_HANDSHAKE_DEADLINE`).
 const _: () =
     assert!(FIRST_FRAME_TIMEOUT.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 

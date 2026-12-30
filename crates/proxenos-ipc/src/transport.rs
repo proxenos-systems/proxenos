@@ -1014,6 +1014,8 @@ enum SourceGate {
     LeaveUnanswered,
     /// Every handshake slot is held: no answer, and no handshake.
     Full,
+    /// A direct dial while [`MAX_DIRECT_HANDSHAKES`] are held: the same.
+    DirectFull,
 }
 
 /// One place of a source's share, for a handshake and its connection; released
@@ -1154,8 +1156,8 @@ struct HandshakeShares {
 ///
 /// `unproven` is not 0, though that would leave forged addresses no slot: a
 /// member that dials by relay and directly at once, and is asked for the
-/// proof, leaves a handshake that only [`INBOUND_HANDSHAKE_DEADLINE`] ends each
-/// time (measured at iroh 1.7.0 by agora's `door_slots_measure`).
+/// proof, leaves a handshake that only its deadline ends each time (measured at
+/// iroh 1.7.0 by agora's `door_slots_measure`).
 const SEAT_HANDSHAKE_SHARES: HandshakeShares = HandshakeShares {
     unproven: 32,
     per_source: 8,
@@ -1209,7 +1211,12 @@ struct HandshakeCounts {
 impl HandshakeCounts {
     /// Every handshake that holds a slot, wherever it came from.
     fn all(&self) -> usize {
-        self.unproven + self.proven.values().sum::<usize>() + self.relayed.values().sum::<usize>()
+        self.direct() + self.relayed.values().sum::<usize>()
+    }
+
+    /// Those that came directly.
+    fn direct(&self) -> usize {
+        self.unproven + self.proven.values().sum::<usize>()
     }
 }
 
@@ -1237,12 +1244,12 @@ struct HandshakePlace {
 }
 
 impl HandshakePlace {
-    /// Counts a dial from `from`, or says why `shares`, or the share of one
-    /// relayed endpoint id or of its mesh, turns it away. `meshes` is asked only
-    /// once the id's share has room: on a hosted relay it walks every slot, and a
-    /// dial over its share must not cost that. A dial that several of them let in
-    /// is counted in the one that holds the fewest: so a mesh that lists another's
-    /// machine takes nothing from that machine.
+    /// Counts a dial from `from`, or says why `shares`, the direct dials' part of
+    /// the slots, or the share of one relayed endpoint id or of its mesh, turns it
+    /// away. `meshes` is asked only once the id's share has room: on a hosted relay
+    /// it walks every slot, and a dial over its share must not cost that. A dial
+    /// that several of them let in is counted in the one that holds the fewest: so
+    /// a mesh that lists another's machine takes nothing from that machine.
     fn take(
         counts: &Arc<Mutex<HandshakeCounts>>,
         from: DialedFrom,
@@ -1253,6 +1260,14 @@ impl HandshakePlace {
         let mut held = counts.lock().unwrap_or_else(PoisonError::into_inner);
         let mut mesh = None;
         let share = |of: fn(HandshakeShares) -> usize| shares.map_or(usize::MAX, of);
+        // Asked before a direct dial's own share: a refusal would end the dial,
+        // and a proof of its address would find no slot either.
+        if !matches!(from, DialedFrom::Relayed(_))
+            && relayed_per_id.is_some()
+            && held.direct() >= MAX_DIRECT_HANDSHAKES
+        {
+            return Err(SourceGate::DirectFull);
+        }
         match from {
             DialedFrom::Unproven => {
                 if held.unproven >= share(|s| s.unproven) {
@@ -1345,6 +1360,16 @@ const COORDINATOR_RELAYED_PER_MESH: usize = 16;
 /// view names a mesh.
 const LAST_SLOTS_FOR_NEW_MESHES: usize = 16;
 
+/// Handshake slots that direct dials may hold together on an endpoint that takes
+/// dials by relay: a seat's or a coordinator's, whether or not a relay is set. The
+/// rest of [`MAX_INFLIGHT_HANDSHAKES`] is for dials by relay, which may use all of
+/// them. Such a dial takes a slot only if the membership view admits the id that
+/// the relay names. The snapshot door is on no relay and has no such part. A
+/// choice, not a measurement.
+///
+/// Past it a direct dial is left unanswered, as when every slot is held.
+const MAX_DIRECT_HANDSHAKES: usize = 48;
+
 /// Where an endpoint's IP sockets bind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindAddr {
@@ -1363,7 +1388,8 @@ pub enum BindAddr {
 /// head-of-line-blocking admissions. A seat shares the slots out by source
 /// ([`SEAT_HANDSHAKE_SHARES`]), and dials that come over a relay have shares of
 /// their own ([`SEAT_RELAYED_PER_ID`], [`COORDINATOR_RELAYED_PER_ID`],
-/// [`COORDINATOR_RELAYED_PER_MESH`]).
+/// [`COORDINATOR_RELAYED_PER_MESH`]). On both, direct dials together hold no more
+/// than [`MAX_DIRECT_HANDSHAKES`].
 ///
 /// A handshake that ended can keep its slot a while longer
 /// ([`ENDED_HANDSHAKE_HOLD`]) and counts here too. While all slots are held, a
@@ -1387,10 +1413,12 @@ const ENDED_HANDSHAKE_HOLD: Duration = Duration::from_secs(3);
 /// The value is a stated reason, not a measurement: it equals proxenos-mesh's
 /// `DIAL_BOUND`, the bound every outbound proxenos redial runs under (presence
 /// and coordinator alike), and an accept-side window opens no earlier than the
-/// dial it answers, so an honest proxenos dial that is still trying when the
-/// deadline fires has nothing left to wait for. proxenos-mesh asserts at
-/// compile time that its dial bound, and each per-call dial bound (stoa, ssh,
-/// ssh-agent, inference), is not above this.
+/// dial it answers, so an honest proxenos dial, directly or to a relay's
+/// coordinator, that is still trying when the deadline fires has nothing left to
+/// wait for.
+/// proxenos-mesh asserts at compile time that its dial bound, and each per-call
+/// dial bound (stoa, keryx, ssh, ssh-agent, inference), is not above this. By relay to
+/// a seat a handshake has less time (`SEAT_RELAYED_HANDSHAKE_DEADLINE`).
 ///
 /// It bounds how long ONE handshake goes on (its slot can come back a little
 /// later, `ENDED_HANDSHAKE_HOLD`), not how many new handshakes a peer opens: a
@@ -1400,9 +1428,19 @@ const ENDED_HANDSHAKE_HOLD: Duration = Duration::from_secs(3);
 /// endpoint id or one mesh has by relay.
 pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
 
+/// The same at a seat for a handshake whose first message came by relay. A choice,
+/// not a measurement: a member that dials by relay and directly at once can leave
+/// its relayed copy unfinished, and that copy holds a slot until this ends it.
+///
+/// It is below proxenos-mesh's dial bounds on purpose. An honest dial by relay can
+/// take longer on a very slow or lossy way, and then fails: a standing connection
+/// is dialed again by itself, a single call can return an error.
+const SEAT_RELAYED_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
+
 /// The least time between two of one endpoint's lines that every handshake
-/// slot is held, and between two on relayed dials left unanswered: whoever
-/// fills the slots must not choose how fast the log grows.
+/// slot, or the direct dials' part of them, is held, and between two on relayed
+/// dials left unanswered: whoever fills the slots must not choose how fast the log
+/// grows.
 const FULL_SLOTS_LINE_EVERY: Duration = Duration::from_secs(60);
 
 /// Writes such a line where the endpoint's operator reads it: a seat's (one that
@@ -1425,10 +1463,11 @@ fn full_slots_line_due(last: Option<Instant>, now: Instant) -> bool {
 }
 
 /// The handshakes in flight, the slots that ended ones still hold (in the order
-/// they come back), when the line that every slot is held was last written, and
-/// the same for the line on relayed dials left unanswered, with the number of
-/// attempts left so since: a dial counts again each time it sends again, and can
-/// count twice for one flight (see [`SourceCap::refused`]).
+/// they come back), when the line that every slot, or the direct dials' part of
+/// them, is held was last written, and the same for the line on relayed dials left
+/// unanswered, with the number of attempts left so since: a dial counts again each
+/// time it sends again, and can count twice for one flight (see
+/// [`SourceCap::refused`]).
 #[derive(Default)]
 struct Inflight {
     handshakes: FuturesUnordered<InflightHandshake>,
@@ -1705,14 +1744,15 @@ pub struct IrohTransport {
     // un-polled iroh `Incoming` makes no handshake progress, so awaiting them
     // one at a time would serialize every admission behind the slowest peer.
     // The QUIC idle timeout does not bound a handshake a peer keeps from
-    // completing; each one ends by `INBOUND_HANDSHAKE_DEADLINE` instead. The
-    // slots that ended ones keep (`ENDED_HANDSHAKE_HOLD`) are here too. Behind a
-    // tokio Mutex: concurrent `accept` callers serialize, which matches the
-    // one-accept-loop usage.
+    // completing; each one ends by `INBOUND_HANDSHAKE_DEADLINE` or
+    // `SEAT_RELAYED_HANDSHAKE_DEADLINE` instead. The slots that ended ones keep
+    // (`ENDED_HANDSHAKE_HOLD`) are here too. Behind a tokio Mutex: concurrent
+    // `accept` callers serialize, which matches the one-accept-loop usage.
     inflight: tokio::sync::Mutex<Inflight>,
-    // Where those came from: what `handshake_shares`, `relayed_per_id` and the
-    // shares by mesh limit, and what the line that every slot is held reports.
-    // Never held across an await.
+    // Where those came from: what `MAX_DIRECT_HANDSHAKES`, `handshake_shares`,
+    // `relayed_per_id` and the shares by mesh limit, and what the line that
+    // every slot, or the direct dials' part of them, is held reports. Never
+    // held across an await.
     handshake_counts: Arc<Mutex<HandshakeCounts>>,
     // Serializes rebinds. The supervisor's ordered relay-op executor is the
     // one production caller, so this is belt-and-suspenders — but two
@@ -2476,16 +2516,22 @@ impl MeshTransport for IrohTransport {
                                     (place, SourceGate::Take(source)) => {
                                         #[cfg(test)]
                                         self.handshakes_started.fetch_add(1, Ordering::Relaxed);
-                                        let handshake = tokio::time::timeout(
-                                            self.handshake_deadline(),
-                                            incoming.into_future(),
-                                        );
                                         let relay_named = match &addr {
                                             IncomingAddr::Relay { endpoint_id, .. } => {
                                                 Some(*endpoint_id)
                                             }
                                             _ => None,
                                         };
+                                        let seat = self.recipe.handshake_shares.is_some();
+                                        let deadline = if seat && relay_named.is_some() {
+                                            SEAT_RELAYED_HANDSHAKE_DEADLINE
+                                        } else {
+                                            self.handshake_deadline()
+                                        };
+                                        let handshake = tokio::time::timeout(
+                                            deadline,
+                                            incoming.into_future(),
+                                        );
                                         let counted = self.handshakes_counted.clone();
                                         inflight.push(Box::pin(async move {
                                             let outcome = handshake.await;
@@ -2505,29 +2551,43 @@ impl MeshTransport for IrohTransport {
                                             }
                                         }));
                                         let now = Instant::now();
-                                        if inflight.len() + held.len() == MAX_INFLIGHT_HANDSHAKES
+                                        let (unproven, proven, relayed) = {
+                                            let counts = self
+                                                .handshake_counts
+                                                .lock()
+                                                .unwrap_or_else(PoisonError::into_inner);
+                                            (
+                                                counts.unproven,
+                                                counts.proven.values().sum::<usize>(),
+                                                counts.relayed.values().sum::<usize>(),
+                                            )
+                                        };
+                                        let every_slot =
+                                            inflight.len() + held.len() == MAX_INFLIGHT_HANDSHAKES;
+                                        let direct_part = self.recipe.relayed_per_id.is_some()
+                                            && unproven + proven == MAX_DIRECT_HANDSHAKES;
+                                        if (every_slot || direct_part)
                                             && full_slots_line_due(*full_line_at, now)
                                         {
                                             *full_line_at = Some(now);
-                                            let (unproven, proven, relayed) = {
-                                                let counts = self
-                                                    .handshake_counts
-                                                    .lock()
-                                                    .unwrap_or_else(PoisonError::into_inner);
-                                                (
-                                                    counts.unproven,
-                                                    counts.proven.values().sum::<usize>(),
-                                                    counts.relayed.values().sum::<usize>(),
-                                                )
-                                            };
                                             // Counts only: no address and no peer id.
-                                            warn_on_slots!(
-                                                self.recipe.handshake_shares.is_some(),
-                                                unproven,
-                                                proven,
-                                                relayed,
-                                                "every inbound mesh handshake slot is held; new connections are left unanswered until one frees"
-                                            );
+                                            if every_slot {
+                                                warn_on_slots!(
+                                                    seat,
+                                                    unproven,
+                                                    proven,
+                                                    relayed,
+                                                    "every inbound mesh handshake slot is held; new connections are left unanswered until one frees"
+                                                );
+                                            } else {
+                                                warn_on_slots!(
+                                                    seat,
+                                                    unproven,
+                                                    proven,
+                                                    relayed,
+                                                    "every inbound mesh handshake slot for direct connections is held; new direct connections are left unanswered until one frees"
+                                                );
+                                            }
                                         }
                                     }
                                     (_, SourceGate::Retry) => {
@@ -2544,6 +2604,10 @@ impl MeshTransport for IrohTransport {
                                     }
                                     (_, SourceGate::Full) => {
                                         tracing::debug!("mesh inbound dial left unanswered: every handshake slot is held");
+                                        incoming.ignore();
+                                    }
+                                    (_, SourceGate::DirectFull) => {
+                                        tracing::debug!("mesh inbound dial left unanswered: every handshake slot for direct dials is held");
                                         incoming.ignore();
                                     }
                                     (_, SourceGate::LeaveUnanswered) => {
@@ -5736,10 +5800,11 @@ mod tests {
     /// Owed release-readiness/t13/109: an endpoint whose handshake slots are
     /// all held says so at WARN, with counts and no address, and does not say
     /// it again when they fill again within the minute. Stalled dials fill the
-    /// slots, a shortened deadline ends them, and once every slot has come back
+    /// slots, a shortened deadline ends them, and once every slot is given back
     /// as many dials fill them a second time. The endpoint is a seat's, its
-    /// shares as wide as the slots, so that one address can hold them all; a
-    /// relay box's line is pinned in agora's `relay_shares`.
+    /// shares as wide as the slots and with no part set aside for relayed dials,
+    /// so that one address can hold them all; a relay box's line is pinned in
+    /// agora's `relay_shares`.
     /// The proven and relayed counts are not exercised here.
     #[tokio::test]
     async fn an_endpoint_whose_handshake_slots_are_all_held_says_so() {
@@ -5769,16 +5834,27 @@ mod tests {
             .find(|addr| addr.is_ipv4())
             .expect("a loopback v4 socket");
         server.handshake_deadline = Duration::from_secs(2);
+        server.recipe.relayed_per_id = None;
         let server = Arc::new(server);
-        let accept_loop = {
+        // So that each filling's are held together, however slowly they come.
+        *server.ended_handshake_hold.lock().unwrap() = Duration::from_secs(60);
+        let accepts = || {
             let server = server.clone();
             tokio::spawn(async move { while server.accept().await.is_ok() {} })
         };
+        let mut accept_loop = accepts();
+        let said = || lines.with("every inbound mesh handshake slot is held");
         for filling in 1..=2 {
-            slots_come_back(&server).await;
             if filling == 2 {
-                // So that all of these are held together, however slowly they come.
-                *server.ended_handshake_hold.lock().unwrap() = Duration::from_secs(60);
+                until("the first filling's handshakes have ended", || {
+                    let by_deadline = server.handshakes_expired.load(Ordering::Relaxed);
+                    server.handshakes_counted() as usize + by_deadline == MAX_INFLIGHT_HANDSHAKES
+                })
+                .await;
+                accept_loop.abort();
+                let _ = accept_loop.await;
+                server.inflight.lock().await.held.clear();
+                accept_loop = accepts();
             }
             let dials = filling * MAX_INFLIGHT_HANDSHAKES;
             let (_rig, mut passed) = stalled_dialers(MAX_INFLIGHT_HANDSHAKES, false, id, v4).await;
@@ -5801,12 +5877,13 @@ mod tests {
                 count >= dials,
                 "never: the slots filled {filling} times: {count} of {dials} handshakes started"
             );
+            until("every slot is held and the log says so", || {
+                server.handshake_counts.lock().unwrap().all() == MAX_INFLIGHT_HANDSHAKES
+                    && !said().is_empty()
+            })
+            .await;
         }
-        until("every slot is held a second time", || {
-            server.handshake_counts.lock().unwrap().all() == MAX_INFLIGHT_HANDSHAKES
-        })
-        .await;
-        let said = lines.with("every inbound mesh handshake slot is held");
+        let said = said();
         assert_eq!(said.len(), 1, "one line for two fillings: {said:?}");
         assert!(said[0].contains(" WARN mesh: "), "{said:?}");
         assert!(
@@ -5929,6 +6006,53 @@ mod tests {
             held.push(place.unwrap_or_else(|_| panic!("dial {n} of another id")));
         }
         assert_eq!(in_flight(&counts), (32, 8, MAX_INFLIGHT_HANDSHAKES));
+    }
+
+    /// Direct dials together, proven or not, hold 48 of the 64 slots, and the next
+    /// is left unanswered whatever its own share says; relayed ones still get the
+    /// other 16. A place given back lets a direct dial in again, one that a relayed
+    /// dial gives back does not. An endpoint with no share for relayed ids, the
+    /// snapshot door's, has no such part.
+    #[test]
+    fn direct_dials_hold_no_more_than_their_part_of_the_slots() {
+        let source = |n: u8| DialedFrom::Proven(IpAddr::V4(Ipv4Addr::new(203, 0, 113, n)));
+        for shares in [Some(SEAT_HANDSHAKE_SHARES), None] {
+            let counts = Arc::default();
+            let take = |from| {
+                HandshakePlace::take(&counts, from, shares, Some(SEAT_RELAYED_PER_ID), Vec::new)
+            };
+            let mut held = Vec::new();
+            for n in 1..=48u8 {
+                let from = match n {
+                    1..=32 => DialedFrom::Unproven,
+                    _ => source(n.div_ceil(8)),
+                };
+                held.push(take(from).unwrap_or_else(|_| panic!("direct dial {n}")));
+            }
+            // The first is over the share of the unproven, the second over its
+            // source's, the third over none.
+            for from in [DialedFrom::Unproven, source(5), source(99)] {
+                assert!(
+                    matches!(take(from), Err(SourceGate::DirectFull)),
+                    "{from:?}, {shares:?}"
+                );
+            }
+            let mut relayed = Vec::new();
+            for n in 1..=16 {
+                let place = take(DialedFrom::Relayed(Some([7; 32])));
+                relayed.push(place.unwrap_or_else(|_| panic!("relayed dial {n}")));
+            }
+            assert_eq!(in_flight(&counts), (32, 16, 16));
+            relayed.pop();
+            assert!(matches!(take(source(99)), Err(SourceGate::DirectFull)));
+            held.pop();
+            assert!(take(source(99)).is_ok(), "a place given back, {shares:?}");
+        }
+
+        let counts = Arc::default();
+        let door = || HandshakePlace::take(&counts, DialedFrom::Unproven, None, None, Vec::new);
+        let held: Vec<_> = (0..MAX_INFLIGHT_HANDSHAKES).map(|_| door()).collect();
+        assert!(held.iter().all(Result::is_ok), "the snapshot door's");
     }
 
     /// One endpoint id holds as many relayed handshakes as its share, and its next
@@ -6337,8 +6461,8 @@ mod tests {
     }
 
     /// While every slot is held a dial is left unanswered: it does not wait in the
-    /// endpoint's queue, and it is not refused. Eight dialers whose forwarders pass
-    /// one datagram and an honest one come while 64 ended handshakes keep the slots;
+    /// endpoint's queue, and it is not refused. Dialers whose forwarders pass one
+    /// datagram and an honest one come while 64 ended handshakes keep the slots;
     /// once those are back only the honest one is taken, since it sends again.
     #[tokio::test]
     async fn a_dial_that_finds_every_slot_held_is_left_unanswered() {
@@ -6360,25 +6484,33 @@ mod tests {
         let mut rig = CapRig::around(Arc::new(server), Arc::default());
         rig.keeps_slots_for_a_minute();
         let (id, v4) = (rig.server.local_id(), rig.server.bound_sockets()[0]);
-        let ended = |n| {
-            let server = rig.server.clone();
-            move || server.handshakes_expired.load(Ordering::Relaxed) == n
-        };
+        let ended = || rig.server.handshakes_expired.load(Ordering::Relaxed);
+        // Each time more than are needed: the way to the server may lose a dial's one
+        // datagram.
         let (_first, _passed) = stalled_dialers(8, false, id, v4).await;
-        until("eight slots are kept by ended handshakes", ended(8)).await;
-        let (_rest, _passed) = stalled_dialers(MAX_INFLIGHT_HANDSHAKES - 8, false, id, v4).await;
-        until(
-            "every slot is kept by an ended handshake",
-            ended(MAX_INFLIGHT_HANDSHAKES),
-        )
+        until("four slots are kept by ended handshakes", || ended() >= 4).await;
+        let (_rest, _passed) = stalled_dialers(MAX_INFLIGHT_HANDSHAKES, false, id, v4).await;
+        until("every slot is kept by an ended handshake", || {
+            ended() == MAX_INFLIGHT_HANDSHAKES
+        })
         .await;
         // Never 64 in flight at once: the line counts the kept slots too.
         let full = lines.with("every inbound mesh handshake slot is held");
         assert_eq!(full.len(), 1, "{full:?}");
 
-        let unanswered = || lines.with("left unanswered: every handshake slot is held");
-        let (_over, _passed) = stalled_dialers(8, false, id, v4).await;
-        until("the eight are left unanswered", || unanswered().len() == 8).await;
+        let unanswered = || {
+            let line = "left unanswered: every handshake slot is held";
+            lines.with(line).len()
+        };
+        let before = unanswered();
+        let (_over, _passed) = stalled_dialers(16, false, id, v4).await;
+        until("eight more are left unanswered", || {
+            unanswered() >= before + 8
+        })
+        .await;
+        // The rest of them are here by then, so the next one is the honest one.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let before = unanswered();
         let honest = tokio::spawn(async move {
             let client = raw_stranger_endpoint(random_secret()).await;
             let addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&id).unwrap());
@@ -6386,7 +6518,7 @@ mod tests {
             let conn = tokio::time::timeout(Duration::from_secs(40), dial).await;
             (client, conn)
         });
-        until("so is the honest one", || unanswered().len() > 8).await;
+        until("so is the honest one", || unanswered() > before).await;
         rig.gives_the_kept_slots_back().await;
         let (_client, conn) = honest.await.unwrap();
         let _honest = conn
@@ -6401,6 +6533,85 @@ mod tests {
             rig.server.recipe.source_cap.refused(),
             0,
             "no answer at all"
+        );
+    }
+
+    /// The same on a seat once direct dials hold their 48 slots, ended ones
+    /// included: the next ones are left unanswered, neither asked for a proof nor
+    /// refused, and the log says once that it is their part that is held. An honest
+    /// dial sends again and gets in when a slot is back.
+    #[tokio::test]
+    async fn a_direct_dial_past_the_direct_part_is_left_unanswered_and_the_log_says_so() {
+        let mut server = IrohTransport::bind_at(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::with_view(Arc::new(CountingView::default())),
+            BindAddr::Exactly(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+            None,
+            SourceCap::off(),
+            Some(HandshakeShares {
+                unproven: MAX_DIRECT_HANDSHAKES,
+                ..SEAT_HANDSHAKE_SHARES
+            }),
+        )
+        .await
+        .unwrap();
+        server.handshake_deadline = Duration::from_secs(2);
+        let lines = Lines::default();
+        let _guard = lines.capture(tracing::Level::DEBUG);
+        let mut rig = CapRig::around(Arc::new(server), Arc::default());
+        rig.keeps_slots_for_a_minute();
+        let (id, v4) = (rig.server.local_id(), rig.server.bound_sockets()[0]);
+        // More than are needed: the way to the seat may lose a dial's one datagram.
+        let (_stalled, _passed) = stalled_dialers(MAX_DIRECT_HANDSHAKES + 8, false, id, v4).await;
+        until("the direct part is kept by ended handshakes", || {
+            rig.server.handshakes_expired.load(Ordering::Relaxed) == MAX_DIRECT_HANDSHAKES
+        })
+        .await;
+
+        let unanswered = || {
+            let line = "left unanswered: every handshake slot for direct dials is held";
+            lines.with(line).len()
+        };
+        let before = unanswered();
+        let (_over, _passed) = stalled_dialers(16, false, id, v4).await;
+        until("eight more are left unanswered", || {
+            unanswered() >= before + 8
+        })
+        .await;
+        // The rest of them are here by then, so the next one is the honest one.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let before = unanswered();
+        let honest = tokio::spawn(async move {
+            let client = raw_stranger_endpoint(random_secret()).await;
+            let addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&id).unwrap());
+            let dial = client.connect(addr.with_ip_addr(v4), ALPN);
+            let conn = tokio::time::timeout(Duration::from_secs(40), dial).await;
+            (client, conn)
+        });
+        until("so is the honest one", || unanswered() > before).await;
+        let cap = &rig.server.recipe.source_cap;
+        assert_eq!((cap.retried(), cap.refused()), (0, 0), "no answer at all");
+        let part = lines.with("every inbound mesh handshake slot for direct connections is held");
+        assert_eq!(part.len(), 1, "{part:?}");
+        assert!(part[0].contains(" WARN mesh: "), "{part:?}");
+        assert!(
+            part[0].contains("unproven=48 proven=0 relayed=0"),
+            "{part:?}"
+        );
+        assert!(!part[0].contains("127.0.0.1"), "{part:?}");
+        let every = lines.with("every inbound mesh handshake slot is held");
+        assert_eq!(every, Vec::<String>::new(), "16 are free");
+
+        rig.gives_the_kept_slots_back().await;
+        let (_client, conn) = honest.await.unwrap();
+        let _honest = conn
+            .expect("the dial ends")
+            .expect("it gets in once a slot is back");
+        assert_eq!(
+            rig.server.handshakes_started.load(Ordering::Relaxed),
+            MAX_DIRECT_HANDSHAKES + 1
         );
     }
 

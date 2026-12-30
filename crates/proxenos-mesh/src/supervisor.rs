@@ -5932,6 +5932,8 @@ impl SupervisorCore {
 /// would hang is still open). Past the bound the attempt counts as a failure and the
 /// caller's backoff re-dials.
 pub(crate) const DIAL_BOUND: Duration = Duration::from_secs(30);
+// A dial under this bound must not outlast the accept side's handshake deadline;
+// by relay to a seat it can (`SEAT_RELAYED_HANDSHAKE_DEADLINE`).
 const _: () = assert!(DIAL_BOUND.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 
 /// How long a stopping seat's leaf tasks have to end before they are aborted.

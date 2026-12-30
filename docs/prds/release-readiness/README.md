@@ -266,6 +266,8 @@ outside user reaches runs a build that holds it.
   *(2026-12-27: since 2026-12-26 (#1111, rr-t13-109-slots-2) dials that come over
   a relay have shares of the slots, on a seat and on a relay's coordinator. The
   closed port covers the direct dials there.)*
+  *(2026-12-29: direct dials together now hold at most 48 of the 64 slots, on a seat and on a
+  relay's coordinator (rr-operator-3559).)*
 - **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
   an outside tester gets: a mesh member with no capability key, such as a
   relay coordinator, is limited to coordination. It does not gate internal

@@ -772,7 +772,8 @@ where
 /// parity). A wedged peer must not park either end. Module-local: inference's
 /// constant is module-private by the same reasoning.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
-// A dial under this bound must not outlast the accept side's handshake deadline.
+// A dial under this bound must not outlast the accept side's handshake deadline;
+// by relay to a seat it can (`SEAT_RELAYED_HANDSHAKE_DEADLINE`).
 const _: () =
     assert!(FIRST_FRAME_TIMEOUT.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 

@@ -9,7 +9,7 @@
 //! the flight's datagrams, and iroh-relay's client then sends them over the
 //! rig's relay under a member's login.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -160,7 +160,7 @@ pub(crate) fn journal_lines(captured: &crate::Captured, what: &str) -> Vec<Strin
 
 /// Sends `flights` to the coordinator over the relay as `seed`'s endpoint,
 /// logged in with `token`, and finishes none.
-async fn stall(url: &str, seed: u8, token: &str, flights: Vec<Vec<Vec<u8>>>) -> Login {
+pub(crate) async fn stall(url: &str, seed: u8, token: &str, flights: Vec<Vec<Vec<u8>>>) -> Login {
     let mut login = Login::open(url, seed, token).await;
     for datagram in flights.into_iter().flatten() {
         login.send(&datagram).await;
@@ -440,8 +440,23 @@ async fn a_finished_handshake_under_the_relays_key_gives_its_place_back_at_once(
     );
     assert!(!rig.registry.is_member(&id(0x71)), "rig: nobody's member");
     let carrier = Carrier::start(&rig, 0x71, &token_for(&warming)).await;
-    for _ in 0..12 {
-        is_let_in(&carrier, 0x71).await;
+    let mut round = 0;
+    let mut in_time = false;
+    while !in_time {
+        round += 1;
+        assert!(
+            round <= 10,
+            "rig: these four dials take three seconds each time"
+        );
+        let began = tokio::time::Instant::now();
+        for nth in 1..=12 {
+            is_let_in(&carrier, 0x71).await;
+            if nth == 4 {
+                // Else the first one's place, had it been kept, could be back
+                // before the fifth asks for it.
+                in_time = began.elapsed() < Duration::from_secs(3);
+            }
+        }
     }
     let unanswered = journal_lines(&captured, "relayed dials left unanswered");
     assert_eq!(unanswered, Vec::<String>::new());
@@ -481,26 +496,30 @@ async fn half_a_first_flight_holds_a_place_until_the_other_half_comes() {
 async fn a_mesh_at_its_share() -> (Rig, MeshRoot, IrohTransport, Arc<IrohTransport>, Vec<Login>) {
     let mut rig = Rig::start().await;
     let crowd = MeshRoot::generate();
-    let members = [
-        (id(COORD_SEED), COORD_DEV),
-        (id(OTHER_SEED), JOINER_DEV),
-        (id(0x40), "00000000-0000-4000-8000-000000000040"),
-        (id(0x41), "00000000-0000-4000-8000-000000000041"),
-        (id(0x42), "00000000-0000-4000-8000-000000000042"),
-        (id(0x43), "00000000-0000-4000-8000-000000000043"),
-    ];
+    let seeds = 0x40..0x50;
+    let devs: Vec<_> = seeds
+        .clone()
+        .map(|seed| format!("00000000-0000-4000-8000-0000000000{seed:02x}"))
+        .collect();
+    let mut members = vec![(id(COORD_SEED), COORD_DEV), (id(OTHER_SEED), JOINER_DEV)];
+    members.extend(seeds.clone().map(id).zip(devs.iter().map(String::as_str)));
     seed(&rig, &crowd, &members);
     let coordinator = rig.coordinator(RELAYED).await;
     on_relay(&coordinator).await;
     let token = token_for(&crowd);
     let honest = seat_of(&rig, OTHER_SEED, &token).await;
-    let mut flights = first_flights(16).await;
     let mut stalled = Vec::new();
-    for seed in 0x40..=0x43 {
-        let own = flights.split_off(flights.len() - 4);
-        stalled.push(stall(&rig.url, seed, &token, own).await);
+    for (seed, flight) in seeds.zip(first_flights(16).await) {
+        stalled.push(stall(&rig.url, seed, &token, vec![flight]).await);
     }
     tokio::time::sleep(Duration::from_secs(1)).await;
+    // A dial is answered only once it holds its slot.
+    until("every stalled dial is answered", || {
+        stalled
+            .iter()
+            .all(|login| login.answered.load(Ordering::Relaxed) > 0)
+    })
+    .await;
     (rig, crowd, honest, coordinator, stalled)
 }
 
@@ -574,24 +593,76 @@ async fn the_journal_says_that_relayed_dials_were_left_unanswered() {
     rig.stop().await;
 }
 
-/// The relay box's journal says when every handshake slot is held, with the
-/// counts by where the dials came from, and names no endpoint. Direct dials fill
-/// them: over the relay, one mesh cannot.
+/// `endpoint`'s IPv4 address on loopback.
+pub(crate) fn direct_address(endpoint: &IrohTransport) -> SocketAddr {
+    let bound = endpoint.bound_sockets();
+    *(bound.iter().find(|addr| addr.is_ipv4())).expect("a loopback v4 socket")
+}
+
+/// Sends `count` first flights straight to `at`, and finishes none.
+pub(crate) async fn stall_directly(at: SocketAddr, count: usize) {
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    for datagram in first_flights(count).await.into_iter().flatten() {
+        socket.send_to(&datagram, at).await.unwrap();
+    }
+}
+
+/// As many direct dials as there are slots, none of them finished, hold only their
+/// part, and the relay box's journal says so once. A member that has the relay
+/// alone is served at once, and so is one that dials directly and by relay
+/// together: its direct copy is left unanswered and its relayed one is not.
 #[tokio::test]
-async fn the_journal_says_that_every_handshake_slot_is_held() {
+async fn direct_dials_leave_slots_for_relayed_ones() {
     let captured = crate::Captured::default();
     let _guard = captured.install();
     let mut rig = Rig::start().await;
     let coordinator = rig.coordinator(RELAYED).await;
-    let at = coordinator
-        .bound_sockets()
-        .into_iter()
-        .find(|addr| addr.is_ipv4())
-        .expect("a loopback v4 socket");
-    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    for datagram in first_flights(SLOTS).await.into_iter().flatten() {
-        socket.send_to(&datagram, at).await.unwrap();
-    }
+    on_relay(&coordinator).await;
+    let other = MeshRoot::generate();
+    let members = [(id(COORD_SEED), COORD_DEV), (id(OTHER_SEED), JOINER_DEV)];
+    seed(&rig, &other, &members);
+    let honest = seat_of(&rig, OTHER_SEED, &token_for(&other)).await;
+    let at = direct_address(&coordinator);
+    stall_directly(at, SLOTS).await;
+    let part = "every inbound mesh handshake slot for direct connections is held";
+    let said = || journal_lines(&captured, part);
+    until("the line is in the journal", || !said().is_empty()).await;
+
+    let at_once = Duration::from_secs(5);
+    let served = tokio::time::timeout(at_once, fetch_by_relay(&rig, &honest, &other)).await;
+    assert_eq!(served, Ok(Ok(1)), "a member that has the relay alone");
+    let conn = tokio::time::timeout(
+        at_once,
+        honest.dial_coordination(id(COORD_SEED), Some(&rig.url), &[at]),
+    )
+    .await
+    .expect("a dial both ways is served at once")
+    .expect("and admitted");
+    let conn: Arc<dyn MeshConn> = Arc::from(conn);
+    let answer = try_request(&conn, fetch(&other.root_public_sec1(), 0)).await;
+    assert!(answer.is_ok(), "{answer:?}");
+
+    let said = said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("unproven=48 proven=0 relayed=0"),
+        "{said:?}"
+    );
+    crate::assert_names_none(&said, &[&id(COORD_SEED), &id(OTHER_SEED)]);
+    let every = journal_lines(&captured, "every inbound mesh handshake slot is held");
+    assert_eq!(every, Vec::<String>::new());
+    rig.stop().await;
+}
+
+/// The relay box's journal says when every handshake slot is held, with the
+/// counts by where the dials came from, and names no endpoint. One mesh's relayed
+/// dials hold its share, and direct ones the rest.
+#[tokio::test]
+async fn the_journal_says_that_every_handshake_slot_is_held() {
+    let captured = crate::Captured::default();
+    let _guard = captured.install();
+    let (rig, _crowd, _honest, coordinator, _stalled) = a_mesh_at_its_share().await;
+    stall_directly(direct_address(&coordinator), SLOTS).await;
     let said = || journal_lines(&captured, "every inbound mesh handshake slot is held");
     until("the line is in the journal", || !said().is_empty()).await;
     // A second line would follow soon.
@@ -599,7 +670,7 @@ async fn the_journal_says_that_every_handshake_slot_is_held() {
     let said = said();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
-        said[0].contains("unproven=64 proven=0 relayed=0"),
+        said[0].contains("unproven=48 proven=0 relayed=16"),
         "{said:?}"
     );
     crate::assert_names_none(&said, &[&id(COORD_SEED)]);

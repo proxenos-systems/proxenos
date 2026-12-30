@@ -94,7 +94,8 @@ const LAST_WORD_LINGER: Duration = Duration::from_secs(5);
 
 /// The limit on a dial, as for a stoa call.
 const DIAL_DEADLINE: Duration = Duration::from_secs(30);
-// A dial under this bound must not outlast the accept side's handshake deadline.
+// A dial under this bound must not outlast the accept side's handshake deadline;
+// by relay to a seat it can (`SEAT_RELAYED_HANDSHAKE_DEADLINE`).
 const _: () =
     assert!(DIAL_DEADLINE.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 
