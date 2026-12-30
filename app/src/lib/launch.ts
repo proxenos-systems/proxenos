@@ -80,17 +80,18 @@ export async function launch(
  * the Sandboxes page meanwhile or a dialog is open on it: the page would take
  * the dialog along, with what is typed in it. When it does not open, the lists
  * are read first, so that the reason stands in its place at once: the sandbox's
- * row, or the top of the page when the sandbox is gone. */
+ * row, or the top of the page when the sandbox is gone. Whether it opened. */
 export async function showTerminal(
   { sandboxId, title, argv }: Terminal,
   page: { dialogOpen: () => boolean; reload: () => Promise<unknown> },
-): Promise<void> {
+): Promise<boolean> {
   try {
     await openTerminal(sandboxId, title, argv.length > 0 ? argv : ["/bin/sh"]);
   } catch (e) {
     await page.reload();
     errors.attachFailed(sandboxId, title, describeError(e));
-    return;
+    return false;
   }
   if (ui.active === "Sandboxes" && !page.dialogOpen()) ui.active = "Terminal";
+  return true;
 }

@@ -6,10 +6,11 @@
      (src/lib/daemon.svelte.ts); stubs land with their phase-8
      milestones. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import Symbolon from "./lib/Symbolon.svelte";
   import Icon, { type IconName } from "./lib/icons/Icon.svelte";
   import { initAttachEvents } from "./lib/attach.svelte";
-  import { daemon, initDaemonEvents, refresh } from "./lib/daemon.svelte";
+  import { connectAtOpen, daemon, initDaemonEvents } from "./lib/daemon.svelte";
   import { initJobEvents, jobsForSession } from "./lib/jobs.svelte";
   import CredentialsPane from "./lib/panes/CredentialsPane.svelte";
   import FleetPane from "./lib/panes/FleetPane.svelte";
@@ -43,7 +44,9 @@
 
   // First paint reflects reality, not an assumed "disconnected".
   $effect(() => {
-    void refresh();
+    // Untracked: it reads the state-dir override, and an edit of that in
+    // Settings must not connect again as if the app had just opened.
+    untrack(() => void connectAtOpen());
     void initJobEvents();
     void initAttachEvents();
     void initDaemonEvents();

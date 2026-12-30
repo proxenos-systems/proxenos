@@ -33,7 +33,7 @@ import type { LaunchPlanView } from "./bindings/LaunchPlanView";
 import type { LaunchRoleView } from "./bindings/LaunchRoleView";
 import type { AppPrefsView } from "./bindings/AppPrefsView";
 import type { MemoryOvercommit } from "./bindings/MemoryOvercommit";
-import type { LocalEngineProbe } from "./bindings/LocalEngineProbe";
+import type { ModelServerLook } from "./bindings/ModelServerLook";
 import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
 import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
 import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
@@ -92,7 +92,7 @@ export type {
   LaunchRoleView,
   AppPrefsView,
   MemoryOvercommit,
-  LocalEngineProbe,
+  ModelServerLook,
   LaunchAgentStatus,
   ProxdRefreshState,
   EndpointListenStatus,
@@ -130,6 +130,12 @@ export type {
  * default per-OS state directory for socket discovery. */
 export function daemonConnect(stateDir?: string): Promise<DaemonStatus> {
   return invoke<DaemonStatus>("daemon_connect", { stateDir: stateDir ?? null });
+}
+
+/** Whether a daemon listens on the socket path that all daemons of this user
+ * share, whatever their state folder. */
+export function daemonSocketTaken(): Promise<boolean> {
+  return invoke<boolean>("daemon_socket_taken");
 }
 
 /** Current connection snapshot; pings so a dead daemon reads as
@@ -206,17 +212,12 @@ export function omlxDetect(): Promise<boolean> {
   return invoke<boolean>("omlx_detect");
 }
 
-/** Onboarding's pre-registration probe: is an OpenAI-compatible engine
- * serving at `endpoint`? `engine` (`mlx` | `lm_studio`) selects the
- * default endpoint when none is given. Never rejects — an unreachable
- * engine is `serving: false`, not an error. */
-export function localEngineProbe(
-  engine: string,
-  endpoint?: string,
-): Promise<LocalEngineProbe> {
-  return invoke<LocalEngineProbe>("local_engine_probe", {
-    engine,
-    endpoint: endpoint ?? null,
+/** Look for a model server at `address`, or without one at each default
+ * address: one answer for each. A server counts only by its own model list.
+ * Registers nothing; nobody there is an answer, not an error. */
+export function modelServerLook(address?: string): Promise<ModelServerLook[]> {
+  return invoke<ModelServerLook[]>("model_server_look", {
+    address: address ?? null,
   });
 }
 

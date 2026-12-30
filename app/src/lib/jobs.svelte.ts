@@ -8,6 +8,7 @@
 
 import { listen } from "@tauri-apps/api/event";
 import type { JobView } from "./bindings/JobView";
+import type { SandboxView } from "./bindings/SandboxView";
 import { calibrateSubmit, describeError } from "./ipc";
 import { errors } from "./launchErrors.svelte";
 
@@ -81,15 +82,18 @@ export function trackLaunch(
   jobs.launchingRecipe[jobId] = { recipeId, name, startedAt: Date.now(), attach };
 }
 
-/** The rows of the launches, in the order they began: a launch that runs has
- * no `reason`, one that failed keeps its row and says why. */
-export function launchRows(): {
+/** A launch that runs has no `reason`, one that failed keeps its row and says
+ * why. */
+export interface LaunchRow {
   jobId: string;
   name: string;
   startedAt: number;
   recipeId: string | null;
   reason: string | null;
-}[] {
+}
+
+/** The rows of the launches, the newest first. */
+export function launchRows(): LaunchRow[] {
   const running = Object.entries(jobs.launchingRecipe)
     .filter(([jobId]) => (jobs.byId[jobId]?.state ?? "running") === "running")
     .map(([jobId, t]) => ({
@@ -102,7 +106,21 @@ export function launchRows(): {
   const failed = errors.launch.flatMap((r) =>
     r.launch ? [{ ...r.launch, recipeId: null, reason: r.text }] : [],
   );
-  return [...running, ...failed].sort((a, b) => a.startedAt - b.startedAt);
+  return [...running, ...failed].sort((a, b) => b.startedAt - a.startedAt);
+}
+
+export type RunningRow =
+  | { id: string; at: number; launch: LaunchRow; sandbox: null }
+  | { id: string; at: number; launch: null; sandbox: SandboxView };
+
+/** The launches and the sandboxes in one list, the newest first: a launch by its
+ * start, a sandbox by its creation, which is after its launch's start. So one
+ * that has just been created is above every launch that began before that. */
+export function newestFirst(launches: LaunchRow[], sandboxes: SandboxView[]): RunningRow[] {
+  return [
+    ...launches.map((l) => ({ id: l.jobId, at: l.startedAt, launch: l, sandbox: null })),
+    ...sandboxes.map((s) => ({ id: s.id, at: Date.parse(s.created_at), launch: null, sandbox: s })),
+  ].sort((a, b) => b.at - a.at);
 }
 
 /** A terminal to open: a sandbox, its tab's title and the program. */
@@ -113,22 +131,27 @@ export interface Terminal {
 }
 
 /** Takes the launches that have ended off the list; each that failed leaves its
- * reason. `attach` is the terminal that launch-and-attach asked for, of the
- * newest launch if there are several. It is `null` while a dialog is open on the
- * page, and for a person who comes back to the page (`returning`) and has
- * another terminal open: opening one would take them away from what they do. The
- * sandbox then stands in the list, with its Attach. */
+ * reason, and `failed` is the job of the newest that did. `attach` is the
+ * terminal that launch-and-attach asked for, of the newest launch if there are
+ * several. It is `null` while a dialog is open on the page, and for a person who
+ * comes back to the page (`returning`) and has another terminal open: opening
+ * one would take them away from what they do. The sandbox then stands in the
+ * list, with its Attach. */
 export function launchesEnded(page: {
   returning: boolean;
   dialogOpen: boolean;
   terminalOpen: boolean;
-}): { any: boolean; attach: Terminal | null } {
+}): { any: boolean; failed: string | null; attach: Terminal | null } {
   let any = false;
+  let failed: { jobId: string; startedAt: number } | null = null;
   let newest: (Terminal & { startedAt: number }) | null = null;
   for (const [jobId, t] of Object.entries(jobs.launchingRecipe)) {
     const job = jobs.byId[jobId];
     if (!job || job.state === "running") continue;
     any = true;
+    if (job.state === "failed" && t.startedAt >= (failed?.startedAt ?? 0)) {
+      failed = { jobId, startedAt: t.startedAt };
+    }
     delete jobs.launchingRecipe[jobId];
     errors.launchEnded({ jobId, name: t.name, startedAt: t.startedAt }, job);
     if (
@@ -146,9 +169,10 @@ export function launchesEnded(page: {
     }
   }
   const held = page.dialogOpen || (page.returning && page.terminalOpen);
-  if (!newest || held) return { any, attach: null };
+  const ended = { any, failed: failed?.jobId ?? null };
+  if (!newest || held) return { ...ended, attach: null };
   const { sandboxId, title, argv } = newest;
-  return { any, attach: { sandboxId, title, argv } };
+  return { ...ended, attach: { sandboxId, title, argv } };
 }
 
 /** The last session that a read showed, and the state folder it was opened with. */

@@ -42,7 +42,7 @@
 
 - **Date:** 2026-12-28
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3290
 - **Question:** Pi and OpenCode do not answer when a user opens them from the app. Does the first release wait for that?
 - **Decision:** Yes, both must answer. Claude Code does not hold the release; Setup says that it does not work yet and does not recommend it.
 - **Why:** None given beyond the decision.

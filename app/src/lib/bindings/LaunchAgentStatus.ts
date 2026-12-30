@@ -14,6 +14,12 @@ export type LaunchAgentStatus = {
  */
 available: boolean, 
 /**
+ * Whether the app, without an override in Settings, looks for its daemon
+ * in the default state dir, the one the login item's daemon uses. False
+ * when `PROXENOS_STATE_DIR` names another.
+ */
+default_dir: boolean, 
+/**
  * Whether the daemon is registered to start at login (the toggle is
  * on): on macOS the LaunchAgent plist is installed; on Linux systemd
  * reports the user unit ENABLED — not merely that the unit file
