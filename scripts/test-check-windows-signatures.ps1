@@ -27,6 +27,9 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 # Not a default above: Windows PowerShell has no $PSScriptRoot there yet.
 if (-not $Check) { $Check = Join-Path $PSScriptRoot 'check-windows-signatures.ps1' }
+# One row runs from another folder.
+$Check = Convert-Path -LiteralPath $Check
+$SignTool = Convert-Path -LiteralPath $SignTool
 
 $Programs = 'proxd.exe', 'proxenos-hcs-helper.exe', 'proxenos-ssh.exe', 'proxenos-test-client.exe'
 $CodeSigning = '1.3.6.1.5.5.7.3.3'
@@ -143,12 +146,13 @@ function Set-OneByte([string]$folder, [int]$place) {
 }
 
 # One row: `want` is the check's whole last line, `says` a line that must stand above it.
-function Row([string]$name, [string]$want, [string]$folder, [hashtable]$change, [string]$says) {
+# -Captured: the caller takes the error stream too.
+function Row([string]$name, [string]$want, [string]$folder, [hashtable]$change, [string]$says, [switch]$Captured) {
     $given = @{ Folder = $folder; Mode = 'test'; Subject = $Subject; ProfileNumber = $Ours; Unsigned = $unsigned; SignTool = $SignTool }
     foreach ($key in $change.Keys) { $given[$key] = $change[$key] }
     $wantExit = if ($want -ceq 'FAULTS: none') { 0 } else { 1 }
     try {
-        $out = @(& $Check @given)
+        $out = @(if ($Captured) { & $Check @given 2>&1 } else { & $Check @given })
         $code = $LASTEXITCODE
     } catch {
         $out = @("stopped: $($_.Exception.Message)")
@@ -215,6 +219,8 @@ try {
     # In the text of the old DOS header, which a signature covers.
     $changedSet = New-Set 'changed' $plain; Set-Signed $changedSet $ourCertificate
     Set-OneByte $changedSet 80
+    $changedNoRootSet = New-Set 'changed-no-root' (Join-Path $noRootSet $Programs[0])
+    Set-OneByte $changedNoRootSet 80
     # A signature stands at the end of the file. Without a timestamp it ends with
     # the 256 bytes of the signature value and at most 7 zero bytes.
     $damagedSet = New-Set 'damaged' $plain; Set-Signed $damagedSet $ourCertificate
@@ -294,6 +300,9 @@ try {
     Row 'a chain of ours, whole in the file' 'FAULTS: timestamp' $wholeSet @{}
     Row 'a chain of ours, its root not in the file' 'FAULTS: trust, timestamp' $noRootSet @{} `
         "FAULT trust: proxd.exe: no way up to a root: the root, or a certificate below it, is not in the file, and Windows does not find it"
+    # Two things are wrong here, and the missing root must not hide the other.
+    Row 'a chain without its root, changed after signing' 'FAULTS: signature, trust, timestamp' $changedNoRootSet @{} `
+        "FAULT trust: proxd.exe: the unknown root must be the only reason against a test certificate; found: signtool exit 1, status HashMismatch, chain PartialChain"
     Row 'a chain of ours, whole in the file, to be shipped' 'FAULTS: trust, timestamp' $wholeSet @{ Mode = 'ship' }
     # .NET has a current folder of its own, and Set-Location does not move it.
     Push-Location -LiteralPath $work
@@ -303,6 +312,8 @@ try {
     $PSNativeCommandUseErrorActionPreference = $true
     Row 'a caller who stops at every exit code' 'FAULTS: timestamp' $signedSet @{}
     $PSNativeCommandUseErrorActionPreference = $false
+    # Windows PowerShell only: there each line in that stream becomes an error.
+    Row 'a caller who captures the error stream' 'FAULTS: timestamp' $signedSet @{} -Captured
     Row 'one letter of the name differs' 'FAULTS: name, timestamp' $signedSet @{ Subject = $Subject.Replace('CN=Rig', 'CN=Rih') }
     Row 'only capital letters of the name differ' 'FAULTS: name, timestamp' $signedSet @{ Subject = $Subject.Replace('CN=Rig', 'CN=RIG') }
     Row 'a name that ours only begins with' 'FAULTS: name, timestamp' $signedSet @{ Subject = "CN=$marker" }
@@ -321,12 +332,14 @@ try {
     Row 'our certificate, to be shipped' 'FAULTS: trust, timestamp' $signedSet @{ Mode = 'ship' }
     Row 'signed by Microsoft, to be shipped' 'FAULTS: name, number' $microsoftSet @{ Mode = 'ship'; Unsigned = $other }
     Row 'signed by Microsoft, as a test' 'FAULTS: trust, name, number' $microsoftSet @{ Unsigned = $other }
-    if ($null -eq $catalogSet) { Bad 'signed by a catalog only: no such program found here, so the row did not run' }
+    if ($null -eq $catalogSet) { Bad 'signed by a catalog only: no such program found here, so its two rows did not run' }
     elseif ($catalogFound -cne 'Valid, Catalog') { Bad "signed by a catalog only: Windows reads the copy of $catalogName as '$catalogFound'" }
     else {
         # Valid and Catalog: then `signature` can only be refused for the type.
         Write-Output "TOOK  $catalogName, $catalogFound"
         Row 'signed by a catalog only' 'FAULTS: signature, trust, name, number' $catalogSet @{ Mode = 'ship'; Unsigned = $other }
+        # Import, which only a test calls, refuses such a program.
+        Row 'signed by a catalog only, as a test' 'FAULTS: signature, trust, name, number' $catalogSet @{ Unsigned = $other }
     }
     Row 'three programs' 'FAULTS: files, timestamp' $threeSet @{}
     Row 'five programs' 'FAULTS: files, timestamp' $fiveSet @{}
@@ -345,6 +358,7 @@ try {
     Row 'a signtool that gives no exit code' 'FAULTS: trust' $microsoftSet @{
         Mode = 'ship'; Unsigned = $other; Subject = $microsoft.Subject; ProfileNumber = $microsoftNumber; SignTool = $noCode
     }
+    Row 'a signtool that cannot start' 'FAULTS: stopped' $signedSet @{ SignTool = (Join-Path $work 'not-there.exe') }
     # Here only Windows' own status can refuse the first, and only signtool's exit code the second.
     Row 'to be shipped, and signtool finds it good' 'FAULTS: trust, timestamp' $signedSet @{ Mode = 'ship'; SignTool = $saysGood }
     Row 'as a test, and signtool finds it good' 'FAULTS: trust, timestamp' $signedSet @{ SignTool = $saysGood }

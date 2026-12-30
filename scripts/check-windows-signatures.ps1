@@ -39,9 +39,6 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
-# A caller in PowerShell 7 may have set this to true. Then signtool's exit code 1
-# would end the check before it names a fault.
-$PSNativeCommandUseErrorActionPreference = $false
 trap {
     Write-Output "STOPPED: $_"
     Write-Output 'FAULTS: stopped'
@@ -128,23 +125,34 @@ foreach ($name in $Programs) {
         $foundSubject = $signer.Subject
         $uses = @(Get-Uses $signer)
         # Only for a test: with -Mode ship the flags decide nothing, and an error here
-        # would end the check. A program signed by a catalog holds none, and Import
-        # refuses it. Convert-Path: .NET does not know PowerShell's current folder.
-        if ($Mode -eq 'test' -and [string]$signature.SignatureType -ceq 'Authenticode') {
-            $inside.Import((Convert-Path -LiteralPath $path))
+        # would end the check of a good release.
+        if ($Mode -eq 'test') {
+            # A program signed by a catalog holds none, and Import refuses it.
+            # Convert-Path: .NET does not know PowerShell's current folder.
+            if ([string]$signature.SignatureType -ceq 'Authenticode') {
+                $inside.Import((Convert-Path -LiteralPath $path))
+            }
+            $flags = @(Get-ChainFlags $signer $inside)
         }
-        $flags = @(Get-ChainFlags $signer $inside)
     }
     # Reset: what sets no exit code would leave an earlier command's 0 standing.
     $global:LASTEXITCODE = -1
+    # Not Stop for this line, or signtool's refusal ends the check before it names
+    # a fault: in PowerShell 7 if the caller has $PSNativeCommandUseErrorActionPreference
+    # on, in Windows PowerShell if the caller captures the error stream. A signtool
+    # that cannot start still ends it.
+    $ErrorActionPreference = 'Continue'
     & $SignTool verify /pa /all /tw /v $path
+    $ErrorActionPreference = 'Stop'
     $signToolExit = $global:LASTEXITCODE
     Write-Output "FOUND $name"
     Write-Output "  sha256:    $sha256"
     Write-Output "  status:    $($signature.Status), $($signature.SignatureType)"
     Write-Output "  signtool:  exit $signToolExit"
-    Write-Output "  chain:     $flags"
-    if ($Mode -eq 'test') { Write-Output "  inside:    $(@($inside | ForEach-Object { $_.Subject }) -join ' | ')" }
+    if ($Mode -eq 'test') {
+        Write-Output "  chain:     $flags"
+        Write-Output "  inside:    $(@($inside | ForEach-Object { $_.Subject }) -join ' | ')"
+    }
     Write-Output "  subject:   $foundSubject"
     Write-Output "  uses:      $uses"
     Write-Output "  timestamp: $(if ($null -ne $signature.TimeStamperCertificate) { $signature.TimeStamperCertificate.Subject })"
@@ -166,10 +174,11 @@ foreach ($name in $Programs) {
         }
     } elseif ($signToolExit -ne 1 -or [string]$signature.Status -cne 'UnknownError' -or
         $flags.Count -ne 1 -or [string]$flags[0] -cne 'UntrustedRoot') {
-        if ($flags.Count -eq 1 -and [string]$flags[0] -ceq 'PartialChain') {
+        if ($signToolExit -eq 1 -and [string]$signature.Status -ceq 'UnknownError' -and
+            $flags.Count -eq 1 -and [string]$flags[0] -ceq 'PartialChain') {
             Fault 'trust' "$name`: no way up to a root: the root, or a certificate below it, is not in the file, and Windows does not find it"
         } else {
-            Fault 'trust' "$name`: the unknown root must be the only flag on a test certificate's chain"
+            Fault 'trust' "$name`: the unknown root must be the only reason against a test certificate; found: signtool exit $signToolExit, status $($signature.Status), chain $flags"
         }
     }
 

@@ -375,4 +375,4 @@ It must end with `ALL ROWS PASSED`. It makes four throwaway certificates in your
 root and authority without keys into your store for intermediates (`CurrentUser\CA`), never into one for roots. It removes them
 all again; the line `LEFT` must say 0 for both. A run that is killed leaves them there: look for `CN=Rig-` in both stores.
 Private keys of such a run can stay even then; nothing trusts them.
-Without administrator rights Windows may show no program that is signed by a catalog; then that one row fails with `did not run`.
+Without administrator rights Windows may show no program that is signed by a catalog; then one line fails with `did not run`, for two rows.
