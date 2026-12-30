@@ -10,14 +10,14 @@ use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 use proxenos_ssh_agent_broker::generators::{
     KeyAlgorithm, SshsigSpec, TestKey, UserKeyBlob, UserauthSpec, encode_session_bind,
 };
-use proxenos_ssh_agent_broker::hostkey::{HostKeyError, VerifyError};
+use proxenos_ssh_agent_broker::hostkey::{HostKey, HostKeyError, VerifyError};
 use proxenos_ssh_agent_broker::message::reply;
 use proxenos_ssh_agent_broker::session_bind::{
     BindOutcome, BindRefusal, BoundBy, ConnectionState, Destination, DestinationRefusal,
     parse_session_bind,
 };
 use proxenos_ssh_agent_broker::tbs::{MAX_SESSION_ID_LEN, SignRequest, parse_tbs};
-use proxenos_ssh_agent_broker::wire::WireError;
+use proxenos_ssh_agent_broker::wire::{Reader, WireError, Writer};
 
 /// A server, a session, and the bind that server would let a client send.
 struct Server {
@@ -237,6 +237,45 @@ fn every_generated_algorithm_verifies_a_real_bind_and_refuses_a_flipped_one() {
                 VerifyError::Invalid
             )))
         );
+    }
+}
+
+/// Redundant leading zeros in an ECDSA signature's two integers are skipped,
+/// as OpenSSH skips them (`ssh-key` 0.6 refused them). They change no value:
+/// the same signature verifies, and only over its own message.
+#[test]
+fn an_ecdsa_signature_with_a_padded_integer_still_verifies_for_every_curve() {
+    const MESSAGE: &[u8] = b"a session id";
+    for alg in [
+        KeyAlgorithm::EcdsaP256,
+        KeyAlgorithm::EcdsaP384,
+        KeyAlgorithm::EcdsaP521,
+    ] {
+        let key = TestKey::generate(alg);
+        let host = HostKey::parse(&key.public_blob()).expect("a generated key parses");
+        let signed = key.sign(MESSAGE);
+        let mut fields = Reader::new(&signed);
+        let name = fields.read_string().unwrap();
+        let mut integers = Reader::new(fields.read_string().unwrap());
+        let r = integers.read_string().unwrap();
+        let s = integers.read_string().unwrap();
+        let encode = |r: &[u8], s: &[u8]| {
+            let mut data = Writer::new();
+            data.put_string(r).put_string(s);
+            let mut blob = Writer::new();
+            blob.put_string(name).put_string(&data.into_bytes());
+            blob.into_bytes()
+        };
+        let pad = |integer: &[u8]| [&[0u8][..], integer].concat();
+        assert_eq!(host.verify(&encode(r, s), MESSAGE), Ok(()), "{alg:?}");
+        for (what, blob) in [("r", encode(&pad(r), s)), ("s", encode(r, &pad(s)))] {
+            assert_eq!(host.verify(&blob, MESSAGE), Ok(()), "{alg:?}: {what}");
+            assert_eq!(
+                host.verify(&blob, b"another session"),
+                Err(VerifyError::Invalid),
+                "{alg:?}: {what}"
+            );
+        }
     }
 }
 

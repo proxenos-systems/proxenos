@@ -930,7 +930,8 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
 /// operator's: the PRD drafted `prompt_unavailable`'s and the four approval
 /// glosses, gortyn/6.2 drafted the rest, and the operator ruled on the whole
 /// set on 2026-10-05, re-voicing nine and keeping the other 36 verbatim;
-/// `approval_declined`'s was ruled on again on 2026-12-27 (`future/0214`). Two
+/// `approval_declined`'s was ruled on again on 2026-12-27 (`future/0214`),
+/// `bind_signature_unsupported`'s on 2026-12-28 (`future/0106`). Two
 /// roles, each always spelled the same: "the operator" approves and holds the
 /// SSH agent; "your user" is whom the agent asks. A grant is "reissued",
 /// never renewed (decision 11's vocabulary).
@@ -981,7 +982,7 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     ),
     (
         "bind_signature_unsupported",
-        "the session-bind signature cannot be checked (SHA-1 ssh-rsa, or a mismatched algorithm); the destination is not proven",
+        "the session-bind signature cannot be checked (SHA-1 ssh-rsa, a mismatched algorithm, or an RSA key outside 2048 to 4096 bits); the destination is not proven",
     ),
     (
         "hostkey_certificate_unsupported",

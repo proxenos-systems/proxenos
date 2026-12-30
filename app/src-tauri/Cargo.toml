@@ -143,7 +143,8 @@ tauri-plugin-dialog = { version = "2.9", optional = true, default-features = fal
 ] }
 
 # macOS (+ any non-Linux): rfd uses the OS-native dialog. The crate default is
-# `gtk3` alone, which does nothing here.
+# `gtk3` alone, which does nothing here. It stays off so that the lock ties no
+# GTK crate to rfd.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri-plugin-dialog = { version = "2.9", optional = true, default-features = false }
 

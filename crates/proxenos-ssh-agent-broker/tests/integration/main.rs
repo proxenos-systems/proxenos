@@ -13,6 +13,7 @@ mod framing_fuzz;
 mod framing_proptest;
 mod framing_table;
 mod fuzz_seeds_table;
+mod hostkey_rsa_size_table;
 mod identities_proptest;
 mod identities_table;
 mod session_bind_proptest;

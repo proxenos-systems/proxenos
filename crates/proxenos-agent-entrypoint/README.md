@@ -36,7 +36,9 @@ This README is the per-crate quickstart.
     anything (owed release-readiness/t6/03). Any setup failure aborts with
     exit 64 (never run a workload half-confined).
   - **Dispatch / run modes:** `--daemon` (connect + serve), a one-shot
-    `<cmd> [args…]` (replace the process image), and a no-argv default
+    `<cmd> [args…]` (replace the process image; only the former container
+    backend used it, and it goes with the next change of this program),
+    and a no-argv default
     that selects `--daemon` when `/proc/cmdline` carries
     `proxenos.transport=vsock` (the AVF kernel-`init=` path passes no
     argv). Three helper modes dispatch BEFORE the prelude because they

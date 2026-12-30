@@ -1,5 +1,5 @@
 # owed/release-readiness/t9/30 — RUSTSEC-2026-0387 is an accepted ignore until the move to ssh-key 0.7
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** later-phase
 > **Blocking:** after 1.0: Nothing known for a user: the one remaining route is verify-only on
@@ -10,6 +10,11 @@
 > re-disposition item's reading note of 2026-11-04; lines 1163-1166 at 6926b8cf)
 > (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — rr-crypto-bigint, on the operator's rulings rr-crypto-bigint-1 (route R2) and the 0387 final disposition (a ruled `deny.toml` ignore) the same day
+> **Fixed:** 3c00fd47 (2026-12-28) — `ssh-key` 0.7.1 is on the 0.14 curve crates, so `crypto-bigint` 0.5.5 has left the root
+> lock and the broker's fuzz lock. The ignore, the route guard in the root `deny.toml` and the five bans in
+> `ee/deny.toml` went in the same pull request, and the row in the advisory table says so. No test pins it: the
+> scheduled check reports the advisory again if the old release comes back. RUSTSEC-2023-0071 (`rsa`) went with
+> it. The text below is as it was filed.
 
 ## The gap
 

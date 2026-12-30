@@ -75,7 +75,7 @@ that had stopped reading, or a destroy that was not confirmed,
 `owed/release-readiness/t11/15` and `owed/release-readiness/t13/154` also follow a guest that
 stopped or closed its channel, `owed/release-readiness/t11/15` also a stop that macOS refused,
 and `owed/release-readiness/t13/13` also covers a tunnel cut on revocation. `future/0175` follows a
-daemon crash. `future/0019`, `future/0106` and `future/0214`
+daemon crash. `future/0019` and `future/0214`
 need no fault: each records an ordinary event with a wrong or
 missing reason. `owed/release-readiness/t13/183` needs no fault either, and
 `owed/release-readiness/t13/184` follows a daemon stop.
@@ -105,7 +105,6 @@ missing reason. `owed/release-readiness/t13/183` needs no fault either, and
 | `owed/release-readiness/t13/06` | A crash or a failed audit append just after a recipe edit is saved loses that edit's audit row | It needs a crash or a store fault in that window. On a failed append the caller is told that the change was saved and its audit write failed. | rr-src2-delta-picks-1, rr-posture-rows-18 |
 | `owed/release-readiness/t13/40` | If the macOS virtualization framework's queue hangs, the daemon's own stop of a VM can be recorded as the guest's | It needs a hung queue, which no live run has shown. The stop is still recorded, but its cause is wrong, and the record can lack who asked for it. | rr-src2-delta-picks-1, rr-posture-rows-17 |
 | `future/0019` | A command in a sandbox that exits with an error, or whose terminal is closed, is recorded as a failure to start | Only the reason is wrong: the row is written, and its detail carries the exit code or the signal. | rr-src2-delta-picks-1 |
-| `future/0106` | An SSH server whose RSA host key is smaller than 2048 or larger than 4096 bits has its proof of identity refused, and the audit row says the signature is invalid when it could not be checked | It fails closed; only the reason is wrong. | rr-src2-delta-picks-1 |
 | `future/0175` | After a daemon crash, the capabilities bound to the sessions then open stay recorded as unrevoked, and a later session of the same user can derive from one a capability that outlives every session | The old capabilities cannot be used again themselves, except through a credential handle that has not expired (`owed/release-readiness/t13/183`). Deriving from one needs the owner's right to issue capabilities, which can mint the same capability directly, so no authority is gained today. | rr-src2-delta-picks-1 |
 | `future/0214` | When the target seat refuses a sandbox's mesh SSH connection, or its host key does not match the pinned one, the dialing seat's audit row cannot be told from a plain connection failure | The connection is still refused, and a log line carries the cause. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t9/171` | On Windows, if the drive or share that holds proxd's state folder drops out while a start checks the files in it, and comes back before the store opens, a file can be used whose owner and access list were not checked (read from the code, not tried) | It needs that fault within one check of a start, and a file that another account can write in a folder that has just passed its own check. | rr-posture-t9-171-1 |
@@ -167,9 +166,7 @@ Most rows are limits the design states. Several have a change planned or propose
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
-| RUSTSEC-2023-0071 (`rsa`; two Dependabot alerts, one per lockfile that holds it) | A timing side channel in RSA private-key operations; the daemon holds no RSA private key | A patched release exists, `rsa` 0.10.0. Taking it needs a breaking upgrade: `ssh-key` 0.7, for the daemon and the SSH agent broker's fuzz package (`future/0244`). Accepted on 2026-10-12, as the root `deny.toml` and the advisory table in `docs/release-engineering-followups.md` record, and confirmed on 2026-12-19 with the patched release known; the acceptance covers every lockfile that holds the crate. | rr-src2-list2-picks-1, rr-advisory-text-1 |
-| RUSTSEC-2026-0620 (`curve25519-dalek`; `owed/release-readiness/t9/142`) | Wrong results from curve arithmetic on one processor-specific backend | Our programs hold two versions. In 4.1.3 that backend compiles only under a nightly compiler, and Proxenos ships on pinned stable; 5.1.0 has the fix. So no shipped binary holds the faulty code. A CI check refuses the affected 5.x releases in the main and the `ee/` lockfiles. | rr-advisories-dispositions-1, rr-posture-rows-17 |
-| RUSTSEC-2026-0387 (`crypto-bigint`; `owed/release-readiness/t9/30`) | Timing variability in arithmetic meant to be constant-time | Every shipped path that handles a secret key is on a fixed release. The one route left, in the SSH agent broker, only verifies public data, and a CI check allows the old curve crates on that route alone. | advlane-3 |
+| RUSTSEC-2026-0620 (`curve25519-dalek`; `owed/release-readiness/t9/142`) | Wrong results from curve arithmetic on one processor-specific backend | Our programs hold two versions, 4.1.4 and 5.1.0, and both have the fix. For 4.1.4 we know it from reading its source: the advisory names only 5.1.0 and later, so our check still lists 4.1.4. That backend also compiles in 4.x only under a nightly compiler, and Proxenos ships on pinned stable. A CI check refuses the affected 5.x releases in the main and the `ee/` lockfiles. | rr-advisories-dispositions-1, rr-posture-rows-17 |
 
 ### Named by the follow-ups list
 

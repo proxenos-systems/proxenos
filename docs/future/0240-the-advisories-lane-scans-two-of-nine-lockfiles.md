@@ -151,3 +151,6 @@ With only the iOS check red, the remediation step names only that lock. With bot
 The root and `ee/` configurations did not report every unsound crate then. Since 2026-12-27 they ask for all of them:
 `owed/release-readiness/t9/175`. An advisory that RustSec has published without a number yet is still not reported by any
 of the four checks: `owed/release-readiness/t9/180`.
+
+Since 2026-12-28 the broker's fuzz lock holds neither `rsa` 0.9.10 nor `crypto-bigint` 0.5.5 (`ssh-key` 0.7.1), and
+every lock that held `curve25519-dalek` 4.1.3 is on 4.1.4 (`owed/release-readiness/t9/142`).
