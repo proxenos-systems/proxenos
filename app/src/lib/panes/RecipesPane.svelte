@@ -1078,9 +1078,8 @@
     inference goes, and which credentials it gets handles to. Launching
     creates the sandbox, runs the recipe's setup, and injects
     everything — the agent starts contained, with nothing it wasn't
-    given. The built-in <span class="mono">pi</span> and
-    <span class="mono">opencode</span> recipes use your local models without
-    further setup.
+    given. The built-in recipes use your local models. Setup says how long a
+    model's context must be.
   </p>
 </PaneLede>
 

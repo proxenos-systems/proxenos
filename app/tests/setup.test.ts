@@ -7,14 +7,17 @@ import { describe, expect, it } from "vitest";
 import type { BackendView } from "../src/lib/bindings/BackendView";
 import type { PoolView } from "../src/lib/bindings/PoolView";
 import {
+  CONTEXT_LINE,
   FIRST_MODELS_MS,
   builtInLine,
   hasHostedModel,
   hasLocalModel,
+  hostedLine,
   isAdded,
   isHosted,
   launchLine,
   noServerLine,
+  providerLine,
   servesAgents,
   serverRows,
   stepOne,
@@ -184,13 +187,33 @@ describe("the model servers of step 2", () => {
 });
 
 describe("the hosted provider of step 3", () => {
-  it("knows which provider pi and opencode can use", () => {
+  it("knows a provider that a built-in recipe can use", () => {
     const kinds = (test: (b: BackendView) => boolean) =>
-      ["anthropic", "openai_compatible", "mlx", "vllm"].filter((kind) =>
+      ["anthropic", "openai_compatible", "google", "mlx", "vllm"].filter((kind) =>
         test(backend("x", { kind })),
       );
-    expect(kinds(isHosted)).toEqual(["anthropic", "openai_compatible"]);
-    expect(kinds(servesAgents)).toEqual(["openai_compatible"]);
+    expect(kinds(isHosted)).toEqual(["anthropic", "openai_compatible", "google"]);
+    expect(kinds(servesAgents)).toEqual(["anthropic", "openai_compatible"]);
+  });
+
+  it("says which recipes can use the provider that is chosen", () => {
+    expect(providerLine("anthropic")).toBe(
+      "Of the built-in recipes, only claude-code can use this provider.",
+    );
+    expect(providerLine("openrouter")).toBe(
+      "Of the built-in recipes, pi and opencode can use this provider, claude-code can't.",
+    );
+  });
+
+  it("says which recipes can use the providers that are added", () => {
+    const line = (...kinds: string[]) => hostedLine(kinds.map((kind) => backend(kind, { kind })));
+    expect(line("anthropic")).toBe(
+      "A hosted provider is added. Of the built-in recipes, only claude-code can use it.",
+    );
+    expect(line("openai_compatible", "openai")).toBe(
+      "A hosted provider is added. Of the built-in recipes, pi and opencode can use it, claude-code can't.",
+    );
+    expect(line("openai_compatible", "anthropic")).toBe("A hosted provider is added.");
   });
 
   it("has a model for them only while the provider answers and one is turned on", () => {
@@ -200,7 +223,8 @@ describe("the hosted provider of step 3", () => {
     expect(has({})).toBe(false);
     expect(has({}, pool("h", false))).toBe(false);
     expect(has({ reachability: "unreachable" }, pool("h"))).toBe(false);
-    expect(has({ kind: "anthropic" }, pool("h"))).toBe(false);
+    expect(has({ kind: "anthropic" }, pool("h"))).toBe(true);
+    expect(has({ kind: "google" }, pool("h"))).toBe(false);
   });
 
   it("changes the box and nothing else of the route", () => {
@@ -220,13 +244,21 @@ describe("the launch of step 4", () => {
   it("says what is missing", () => {
     expect(launchLine(false, true, true)).toBe("Start the daemon first (step 1).");
     expect(launchLine(true, true, true)).toBe(
-      "You're ready. Start with pi or opencode in Sandboxes: they work with your local model and need no account.",
+      "You're ready. Start with claude-code, pi or opencode in Sandboxes: they work with your local model and need no account.",
     );
     expect(launchLine(true, false, false)).toBe(
       "No local model yet (step 2). Unless another of your machines serves one, an agent can start but can't answer.",
     );
     expect(launchLine(true, false, true)).toBe(
-      "No local model yet (step 2). Agents will use hosted models, so prompts leave this computer.",
+      "No local model yet (step 2). An agent uses your hosted provider if it can (step 3), and its prompts then go to that provider. If it cannot, it may give no answer.",
+    );
+  });
+});
+
+describe("the context length of step 4", () => {
+  it("is the approved sentence", () => {
+    expect(CONTEXT_LINE).toBe(
+      "Load your model with a context length of 131,072 tokens, if your computer has enough memory. With less, an agent can forget earlier parts of a session or give no answer.",
     );
   });
 });
@@ -236,7 +268,9 @@ describe("the lines under the built-in recipes", () => {
     const line = (id: string) => builtInLine(id, "proxenos://broker");
     expect(line("5049c0de-0000-4000-8000-000000000001")).toMatch(/^A coding agent/);
     expect(line("4f43c0de-0000-4000-8000-000000000001")).toMatch(/130 MB\.$/);
-    expect(line("c1a0dec0-de00-4000-8000-000000000002")).toMatch(/^Anthropic's/);
+    expect(line("c1a0dec0-de00-4000-8000-000000000002")).toBe(
+      'Anthropic\'s coding agent, on your own models. No account needed. At its first start it asks whether you trust the folder: choose "Yes". "No" is preselected and ends it.',
+    );
     expect(line("00000000-0000-4000-8000-000000000001")).toBe(null);
   });
 

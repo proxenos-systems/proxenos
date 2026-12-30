@@ -33,13 +33,16 @@
   import { settings } from "../settings.svelte";
   import {
     AGENTS_ROUTE,
+    CONTEXT_LINE,
     FIRST_MODELS_MS,
     hasHostedModel,
     hasLocalModel,
+    hostedLine,
     isAdded,
     isHosted,
     launchLine,
     noServerLine,
+    providerLine,
     servesAgents,
     serverRows,
     stepOne,
@@ -525,9 +528,7 @@
       {:else if hostedRegistered}
         <p class="ok-line">
           <span class="glyph-ok"><Icon name="done" label="done" /></span>
-          {agentsCanUseHosted
-            ? "A hosted provider is added."
-            : "A hosted provider is added. The built-in pi and opencode recipes can't use it."}
+          {hostedLine(hostedBackends)}
         </p>
         {#if agentsCanUseHosted && agentsRoute}
           <label class="check">
@@ -599,9 +600,7 @@
           </div>
         </div>
 
-        {#if provider === "anthropic"}
-          <p class="muted">The built-in pi and opencode recipes can't use this provider.</p>
-        {/if}
+        <p class="muted">{providerLine(provider)}</p>
 
         {#if oatRefused}
           <div class="callout">
@@ -643,7 +642,7 @@
     <div class="body">
       <h2 aria-labelledby="{uid}-h4">
         <span id="{uid}-h4">Launch an agent</span><Info
-          text="Each built-in recipe runs one agent in a sandbox and opens it in a terminal. pi and opencode use your models. Claude Code needs more setup, because it asks for an Anthropic account before it starts."
+          text="Each built-in recipe runs one agent in a sandbox and opens it in a terminal. All three use your models. The first answer can take several minutes, for example on a computer without a graphics card."
         />
       </h2>
       <p class="muted">
@@ -655,6 +654,9 @@
               hasHostedModel(backends, pools) && (agentsRoute?.allow_hosted ?? false),
             )}
       </p>
+      {#if daemon.status.connected}
+        <p class="muted">{CONTEXT_LINE}</p>
+      {/if}
       <div class="row">
         <button
           class="btn primary"

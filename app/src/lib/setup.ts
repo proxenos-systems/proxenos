@@ -12,10 +12,12 @@ import type { RouteAlias } from "./bindings/RouteAlias";
 
 /** The kinds that are a model server, here or on the local network. */
 const MODEL_SERVERS = ["mlx", "lm_studio", "vllm", "llama_cpp", "lemonade"];
-/** The kinds that are a hosted provider, and those of them whose form the
- * built-in pi and opencode recipes speak. */
+/** The kinds that are a hosted provider, and those of them whose form a
+ * built-in recipe speaks: claude-code one, pi and opencode the other. */
 const HOSTED = ["anthropic", "openai_compatible", "openai", "google"];
-const HOSTED_FOR_AGENTS = ["openai_compatible", "openai"];
+const FOR_CLAUDE_CODE = ["anthropic"];
+const FOR_PI_AND_OPENCODE = ["openai_compatible", "openai"];
+const HOSTED_FOR_AGENTS = [...FOR_CLAUDE_CODE, ...FOR_PI_AND_OPENCODE];
 
 /** How long a server just added may take before "no model" is said: proxd
  * asks each server every 5 seconds unless it is told otherwise. */
@@ -148,13 +150,34 @@ function hasModel(kinds: string[], backends: BackendView[], pools: PoolView[]): 
 export const hasLocalModel = (backends: BackendView[], pools: PoolView[]): boolean =>
   hasModel(MODEL_SERVERS, backends, pools);
 
-/** Whether pi and opencode have a hosted model, once the box allows it. */
+/** Whether a built-in recipe has a hosted model, once the box allows it. */
 export const hasHostedModel = (backends: BackendView[], pools: PoolView[]): boolean =>
   hasModel(HOSTED_FOR_AGENTS, backends, pools);
 
 export const isHosted = (b: BackendView): boolean => HOSTED.includes(b.kind);
 
 export const servesAgents = (b: BackendView): boolean => HOSTED_FOR_AGENTS.includes(b.kind);
+
+/** Which built-in recipes can use a provider of these kinds, called `it`;
+ * `null` when both sorts are among them, or neither. */
+function whoCanUse(kinds: string[], it: string): string | null {
+  const claudeCode = kinds.some((k) => FOR_CLAUDE_CODE.includes(k));
+  const others = kinds.some((k) => FOR_PI_AND_OPENCODE.includes(k));
+  if (claudeCode === others) return null;
+  return claudeCode
+    ? `Of the built-in recipes, only claude-code can use ${it}.`
+    : `Of the built-in recipes, pi and opencode can use ${it}, claude-code can't.`;
+}
+
+/** Under step 3's form, for the provider that is chosen in it. */
+export const providerLine = (provider: string): string | null =>
+  whoCanUse([provider === "anthropic" ? "anthropic" : "openai_compatible"], "this provider");
+
+/** What step 3 says once a hosted provider is added. */
+export function hostedLine(backends: BackendView[]): string {
+  const who = whoCanUse(backends.map((b) => b.kind), "it");
+  return who ? `A hosted provider is added. ${who}` : "A hosted provider is added.";
+}
 
 /** The route that the built-in recipes ask for. Its `allow_hosted` is the
  * box in step 3. */
@@ -169,19 +192,23 @@ export function withHosted(route: RouteAlias, allowed: boolean): RouteAlias {
 export function launchLine(connected: boolean, localModel: boolean, hosted: boolean): string {
   if (!connected) return "Start the daemon first (step 1).";
   if (localModel) {
-    return "You're ready. Start with pi or opencode in Sandboxes: they work with your local model and need no account.";
+    return "You're ready. Start with claude-code, pi or opencode in Sandboxes: they work with your local model and need no account.";
   }
   return hosted
-    ? "No local model yet (step 2). Agents will use hosted models, so prompts leave this computer."
+    ? "No local model yet (step 2). An agent uses your hosted provider if it can (step 3), and its prompts then go to that provider. If it cannot, it may give no answer."
     : "No local model yet (step 2). Unless another of your machines serves one, an agent can start but can't answer.";
 }
+
+/** Under step 4's line, whenever the daemon runs. No other text names the number. */
+export const CONTEXT_LINE =
+  "Load your model with a context length of 131,072 tokens, if your computer has enough memory. With less, an agent can forget earlier parts of a session or give no answer.";
 
 /** The built-in recipes, by their fixed ids: a copy has an id of its own,
  * and so no line. An edited one keeps its id, and has the line only while it
  * still asks our broker. */
 const BUILT_IN: Record<string, string> = {
   "c1a0dec0-de00-4000-8000-000000000002":
-    "Anthropic's coding agent. This recipe does not start from the app yet: Claude Code asks for an Anthropic account first.",
+    'Anthropic\'s coding agent, on your own models. No account needed. At its first start it asks whether you trust the folder: choose "Yes". "No" is preselected and ends it.',
   "5049c0de-0000-4000-8000-000000000001":
     "A coding agent for the terminal, on your own models. No account needed.",
   "4f43c0de-0000-4000-8000-000000000001":
