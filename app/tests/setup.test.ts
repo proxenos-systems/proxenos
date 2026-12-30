@@ -148,20 +148,22 @@ describe("the three lists, each read for itself", () => {
   });
 
   it("keeps a refused change of the box until something newer says more", () => {
-    const refused = { asked: true, why: "why" };
     const route = (allow_hosted: boolean) => ({ allow_hosted }) as RouteAlias;
-    const after = (allowed: boolean | null, fails: boolean, own: boolean) =>
-      refusedAfter(refused, allowed === null ? null : route(allowed), fails, own);
-    // Its own read may fail, and later ones that say the same change nothing.
-    expect(after(false, true, true)).toBe(refused);
-    expect(after(false, false, true)).toBe(refused);
-    expect(after(false, false, false)).toBe(refused);
-    expect(after(null, false, true)).toBe(refused);
-    // A newer read has a reason of its own.
-    expect(after(false, true, false)).toBeNull();
-    // The change was made after all: whichever read says so.
-    expect(after(true, false, true)).toBeNull();
-    expect(after(true, false, false)).toBeNull();
+    for (const asked of [true, false]) {
+      const refused = { asked, why: "why" };
+      const after = (allowed: boolean | null, fails: boolean, own: boolean) =>
+        refusedAfter(refused, allowed === null ? null : route(allowed), fails, own);
+      // Its own read may fail, and later ones that say the same change nothing.
+      expect(after(!asked, true, true)).toBe(refused);
+      expect(after(!asked, false, true)).toBe(refused);
+      expect(after(!asked, false, false)).toBe(refused);
+      expect(after(null, false, true)).toBe(refused);
+      // A newer read has a reason of its own.
+      expect(after(!asked, true, false)).toBeNull();
+      // The change was made after all: whichever read says so.
+      expect(after(asked, false, true)).toBeNull();
+      expect(after(asked, false, false)).toBeNull();
+    }
     // Without one nothing appears.
     for (const own of [true, false]) expect(refusedAfter(null, route(true), false, own)).toBeNull();
   });
