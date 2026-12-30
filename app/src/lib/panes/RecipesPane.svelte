@@ -25,6 +25,7 @@
   } from "../launchPlan";
   import Icon from "../icons/Icon.svelte";
   import { errors } from "../launchErrors.svelte";
+  import { NewestRead } from "../newestRead";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { attach } from "../attach.svelte";
@@ -81,6 +82,10 @@
   import { launchInstructions, instructionsRead } from "../launchInstructions.svelte";
 
   let recipes: RecipeView[] = $state([]);
+  const reads = new NewestRead();
+  /** The person has left this page. What still runs here may read on, but the
+   * error line is the next page's: the person can have come back to a new one. */
+  let left = false;
   let sandboxes: SandboxView[] = $state([]);
   /** The first read of the lists has ended. Until then a sandbox that is not
    * among `sandboxes` may still be there. */
@@ -243,44 +248,54 @@
    * session `listSession` names. A failed read leaves the previous list AND
    * its session, so nothing older is ever written against a newer session. It
    * leaves the page's other errors alone: a launch's end reads the list too. */
-  async function load(): Promise<boolean> {
-    const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
-    try {
-      const [list, running, launched] = await Promise.all([
-        recipesList(),
-        sandboxesList(false),
-        recipeLaunchesRecent(),
-      ]);
-      recipes = list.recipes;
-      defaultInstructions = list.default_agent_instructions;
-      sandboxes = running;
-      launches = launched;
-      instructionsRead(launched, list.recipes.map((r) => r.id));
-      listSession = session;
-      listed = true;
-      errors.read = null;
-      // The credential dropdown is editor-only; a failure there should
-      // not blank the pane.
-      credentials = await credentialsList().catch(() => []);
-      // Egress groups are a reading aid: a failure leaves the column empty.
-      if (groups.length === 0) groups = await egressGroups().catch(() => []);
-      return true;
-    } catch (e) {
-      errors.read = describeError(e);
-      listed = true;
-      return false;
-    }
+  function load(): Promise<boolean> {
+    return reads.run(async (isNewest) => {
+      const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
+      try {
+        const [list, running, launched, found] = await Promise.all([
+          recipesList(),
+          sandboxesList(false),
+          recipeLaunchesRecent(),
+          // Editor-only: a failure here should not blank the pane. Read with the
+          // lists, so that no editor opens with another daemon's.
+          credentialsList().catch(() => []),
+        ]);
+        if (!isNewest()) return false;
+        recipes = list.recipes;
+        defaultInstructions = list.default_agent_instructions;
+        sandboxes = running;
+        launches = launched;
+        credentials = found;
+        instructionsRead(launched, list.recipes.map((r) => r.id));
+        listSession = session;
+        listed = true;
+        if (!left) errors.read = null;
+        // Egress groups are a reading aid: a failure leaves the column empty.
+        if (groups.length === 0) groups = await egressGroups().catch(() => []);
+        return true;
+      } catch (e) {
+        if (!isNewest()) return false;
+        if (!left) errors.read = describeError(e);
+        listed = true;
+        return false;
+      }
+    });
   }
 
   $effect(() => {
-    if (daemon.status.connected) {
-      void load();
-    } else {
+    const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
+    // With a session, the read below overtakes what still runs.
+    if (session === null) reads.drop();
+    // Another daemon's rows, or nobody's: no control on the page may act on them.
+    // "Connect" can go from one daemon to the next without a disconnect.
+    if (session === null || session !== untrack(() => listSession)) {
       recipes = [];
       sandboxes = [];
       launches = [];
       listed = false;
+      listSession = null;
     }
+    if (session !== null) void load();
   });
 
   // Relative-time clock, paced by the operator's auto-refresh setting
@@ -415,7 +430,10 @@
     const asked = connected && recipes.find((r) => r.id === id);
     if (asked) untrack(() => openEditor(asked, true));
   });
-  onDestroy(() => (launchInstructions.toEdit = null));
+  onDestroy(() => {
+    left = true;
+    launchInstructions.toEdit = null;
+  });
 
   function openEditor(r: RecipeView | null, atInstructions = false) {
     if (busy) return;
@@ -472,8 +490,8 @@
     const read = await load();
     // The person has closed the editor meanwhile, or opened another.
     if (editing !== draft || !editorEl?.open) return;
-    // A failed re-read leaves the OLD session's list on screen: adopting the
-    // new session over it would bless exactly the stale snapshot this guards.
+    // Without a good re-read the draft is still the OLD session's: adopting the
+    // new one over it would bless exactly the stale snapshot this guards.
     if (!read || !listCurrent) {
       dialogError = isNew
         ? "The lists could not be read from the connected daemon. Try Reload again."
@@ -1634,7 +1652,7 @@
 
     <h4 aria-labelledby="{uid}-h-mounts">
       <span id="{uid}-h-mounts">Mounts</span><Info
-        text="The host folders shared with the sandbox; the recipe stores the guest side. By convention /workspace is the project the harness works on, chosen at launch, and /harness is the harness's own home: its config, caches and installed tools. Where the harness role binds, the app keeps that home in one folder per recipe name."
+        text="The host folders shared with the sandbox; the recipe stores the guest side. By convention /workspace is the project the harness works on, chosen at launch, and /harness is the harness's own home: its config, caches and installed tools. Where the harness role binds, Proxenos keeps that home in one folder for each recipe."
       />
     </h4>
     {#each editing.mount_spec as m, i (i)}
