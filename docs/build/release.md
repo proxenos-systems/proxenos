@@ -352,7 +352,7 @@ No release has a Windows build yet, and `release.yml` does not call this check y
 |---|---|
 | `files` | the folder holds exactly these four, and each differs from the hash given for its unsigned build |
 | `signature` | it is signed in the file itself, and what the signature covers was not changed afterwards |
-| `trust` | with `-Mode ship`, Windows trusts it; with `-Mode test`, Windows does not, and the only flag on its chain is the unknown root (whether it was revoked is not looked at) |
+| `trust` | with `-Mode ship`, Windows trusts it; with `-Mode test`, Windows does not, and the only flag on its chain is the unknown root, which Windows must find, in the file or by itself (whether it was revoked is not looked at) |
 | `name` | the certificate's subject equals ours, whole |
 | `number` | the certificate carries our own profile's number, not only the general ones that other customers have too |
 | `timestamp` | it has a timestamp; a real signature then outlives its certificate, a test one does not |
@@ -371,6 +371,8 @@ which does not block a merge yet):
 
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-check-windows-signatures.ps1 -SignTool <path of signtool.exe>
 
-It must end with `ALL ROWS PASSED`. It makes three throwaway certificates in your own store and removes them again; the line
-`LEFT` must say 0 for both. A run that is killed leaves them there: look for `CN=Rig-`. Without administrator rights Windows may
-show no program that is signed by a catalog; then that one row fails with `did not run`.
+It must end with `ALL ROWS PASSED`. It makes four throwaway certificates in your own store and, for a moment, puts a throwaway
+root and authority without keys into your store for intermediates (`CurrentUser\CA`), never into one for roots. It removes them
+all again; the line `LEFT` must say 0 for both. A run that is killed leaves them there: look for `CN=Rig-` in both stores.
+Private keys of such a run can stay even then; nothing trusts them.
+Without administrator rights Windows may show no program that is signed by a catalog; then one line fails with `did not run`, for two rows.

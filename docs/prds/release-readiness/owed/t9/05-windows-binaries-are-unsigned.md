@@ -74,27 +74,34 @@ unsigned builds (operator ruling, 2026-10-22). `gortyn/results/M8.5-real-fleet.m
 - **The check of the signatures exists** *(2026-12-28)*: `scripts/check-windows-signatures.ps1` refuses the four programs unless
   each is signed in the file, unchanged in what the signature covers, trusted, ours by name and by profile number, and
   timestamped. No release calls it yet; this item stays open until one does. Its table
-  (`scripts/test-check-windows-signatures.ps1`, 36 rows) runs in `windows-signature-check.yml`, which does not block a merge yet.
+  (`scripts/test-check-windows-signatures.ps1`, 45 rows) runs in `windows-signature-check.yml`, which does not block a merge yet.
   - Twenty-six copies of the check with one fault each were run against the table on a Windows 11 machine, by hand, in
     PowerShell 7 (no panoptest run): each time exactly the predicted rows turned red. Without a fault none did but the row
-    in the next point, in PowerShell 7 and in Windows PowerShell 5.1. By this repository's rule that is no proof yet: it is
-    still owed before this item closes.
+    in the next point, in PowerShell 7 and in Windows PowerShell 5.1. *(2026-12-29:)* with the nine rows added since, six of
+    these copies, the ones that the new rows or lines touch, and six new ones ran the same way, with the same result; one of
+    the new ones ran in both PowerShells. By this repository's rule that is no proof yet: it is still owed before this item
+    closes.
   - The row on a signature that Windows keeps in a catalog did not run there: that session, without administrator rights, was
     shown no such program. In CI (run 52465637850) it ran for the first time and was refused as predicted, in both PowerShells.
     It runs only if Windows reads the program as `Valid, Catalog`, and then only the condition on the kind of signature can
-    refuse it as `signature`; a copy without that condition was never run against it.
-  - Not shown apart: on a test certificate, the chain's flag. A certificate that has already ended might show it; that was not
-    tried. signtool's exit code and Windows' own status are each shown alone, for a release and on a test certificate.
+    refuse it as `signature`; a copy without that condition was never run against it. The same condition stands before the
+    check reads a file's own certificates, with `-Mode test` only; its row runs in CI only too, and no copy without that
+    condition was run against it (2026-12-29).
+  - signtool's exit code and Windows' own status are each shown alone, for a release and on a test certificate. Which flag
+    stands on a test certificate's chain is shown alone too, by the row whose root is not in the file (2026-12-29). That it
+    must be the only one is not: no row has a certificate with a second flag, such as one that has already ended.
   - Not shown at all: a pass with a test certificate, and a damaged timestamp on a file with a test certificate. Both need a
-    signing service. Nor that the table goes on with the other certificates when one cannot be removed.
+    signing service. Nor that a release does not read the chain, that the table goes on with the other certificates when one cannot be removed, or that its own
+    clean-up takes root and authority out of `CurrentUser\CA` when the signing process has left them there (2026-12-29).
   - The check does not say which of our programs, or which build, stands under a name. The release has to take the hashes of
     the unsigned programs from the build's own output, right before signing.
-  - Open until a release calls the check, and to be mended before the first run that does (review of #1169). Both refuse too
-    much, neither lets a wrong program pass:
-    - With `-Mode test` the chain is built from our certificate alone. If Windows finds none of those above it, the flag is not
-      the unknown root, and a good test signature is refused. The unknown root stays the only flag allowed.
-    - A PowerShell 7 caller with `$PSNativeCommandUseErrorActionPreference` set to true gets `FAULTS: stopped` as soon as
-      signtool does not exit with 0, and not the faults' names.
+  - Mended after the review of #1169, before any release calls the check: with `-Mode test` the chain is now built with the
+    certificates that the file itself carries, and signtool's refusal no longer ends the check early: not with a caller's
+    `$PSNativeCommandUseErrorActionPreference` in PowerShell 7, nor when a caller of Windows PowerShell 5.1 captures the error
+    stream. All of these had refused too much. The unknown root stays the only flag allowed, and a root in the file is not trusted.
+  - Open until a release calls the check: a test signature whose root is not in the file is still refused, with a line that says
+    so, unless Windows finds that root by itself. Whether the signing service puts its test root into the file is not known.
+    signtool alone left out the root of a throwaway chain (Windows 11, 2026-12-29).
 - **False positives:** for a release that is flagged, submit it through Microsoft's security
   intelligence portal (the software developer form). Record the steps in the release runbook.
 - **Developers:** state in the Windows build-from-source notes that Defender may flag a local
