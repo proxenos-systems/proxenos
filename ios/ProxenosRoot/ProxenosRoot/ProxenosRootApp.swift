@@ -10,10 +10,17 @@ import SwiftUI
 /// recovery UX (future/0035), never a harness (Amendment 04).
 @main
 struct ProxenosRootApp: App {
+    /// One for all windows: on an iPad, a root made in one window opens the
+    /// others too.
+    private static let ageCheck = AgeCheck()
+
     var body: some Scene {
-        WindowGroup {
-            ContentView()
-                .ringBanner()
-        }
+        WindowGroup { window }
+    }
+
+    /// What each window shows.
+    var window: some View {
+        AgeGate(check: Self.ageCheck) { ContentView() }
+            .ringBanner()
     }
 }

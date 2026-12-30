@@ -426,6 +426,10 @@ membership-binding) and its own keys, as today.
     StoreKit and the entitlement origin; the signing/ceremony paths are
     untouched and remain fully offline; no root-derived value is sent to
     Apple.
+    *Note 2026-12-28: until the phone holds a root, the app also asks Apple
+    through the system whether an age check is required, and then for the
+    person's age range (owed/release-readiness/t13/69). It opens no
+    app-level socket and adds no origin of the app's own.*
 
 ### The data inventory (per party; the phase-2 template, extended to prove zero customer identity)
 
@@ -452,6 +456,10 @@ membership-binding) and its own keys, as today.
    subscription state for the product. *Never sees:* any root-derived
    value — the transaction↔root binding happens at the entitlement
    service; no `appAccountToken` or metadata carries mesh identity.
+   *Note 2026-12-29: until the phone holds a root, the app also asks Apple
+   through the system whether an age check is required, and then for the
+   person's age range (owed/release-readiness/t13/69). LLM Root stores no
+   answer, and no root-derived value goes to Apple with it.*
 4. **The seat.** *Holds:* its voucher (cached durably — seat-side custody
    is the seat's own; the voucher is non-secret by membership-binding)
    and everything it held before.
@@ -1571,6 +1579,11 @@ the close commit green on all lanes.
    app opens no socket to the third host. invariants.md's bounded-egress
    bullet and `assert-bounded-egress.sh` check 6 pin the two URLs. This
    criterion's close is not re-opened.*
+   *Note 2026-12-28: until the phone holds a root, the app also asks Apple
+   through the system whether an age check is required, and then for the
+   person's age range (owed/release-readiness/t13/69). It opens no
+   app-level socket and adds no origin of the app's own. This criterion's
+   close is not re-opened.*
 9. Zero new wire surface: audit kinds 51 (CI-checked citations
    unchanged until close), IPC tag 99 free, grant 27 free, root
    migrations end at 0006; the tag-98 append decodes old-writer (10.5a).

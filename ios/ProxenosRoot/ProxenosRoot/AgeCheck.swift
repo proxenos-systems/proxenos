@@ -5,6 +5,7 @@ import DeclaredAgeRange
 import LocalAuthentication
 import Observation
 import SwiftUI
+import UIKit
 
 /// The age check before the first root (owed/release-readiness/t13/69). LLM
 /// Root is for adults, and where a law requires it the app has to ask Apple for
@@ -12,8 +13,9 @@ import SwiftUI
 /// with one is never asked, because a closed app would keep its owner from
 /// removing a stolen machine. Nothing Apple answers is stored.
 ///
-/// Nothing calls it yet: `AgeGate` goes in front of the app in the change that
-/// adds the Declared Age Range capability.
+/// `AgeGate` stands in front of the app (`ProxenosRootApp`). Apple answers only
+/// an app that has the Declared Age Range capability
+/// (`ProxenosRoot.entitlements`); `ios/tools/archive.sh` refuses one without it.
 ///
 /// The only file that imports `DeclaredAgeRange`
 /// (`ios/tools/assert-bounded-egress.sh`, check 7).
@@ -35,9 +37,10 @@ final class AgeCheck {
     private let holdsNoRoot: @MainActor () throws -> Bool
     /// Whether Apple says that this person's region requires the check.
     private let isRequired: @Sendable () async throws -> Bool
-    /// How long that may take. At the start only a spinner is on the screen
-    /// until then.
+    /// How long that may take while the app is in front of the person. At the
+    /// start only a spinner is on the screen until then.
     private let limit: Duration
+    private let isInFront: @MainActor () -> Bool
 
     init(
         holdsNoRoot: @escaping @MainActor () throws -> Bool = {
@@ -48,15 +51,19 @@ final class AgeCheck {
             try await AgeRangeService.shared.requiredRegulatoryFeatures
                 .contains(.declaredAgeRangeRequired)
         },
-        limit: Duration = .seconds(5)
+        limit: Duration = .seconds(5),
+        isInFront: @escaping @MainActor () -> Bool = {
+            UIApplication.shared.applicationState == .active
+        }
     ) {
         self.holdsNoRoot = holdsNoRoot
         self.isRequired = isRequired
         self.limit = limit
+        self.isInFront = isInFront
     }
 
     /// One run of the check. `lowestAge` asks Apple for the age range and gives
-    /// its lower bound, or nil when the person did not share one. Once open, the
+    /// its lower bound, or nil when Apple gives none. Once open, the
     /// app stays open: a root may be made while a further run waits for Apple,
     /// and that run would then close the app over it.
     func run(lowestAge: () async throws -> Int?) async {
@@ -80,23 +87,32 @@ final class AgeCheck {
             // it may never be answered.
             door = .closed
         }
-        // "Try again" may ask while an older question still waits for Apple. An
-        // answer can only open the app, so the older one's counts as well.
-        let age = try? await lowestAge()
-        guard !Task.isCancelled, let age, age >= 18 else { return }
+        // An answer can only open the app, so each one counts: of an older
+        // question that is still open, and of a window that is gone.
+        guard let age = try? await lowestAge(), age >= 18 else { return }
         door = .open
     }
 
     /// Apple's word that the check is required. An error, or no answer within
     /// the limit, is a no: most regions have no such law. Not a task group,
     /// which would wait for an answer that never comes.
+    ///
+    /// The limit runs in short slices, and only those that end with the app in
+    /// front count. One long sleep would go on while iOS has the app suspended,
+    /// and the app would open for somebody who left it and came back.
     private func requiredWithinLimit() async -> Bool {
         let (answers, first) = AsyncStream.makeStream(of: Bool.self)
         Task { [isRequired] in first.yield((try? await isRequired()) ?? false) }
-        Task { [limit] in
-            try? await Task.sleep(for: limit)
+        let timer = Task { [limit, isInFront] in
+            let slice = limit / 50
+            var left = limit
+            while left > .zero {
+                try await Task.sleep(for: slice)
+                if isInFront() { left -= slice }
+            }
             first.yield(false)
         }
+        defer { timer.cancel() }
         for await answer in answers { return answer }
         return false
     }
@@ -104,7 +120,7 @@ final class AgeCheck {
 
 /// Shows `content`, and builds it, only once the check says open.
 struct AgeGate<Content: View>: View {
-    @State var check = AgeCheck()
+    let check: AgeCheck
     @ViewBuilder let content: () -> Content
     @Environment(\.requestAgeRange) private var requestAgeRange
 
@@ -128,8 +144,8 @@ struct AgeGate<Content: View>: View {
     }
 }
 
-/// The one screen for everything but a confirmed 18 or older. Its words are
-/// approved as they stand (2026-12-28).
+/// The one screen of a closed door: a check is required, and nothing has
+/// confirmed 18 or older. Its words are approved as they stand (2026-12-28).
 struct ForAdultsScreen: View {
     static let title = "LLM Root is for adults"
     static let reason =

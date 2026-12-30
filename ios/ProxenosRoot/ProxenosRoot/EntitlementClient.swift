@@ -14,7 +14,9 @@ import Foundation
 /// - exactly two origins exist in each build — this one (the entitlement
 ///   service of the build's RING) and StoreKit, which is OS-mediated and opens
 ///   no app-level socket. The production and Beta builds each compile ONE
-///   entitlement origin; across the two builds there are two;
+///   entitlement origin; across the two builds there are two. (The age check
+///   before the first root asks Apple through the system as well:
+///   `AgeCheck.swift`);
 /// - the host is a build constant, not a field, not a discovered value, not
 ///   something a ceremony request can influence, and not something a server
 ///   can move: the client never follows a redirect (`RefuseRedirects`);

@@ -2,7 +2,9 @@
 // Copyright 2026 Proxenos Systems PBC
 //
 // The age check before the first root. The tests hand in what Apple would
-// answer and never ask it: a simulator has no account to answer for.
+// answer and never ask it. The app that hosts them does, as at every start: a
+// simulator without an Apple account says that a check is required, and answers
+// the question for the age with an error.
 
 import SwiftUI
 import Testing
@@ -97,7 +99,7 @@ struct AgeCheckTests {
         let required = Later<Bool>()
         let check = AgeCheck(
             holdsNoRoot: { true }, isRequired: { try await required.answer() },
-            limit: .milliseconds(50))
+            limit: .milliseconds(50), isInFront: { true })
         await check.run { nil }
         #expect(check.door == .open)
         required.send(true)
@@ -105,14 +107,39 @@ struct AgeCheckTests {
         #expect(check.door == .open)
     }
 
+    /// The limit does not run while the app is not in front of the person: it
+    /// opens only after they are back.
+    @Test func theLimitRunsOnlyInFront() async throws {
+        let never = Later<Bool>()
+        let inFront = Flag()
+        let looks = Asks()
+        let check = AgeCheck(
+            holdsNoRoot: { true }, isRequired: { try await never.answer() },
+            limit: .milliseconds(50),
+            isInFront: {
+                looks.count()
+                return inFront.isUp
+            })
+        let run = Task { await check.run { nil } }
+        // Twice the slices that the limit has, or until the app opens too early.
+        while looks.total < 100, check.door == .asking {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(check.door == .asking)
+        inFront.isUp = true
+        await run.value
+        #expect(check.door == .open)
+    }
+
     /// "Try again" while Apple's first question is still open: whichever of the
-    /// two brings 18 or older opens the app, also when the other brings no age.
+    /// two brings 18 or older opens the app, also when the other brings nothing.
     @Test(arguments: [0, 1])
     func eachOpenQuestionsAnswerCounts(_ adult: Int) async {
         let check = AgeCheck(
             holdsNoRoot: { true }, isRequired: { true }, limit: .seconds(60))
         let ages = [Later<Int?>(), Later<Int?>()]
         var asked = 0
+        var ended = 0
         func start(_ later: Later<Int?>) async -> Task<Void, Never> {
             let before = asked
             let run = Task {
@@ -120,16 +147,18 @@ struct AgeCheckTests {
                     asked += 1
                     return try await later.answer()
                 }
+                ended += 1
             }
-            while asked == before { await Task.yield() }
+            while asked == before, ended == 0 { await Task.yield() }
             return run
         }
         let runs = [await start(ages[0]), await start(ages[1])]
-        ages[1 - adult].send(nil)
-        await runs[1 - adult].value
         #expect(check.door == .closed)
         ages[adult].send(18)
         await runs[adult].value
+        #expect(check.door == .open)
+        ages[1 - adult].send(nil)
+        await runs[1 - adult].value
         #expect(check.door == .open)
     }
 
@@ -270,10 +299,10 @@ struct AgeCheckTests {
         #expect(!askedAge)
     }
 
-    /// A cancelled run leaves the door as it is: while it waits to hear whether
-    /// a check is required, and while it waits for the age. SwiftUI cancels only
-    /// the run that the gate starts, when the gate goes away.
-    @Test func aCancelledRunMovesNothing() async {
+    /// SwiftUI cancels a gate's own run when its window goes away. While it waits
+    /// to hear whether a check is required, it leaves the door as it is: the wait
+    /// ends without a word from Apple. An age that it brings counts.
+    @Test func aCancelledRunOpensOnlyWithAnAge() async {
         let asks = Asks()
         let never = Later<Bool>()
         let waiting = AgeCheck(
@@ -296,7 +325,43 @@ struct AgeCheckTests {
                 return 18
             }
         }.value
-        #expect(asked.door == .closed)
+        #expect(asked.door == .open)
+    }
+
+    /// The app's own window holds the gate, with all of the app inside it.
+    @Test func theAppStandsBehindTheGate() {
+        let window = String(reflecting: type(of: ProxenosRootApp().body))
+        #expect(window.contains("AgeGate<ProxenosRoot.ContentView>"), "\(window)")
+    }
+
+    /// Two windows, both closed: a root made meanwhile and "Try again" in one of
+    /// them open the other too.
+    @Test func aRootInOneWindowOpensTheOthers() async {
+        let stored = Flag()
+        let check = AgeCheck(
+            holdsNoRoot: { !stored.isUp }, isRequired: { true }, limit: .seconds(60))
+        let windows = [
+            AgeGate(check: check) { Text(verbatim: "the app") },
+            AgeGate(check: check) { Text(verbatim: "the app") },
+        ]
+        await check.run { nil }
+        for window in windows {
+            #expect(drawnLengths(of: window).contains(ForAdultsScreen.title.count))
+        }
+        stored.isUp = true
+        await check.run { nil }
+        for window in windows {
+            #expect(Set(drawnLengths(of: window)) == ["the app".count])
+        }
+    }
+
+    /// The app hands its windows one and the same check, however often SwiftUI
+    /// builds them.
+    @Test func theAppHasOneCheckForAllWindows() throws {
+        let app = ProxenosRootApp()
+        let first = try #require(app.window as? AgeGate<ContentView>)
+        let second = try #require(app.window as? AgeGate<ContentView>)
+        #expect(first.check === second.check)
     }
 
     /// The approved words, and nothing of the app is built behind them.
@@ -328,6 +393,11 @@ struct AgeCheckTests {
         #expect(Set(drawnLengths(of: gate)) == ["the app".count])
         #expect(built > 0)
     }
+}
+
+@MainActor
+private final class Flag {
+    var isUp = false
 }
 
 @MainActor

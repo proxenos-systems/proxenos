@@ -998,6 +998,7 @@ fi
 printf '\nentitlement origin, production build: %s\n' "${prod_origin:-<none found>}"
 printf 'entitlement origin, Beta build:       %s\n' "${beta_origin:-<none found>}"
 printf 'StoreKit is the second origin — OS-mediated, no app-level socket.\n'
+printf 'Until the phone holds a root, Apple is asked for the age, by the system: no app-level socket.\n'
 printf 'handed to the system browser (no app-level socket): %s %s\n' "$POLICY_TERMS" "$POLICY_PRIVACY"
 
 exit "$fail"
