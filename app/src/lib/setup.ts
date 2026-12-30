@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+// What the Setup page says for the state it is in. No text names a model
+// server or a provider: a name stands only in the list where a provider is
+// chosen (rr-operator-3279).
+
+import type { BackendView } from "./bindings/BackendView";
+import type { ModelServerLook } from "./bindings/ModelServerLook";
+import type { PoolView } from "./bindings/PoolView";
+import type { RouteAlias } from "./bindings/RouteAlias";
+
+/** The kinds that are a model server, here or on the local network. */
+const MODEL_SERVERS = ["mlx", "lm_studio", "vllm", "llama_cpp", "lemonade"];
+/** The kinds that are a hosted provider, and those of them whose form the
+ * built-in pi and opencode recipes speak. */
+const HOSTED = ["anthropic", "openai_compatible", "openai", "google"];
+const HOSTED_FOR_AGENTS = ["openai_compatible", "openai"];
+
+/** How long a server just added may take before "no model" is said: proxd
+ * asks each server every 5 seconds unless it is told otherwise. */
+export const FIRST_MODELS_MS = 15_000;
+
+/** One model server on the page. `add` is the kind to add it as. `key` is the
+ * added server's id: the daemon may hold two at one address, and the page's
+ * list breaks on a key that comes twice. */
+export type ServerRow = {
+  key: string;
+  address: string;
+  text: string;
+  ok: boolean;
+  add: string | null;
+  refresh: boolean;
+};
+
+/** Step 1 without a connection: its line, its button, and whether the button
+ * starts the daemon (it then says so below, as the login item goes on). */
+export type StepOne = { line: string; button: string; starts: boolean };
+
+/** What step 1 says while nothing is connected. `own`: this app starts the
+ * daemon it connects to. `failed`: the last attempt to connect failed; without
+ * one the page cannot know whether a daemon runs. `loaded`: the login service
+ * reports the daemon. */
+export function stepOne(own: boolean, failed: boolean, loaded: boolean): StepOne {
+  if (!own || !failed) return { line: "Not connected yet.", button: "Connect", starts: false };
+  return loaded
+    ? {
+        line: "The app can't connect to the daemon.",
+        button: "Try again",
+        starts: false,
+      }
+    : { line: "The daemon is not running.", button: "Start the daemon", starts: true };
+}
+
+const bare = (address: string) => address.replace(/\/+$/, "");
+/** One server under all its spellings: without a path such as /v1, and with
+ * localhost and ::1 as 127.0.0.1. */
+function sameServer(address: string): string {
+  if (!URL.canParse(address)) return address;
+  const url = new URL(address);
+  if (["localhost", "[::1]"].includes(url.hostname)) url.hostname = "127.0.0.1";
+  return url.origin;
+}
+/** Whether a model server is already added at `address`. */
+export const isAdded = (backends: BackendView[], address: string): boolean =>
+  backends.some(
+    (b) => MODEL_SERVERS.includes(b.kind) && sameServer(b.endpoint_url) === sameServer(address),
+  );
+const models = (n: number) => `${n} model${n === 1 ? "" : "s"}`;
+
+/** Each added model server, then each address that answers and is not added.
+ * `addedAt` holds when a server was added on this page. */
+export function serverRows(
+  backends: BackendView[],
+  pools: PoolView[],
+  looks: ModelServerLook[],
+  addedAt: Record<string, number>,
+  now: number,
+): ServerRow[] {
+  const added = backends.filter((b) => MODEL_SERVERS.includes(b.kind));
+  const rows = added.map((b): ServerRow => {
+    const address = bare(b.endpoint_url);
+    const own = pools.filter((p) => p.backend_instance === b.id);
+    const count = own.length;
+    const row = { key: b.id, address, add: null, refresh: true };
+    if (count > 0 && b.reachability === "unreachable") {
+      return {
+        ...row,
+        ok: false,
+        text: `Proxenos can't read the models at ${address} now. Start the server or load a model, then press Refresh.`,
+      };
+    }
+    if (count > 0) {
+      return own.some((p) => p.enabled)
+        ? { ...row, ok: true, text: `The server at ${address} is added. ${models(count)} found.` }
+        : {
+            ...row,
+            ok: false,
+            text: `The server at ${address} is added. All its models are turned off in Pools.`,
+          };
+    }
+    if (now - (addedAt[address] ?? -Infinity) < FIRST_MODELS_MS) {
+      return { ...row, ok: false, text: `The server at ${address} is added. Looking for its models…` };
+    }
+    return {
+      ...row,
+      ok: false,
+      text: `No model found at ${address} yet. Load one in your model server, then press Refresh.`,
+    };
+  });
+  for (const look of looks) {
+    const address = bare(look.address);
+    if (!look.answers || isAdded(backends, address)) continue;
+    rows.push({
+      key: address,
+      address,
+      text: look.engine
+        ? `Model server found at ${address}.`
+        : `Something answers at ${address}, but this page can't add it.`,
+      ok: look.engine !== null,
+      add: look.engine,
+      refresh: false,
+    });
+  }
+  return rows;
+}
+
+/** What is said when the last look found no server to add and none is
+ * added: `typed` is the address a person gave. */
+export function noServerLine(typed: string): string {
+  const where = typed.trim() ? typed.trim() : "the usual addresses";
+  return `No model server found at ${where}. Start one and load a model, then check again.`;
+}
+
+/** Whether one of these kinds has a model that agents can use. A server that
+ * is off, or refuses its key, keeps its models in the list and serves none,
+ * and nothing is routed to a model that is turned off in Pools. */
+function hasModel(kinds: string[], backends: BackendView[], pools: PoolView[]): boolean {
+  const servers = new Set(
+    backends
+      .filter((b) => kinds.includes(b.kind) && b.reachability !== "unreachable")
+      .map((b) => b.id),
+  );
+  return pools.some((p) => p.enabled && servers.has(p.backend_instance));
+}
+
+/** Step 2 is done when an added model server has such a model. */
+export const hasLocalModel = (backends: BackendView[], pools: PoolView[]): boolean =>
+  hasModel(MODEL_SERVERS, backends, pools);
+
+/** Whether pi and opencode have a hosted model, once the box allows it. */
+export const hasHostedModel = (backends: BackendView[], pools: PoolView[]): boolean =>
+  hasModel(HOSTED_FOR_AGENTS, backends, pools);
+
+export const isHosted = (b: BackendView): boolean => HOSTED.includes(b.kind);
+
+export const servesAgents = (b: BackendView): boolean => HOSTED_FOR_AGENTS.includes(b.kind);
+
+/** The route that the built-in recipes ask for. Its `allow_hosted` is the
+ * box in step 3. */
+export const AGENTS_ROUTE = "proxenos/default";
+
+/** That route with its box set; everything else on it as it is. */
+export function withHosted(route: RouteAlias, allowed: boolean): RouteAlias {
+  return { ...route, allow_hosted: allowed };
+}
+
+/** Step 4's line. */
+export function launchLine(connected: boolean, localModel: boolean, hosted: boolean): string {
+  if (!connected) return "Start the daemon first (step 1).";
+  if (localModel) {
+    return "You're ready. Start with pi or opencode in Sandboxes: they work with your local model and need no account.";
+  }
+  return hosted
+    ? "No local model yet (step 2). Agents will use hosted models, so prompts leave this computer."
+    : "No local model yet (step 2). Unless another of your machines serves one, an agent can start but can't answer.";
+}
+
+/** The built-in recipes, by their fixed ids: a copy has an id of its own,
+ * and so no line. An edited one keeps its id, and has the line only while it
+ * still asks our broker. */
+const BUILT_IN: Record<string, string> = {
+  "c1a0dec0-de00-4000-8000-000000000002":
+    "Anthropic's coding agent. This recipe does not start from the app yet: Claude Code asks for an Anthropic account first.",
+  "5049c0de-0000-4000-8000-000000000001":
+    "A coding agent for the terminal, on your own models. No account needed.",
+  "4f43c0de-0000-4000-8000-000000000001":
+    "A coding agent for the terminal, on your own models. No account needed. The first launch downloads about 130 MB.",
+};
+
+export const builtInLine = (recipeId: string, baseUrl: string): string | null =>
+  baseUrl === "proxenos://broker" ? (BUILT_IN[recipeId] ?? null) : null;

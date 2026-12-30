@@ -18,7 +18,7 @@
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { check, type Update } from "@tauri-apps/plugin-updater";
   import { relaunch } from "@tauri-apps/plugin-process";
-  import { connect, daemon, disconnect } from "../daemon.svelte";
+  import { connect, daemon, disconnect, forgetAttempt } from "../daemon.svelte";
   import {
     appVersion,
     defaultStateDir,
@@ -211,6 +211,7 @@
   function useDefault() {
     dirDraft = "";
     setStateDir("");
+    forgetAttempt();
   }
 
   // The currently-effective state dir for display: the override, else

@@ -7,16 +7,16 @@
 //! offer to register it, and (optionally) wire a hosted provider.
 //!
 //! The four oMLX tenets (phase-8 design-notes decision 1) hold per-engine:
-//! this module NEVER manages an engine — it probes for one (a one-shot
-//! reachability check, not an adapter; the daemon's own probe loop is
-//! still the only thing that talks to a backend on the routing path),
+//! this module NEVER manages an engine — it looks for one (a one-shot read
+//! of the engine's own model list, not an adapter; the daemon's own probe
+//! loop is still the only thing that talks to a backend on the routing path),
 //! and then registers it as an ordinary backend over the existing
 //! tag-70 RPC with the session's `PoolManage`. No new daemon surface;
 //! every write is a plain pool-registry / broker call the CLI already
 //! makes.
 
 use crate::daemon::DaemonState;
-use crate::types::{AppError, LocalEngineProbe};
+use crate::types::{AppError, ModelServerLook};
 use prost::Message;
 use proxenos_pools::{
     BackendConfig, BackendKind, BackendManagement, BatchBehavior, ConcurrencyProfile, NodeId,
@@ -50,125 +50,129 @@ fn local_engine_shape(engine: &str) -> Result<(BackendKind, &'static str), AppEr
     }
 }
 
-/// How many model ids the probe surfaces to the UI — enough to show the
-/// engine is real, not the whole catalog.
-const PROBE_MODEL_SAMPLE: usize = 12;
+/// Each kind this page can add, with the path of the model list that only
+/// this kind's own server answers: the one its adapter reads
+/// (`proxenos-backends`).
+const OWN_MODEL_LISTS: [(&str, BackendKind, &str); 2] = [
+    ("mlx", BackendKind::Mlx, "/v1/models/status"),
+    ("lm_studio", BackendKind::LmStudio, "/api/v1/models"),
+];
 
-/// The shape of an OpenAI-style `/v1/models` body — only the fields the
-/// probe needs.
+/// The part both lists share. `models` is required: any other JSON answer is
+/// not such a list.
 #[derive(serde::Deserialize)]
-struct ModelsBody {
-    #[serde(default)]
-    data: Vec<ModelEntry>,
+struct OwnModelList {
+    #[serde(rename = "models")]
+    _models: Vec<serde::de::IgnoredAny>,
 }
 
-#[derive(serde::Deserialize)]
-struct ModelEntry {
-    #[serde(default)]
-    id: String,
-}
-
-/// Probe a candidate local-engine endpoint for an OpenAI-compatible
-/// `/v1/models` listing — the "is this engine running here?" check
-/// onboarding runs BEFORE offering to register (tenet 4). `engine`
-/// selects the default endpoint when none is given (`mlx` → :8000,
-/// `lm_studio` → :1234); both serve the OpenAI `/v1/models` surface, so
-/// the probe is engine-agnostic. Free: a model list, not an inference
-/// call. Never errors as a command — an unreachable engine is a normal
-/// answer (`serving: false`), not a failure.
+/// Look for a model server: at `address`, or without one at the default
+/// address of each kind this page can add. One answer for each address, in
+/// that order. Nothing is registered, and nothing is asked but a model list.
+///
+/// A server counts only by its own list, never by its port: the app cannot
+/// remove a backend that was added as the wrong kind.
 #[tauri::command]
-pub async fn local_engine_probe(engine: String, endpoint: Option<String>) -> LocalEngineProbe {
-    let default_endpoint = match local_engine_shape(&engine) {
-        Ok((_, default_endpoint)) => default_endpoint,
-        // An unknown engine selector is a benign not-serving answer (the
-        // probe never errors as a command); the typed refusal lives in the
-        // register path.
-        Err(_) => DEFAULT_OMLX_ENDPOINT,
+pub async fn model_server_look(address: Option<String>) -> Result<Vec<ModelServerLook>, AppError> {
+    let addresses = match address
+        .map(|a| a.trim().trim_end_matches('/').to_string())
+        .filter(|a| !a.is_empty())
+    {
+        Some(address) if address.contains("://") => vec![server_root(address)],
+        Some(address) => vec![server_root(format!("http://{address}"))],
+        None => vec![
+            DEFAULT_OMLX_ENDPOINT.to_string(),
+            DEFAULT_LMSTUDIO_ENDPOINT.to_string(),
+        ],
     };
-    let endpoint = endpoint
-        .map(|e| e.trim().trim_end_matches('/').to_string())
-        .filter(|e| !e.is_empty())
-        .unwrap_or_else(|| default_endpoint.to_string());
-    let url = format!("{endpoint}/v1/models");
-
-    // No redirect following: this probe reports whether the operator's typed
-    // endpoint is serving. Following a hop would report a DIFFERENT host's
-    // catalog under the address the operator is about to register.
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(2))
+    // No redirect is followed: a hop would report another host's list under
+    // the address that is about to be registered. Nobody there is known soon;
+    // a server that is there gets the 10 seconds its adapter gives it. No
+    // proxy from the environment: it would answer for an address of this
+    // computer where nobody listens.
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(std::time::Duration::from_secs(2))
+        .timeout(std::time::Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            return LocalEngineProbe {
-                serving: false,
-                endpoint,
-                model_count: 0,
-                models: vec![],
-                error: Some(format!("build http client: {e}")),
-            };
-        }
-    };
+        .map_err(|e| AppError::local("io", format!("build http client: {e}")))?;
+    let mut looks = Vec::with_capacity(addresses.len());
+    for address in addresses {
+        looks.push(look_at(&client, address).await);
+    }
+    Ok(looks)
+}
 
-    match client.get(&url).send().await {
-        Ok(resp) if resp.status().is_success() => match resp.json::<ModelsBody>().await {
-            Ok(body) => {
-                let mut ids: Vec<String> = body
-                    .data
-                    .into_iter()
-                    .map(|m| m.id)
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                let model_count = ids.len() as u32;
-                ids.truncate(PROBE_MODEL_SAMPLE);
-                LocalEngineProbe {
-                    serving: true,
-                    endpoint,
-                    model_count,
-                    models: ids,
-                    error: None,
+/// The server's own address, without a path such as `/v1`: the adapters read
+/// the lists at the root too. Text that is no address stays as typed; nobody
+/// answers there.
+fn server_root(address: String) -> String {
+    match reqwest::Url::parse(&address).map(|url| url.origin()) {
+        Ok(origin) if origin.is_tuple() => origin.ascii_serialization(),
+        _ => address,
+    }
+}
+
+/// What answers at one address.
+async fn look_at(client: &reqwest::Client, address: String) -> ModelServerLook {
+    let mut answers = false;
+    for (engine, kind, path) in OWN_MODEL_LISTS {
+        match client.get(format!("{address}{path}")).send().await {
+            Ok(resp) => {
+                answers = true;
+                if resp.status().is_success() && resp.json::<OwnModelList>().await.is_ok() {
+                    return ModelServerLook {
+                        answers,
+                        engine: can_add(kind, &address).then(|| engine.to_string()),
+                        address,
+                    };
                 }
             }
-            // Reachable but not OpenAI-shaped — something else is on the
-            // port. Report it as not-serving with the reason.
-            Err(e) => LocalEngineProbe {
-                serving: false,
-                endpoint,
-                model_count: 0,
-                models: vec![],
-                error: Some(format!("response was not a model list: {e}")),
-            },
-        },
-        Ok(resp) => LocalEngineProbe {
-            serving: false,
-            endpoint,
-            model_count: 0,
-            models: vec![],
-            error: Some(format!("engine responded {}", resp.status())),
-        },
-        Err(e) if e.is_connect() || e.is_timeout() => LocalEngineProbe {
-            serving: false,
-            endpoint,
-            model_count: 0,
-            models: vec![],
-            error: None, // the ordinary "nothing there yet" case — no scary text
-        },
-        Err(e) => LocalEngineProbe {
-            serving: false,
-            endpoint,
-            model_count: 0,
-            models: vec![],
-            error: Some(format!("{e}")),
-        },
+            // Nobody listens, or not in time: the second path would wait too.
+            Err(e) if e.is_connect() || e.is_timeout() => break,
+            // Something listens that does not speak HTTP.
+            Err(e) => answers |= e.is_request(),
+        }
+    }
+    ModelServerLook {
+        address,
+        answers,
+        engine: None,
+    }
+}
+
+/// Whether the daemon takes a server at `address`: it refuses a local backend
+/// on another computer (ADR 0012).
+fn can_add(kind: BackendKind, address: &str) -> bool {
+    !local_engine_config(kind, address.to_string()).violates_loopback_rule()
+}
+
+/// The backend that this page registers for a local engine: demand-paged (so
+/// a loaded model maps to `Evictable`), `Local` sovereignty (routes without
+/// `allow_hosted`), keyless.
+fn local_engine_config(kind: BackendKind, endpoint_url: String) -> BackendConfig {
+    BackendConfig {
+        // The daemon stamps its own node identity; this field is ignored.
+        node: NodeId::local(),
+        kind,
+        paging_policy: PagingPolicy::DemandPaged,
+        endpoint_url,
+        memory_ceiling_bytes: None,
+        concurrency_budget: 4,
+        concurrency_profile: ConcurrencyProfile::ConcurrentOk,
+        batch_behavior: BatchBehavior::Neutral,
+        sovereignty_default: SovereigntyClass::Local,
+        trust_class_isolation: TrustClassIsolation::Shared,
+        backend_management: BackendManagement::External,
+        credential: None,
+        model_filter: vec![],
     }
 }
 
 /// Register a detected local engine (oMLX or LM Studio) as a local
-/// backend (tag 70) with the canonical local-engine config: demand-paged
-/// (so a loaded model maps to `Evictable`), `Local` sovereignty (routes
-/// without `allow_hosted`), keyless. The daemon's probe loop then
-/// discovers its pools within a probe interval. `engine` selects the kind
+/// backend (tag 70) with [`local_engine_config`]. The daemon's probe loop
+/// then discovers its pools within a probe interval. `engine` selects the kind
 /// + default endpoint via [`local_engine_shape`].
 ///
 /// Re-runnable: if a backend of this kind at this endpoint already exists,
@@ -212,22 +216,7 @@ pub async fn local_engine_register(
         }
     }
 
-    let cfg = BackendConfig {
-        // The daemon stamps its own node identity; this field is ignored.
-        node: NodeId::local(),
-        kind,
-        paging_policy: PagingPolicy::DemandPaged,
-        endpoint_url: endpoint,
-        memory_ceiling_bytes: None,
-        concurrency_budget: 4,
-        concurrency_profile: ConcurrencyProfile::ConcurrentOk,
-        batch_behavior: BatchBehavior::Neutral,
-        sovereignty_default: SovereigntyClass::Local,
-        trust_class_isolation: TrustClassIsolation::Shared,
-        backend_management: BackendManagement::External,
-        credential: None,
-        model_filter: vec![],
-    };
+    let cfg = local_engine_config(kind, endpoint);
     let resp = session
         .round_trip(proto::client_frame::Body::RegisterBackend(
             proto::RegisterBackendRequest {
@@ -367,5 +356,126 @@ pub async fn hosted_register(
                 e.message
             ),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::Router;
+    use axum::response::Redirect;
+    use axum::routing::get;
+
+    /// A server on a free port of this computer; ends with the test.
+    async fn serve(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        address
+    }
+
+    /// The one answer for a typed address.
+    async fn look(address: &str) -> ModelServerLook {
+        let mut looks = model_server_look(Some(address.to_string())).await.unwrap();
+        assert_eq!(looks.len(), 1);
+        looks.remove(0)
+    }
+
+    fn says(body: &'static str) -> axum::routing::MethodRouter {
+        get(move || async move { ([("content-type", "application/json")], body) })
+    }
+
+    #[tokio::test]
+    async fn a_server_counts_by_its_own_model_list() {
+        let mlx = says(r#"{"models":[{"id":"a","loaded":true}],"max_model_memory":1}"#);
+        let lm_studio = says(r#"{"models":[{"key":"a","type":"llm","loaded_instances":[]}]}"#);
+        // LM Studio answers a path it does not know with 200 and an error.
+        let unknown = says(r#"{"error":"Unexpected endpoint or method."}"#);
+        for (app, engine) in [
+            (Router::new().route("/v1/models/status", mlx), "mlx"),
+            (
+                Router::new()
+                    .route("/v1/models/status", unknown)
+                    .route("/api/v1/models", lm_studio),
+                "lm_studio",
+            ),
+            // No model yet.
+            (
+                Router::new().route("/v1/models/status", says(r#"{"models":[]}"#)),
+                "mlx",
+            ),
+        ] {
+            let address = serve(app).await;
+            let found = ModelServerLook {
+                address: address.clone(),
+                answers: true,
+                engine: Some(engine.to_string()),
+            };
+            assert_eq!(look(&address).await, found);
+            // As a person may type it.
+            let bare = address.trim_start_matches("http://");
+            for typed in [
+                format!(" {bare}/ "),
+                format!("{bare}/v1"),
+                format!("HTTP://{bare}/v1"),
+            ] {
+                assert_eq!(look(&typed).await, found, "{typed}");
+            }
+        }
+    }
+
+    /// Anything else answers, and is not one that this page can add.
+    #[tokio::test]
+    async fn another_program_is_not_a_server_to_add() {
+        let own = serve(Router::new().route("/v1/models/status", says(r#"{"models":[]}"#))).await;
+        let moved = move || async move { Redirect::temporary(&format!("{own}/v1/models/status")) };
+        for (what, app) in [
+            (
+                "the OpenAI list alone",
+                Router::new().route("/v1/models", says(r#"{"data":[{"id":"a"}]}"#)),
+            ),
+            (
+                "JSON without a list",
+                Router::new().fallback(says(r#"{"data":[]}"#)),
+            ),
+            ("a page", Router::new().fallback(|| async { "hello" })),
+            (
+                "a redirect",
+                Router::new().route("/v1/models/status", get(moved)),
+            ),
+        ] {
+            let address = serve(app).await;
+            let looked = look(&address).await;
+            assert_eq!((looked.answers, looked.engine), (true, None), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_server_on_another_computer_is_not_offered() {
+        for kind in [BackendKind::Mlx, BackendKind::LmStudio] {
+            assert!(can_add(kind, "http://127.0.0.1:8000"));
+            assert!(can_add(kind, "http://localhost:8000"));
+            assert!(!can_add(kind, "http://192.0.2.1:8000"));
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_there_is_no_answer() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let looked = look(&address).await;
+        assert_eq!((looked.answers, looked.engine), (false, None));
+    }
+
+    /// Without an address both default ones are looked at, whatever answers.
+    #[tokio::test]
+    async fn without_an_address_both_defaults_are_looked_at() {
+        let looks = model_server_look(None).await.unwrap();
+        let addresses: Vec<_> = looks.iter().map(|l| l.address.as_str()).collect();
+        assert_eq!(
+            addresses,
+            ["http://127.0.0.1:8000", "http://127.0.0.1:1234"]
+        );
     }
 }

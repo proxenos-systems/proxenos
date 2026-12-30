@@ -65,11 +65,12 @@ and records:
   tamper-evident log. Audit-write failure behavior is operation-specific; see
   [audit guarantees and limits](#audit-guarantees-and-limits).
 
-On macOS and Linux, a desktop control-plane app makes a node turnkey: install it and the
-daemon comes up as a per-user login item, with panes for onboarding, status, pools,
-routing, credentials, recipes, an attached terminal, the fleet, and settings. On Windows
-the daemon runs natively — per-user, never elevated, with the same sandbox, credential,
-and mesh story — driven from the CLI; there is no Windows desktop app yet.
+On macOS and Linux, a desktop control-plane app makes a node turnkey: install it, and
+one button in Setup starts the daemon and keeps it as a per-user login item, with panes
+for onboarding, status, pools, routing, credentials, recipes, an attached terminal, the
+fleet, and settings. On Windows the daemon runs natively — per-user, never elevated,
+with the same sandbox, credential, and mesh story — driven from the CLI; there is no
+Windows desktop app yet.
 
 Proxenos is a **harness broker / control plane** — first for a single machine
 (generation Α, "Argos", the v1.0 track), then across a fleet of your own machines

@@ -74,8 +74,12 @@
   import { relTime } from "../format";
   import { offersPrivateBox, setPrivateOptIn } from "../privateOptIn";
   import { argvField, clearedField, recipeToSave, type ArgvField } from "../recipeDraft";
+  import { builtInLine } from "../setup";
 
   let recipes: RecipeView[] = $state([]);
+  /** Whether `recipes` was read on this connection: until then an empty list
+   * does not mean that there are none. */
+  let recipesRead = $state(false);
   let sandboxes: SandboxView[] = $state([]);
   /** The first read of the lists has ended. Until then a sandbox that is not
    * among `sandboxes` may still be there. */
@@ -236,6 +240,7 @@
         recipeLaunchesRecent(),
       ]);
       listSession = session;
+      recipesRead = true;
       listed = true;
       errors.read = null;
       // The credential dropdown is editor-only; a failure there should
@@ -256,6 +261,7 @@
       void load();
     } else {
       recipes = [];
+      recipesRead = false;
       sandboxes = [];
       launches = [];
       listed = false;
@@ -1061,8 +1067,9 @@
     inference goes, and which credentials it gets handles to. Launching
     creates the sandbox, runs the recipe's setup, and injects
     everything — the agent starts contained, with nothing it wasn't
-    given. The seeded <span class="mono">claude-code</span> routes
-    through the broker out of the box.
+    given. The built-in <span class="mono">pi</span> and
+    <span class="mono">opencode</span> recipes use your local models without
+    further setup.
   </p>
 </PaneLede>
 
@@ -1085,11 +1092,12 @@
   {/each}
 
   {#if recipes.length === 0}
-    <p class="muted">
-      No recipes. The daemon seeds <span class="mono">claude-code</span>
-      (brokered — routes to your local models automatically) on a fresh
-      state dir; removed seeds stay removed.
-    </p>
+    {#if recipesRead}
+      <p class="muted">
+        No recipes. The built-in ones were removed, and they do not come back
+        by themselves. Use New recipe to make one.
+      </p>
+    {/if}
   {:else}
     <table class="data recipes">
       <thead>
@@ -1106,8 +1114,14 @@
       </thead>
       <tbody>
         {#each recipes as r (r.id)}
+          {@const line = builtInLine(r.id, r.endpoint_config.base_url)}
           <tr class:disabled-row={!r.enabled}>
-            <td class="mono">{r.name}</td>
+            <td>
+              <span class="mono">{r.name}</span>
+              {#if line}
+                <span class="built-in">{line}</span>
+              {/if}
+            </td>
             <td class="mono">{r.recipe_version}</td>
             <td class="mono">{endpointLabel(r)}</td>
             <td class="mono">{r.endpoint_config.model_override ?? "—"}</td>
@@ -1885,6 +1899,13 @@
 </dialog>
 
 <style>
+  .built-in {
+    display: block;
+    max-width: 26em;
+    color: var(--fg-muted);
+    font-size: 12px;
+  }
+
   .pane-head {
     display: flex;
     align-items: baseline;

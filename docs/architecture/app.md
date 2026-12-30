@@ -59,10 +59,12 @@ daemon never reads them.
 
 ## The launch surfaces (decision 5)
 
-- **Onboarding** — detects a running oMLX and offers to register it
-  (never starts/configures the engine), configure-or-skip a hosted
-  provider, the seeded `claude-code` recipe ready, the coexistence
-  framing. The under-10-minutes goal is acceptance #8.
+- **Onboarding** (the Setup page) — starts the daemon at a press, looks
+  for model servers at the usual addresses or a typed one and offers to
+  add them (never starts/configures one), configure-or-skip a hosted
+  provider with a box that lets the built-in recipes' route use it, the
+  hand-off to the built-in recipes, the coexistence framing. The
+  under-10-minutes goal is acceptance #8.
 - **Pools / backends** — reachability/version/residency/class/throughput/
   last-probed; calibrate as an async job (the consequence dialog); the
   recent-`route.decided` feed (the audit-browser down-payment);

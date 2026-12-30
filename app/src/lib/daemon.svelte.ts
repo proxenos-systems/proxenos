@@ -34,6 +34,10 @@ export const daemon = $state({
   capabilities: [] as SessionCapability[],
   busy: false,
   error: null as string | null,
+  /** Whether the last attempt to connect failed. False again once one has
+   * succeeded, so it is false after a disconnect or a dropped session: the
+   * daemon may well run then, and nobody has asked it. */
+  connectFailed: false,
 });
 
 async function transition(op: () => Promise<DaemonStatus>) {
@@ -67,10 +71,36 @@ async function transition(op: () => Promise<DaemonStatus>) {
   }
 }
 
-export function connect(): Promise<void> {
+export async function connect(): Promise<void> {
   // Honor the operator's state-dir override (Settings → Connection); an
   // empty override means the per-OS default.
-  return transition(() => daemonConnect(settings.stateDir || undefined));
+  await transition(() => daemonConnect(settings.stateDir || undefined));
+  daemon.connectFailed = !daemon.status.connected;
+}
+
+/** Connect, and try again once a second up to `tries` times: a daemon that
+ * was just started does not listen at once. Whether it is connected. */
+export async function connectWithin(tries: number): Promise<boolean> {
+  for (let i = 0; i < tries; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 1000));
+    await connect();
+    if (daemon.status.connected) return true;
+  }
+  return false;
+}
+
+/** Connect once as the app opens. No daemon there is no error yet: nobody
+ * has asked for one. */
+export async function connectAtOpen(): Promise<void> {
+  await connect();
+  if (!daemon.status.connected) daemon.error = null;
+}
+
+/** Forget the last attempt to connect: the state folder was changed since, and
+ * nobody has asked the daemon there. */
+export function forgetAttempt(): void {
+  daemon.connectFailed = false;
+  daemon.error = null;
 }
 
 export function disconnect(): Promise<void> {

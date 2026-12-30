@@ -851,28 +851,17 @@ pub struct AttachExitEvent {
     pub signal: Option<i32>,
 }
 
-/// The result of onboarding's pre-registration local-engine probe
-/// (v1.0/8.6; generalized to any local engine at v1.0/phase-9): "is an
-/// OpenAI-compatible engine serving at this endpoint?" A normal answer
-/// either way — `serving: false` with `error: None` is the ordinary
-/// nothing-there-yet case, not a failure.
-#[derive(Debug, Clone, Serialize, TS)]
+/// What Setup found at one address before anything is registered there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
-pub struct LocalEngineProbe {
-    /// Whether the endpoint answered `/v1/models` with a model list.
-    pub serving: bool,
-    /// The endpoint probed (normalized: trimmed, no trailing slash) —
-    /// echoed so the UI shows exactly what was checked.
-    pub endpoint: String,
-    /// How many models the engine listed (the full count, even when
-    /// `models` is sampled).
-    pub model_count: u32,
-    /// A sample of served model ids (capped — enough to show it's real).
-    pub models: Vec<String>,
-    /// A human-readable reason when `serving` is false for a noteworthy
-    /// reason (wrong shape on the port, an HTTP error). `None` for the
-    /// ordinary unreachable/timeout case.
-    pub error: Option<String>,
+pub struct ModelServerLook {
+    /// The address looked at: trimmed, no trailing slash.
+    pub address: String,
+    /// Whether anything answers there.
+    pub answers: bool,
+    /// The kind of model server (`"mlx"` | `"lm_studio"`), by the answer of
+    /// its own model list; `None` for anything this page cannot add.
+    pub engine: Option<String>,
 }
 
 /// Launch-at-login state for the Settings toggle (v1.0/8.6) — the

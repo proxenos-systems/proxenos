@@ -150,7 +150,7 @@ pub fn run() {
             pools::omlx_detect,
             pools::omlx_open,
             pools::host_memory_total,
-            onboarding::local_engine_probe,
+            onboarding::model_server_look,
             onboarding::local_engine_register,
             onboarding::hosted_register,
             jobs::calibrate_submit,
