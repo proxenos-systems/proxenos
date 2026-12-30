@@ -653,7 +653,7 @@ key. Keep the lock object stable while any writer may have it open.
 |---|---|---|---|
 | 0065 display names (`device_uuid → label`) | Tauri app-data JSON, per OS account (D7) | plaintext display text | until cleared or app data is removed; never distributed, signed, or used in the compose preview |
 | D7 words/uuid toggle | the same app-local preferences | one boolean | until changed or app data is cleared |
-| 0141 A remembered workspace (`recipe name → host path`) | the same app-local preferences, shared by this app account's connections | plaintext host path | until cleared, recipe removal through the app, or app-data removal; invalid/missing paths require re-selection, not an automatic launch |
+| 0141 A remembered workspace (`recipe name → host path`; as built since release-readiness T13 (0268), 2026-10-19: `recipe id → host path`) | the same app-local preferences, shared by this app account's connections | plaintext host path | until cleared, recipe removal through the app, or app-data removal; invalid/missing paths require re-selection, not an automatic launch |
 | existing onboarding flag | webview localStorage, `proxenos.onboarded` | one flag | until app data/reset clears it; Setup navigation does not delete it |
 | existing state-dir override and refresh cadence | webview localStorage, `settings.svelte.ts` | path and interval | until changed/cleared; Settings restyle adds no store |
 | launch-at-login setting | existing OS startup registration | platform configuration | until disabled/removed; T4 changes its control, not custody |
