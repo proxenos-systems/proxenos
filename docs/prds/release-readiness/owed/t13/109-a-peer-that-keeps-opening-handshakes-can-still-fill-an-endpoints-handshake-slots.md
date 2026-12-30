@@ -57,6 +57,9 @@ counts and no address.
 
 What stays, and was decided with it: a flood from several real addresses can still fill the slots.
 
+*(2026-12-29: direct dials together now hold at most 48 of the 64 slots, on a seat and on a relay's
+coordinator (rr-operator-3559).)*
+
 The proofs are one batch at 360eb273708cc0ccab745c9538fe567d898b2f60, on macOS, one break and one
 test a run, listed in PR #1020: 26 runs, each 1 run and 1 failed, and both controls passed, 13 of 13
 in `proxenos-ipc` (`20261223-002013Z-22244-000000`) and 2 of 2 in `proxenos-agora`

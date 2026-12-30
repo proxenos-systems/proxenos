@@ -56,9 +56,9 @@ observer must already be able to attribute; the refusing step, the epoch and the
 permit before the linger, which the linger's ruling (rr-867-door-linger-1) and its pin keep.
 
 Those limits do not reach the endpoint's queue of waiting attempts (#867's second outside round,
-rr-867-outside2-1). At noq-proto 1.5.0's defaults (`config/mod.rs` 254-256) it holds 10 MiB per
+rr-867-outside2-1). At noq-proto 1.7.0's defaults (`config/mod.rs` 254-256) it holds 10 MiB per
 waiting attempt, and 100 MiB and 65,536 attempts per endpoint. Attempts wait there from the bind to
-the first accept, and whenever nothing polls accept. iroh 1.5.0 exposes no setting for it. Read from
+the first accept, and whenever nothing polls accept. iroh 1.7.0 has no setting that reaches it. Read from
 the library's source, unmeasured;
 the door's endpoint doc (`door_transport_config`) says the same.
 
