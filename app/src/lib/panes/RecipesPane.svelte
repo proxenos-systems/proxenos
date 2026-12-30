@@ -36,6 +36,7 @@
     type LaunchOutcome,
     type LaunchPress,
   } from "../launch";
+  import { changeRecipe, recipeChange } from "../recipeChange.svelte";
   import { settings } from "../settings.svelte";
   import {
     credentialsList,
@@ -161,10 +162,10 @@
     );
   });
   let groupToggling = $state(false);
-  /** The editor saves. No button of the page opens a dialog meanwhile: the
-   * save's late error would stand behind it, and a second editor of the same
-   * recipe would hold its old revision. */
-  let busy = $state(false);
+  /** A recipe is being changed (recipeChange.svelte.ts). What must wait for it
+   * is `aria-disabled`, not `disabled`: a button that is disabled loses the
+   * keyboard focus, and cannot take it back when a dialog closes. */
+  const busy = $derived(recipeChange.running);
   /** The CPU dropdown's millicore choices: 1 core, then every even
    * count up to this host's CPU count (built Rust-side, where its unit
    * tests live); fetched once on mount, like `hostPlatform`. */
@@ -382,6 +383,7 @@
   }
 
   function openEditor(r: RecipeView | null) {
+    if (busy) return;
     editingIsNew = r === null;
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
     editPresence = r ? r.egress_presence : [];
@@ -424,7 +426,7 @@
    * new, unsaved draft has no stored side to go stale, so it is kept. */
   async function reloadEditing() {
     const draft = editing;
-    if (!draft) return;
+    if (!draft || busy) return;
     if (editingIsNew) {
       adoptSession();
       return;
@@ -452,13 +454,11 @@
     }
   }
 
-  /** The person can close the editor while the save runs, and open another: a
-   * save ends only the editor it was pressed in. Escape and Cancel leave
-   * `editing` as it is, so an error asks for the open dialog too. */
+  /** The person can close the editor while the save runs: its error then stands
+   * on the page. */
   async function saveEditing() {
     const draft = editing;
-    if (!draft) return;
-    busy = true;
+    if (!draft || !canWrite) return;
     dialogError = null;
     errors.page = null;
     const r = recipeToSave(
@@ -468,19 +468,15 @@
     );
     try {
       await recipeSave(r, editorSession ?? "");
-      if (editing === draft) {
-        editorEl?.close();
-        editing = null;
-      }
+      editorEl?.close();
+      editing = null;
       await load();
     } catch (e) {
-      if (editing === draft && editorEl?.open) {
+      if (editorEl?.open) {
         dialogError = describeError(e);
       } else {
         errors.page = `${r.name} was not saved: ${describeError(e)}`;
       }
-    } finally {
-      busy = false;
     }
   }
 
@@ -497,6 +493,7 @@
   /** Open the remove sheet; the harness home it names comes from the same
    * core plan the launch dialog reads (a read, nothing is created). */
   function removeRecipe(r: RecipeView) {
+    if (busy) return;
     removing = r;
     removeHome = null;
     removeEl?.showModal();
@@ -528,6 +525,7 @@
   }
 
   function openLaunch(r: RecipeView) {
+    if (busy) return;
     launching = r;
     plan = null;
     workspacePath = null;
@@ -1046,7 +1044,7 @@
       >
         Refresh
       </button>
-      <button class="btn primary" disabled={busy} onclick={() => openEditor(null)}>
+      <button class="btn primary" aria-disabled={busy} onclick={() => openEditor(null)}>
         New recipe
       </button>
     </div>
@@ -1135,21 +1133,24 @@
                 title={r.enabled
                   ? "Disable: not launchable, name freed"
                   : "Enable"}
-                onchange={() => toggleEnabled(r)}
+                aria-disabled={busy}
+                onclick={(e) => busy && e.preventDefault()}
+                onchange={() => changeRecipe(() => toggleEnabled(r))}
               />
             </td>
             <td class="row-actions">
               <button
                 class="btn small primary"
-                disabled={busy || !r.enabled}
+                disabled={!r.enabled}
+                aria-disabled={busy}
                 onclick={() => openLaunch(r)}
               >
                 Launch
               </button>
-              <button class="btn small" disabled={busy} onclick={() => openEditor(r)}>
+              <button class="btn small" aria-disabled={busy} onclick={() => openEditor(r)}>
                 Edit
               </button>
-              <button class="btn small" disabled={busy} onclick={() => removeRecipe(r)}>
+              <button class="btn small" aria-disabled={busy} onclick={() => removeRecipe(r)}>
                 Remove
               </button>
             </td>
@@ -1336,7 +1337,7 @@
     {/if}
     <div class="actions">
       <button class="btn" onclick={() => removeEl?.close()}>Cancel</button>
-      <button class="btn danger" onclick={() => confirmRemoveRecipe()}>Remove</button>
+      <button class="btn danger" onclick={() => changeRecipe(confirmRemoveRecipe)}>Remove</button>
     </div>
   {/if}
 </dialog>
@@ -1858,7 +1859,7 @@
           : "…"}{#if editorStale}.
           <span class="write-refused">Connection changed. Reload this recipe before saving.</span>
           <!-- Not while it saves: a reload would take the save's error away. -->
-          <button class="btn small" disabled={busy} onclick={() => reloadEditing()}>Reload</button>
+          <button class="btn small" aria-disabled={busy} onclick={() => reloadEditing()}>Reload</button>
         {:else if writeCheck && !writeCheck.allowed}.
           <span class="write-refused">{writeCheck.line}</span>
         {/if}
@@ -1873,8 +1874,9 @@
       <button class="btn" onclick={() => editorEl?.close()}>Cancel</button>
       <button
         class="btn primary"
-        disabled={busy || !canWrite || !editing.name.trim() || !entrypoint.text.trim()}
-        onclick={() => saveEditing()}
+        disabled={!editing.name.trim() || !entrypoint.text.trim()}
+        aria-disabled={busy || !canWrite}
+        onclick={() => changeRecipe(saveEditing)}
       >
         {busy ? "Saving…" : editingIsNew ? "Register" : "Save"}
       </button>

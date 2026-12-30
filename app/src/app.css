@@ -202,7 +202,8 @@ textarea {
   color: var(--on-brand);
 }
 
-.btn:disabled {
+.btn:disabled,
+[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }
