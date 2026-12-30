@@ -16,6 +16,7 @@
   import Info from "../Info.svelte";
   import PrefsFault from "../PrefsFault.svelte";
   import {
+    entrypointOf,
     noWorkspaceLine,
     startingLine,
     unknownRoleRefusal,
@@ -25,11 +26,18 @@
   import { errors } from "../launchErrors.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-  import { openTerminal } from "../attach.svelte";
+  import { attach } from "../attach.svelte";
   import { connect, daemon } from "../daemon.svelte";
-  import { jobs, trackLaunch, untrackLaunch } from "../jobs.svelte";
+  import { launchesEnded, launchRows } from "../jobs.svelte";
+  import {
+    checkAndLaunch,
+    launch,
+    showTerminal,
+    type LaunchOutcome,
+    type LaunchPress,
+  } from "../launch";
+  import { changeRecipe, recipeChange } from "../recipeChange.svelte";
   import { settings } from "../settings.svelte";
-  import { ui } from "../ui.svelte";
   import {
     credentialsList,
     describeError,
@@ -40,10 +48,8 @@
     prefsGet,
     prefsSetWorkspace,
     recipeCpuLadder,
-    recipeLaunchMemoryCheck,
     recipeLaunchPlan,
     recipeLaunchesRecent,
-    recipeLaunchSubmit,
     recipeMemoryLadder,
     recipeRemove,
     recipeSave,
@@ -57,7 +63,6 @@
     type EgressGroupPresenceView,
     type EgressGroupToggleView,
     type EgressGroupView,
-    type LaunchMountArg,
     type LaunchPlanView,
     type MemoryOvercommit,
     type RecipeLaunchEvent,
@@ -72,6 +77,9 @@
 
   let recipes: RecipeView[] = $state([]);
   let sandboxes: SandboxView[] = $state([]);
+  /** The first read of the lists has ended. Until then a sandbox that is not
+   * among `sandboxes` may still be there. */
+  let listed = $state(false);
   let launches: RecipeLaunchEvent[] = $state([]);
   let credentials: CredentialView[] = $state([]);
   /** The egress-group catalog (static per app build) — read-only
@@ -154,7 +162,10 @@
     );
   });
   let groupToggling = $state(false);
-  let busy = $state(false);
+  /** A recipe is being changed (recipeChange.svelte.ts). What must wait for it
+   * is `aria-disabled`, not `disabled`: a button that is disabled loses the
+   * keyboard focus, and cannot take it back when a dialog closes. */
+  const busy = $derived(recipeChange.running);
   /** The CPU dropdown's millicore choices: 1 core, then every even
    * count up to this host's CPU count (built Rust-side, where its unit
    * tests live); fetched once on mount, like `hostPlatform`. */
@@ -169,6 +180,9 @@
   // ---- The launch dialog ----
   let launchEl: HTMLDialogElement | undefined;
   let launching: RecipeView | null = $state(null);
+  /** Its own, not the editor's: a save can still run when it is open. */
+  let launchBusy = $state(false);
+  let launchError: string | null = $state(null);
   /** The app core's plan for `launching` (PRD ux.md D6): each role's
    * realization, the app-supplied harness home or why there is none, and
    * the remembered workspace. `null` while it is read. */
@@ -182,13 +196,14 @@
   /** Why the app-local preferences could not be read, if they could not
    * (the folder is then not remembered until Start fresh). */
   let prefsUnreadable: string | null = $state(null);
-  /** Bumped per dialog open, so a late plan for an earlier open is dropped. */
+  /** Bumped when the dialog opens and when it closes, so what an earlier one
+   * asked for (its plan, a folder, a launch) does nothing to a later one. */
   let planSeq = 0;
   /** The over-budget warning, a second modal over the launch dialog: the
-   * pre-launch check's numbers and which launch button asked. */
+   * pre-launch check's numbers and the press of the button that asked. */
   let overEl: HTMLDialogElement | undefined;
-  let overcommit: { over: MemoryOvercommit; thenAttach: boolean } | null =
-    $state(null);
+  let overcommit: { over: MemoryOvercommit; press: LaunchPress } | null =
+    $state.raw(null);
   /** The app host's OS (`"linux"` / `"macos"` / `"windows"`) — the
    * platform half of the tier-aware launch skip; fetched once (it
    * cannot change under a running app). */
@@ -204,18 +219,15 @@
   const liveSandboxes = $derived(
     sandboxes.filter((s) => s.terminated_at === null),
   );
-  /** Launch jobs still running, with their submit-time recipe names. */
-  const runningLaunches = $derived(
-    Object.entries(jobs.launchingRecipe)
-      .map(([jobId, t]) => ({ jobId, job: jobs.byId[jobId], ...t }))
-      .filter((e) => !e.job || e.job.state === "running"),
-  );
+  /** The launches that run, and those that failed. */
+  const launchList = $derived(launchRows());
+  const anyLaunchRuns = $derived(launchList.some((l) => l.reason === null));
 
   /** Re-read the list; `true` when the recipes now on screen came from the
    * session `listSession` names. A failed read leaves the previous list AND
-   * its session, so nothing older is ever written against a newer session. */
+   * its session, so nothing older is ever written against a newer session. It
+   * leaves the page's other errors alone: a launch's end reads the list too. */
   async function load(): Promise<boolean> {
-    errors.reload();
     const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
     try {
       [recipes, sandboxes, launches] = await Promise.all([
@@ -224,6 +236,8 @@
         recipeLaunchesRecent(),
       ]);
       listSession = session;
+      listed = true;
+      errors.read = null;
       // The credential dropdown is editor-only; a failure there should
       // not blank the pane.
       credentials = await credentialsList().catch(() => []);
@@ -231,7 +245,8 @@
       if (groups.length === 0) groups = await egressGroups().catch(() => []);
       return true;
     } catch (e) {
-      errors.page = describeError(e);
+      errors.read = describeError(e);
+      listed = true;
       return false;
     }
   }
@@ -243,6 +258,7 @@
       recipes = [];
       sandboxes = [];
       launches = [];
+      listed = false;
     }
   });
 
@@ -258,55 +274,35 @@
   /** The running launches' clock: a second a step, only while one runs. */
   let launchClock = $state(Date.now());
   $effect(() => {
-    if (runningLaunches.length === 0) return;
+    if (!anyLaunchRuns) return;
     launchClock = Date.now();
     const t = setInterval(() => (launchClock = Date.now()), 1000);
     return () => clearInterval(t);
   });
-  const hasSetup = (id: string) =>
+  const hasSetup = (id: string | null) =>
     (recipes.find((r) => r.id === id)?.setup_command ?? []).length > 0;
 
-  /** Launch jobs that should auto-attach on completion (the
-   * launch-and-attach flow), each with its recipe's entrypoint: a launch can
-   * end while no session shows, and the list is empty then. Plain Map: the
-   * effect below re-runs on job-map changes anyway. */
-  const attachAfter = new Map<string, string[]>();
+  /** Asked of the document: what a terminal waits for can outlast this page,
+   * and the person may have come back to a new one. */
+  const dialogOpen = () => document.querySelector("dialog[open]") !== null;
 
-  // A launch job reaching a terminal state: drop its tracking,
-  // re-read the sandbox/launch lists (the new sandbox appears, or the
-  // failure surfaces in the banner), and — for launch-and-attach —
-  // open the terminal on the provisioned sandbox.
+  /** The person has just come to the page: the effect below has not run yet. */
+  let returning = true;
+
+  // A launch job reaching a terminal state, also while another page was open:
+  // drop its tracking, re-read the sandbox/launch lists (the new sandbox
+  // appears, or the launch's row says why it failed), and — for
+  // launch-and-attach — open the terminal on the provisioned sandbox.
   $effect(() => {
-    for (const [jobId, t] of Object.entries(jobs.launchingRecipe)) {
-      const job = jobs.byId[jobId];
-      if (!job || job.state === "running") continue;
-      untrackLaunch(jobId);
-      errors.launchEnded(t, job);
-      const argv = attachAfter.get(jobId);
-      attachAfter.delete(jobId);
-      if (
-        argv &&
-        job.state !== "failed" &&
-        job.result?.kind === "recipe_launch"
-      ) {
-        void attachTo(job.result.sandbox_id, t.name, argv);
-      }
-      void load();
-    }
+    const ended = launchesEnded({
+      returning,
+      dialogOpen: dialogOpen(),
+      terminalOpen: attach.sessions.some((s) => s.status === "open"),
+    });
+    returning = false;
+    if (ended.attach) void showTerminal(ended.attach, { dialogOpen, reload: load });
+    if (ended.any) void load();
   });
-
-  async function attachTo(sandboxId: string, title: string, argv: string[]) {
-    try {
-      await openTerminal(
-        sandboxId,
-        title,
-        argv.length > 0 ? argv : ["/bin/sh"],
-      );
-      ui.active = "Terminal";
-    } catch (e) {
-      errors.attachFailed(sandboxId, describeError(e));
-    }
-  }
 
   function blankRecipe(): RecipeView {
     return {
@@ -387,6 +383,7 @@
   }
 
   function openEditor(r: RecipeView | null) {
+    if (busy) return;
     editingIsNew = r === null;
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
     editPresence = r ? r.egress_presence : [];
@@ -428,16 +425,21 @@
    * the new session (by id, else by name) and replaces the stale draft; a
    * new, unsaved draft has no stored side to go stale, so it is kept. */
   async function reloadEditing() {
-    if (!editing) return;
+    const draft = editing;
+    if (!draft || busy) return;
     if (editingIsNew) {
       adoptSession();
       return;
     }
-    const id = editing.id;
-    const name = editing.name;
+    const id = draft.id;
+    const name = draft.name;
+    errors.page = null;
+    const read = await load();
+    // The person has closed the editor meanwhile, or opened another.
+    if (editing !== draft || !editorEl?.open) return;
     // A failed re-read leaves the OLD session's list on screen: adopting the
     // new session over it would bless exactly the stale snapshot this guards.
-    if (!(await load()) || listSession !== daemon.status.session_id) {
+    if (!read || listSession !== daemon.status.session_id) {
       dialogError = "This recipe could not be re-read from the connected daemon. Try Reload again.";
       return;
     }
@@ -452,12 +454,15 @@
     }
   }
 
+  /** The person can close the editor while the save runs: its error then stands
+   * on the page. */
   async function saveEditing() {
-    if (!editing) return;
-    busy = true;
+    const draft = editing;
+    if (!draft || !canWrite) return;
     dialogError = null;
+    errors.page = null;
     const r = recipeToSave(
-      $state.snapshot(editing) as RecipeView,
+      $state.snapshot(draft) as RecipeView,
       $state.snapshot(entrypoint),
       $state.snapshot(setup),
     );
@@ -467,9 +472,11 @@
       editing = null;
       await load();
     } catch (e) {
-      dialogError = describeError(e);
-    } finally {
-      busy = false;
+      if (editorEl?.open) {
+        dialogError = describeError(e);
+      } else {
+        errors.page = `${r.name} was not saved: ${describeError(e)}`;
+      }
     }
   }
 
@@ -486,6 +493,7 @@
   /** Open the remove sheet; the harness home it names comes from the same
    * core plan the launch dialog reads (a read, nothing is created). */
   function removeRecipe(r: RecipeView) {
+    if (busy) return;
     removing = r;
     removeHome = null;
     removeEl?.showModal();
@@ -507,8 +515,7 @@
       // Retention per the data inventory: removal through the app forgets
       // the remembered workspace. The memory is keyed by the recipe's id
       // (release-readiness T13), which a removal ends for good. The harness
-      // home itself is kept. After the re-read, whose `errors.reload()` would
-      // otherwise wipe this line.
+      // home itself is kept.
       await prefsSetWorkspace(r.id, null).catch((e) => {
         errors.page = `the remembered workspace was not cleared: ${describeError(e)}`;
       });
@@ -518,12 +525,14 @@
   }
 
   function openLaunch(r: RecipeView) {
+    if (busy) return;
     launching = r;
     plan = null;
     workspacePath = null;
     workspaceCleared = false;
     prefsUnreadable = null;
-    dialogError = null;
+    launchError = null;
+    launchBusy = false;
     const seq = ++planSeq;
     launchEl?.showModal();
     recipeLaunchPlan(r.id)
@@ -533,7 +542,7 @@
         workspacePath = p.remembered_workspace;
       })
       .catch((e) => {
-        if (seq === planSeq) dialogError = describeError(e);
+        if (seq === planSeq) launchError = describeError(e);
       });
     prefsGet()
       .then((p) => {
@@ -544,9 +553,20 @@
       });
   }
 
+  /** The launch dialog closes, by a button, by Escape or because its launch
+   * began. What it still waits for comes too late from here on. */
+  function closeLaunch() {
+    planSeq++;
+    launching = null;
+    launchBusy = false;
+    overEl?.close();
+    launchEl?.close();
+  }
+
   async function pickWorkspace() {
+    const seq = planSeq;
     const picked = await pickFolder({ directory: true, multiple: false });
-    if (typeof picked === "string") workspacePath = picked;
+    if (typeof picked === "string" && seq === planSeq) workspacePath = picked;
   }
 
   // `$derived.by`: closures see the declared `LaunchPlanView | null`.
@@ -622,70 +642,57 @@
     return parts.join(" ");
   });
 
-  /** Check the host's memory budget first (Rust-side,
-   * `memory_budget_check`); over it, warn and let the operator decide.
-   * The check is advisory, so a failed check launches as before: the
-   * launch reports its own errors. */
+  /** Over the host's memory budget the launch waits: warn, and let the
+   * operator decide. */
   async function submitLaunch(thenAttach: boolean) {
     if (!launching) return;
-    busy = true;
-    dialogError = null;
-    const over = await recipeLaunchMemoryCheck(
-      launching.limits.memory_bytes,
-    ).catch(() => null);
-    if (over) {
-      busy = false;
-      overcommit = { over, thenAttach };
-      overEl?.showModal();
-      return;
-    }
-    await launchNow(thenAttach);
+    const seq = planSeq;
+    // The workspace is the only folder sent: the app core supplies the
+    // harness home itself, and refuses one sent from here.
+    const ws = workspaceRole;
+    const press: LaunchPress = {
+      recipe: $state.snapshot(launching) as RecipeView,
+      mounts: ws && workspacePath ? [{ role: ws.role, host_path: workspacePath }] : [],
+      // Remember the folder this launch used; forget it only after an
+      // explicit Clear (a cleared folder is never re-proposed, #632 F1),
+      // never because a remembered folder is missing today.
+      remember: ws && (workspacePath !== null || workspaceCleared) ? workspacePath : undefined,
+      thenAttach,
+      // Escape closes the dialog before the event that calls closeLaunch.
+      open: () => seq === planSeq && launchEl?.open === true,
+    };
+    await follow(press, checkAndLaunch);
   }
 
-  function launchAnyway() {
-    const thenAttach = overcommit?.thenAttach ?? false;
+  async function launchAnyway() {
+    const press = overcommit?.press;
     overEl?.close();
-    void launchNow(thenAttach);
+    if (press) await follow(press, launch);
+  }
+
+  /** Shows in the dialog what became of a press of its button. */
+  async function follow(
+    press: LaunchPress,
+    go: (press: LaunchPress) => Promise<LaunchOutcome>,
+  ) {
+    launchBusy = true;
+    launchError = null;
+    const { over, error } = await go(press);
+    if (!press.open()) return;
+    launchBusy = false;
+    if (over) {
+      overcommit = { over, press };
+      overEl?.showModal();
+    } else if (error !== undefined) {
+      launchError = error;
+    } else {
+      closeLaunch();
+    }
   }
 
   /** Whole GB to one decimal: the budget and Linux totals are not round. */
   function gbText(bytes: number): string {
     return `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB`;
-  }
-
-  async function launchNow(thenAttach: boolean) {
-    if (!launching) return;
-    busy = true;
-    dialogError = null;
-    const refused = errors.startAfresh();
-    // The workspace is the only folder sent: the app core supplies the
-    // harness home itself, and refuses one sent from here.
-    const ws = workspaceRole;
-    const mounts: LaunchMountArg[] =
-      ws && workspacePath ? [{ role: ws.role, host_path: workspacePath }] : [];
-    try {
-      const jobId = await recipeLaunchSubmit(launching.id, mounts);
-      trackLaunch(jobId, launching.id, launching.name);
-      if (thenAttach) attachAfter.set(jobId, launching.entrypoint);
-      const recipeId = launching.id;
-      const chosen = workspacePath;
-      const cleared = workspaceCleared;
-      launchEl?.close();
-      launching = null;
-      // Remember the folder this launch used; forget it only after an
-      // explicit Clear (a cleared folder is never re-proposed, #632 F1),
-      // never because a remembered folder is missing today.
-      if (ws && (chosen !== null || cleared)) {
-        void prefsSetWorkspace(recipeId, chosen).catch((e) => {
-          errors.workspaceNotRemembered(describeError(e));
-        });
-      }
-    } catch (e) {
-      refused();
-      dialogError = describeError(e);
-    } finally {
-      busy = false;
-    }
   }
 
   async function destroySandbox(s: SandboxView) {
@@ -881,7 +888,7 @@
       notesKey = presenceKey;
       presenceFailed = false;
     } catch (e) {
-      dialogError = describeError(e);
+      if (editing === target) dialogError = describeError(e);
     } finally {
       groupToggling = false;
     }
@@ -1037,7 +1044,7 @@
       >
         Refresh
       </button>
-      <button class="btn primary" onclick={() => openEditor(null)}>
+      <button class="btn primary" aria-disabled={busy} onclick={() => openEditor(null)}>
         New recipe
       </button>
     </div>
@@ -1065,11 +1072,16 @@
     Connect
   </button>
 {:else}
+  {#if errors.read}
+    <p class="error">{errors.read}</p>
+  {/if}
   {#if errors.page}
     <p class="error">{errors.page}</p>
   {/if}
-  {#each errors.launch as e}
-    <p class="error">{e.text}</p>
+  <!-- A failed launch, and a terminal that did not open, say so in their row
+       below, if they have one. -->
+  {#each errors.withoutRow(listed ? liveSandboxes.map((s) => s.id) : null) as text}
+    <p class="error">{text}</p>
   {/each}
 
   {#if recipes.length === 0}
@@ -1121,21 +1133,24 @@
                 title={r.enabled
                   ? "Disable: not launchable, name freed"
                   : "Enable"}
-                onchange={() => toggleEnabled(r)}
+                aria-disabled={busy}
+                onclick={(e) => busy && e.preventDefault()}
+                onchange={() => changeRecipe(() => toggleEnabled(r))}
               />
             </td>
             <td class="row-actions">
               <button
                 class="btn small primary"
                 disabled={!r.enabled}
+                aria-disabled={busy}
                 onclick={() => openLaunch(r)}
               >
                 Launch
               </button>
-              <button class="btn small" onclick={() => openEditor(r)}>
+              <button class="btn small" aria-disabled={busy} onclick={() => openEditor(r)}>
                 Edit
               </button>
-              <button class="btn small" onclick={() => removeRecipe(r)}>
+              <button class="btn small" aria-disabled={busy} onclick={() => removeRecipe(r)}>
                 Remove
               </button>
             </td>
@@ -1150,7 +1165,7 @@
       text="Live sandboxes launched from recipes (or by hand via the CLI). A destroyed sandbox shuts down gracefully, then hard-stops after a grace period."
     />
   </h2>
-  {#if runningLaunches.length === 0 && liveSandboxes.length === 0}
+  {#if launchList.length === 0 && liveSandboxes.length === 0}
     <p class="muted">Nothing running. Launch a recipe above.</p>
   {:else}
     <table class="data sandboxes">
@@ -1165,36 +1180,44 @@
         </tr>
       </thead>
       <tbody>
-        {#each runningLaunches as l (l.jobId)}
+        {#each launchList as l (l.jobId)}
           <tr>
             <td class="mono">{l.name}</td>
-            <td class="muted" colspan="4">
-              {startingLine(launchClock - l.startedAt, hasSetup(l.recipeId))}
-            </td>
+            {#if l.reason === null}
+              <td class="muted" colspan="4">
+                {startingLine(launchClock - l.startedAt, hasSetup(l.recipeId))}
+              </td>
+            {:else}
+              <td class="error" colspan="4">{l.reason}</td>
+            {/if}
             <td></td>
           </tr>
         {/each}
         {#each liveSandboxes as s (s.id)}
+          {@const attachError = errors.launch.find((e) => e.sandbox === s.id)}
           <tr>
             <td class="mono">{sandboxRecipeName.get(s.id) ?? "—"}</td>
             <td class="mono" title={s.id}>{s.name || s.id.slice(0, 8)}</td>
-            <td>{relTime(s.created_at, now)}</td>
-            <td>{gb(s.memory_bytes).toFixed(0)} GB</td>
-            <td>{(s.cpu_millicores / 1000).toFixed(1)} cores</td>
+            {#if attachError}
+              <td class="error" colspan="3">{attachError.text}</td>
+            {:else}
+              <td>{relTime(s.created_at, now)}</td>
+              <td>{gb(s.memory_bytes).toFixed(0)} GB</td>
+              <td>{(s.cpu_millicores / 1000).toFixed(1)} cores</td>
+            {/if}
             <td class="row-actions">
               <button
                 class="btn small primary"
                 title="Open a terminal in this sandbox (the recipe's harness, or a shell)"
                 onclick={() => {
                   errors.startAfresh();
-                  const recipeName = sandboxRecipeName.get(s.id);
-                  const entrypoint =
-                    recipes.find((r) => r.name === recipeName)?.entrypoint ??
-                    [];
-                  void attachTo(
-                    s.id,
-                    recipeName ?? (s.name || s.id.slice(0, 8)),
-                    entrypoint,
+                  void showTerminal(
+                    {
+                      sandboxId: s.id,
+                      title: sandboxRecipeName.get(s.id) ?? (s.name || s.id.slice(0, 8)),
+                      argv: entrypointOf(sandboxRecipeId.get(s.id), recipes),
+                    },
+                    { dialogOpen, reload: load },
                   );
                 }}
               >
@@ -1215,7 +1238,14 @@
   {/if}
 {/if}
 
-<dialog bind:this={launchEl} class="editor">
+<dialog
+  bind:this={launchEl}
+  class="editor"
+  onclose={() => {
+    // The event comes late: the dialog may be open again.
+    if (!launchEl?.open) closeLaunch();
+  }}
+>
   {#if launching}
     <h3 aria-labelledby="{uid}-launch">
       <span id="{uid}-launch">Launch <span class="mono">{launching.name}</span></span>{#if launchInfo}<Info
@@ -1267,25 +1297,25 @@
         onfresh={(p) => (prefsUnreadable = p.unreadable)}
       />
     </p>
-    {#if dialogError}
-      <p class="error">{dialogError}</p>
+    {#if launchError}
+      <p class="error">{launchError}</p>
     {/if}
     <div class="actions">
-      <button class="btn" onclick={() => launchEl?.close()}>Cancel</button>
+      <button class="btn" onclick={closeLaunch}>Cancel</button>
       <button
         class="btn"
-        disabled={busy || !launchReady}
+        disabled={launchBusy || !launchReady}
         onclick={() => submitLaunch(false)}
       >
         Launch
       </button>
       <button
         class="btn primary"
-        disabled={busy || !launchReady}
+        disabled={launchBusy || !launchReady}
         title="Launch, then open the harness in the Terminal pane"
         onclick={() => submitLaunch(true)}
       >
-        {busy ? "Submitting…" : "Launch & attach"}
+        {launchBusy ? "Submitting…" : "Launch & attach"}
       </button>
     </div>
   {/if}
@@ -1307,7 +1337,7 @@
     {/if}
     <div class="actions">
       <button class="btn" onclick={() => removeEl?.close()}>Cancel</button>
-      <button class="btn danger" onclick={() => confirmRemoveRecipe()}>Remove</button>
+      <button class="btn danger" onclick={() => changeRecipe(confirmRemoveRecipe)}>Remove</button>
     </div>
   {/if}
 </dialog>
@@ -1828,7 +1858,8 @@
           ? (writeCheck.daemon_version ?? "unknown")
           : "…"}{#if editorStale}.
           <span class="write-refused">Connection changed. Reload this recipe before saving.</span>
-          <button class="btn small" onclick={() => reloadEditing()}>Reload</button>
+          <!-- Not while it saves: a reload would take the save's error away. -->
+          <button class="btn small" aria-disabled={busy} onclick={() => reloadEditing()}>Reload</button>
         {:else if writeCheck && !writeCheck.allowed}.
           <span class="write-refused">{writeCheck.line}</span>
         {/if}
@@ -1843,8 +1874,9 @@
       <button class="btn" onclick={() => editorEl?.close()}>Cancel</button>
       <button
         class="btn primary"
-        disabled={busy || !canWrite || !editing.name.trim() || !entrypoint.text.trim()}
-        onclick={() => saveEditing()}
+        disabled={!editing.name.trim() || !entrypoint.text.trim()}
+        aria-disabled={busy || !canWrite}
+        onclick={() => changeRecipe(saveEditing)}
       >
         {busy ? "Saving…" : editingIsNew ? "Register" : "Save"}
       </button>

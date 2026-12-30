@@ -8,6 +8,7 @@
 
 import { listen } from "@tauri-apps/api/event";
 import type { JobView } from "./bindings/JobView";
+import { calibrateSubmit, describeError } from "./ipc";
 import { errors } from "./launchErrors.svelte";
 
 // Keep in lockstep with JOB_CHANGED_EVENT in app/src-tauri/src/jobs.rs
@@ -20,11 +21,16 @@ export const jobs = $state({
   // carries no request): which pool a calibrate job belongs to.
   calibratingPool: {} as Record<string, string>,
   // Same for launches: which recipe (id + display name) a
-  // recipe_launch job was submitted for, and when.
+  // recipe_launch job was submitted for, and when. `attach` is the program
+  // to open in a terminal when it has started, `null` for a launch without
+  // one: kept here, because the page that asked may be gone by then.
   launchingRecipe: {} as Record<
     string,
-    { recipeId: string; name: string; startedAt: number }
+    { recipeId: string; name: string; startedAt: number; attach: string[] | null }
   >,
+  /** Why the last calibration failed or was refused, until the next one or a
+   * Refresh. */
+  calibrationError: null as string | null,
 });
 
 let listening = false;
@@ -39,14 +45,30 @@ export async function initJobEvents(): Promise<void> {
   });
 }
 
-/** Record which pool a freshly submitted calibrate job targets. */
-export function trackCalibrate(jobId: string, poolId: string): void {
-  jobs.calibratingPool[jobId] = poolId;
+/** Asks the daemon to calibrate a pool. */
+export async function calibrate(poolId: string): Promise<void> {
+  jobs.calibrationError = null;
+  try {
+    jobs.calibratingPool[await calibrateSubmit(poolId)] = poolId;
+  } catch (e) {
+    jobs.calibrationError = describeError(e);
+  }
 }
 
-/** Drop a finished (or vanished) calibrate job's tracking. */
-export function untrackCalibrate(jobId: string): void {
-  delete jobs.calibratingPool[jobId];
+/** Takes the calibrations that have ended off the list and keeps why one
+ * failed. Returns whether any had. */
+export function calibrationsEnded(): boolean {
+  let any = false;
+  for (const jobId of Object.keys(jobs.calibratingPool)) {
+    const job = jobs.byId[jobId];
+    if (!job || job.state === "running") continue;
+    any = true;
+    delete jobs.calibratingPool[jobId];
+    if (job.state === "failed") {
+      jobs.calibrationError = `Calibration failed: ${job.error_message ?? job.error_code ?? "unknown"}`;
+    }
+  }
+  return any;
 }
 
 /** Record which recipe a freshly submitted launch job targets. */
@@ -54,13 +76,79 @@ export function trackLaunch(
   jobId: string,
   recipeId: string,
   name: string,
+  attach: string[] | null,
 ): void {
-  jobs.launchingRecipe[jobId] = { recipeId, name, startedAt: Date.now() };
+  jobs.launchingRecipe[jobId] = { recipeId, name, startedAt: Date.now(), attach };
 }
 
-/** Drop a finished (or vanished) launch job's tracking. */
-export function untrackLaunch(jobId: string): void {
-  delete jobs.launchingRecipe[jobId];
+/** The rows of the launches, in the order they began: a launch that runs has
+ * no `reason`, one that failed keeps its row and says why. */
+export function launchRows(): {
+  jobId: string;
+  name: string;
+  startedAt: number;
+  recipeId: string | null;
+  reason: string | null;
+}[] {
+  const running = Object.entries(jobs.launchingRecipe)
+    .filter(([jobId]) => (jobs.byId[jobId]?.state ?? "running") === "running")
+    .map(([jobId, t]) => ({
+      jobId,
+      name: t.name,
+      startedAt: t.startedAt,
+      recipeId: t.recipeId,
+      reason: null,
+    }));
+  const failed = errors.launch.flatMap((r) =>
+    r.launch ? [{ ...r.launch, recipeId: null, reason: r.text }] : [],
+  );
+  return [...running, ...failed].sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/** A terminal to open: a sandbox, its tab's title and the program. */
+export interface Terminal {
+  sandboxId: string;
+  title: string;
+  argv: string[];
+}
+
+/** Takes the launches that have ended off the list; each that failed leaves its
+ * reason. `attach` is the terminal that launch-and-attach asked for, of the
+ * newest launch if there are several. It is `null` while a dialog is open on the
+ * page, and for a person who comes back to the page (`returning`) and has
+ * another terminal open: opening one would take them away from what they do. The
+ * sandbox then stands in the list, with its Attach. */
+export function launchesEnded(page: {
+  returning: boolean;
+  dialogOpen: boolean;
+  terminalOpen: boolean;
+}): { any: boolean; attach: Terminal | null } {
+  let any = false;
+  let newest: (Terminal & { startedAt: number }) | null = null;
+  for (const [jobId, t] of Object.entries(jobs.launchingRecipe)) {
+    const job = jobs.byId[jobId];
+    if (!job || job.state === "running") continue;
+    any = true;
+    delete jobs.launchingRecipe[jobId];
+    errors.launchEnded({ jobId, name: t.name, startedAt: t.startedAt }, job);
+    if (
+      t.attach &&
+      job.state !== "failed" &&
+      job.result?.kind === "recipe_launch" &&
+      t.startedAt >= (newest?.startedAt ?? 0)
+    ) {
+      newest = {
+        sandboxId: job.result.sandbox_id,
+        title: t.name,
+        argv: t.attach,
+        startedAt: t.startedAt,
+      };
+    }
+  }
+  const held = page.dialogOpen || (page.returning && page.terminalOpen);
+  if (!newest || held) return { any, attach: null };
+  const { sandboxId, title, argv } = newest;
+  return { any, attach: { sandboxId, title, argv } };
 }
 
 /** The last session that a read showed, and the state folder it was opened with. */
@@ -78,11 +166,15 @@ let folder: string | null = null;
 export function jobsForSession(id: string | null, stateDir: string): void {
   if (id === null || id === session) return;
   session = id;
-  for (const [jobId, launch] of Object.entries(jobs.launchingRecipe)) {
+  for (const [jobId, { name, startedAt }] of Object.entries(jobs.launchingRecipe)) {
     const job = jobs.byId[jobId];
-    if (job) errors.launchEnded(launch, job);
+    if (job) errors.launchEnded({ jobId, name, startedAt }, job);
   }
-  if (folder !== null && folder !== stateDir) errors.startAfresh();
+  calibrationsEnded();
+  if (folder !== null && folder !== stateDir) {
+    errors.startAfresh();
+    jobs.calibrationError = null;
+  }
   folder = stateDir;
   jobs.byId = {};
   jobs.calibratingPool = {};

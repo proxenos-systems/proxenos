@@ -9,6 +9,7 @@
 
 import type { LaunchPlanView } from "./bindings/LaunchPlanView";
 import type { LaunchRoleView } from "./bindings/LaunchRoleView";
+import type { RecipeView } from "./bindings/RecipeView";
 
 /** The refusal line for an unknown role that needs a folder, or null. */
 export function unknownRoleRefusal(roles: LaunchRoleView[]): string | null {
@@ -42,6 +43,16 @@ export function unknownScratchNotes(roles: LaunchRoleView[]): string[] {
   return roles
     .filter((x) => !x.known && x.temporary)
     .map((x) => `${x.guest_path} starts empty and is lost when the sandbox ends.`);
+}
+
+/** The program that Attach runs in a sandbox: its recipe's, found by the id,
+ * since a name can pass to another recipe. None, for a shell, when the recipe is
+ * gone or the sandbox had none. */
+export function entrypointOf(
+  recipeId: string | null | undefined,
+  recipes: Pick<RecipeView, "id" | "entrypoint">[],
+): string[] {
+  return recipes.find((r) => r.id === recipeId)?.entrypoint ?? [];
 }
 
 /** The line of a launch that runs: how long it has taken and, for a recipe
