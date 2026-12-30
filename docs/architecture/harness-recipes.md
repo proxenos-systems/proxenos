@@ -29,7 +29,7 @@ harness-specific bits:
 | `agent_brokering` (gortyn/3.2) | Explicit opt-in to the sandbox SSH-agent socket (recipe proto tag 25; old descriptors decode `false`). Existing recipes never opt in automatically. |
 | `agent_approval` (gortyn/phase-6) | The agent door's approval rung, `deny` or `prompt` (recipe proto field 27; absent = `deny`): whether the sandbox may ask the seat's operator (Touch ID on a Mac, posture `on`) for a signature only a human-in-loop allowance covers, each ask spending one use. `prompt` requires `agent_brokering` and is refused beside `agent_forward_target`; `recipe_launch` pre-issues tag 28 at exactly this rung. |
 | `setup_command` | Optional one-shot provisioning exec (the Claude Code default: `npm install -g @anthropic-ai/claude-code`). |
-| `agent_instructions` (`future/0214`) | The agent instructions (recipe proto field 28; absent = none): a `command` that puts a text where this agent reads standing instructions, and an optional `text`. No `text` means the default text of the proxd that launches, `""` means none, anything else is the user's own. Command and text may have 16 KiB each. |
+| `agent_instructions` (`future/0214`) | The agent instructions (recipe proto field 28; absent = none): a `command` that puts a text where this agent reads standing instructions, and an optional `text`. No `text` means the default text of the proxd that launches, `""` means none, anything else is the user's own. `off` means that a launch runs no install command, and the recipe keeps both. Command and text may have 16 KiB each. |
 | `entrypoint` | The harness invocation, returned to the caller for a follow-up interactive exec — not persisted state. |
 | `endpoint_config` | `(base_url, api_flavor, model_override)` — resolved into injected env per flavor (`ANTHROPIC_*` / `OPENAI_*`). |
 | `credential_handles` | `CredentialHandleRef` entries (`credential_id`, `operation`, `env_name`): credentials the launch issues fresh session-bound handles for (v1.0/5.4). A recipe row names a credential's UUID — never key material; a `recipe get` dump never holds plaintext. |
@@ -332,9 +332,9 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
 ### The agent instructions
 
 After the setup, a launch runs the install command as `/bin/sh -e -c <command>`,
-for at most 60 seconds, with the text in the variable `PROXENOS_INSTRUCTIONS` of that
-one exec. The text goes over the control channel and not over the kernel
-command line, so it may hold spaces, quotes and line breaks.
+for at most 60 seconds, with the sandbox's rights and no more. The text is in the
+variable `PROXENOS_INSTRUCTIONS` of that one exec. It goes over the control channel
+and not over the kernel command line, so it may hold spaces, quotes and line breaks.
 
 - **A failed install command does not fail the launch.** The launch goes on after a
   non-zero exit code, a signal, the time limit, lost output, a fault of proxd's
@@ -351,18 +351,37 @@ command line, so it may hold spaces, quotes and line breaks.
   `wall_clock`) and the exit code. The launch's answer also has the last 1 KiB
   of the command's output, and `recipe launch` prints one line. The log and the
   audit row never hold the output, which can hold a secret.
+- **In the app.** The recipe editor has one section "Agent instructions", the same in
+  every recipe. It shows the text and the install command, and changes both.
+  - "Default" stores no text, "Custom" stores the user's. Both need a command. For a
+    recipe without one, copy it from a recipe for the same agent:
+    `recipe register --harness <agent> --name <name>` makes one.
+  - "Off" stores `off` and keeps the command and the custom text, which the editor shows
+    grayed out. One button clears both at the next save. The recipe then has no agent
+    instructions, and the app cannot bring the command back.
+  - With "Off", instructions from an earlier launch stay in the agent's folder. To clear
+    them with a shipped command, save an empty custom text, launch once, then select "Off".
+- **The sign "Agent instructions not installed".** A running sandbox whose install
+  command did not end well has this sign in the list and on its terminal's tab, also
+  after a restart of the app and for a launch by another client: the word and the exit
+  code come from `recipe.launched`. Only the app that launched shows the output, as plain
+  text, until its session ends.
 - **`ran` says that the command ended well.** It does not say that the agent
   reads the place.
 - **The default text is not stored in a recipe.** A later proxd's text reaches
   every recipe that uses the default, and the recipe's content hash stays the
   same. The command is stored: a later one reaches a stored recipe only by an
   edit.
+- **Hermes's command can be stopped at any step.** It puts the new text on the disk
+  in a second file before it sets Hermes's value. So a value that it set is always
+  one that a file of ours holds, and the next launch does not take it for the
+  user's.
 - **Windows.** A sandbox there has no `/run/proxenos`
   (`owed/release-readiness/t13/52`), and the default text's first line tells the
   agent to ignore the text then.
 - The default text and the shipped commands are in
   `crates/proxenos-recipes/src/agent_instructions.rs`. `ListRecipes` sends both to
-  clients.
+  clients; the app uses the text.
 
 ### Declaring a fleet seat (gortyn/phase-5)
 

@@ -719,7 +719,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0343](./0343-claude-codes-context-window-is-one-fixed-number.md)** Claude Code's context window is one fixed number in the recipe — Open · deferred-refinement. Not blocking. A user whose model has another window has to know that and change the number. The operator asked for the item on 2026-12-29.
 
-**[0344](./0344-a-stored-recipe-does-not-get-a-later-version-of-the-built-in-recipe-it-came-from.md)** A stored recipe does not get a later version of the built-in recipe it came from — Open · deferred-feature. Not blocking. An installation keeps the built-in recipes that it was first given, with their setup command, hosts and note to the agent.
+**[0344](./0344-a-stored-recipe-does-not-get-a-later-version-of-the-built-in-recipe-it-came-from.md)** A stored recipe does not get a later version of the built-in recipe it came from — Open · deferred-feature. Not blocking. An installation keeps the built-in recipes that it was first given, with their setup command, hosts and agent instructions.
 
 <!-- future/0345: unfiled -->
 
