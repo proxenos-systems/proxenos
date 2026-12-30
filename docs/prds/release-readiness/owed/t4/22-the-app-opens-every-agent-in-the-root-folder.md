@@ -11,6 +11,9 @@
 The app sends an empty start folder with every terminal it opens (`app/src-tauri/src/attach.rs`, `working_dir`), and an
 empty one means `/` in the guest (`proto/sandbox_control.proto`). The project is in `/workspace`.
 
+Added 2026-12-29: no file can be written there. Pi, opened from the app on Ubuntu and asked for a file, answers
+`EROFS: read-only file system, open '/hello.txt'`. "Minor" was too low: it was set by the question below alone.
+
 Claude Code 2.1.358, opened in `/` at its first start, asks "Trust this folder?" with "No, exit" preselected. A new user
 who only presses Enter is thrown out.
 

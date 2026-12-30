@@ -29,7 +29,17 @@ pub(crate) async fn query_all_of_kind(
     session: &mut crate::daemon::DaemonSession,
     kind: &str,
 ) -> Result<Vec<proto::AuditEntry>, AppError> {
+    Ok(query_all_and_left_out(session, kind).await?.0)
+}
+
+/// [`query_all_of_kind`], and whether an entry's payload was left out: for a reader
+/// that must not take such an entry for an absent one.
+pub(crate) async fn query_all_and_left_out(
+    session: &mut crate::daemon::DaemonSession,
+    kind: &str,
+) -> Result<(Vec<proto::AuditEntry>, bool), AppError> {
     let mut entries = Vec::new();
+    let mut left_out = false;
     let mut since = None;
     loop {
         let resp = session
@@ -44,22 +54,25 @@ pub(crate) async fn query_all_of_kind(
         let proto::server_frame::Body::QueryAudit(r) = resp else {
             return Err(AppError::local("io", "unexpected response to QueryAudit"));
         };
-        since = take_answer(&mut entries, r);
+        since = take_answer(&mut entries, &mut left_out, r);
         if since.is_none() {
-            return Ok(entries);
+            return Ok((entries, left_out));
         }
     }
 }
 
-/// Add an answer's entries to `entries`. Returns where the reader goes on: `None` when
-/// this was the last answer. A daemon that does not say (`more` absent) is asked until
-/// an answer is empty, which ends: these reads write no entry of the kinds they ask for.
+/// Add an answer's entries to `entries`; one without its payload only sets `left_out`.
+/// Returns where the reader goes on: `None` when this was the last answer. A daemon
+/// that does not say (`more` absent) is asked until an answer is empty, which ends:
+/// these reads write no entry of the kinds they ask for.
 fn take_answer(
     entries: &mut Vec<proto::AuditEntry>,
+    left_out: &mut bool,
     answer: proto::QueryAuditLogResponse,
 ) -> Option<u64> {
     let last = answer.entries.last().map(|last| last.sequence);
     let whole = |e: &proto::AuditEntry| e.payload_bytes_left_out.is_none();
+    *left_out |= !answer.entries.iter().all(whole);
     entries.extend(answer.entries.into_iter().filter(whole));
     last.filter(|_| answer.more != Some(false))
 }
@@ -148,23 +161,32 @@ mod tests {
                 entries: (1..=len).map(|sequence| entry(sequence, None)).collect(),
                 more,
             };
-            let mut entries = Vec::new();
-            assert_eq!(take_answer(&mut entries, answer), next, "{len} {more:?}");
+            let (mut entries, mut left_out) = (Vec::new(), false);
+            let goes_on = take_answer(&mut entries, &mut left_out, answer);
+            assert_eq!(goes_on, next, "{len} {more:?}");
             assert_eq!(entries.len() as u64, len);
+            assert!(!left_out);
         }
     }
 
-    /// An entry without its payload is not joined, and the reader goes on behind it.
+    /// An entry without its payload is not joined, the reader goes on behind it, and a
+    /// later whole answer does not hide that there was one.
     #[test]
     fn an_entry_without_its_payload_is_left_out_and_passed() {
         let answer = proto::QueryAuditLogResponse {
             entries: vec![entry(4, None), entry(5, Some(9_000_000))],
             more: Some(true),
         };
-        let mut entries = Vec::new();
-        assert_eq!(take_answer(&mut entries, answer), Some(5));
+        let rest = proto::QueryAuditLogResponse {
+            entries: vec![entry(6, None)],
+            more: Some(false),
+        };
+        let (mut entries, mut left_out) = (Vec::new(), false);
+        assert_eq!(take_answer(&mut entries, &mut left_out, answer), Some(5));
+        assert_eq!(take_answer(&mut entries, &mut left_out, rest), None);
         let sequences: Vec<_> = entries.iter().map(|e| e.sequence).collect();
-        assert_eq!(sequences, [4]);
+        assert_eq!(sequences, [4, 6]);
+        assert!(left_out);
     }
 
     /// The feed shows such an entry as a row of its own, so its cursor gets past it.
