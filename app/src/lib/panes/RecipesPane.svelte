@@ -74,6 +74,8 @@
   import { relTime } from "../format";
   import { offersPrivateBox, setPrivateOptIn } from "../privateOptIn";
   import { argvField, clearedField, recipeToSave, type ArgvField } from "../recipeDraft";
+  import { instructionsDraft, instructionsProblem, instructionsToSave } from "../agentInstructions";
+  import AgentInstructionsPart from "../AgentInstructionsPart.svelte";
 
   let recipes: RecipeView[] = $state([]);
   let sandboxes: SandboxView[] = $state([]);
@@ -101,6 +103,11 @@
   /** The two commands, each in a one-line field (recipeDraft.ts). */
   let entrypoint = $state(argvField([]));
   let setup = $state(argvField([]));
+  /** The connected daemon's default agent instructions; `null` = it is older
+   * than they are. */
+  let defaultInstructions: string | null = $state(null);
+  let instructions = $state(instructionsDraft(null));
+  let instructionsOpen = $state(false);
   let dialogError: string | null = $state(null);
   /** The session the editor's snapshot was taken under (PRD ux.md 0142
    * option C): a reconnect or daemon switch makes the draft stale — it
@@ -236,6 +243,7 @@
         recipeLaunchesRecent(),
       ]);
       recipes = list.recipes;
+      defaultInstructions = list.default_agent_instructions;
       sandboxes = running;
       launches = launched;
       listSession = session;
@@ -401,6 +409,8 @@
     presenceFailed = false;
     entrypoint = argvField(editing.entrypoint);
     setup = argvField(editing.setup_command ?? []);
+    instructions = instructionsDraft(editing.agent_instructions);
+    instructionsOpen = false;
     dialogError = null;
     adoptSession();
     // Reload re-opens over the open dialog; showModal on an open modal throws
@@ -462,13 +472,19 @@
   async function saveEditing() {
     const draft = editing;
     if (!draft || !canWrite) return;
+    const problem = defaultInstructions === null ? null : instructionsProblem(instructions);
+    if (problem) {
+      instructionsOpen = true;
+      dialogError = `Agent instructions: ${problem}`;
+      return;
+    }
     dialogError = null;
     errors.page = null;
-    const r = recipeToSave(
-      $state.snapshot(draft) as RecipeView,
-      $state.snapshot(entrypoint),
-      $state.snapshot(setup),
-    );
+    const before = $state.snapshot(draft) as RecipeView;
+    const r = {
+      ...recipeToSave(before, $state.snapshot(entrypoint), $state.snapshot(setup)),
+      agent_instructions: instructionsToSave($state.snapshot(instructions), before.agent_instructions, defaultInstructions),
+    };
     try {
       await recipeSave(r, editorSession ?? "");
       editorEl?.close();
@@ -477,6 +493,8 @@
     } catch (e) {
       if (editorEl?.open) {
         dialogError = describeError(e);
+        // The daemon's own check names the field.
+        if (dialogError.includes("agent_instructions")) instructionsOpen = true;
       } else {
         errors.page = `${r.name} was not saved: ${describeError(e)}`;
       }
@@ -1460,7 +1478,7 @@
     </div>
 
     <h4>Harness</h4>
-    <p class="hint tight">Do not enter passwords or keys in the entrypoint or setup command. Both are saved as plain text.</p>
+    <p class="hint tight">Do not enter passwords or keys in the entrypoint, the setup command or the agent instructions. Proxenos saves them as plain text.</p>
     <div class="grid2">
       <label>
         Entrypoint <span class="optional">(arguments split on spaces)</span>
@@ -1483,6 +1501,7 @@
         {@render notEditable(setup, () => (setup = clearedField()))}
       </label>
     </div>
+    <AgentInstructionsPart bind:draft={instructions} bind:open={instructionsOpen} defaultText={defaultInstructions} />
 
     <label class="check">
       <input

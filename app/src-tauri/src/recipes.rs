@@ -27,11 +27,11 @@
 use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
 use crate::types::{
-    AgentInstructionsDefaultsView, AgentInstructionsPresetView, AgentInstructionsView,
-    AllowedDestinationView, AppError, CredentialHandleRefView, EgressGroupPresenceView,
-    EgressGroupToggleView, EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg,
-    LaunchPlanView, LaunchRoleView, MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView,
-    RecipeListView, RecipeMountView, RecipeView, RecipeWriteCheck, RowMembershipView, SandboxView,
+    AgentInstructionsView, AllowedDestinationView, AppError, CredentialHandleRefView,
+    EgressGroupPresenceView, EgressGroupToggleView, EgressGroupView, EndpointConfigView,
+    EnvVarView, LaunchMountArg, LaunchPlanView, LaunchRoleView, MemoryOvercommit,
+    RecipeLaunchEvent, RecipeLimitsView, RecipeListView, RecipeMountView, RecipeView,
+    RecipeWriteCheck, RowMembershipView, SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{
@@ -434,24 +434,12 @@ fn recipe_list_view(r: proto::ListRecipesResponse) -> Result<RecipeListView, App
         .collect::<Result<_, _>>()?;
     Ok(RecipeListView {
         recipes,
-        agent_instructions_defaults: r.agent_instructions_defaults.map(|d| {
-            AgentInstructionsDefaultsView {
-                text: d.text,
-                presets: d
-                    .presets
-                    .into_iter()
-                    .map(|p| AgentInstructionsPresetView {
-                        agent: p.agent,
-                        command: p.command,
-                    })
-                    .collect(),
-            }
-        }),
+        default_agent_instructions: r.agent_instructions_defaults.map(|d| d.text),
     })
 }
 
-/// Every recipe, disabled included (the operator axis stays visible), and what
-/// the daemon ships for the agent instructions.
+/// Every recipe, disabled included (the operator axis stays visible), and the
+/// daemon's default text for the agent instructions.
 #[tauri::command]
 pub async fn recipes_list(
     state: tauri::State<'_, DaemonState>,
@@ -2386,7 +2374,7 @@ mod tests {
     /// A save from the app keeps the instructions as they were, in each state, and
     /// with it the recipe's content hash (`future/0214`).
     #[test]
-    fn recipe_editor_keeps_the_agent_instructions_it_does_not_show() {
+    fn a_recipe_view_keeps_the_agent_instructions_in_each_state() {
         let texts = [None, Some(""), Some("my own\ntext")];
         for (text, off) in texts.into_iter().flat_map(|t| [(t, false), (t, true)]) {
             let mut recipe = proxenos_recipes::claude_code_broker_recipe();
@@ -2408,10 +2396,10 @@ mod tests {
         assert_eq!(returned.agent_instructions, None);
     }
 
-    /// The list brings the daemon's own text and commands as they are, and says
-    /// when a daemon sends none.
+    /// The list brings the daemon's own text as it is, and says when a daemon
+    /// sends none.
     #[test]
-    fn the_recipe_list_brings_what_the_daemon_ships_for_the_instructions() {
+    fn the_recipe_list_brings_the_daemons_default_instructions() {
         let sent = |defaults| proto::ListRecipesResponse {
             recipes: vec![recipe_to_proto(
                 &proxenos_recipes::claude_code_broker_recipe(),
@@ -2420,25 +2408,18 @@ mod tests {
         };
         let list = recipe_list_view(sent(Some(proto::AgentInstructionsDefaultsProto {
             text: "read this\nfirst".into(),
-            presets: vec![proto::AgentInstructionsPresetProto {
-                agent: "Pi".into(),
-                command: "place it".into(),
-            }],
+            presets: Vec::new(),
         })))
         .unwrap();
         assert_eq!(list.recipes.len(), 1);
-        let defaults = AgentInstructionsDefaultsView {
-            text: "read this\nfirst".into(),
-            presets: vec![AgentInstructionsPresetView {
-                agent: "Pi".into(),
-                command: "place it".into(),
-            }],
-        };
-        assert_eq!(list.agent_instructions_defaults, Some(defaults));
+        assert_eq!(
+            list.default_agent_instructions.as_deref(),
+            Some("read this\nfirst")
+        );
 
         let older = recipe_list_view(sent(None)).unwrap();
         assert_eq!(older.recipes.len(), 1);
-        assert_eq!(older.agent_instructions_defaults, None);
+        assert_eq!(older.default_agent_instructions, None);
     }
 
     /// A launch's row carries the install command's word and exit code; one without

@@ -614,31 +614,15 @@ pub struct AgentInstructionsView {
     pub off: bool,
 }
 
-/// What the daemon ships for the agent instructions: the editor shows the text
-/// that a launch will use, and not one of its own.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[ts(export, export_to = "../../src/lib/bindings/")]
-pub struct AgentInstructionsDefaultsView {
-    pub text: String,
-    pub presets: Vec<AgentInstructionsPresetView>,
-}
-
-/// An install command that the daemon ships, word for word as a recipe stores it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[ts(export, export_to = "../../src/lib/bindings/")]
-pub struct AgentInstructionsPresetView {
-    /// The agent's name, for a person to read.
-    pub agent: String,
-    pub command: String,
-}
-
 /// The answer to `recipes_list`.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct RecipeListView {
     pub recipes: Vec<RecipeView>,
-    /// `None` = a daemon from before the agent instructions.
-    pub agent_instructions_defaults: Option<AgentInstructionsDefaultsView>,
+    /// The daemon's default text for the agent instructions: the editor shows the
+    /// text that a launch will use, and not one of its own. `None` = a daemon
+    /// from before them.
+    pub default_agent_instructions: Option<String>,
 }
 
 /// One harness recipe, projected for the recipes pane (v1.0/8.5) —
@@ -696,8 +680,7 @@ pub struct RecipeView {
     /// rides verbatim, never narrowed.
     #[serde(default = "default_agent_approval")]
     pub agent_approval: String,
-    /// The agent instructions; `None` = the recipe has none. Carried through a
-    /// save unchanged: the editor has no control for them yet.
+    /// The agent instructions; `None` = the recipe has none.
     #[serde(default)]
     pub agent_instructions: Option<AgentInstructionsView>,
     pub credential_handles: Vec<CredentialHandleRefView>,

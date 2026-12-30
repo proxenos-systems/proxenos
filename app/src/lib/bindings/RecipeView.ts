@@ -82,8 +82,7 @@ agent_forward_target: string | null,
  */
 agent_approval: string, 
 /**
- * The agent instructions; `None` = the recipe has none. Carried through a
- * save unchanged: the editor has no control for them yet.
+ * The agent instructions; `None` = the recipe has none.
  */
 agent_instructions: AgentInstructionsView | null, credential_handles: Array<CredentialHandleRefView>, endpoint_config: EndpointConfigView, 
 /**

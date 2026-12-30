@@ -509,8 +509,8 @@ export function credentialUsage(): Promise<CredentialUsageEvent[]> {
   return invoke<CredentialUsageEvent[]>("credential_usage");
 }
 
-/** Every recipe, disabled included, and what the daemon ships for the agent
- * instructions. */
+/** Every recipe, disabled included, and the daemon's default text for the
+ * agent instructions. */
 export function recipesList(): Promise<RecipeListView> {
   return invoke<RecipeListView>("recipes_list");
 }
