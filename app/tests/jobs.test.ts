@@ -100,13 +100,15 @@ function ends(name: string, how: "completed" | "failed"): void {
   } as never;
 }
 const terminal = (name: string) => ({ sandboxId: `s-${name}`, title: name, argv: [name] });
+const started = (name: string) => ({ any: true, failed: false, attach: terminal(name) });
 
 it("a launch that ended opens its recipe's program, once, also after another page was open", () => {
   launches("pi");
-  expect(launchesEnded(here)).toEqual({ any: false, attach: null });
+  const nothing = { any: false, failed: false, attach: null };
+  expect(launchesEnded(here)).toEqual(nothing);
   ends("pi", "completed");
-  expect(launchesEnded({ ...here, returning: true })).toEqual({ any: true, attach: terminal("pi") });
-  expect(launchesEnded(here)).toEqual({ any: false, attach: null });
+  expect(launchesEnded({ ...here, returning: true })).toEqual(started("pi"));
+  expect(launchesEnded(here)).toEqual(nothing);
 });
 
 it("a launch without a terminal, or one that failed, opens none", () => {
@@ -114,7 +116,9 @@ it("a launch without a terminal, or one that failed, opens none", () => {
   jobs.launchingRecipe["j-pi"].attach = null;
   ends("pi", "completed");
   ends("opencode", "failed");
-  expect(launchesEnded(here)).toEqual({ any: true, attach: null });
+  expect(launchesEnded(here)).toEqual({ any: true, failed: true, attach: null });
+  // The failure is told once, though its row stays.
+  expect(launchesEnded(here).failed).toBe(false);
   expect(launchRows().map((r) => r.name)).toEqual(["opencode"]);
 });
 
@@ -123,7 +127,7 @@ it("several launches that ended meanwhile open the newest one's terminal alone",
   jobs.launchingRecipe["j-pi"].startedAt = 2500;
   ends("pi", "completed");
   ends("opencode", "completed");
-  expect(launchesEnded({ ...here, returning: true })).toEqual({ any: true, attach: terminal("pi") });
+  expect(launchesEnded({ ...here, returning: true })).toEqual(started("pi"));
   expect(Object.keys(jobs.launchingRecipe)).toEqual(["j-codex"]);
 });
 
@@ -137,25 +141,25 @@ it("nobody is taken away from a dialog, nor on return from another terminal", ()
   for (const [page, attach] of cases) {
     launches("pi");
     ends("pi", "completed");
-    expect(launchesEnded(page)).toEqual({ any: true, attach });
+    expect(launchesEnded(page)).toEqual({ any: true, failed: false, attach });
   }
 });
 
-it("a launch that failed keeps its row, among those that run, and says why there", () => {
+it("a launch that failed keeps its row, among those that run, the newest first, and says why there", () => {
   launches("pi", "opencode", "codex");
   ends("opencode", "failed");
   launchesEnded(here);
   expect(launchRows().map((r) => [r.jobId, r.reason])).toEqual([
-    ["j-pi", null],
-    ["j-opencode", "opencode did not start: the setup step failed. (internal)"],
     ["j-codex", null],
+    ["j-opencode", "opencode did not start: the setup step failed. (internal)"],
+    ["j-pi", null],
   ]);
   // Neither has a launch's row of its own.
   errors.attachFailed("s1", "pi", "sandbox not found");
   errors.workspaceNotSaved("pi", false, "the disk is full");
   expect(launchRows().length).toBe(3);
   errors.startAfresh();
-  expect(launchRows().map((r) => r.jobId)).toEqual(["j-pi", "j-codex"]);
+  expect(launchRows().map((r) => r.jobId)).toEqual(["j-codex", "j-pi"]);
 });
 
 it("a failed calibration's reason stays until the next calibration", async () => {

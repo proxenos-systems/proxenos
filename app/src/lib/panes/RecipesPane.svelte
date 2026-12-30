@@ -222,8 +222,10 @@
   const sandboxRecipeId = $derived(
     new Map(launches.map((l) => [l.sandbox_id, l.recipe_id])),
   );
+  /** The newest first, as the launches above them: the daemon lists the oldest
+   * first, and a sandbox that has just started must be in sight. */
   const liveSandboxes = $derived(
-    sandboxes.filter((s) => s.terminated_at === null),
+    sandboxes.filter((s) => s.terminated_at === null).reverse(),
   );
   /** The launches that run, and those that failed. */
   const launchList = $derived(launchRows());
@@ -297,15 +299,20 @@
     return () => clearInterval(t);
   });
 
-  /** The area of the running sandboxes. A launch that begins scrolls it to its
-   * top, where the launches stand: what becomes of it is seen there. */
+  /** The area of the running sandboxes. It goes to its top, where the newest
+   * stand, when a launch begins, when one fails, and when the terminal that a
+   * launch was to open does not open. Not after Attach in a row: the person
+   * looks at that row. */
   let runningEl: HTMLElement | undefined = $state();
+  function showNewest() {
+    if (runningEl) runningEl.scrollTop = 0;
+  }
   let newestLaunch = 0;
   $effect(() => {
-    const began = launchList.at(-1)?.startedAt ?? 0;
+    const began = launchList.at(0)?.startedAt ?? 0;
     if (began <= newestLaunch) return;
     newestLaunch = began;
-    if (runningEl) runningEl.scrollTop = 0;
+    showNewest();
   });
   const hasSetup = (id: string | null) =>
     (recipes.find((r) => r.id === id)?.setup_command ?? []).length > 0;
@@ -328,7 +335,12 @@
       terminalOpen: attach.sessions.some((s) => s.status === "open"),
     });
     returning = false;
-    if (ended.attach) void showTerminal(ended.attach, { dialogOpen, reload: load });
+    if (ended.failed) showNewest();
+    if (ended.attach) {
+      void showTerminal(ended.attach, { dialogOpen, reload: load }).then((opened) => {
+        if (!opened) showNewest();
+      });
+    }
     if (ended.any) void load();
   });
 

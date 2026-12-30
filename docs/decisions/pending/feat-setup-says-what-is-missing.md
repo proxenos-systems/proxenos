@@ -9,6 +9,7 @@
 | rr-operator-3587 | 2026-12-29 | Operator: two sentences on how long a model's context must be are approved, one in Setup and one in Sandboxes. [§](#rr-operator-3587--how-long-a-models-context-must-be) |
 | rr-operator-3595 | 2026-12-29 | Operator: without a local model, Setup's last step says which agents answer and who gets their prompts. [§](#rr-operator-3595--who-gets-the-prompts-without-a-local-model) |
 | rr-setup-scan-2 | 2026-12-29 | Arbiter, under the operator's standing word: the disclosure scan's stops on two dated notes that name public products are answered for this branch. [§](#rr-setup-scan-2--the-scans-stops-on-two-dated-notes) |
+| rr-setup-scan-3 | 2026-12-29 | Arbiter, under the operator's standing word: the disclosure scan's stop on a test line with a made-up recipe's name is answered for this branch. [§](#rr-setup-scan-3--the-scans-stop-on-a-made-up-recipes-name) |
 
 ### rr-operator-3279 — no model server is named in Setup
 
@@ -98,4 +99,14 @@
 - **Question:** Two closed phase documents, those of v1.0/phase-9 and v1.0/phase-10, each get a dated note that names a kind of model server. The disclosure scan stops at these two lines. May they stay?
 - **Decision:** Yes, for this branch only: two lines, each by its hash, answered in the same way as in rr-setup-scan-1. Any other line, or a changed one, still stops. The scan itself is not changed.
 - **Why:** The names are public products', and the goals that the notes stand under name them already. By the operator's standing word the arbiter settles stops of this kind after reading each line.
+- **Supersedes:** none
+
+### rr-setup-scan-3 — the scan's stop on a made-up recipe's name
+
+- **Date:** 2026-12-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** `app/tests/jobs.test.ts` has a line with the name of a public product for a made-up recipe. The order of the launches is turned, so the line's two names change places, and the disclosure scan stops at the changed line. May it stay?
+- **Decision:** Yes, for this branch only: one line, by its hash, answered in the same way as in rr-setup-scan-1. Any other line, or a changed one, still stops. The scan itself is not changed.
+- **Why:** The line on `main` has the same two names, and the recipe is made up. By the operator's standing word the arbiter settles stops of this kind after reading each line.
 - **Supersedes:** none

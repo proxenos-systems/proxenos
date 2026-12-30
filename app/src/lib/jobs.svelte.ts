@@ -81,8 +81,8 @@ export function trackLaunch(
   jobs.launchingRecipe[jobId] = { recipeId, name, startedAt: Date.now(), attach };
 }
 
-/** The rows of the launches, in the order they began: a launch that runs has
- * no `reason`, one that failed keeps its row and says why. */
+/** The rows of the launches, the newest first: a launch that runs has no
+ * `reason`, one that failed keeps its row and says why. */
 export function launchRows(): {
   jobId: string;
   name: string;
@@ -102,7 +102,7 @@ export function launchRows(): {
   const failed = errors.launch.flatMap((r) =>
     r.launch ? [{ ...r.launch, recipeId: null, reason: r.text }] : [],
   );
-  return [...running, ...failed].sort((a, b) => a.startedAt - b.startedAt);
+  return [...running, ...failed].sort((a, b) => b.startedAt - a.startedAt);
 }
 
 /** A terminal to open: a sandbox, its tab's title and the program. */
@@ -113,22 +113,25 @@ export interface Terminal {
 }
 
 /** Takes the launches that have ended off the list; each that failed leaves its
- * reason. `attach` is the terminal that launch-and-attach asked for, of the
- * newest launch if there are several. It is `null` while a dialog is open on the
- * page, and for a person who comes back to the page (`returning`) and has
- * another terminal open: opening one would take them away from what they do. The
- * sandbox then stands in the list, with its Attach. */
+ * reason, and `failed` says that one did. `attach` is the terminal that
+ * launch-and-attach asked for, of the newest launch if there are several. It is
+ * `null` while a dialog is open on the page, and for a person who comes back to
+ * the page (`returning`) and has another terminal open: opening one would take
+ * them away from what they do. The sandbox then stands in the list, with its
+ * Attach. */
 export function launchesEnded(page: {
   returning: boolean;
   dialogOpen: boolean;
   terminalOpen: boolean;
-}): { any: boolean; attach: Terminal | null } {
+}): { any: boolean; failed: boolean; attach: Terminal | null } {
   let any = false;
+  let failed = false;
   let newest: (Terminal & { startedAt: number }) | null = null;
   for (const [jobId, t] of Object.entries(jobs.launchingRecipe)) {
     const job = jobs.byId[jobId];
     if (!job || job.state === "running") continue;
     any = true;
+    failed ||= job.state === "failed";
     delete jobs.launchingRecipe[jobId];
     errors.launchEnded({ jobId, name: t.name, startedAt: t.startedAt }, job);
     if (
@@ -146,9 +149,9 @@ export function launchesEnded(page: {
     }
   }
   const held = page.dialogOpen || (page.returning && page.terminalOpen);
-  if (!newest || held) return { any, attach: null };
+  if (!newest || held) return { any, failed, attach: null };
   const { sandboxId, title, argv } = newest;
-  return { any, attach: { sandboxId, title, argv } };
+  return { any, failed, attach: { sandboxId, title, argv } };
 }
 
 /** The last session that a read showed, and the state folder it was opened with. */
