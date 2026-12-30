@@ -1221,6 +1221,19 @@ impl SlotRegistry {
             .any(|s| s.admits_session(id, now, self.warming_secs, self.sweep_slack_secs))
     }
 
+    /// Whether `id` is a member of SOME slot that admits it:
+    /// [`any_admits`](Self::any_admits) without what a warming slot lets in. Fail
+    /// closed on a poisoned registry lock.
+    fn any_has_member(&self, id: &[u8; 32], now: u64) -> bool {
+        let Ok(m) = self.slots.read() else {
+            return false;
+        };
+        m.values().any(|s| {
+            s.is_member_at(id, now)
+                && s.admits_session(id, now, self.warming_secs, self.sweep_slack_secs)
+        })
+    }
+
     /// The meshes, by root key hash, that a relayed dial from `id` may be counted
     /// in before its handshake ([`MeshSlot::counts_relayed`]). An id that no slot
     /// can place, admitted only because some slot warms, or whose relay connection
@@ -1471,6 +1484,10 @@ impl SlotRegistry {
 impl MembershipView for SlotRegistry {
     fn admits(&self, id: &MeshId) -> bool {
         self.any_admits(id, crate::boot::now_unix())
+    }
+
+    fn is_member(&self, id: &MeshId) -> bool {
+        self.any_has_member(id, crate::boot::now_unix())
     }
 
     fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]> {
@@ -2231,6 +2248,39 @@ mod tests {
         );
         assert!(reg.any_admits(&member, *NOW + WARMING));
         assert!(!reg.any_admits(&stranger, *NOW + WARMING));
+    }
+
+    /// A member of a filled slot is one, for as long as the slot admits it. Whom a
+    /// warming slot lets in is not.
+    #[test]
+    fn a_warming_slot_makes_nobody_a_member() {
+        let reg = registry();
+        let (filled, warming) = (MeshRoot::generate(), MeshRoot::generate());
+        let idv = ids(2);
+        let (member, stranger) = (idv[0], idv[1]);
+        let slot = reg.get_or_create(&filled.root_public_sec1(), *NOW);
+        slot.install(
+            &snapshot_bytes(
+                &filled,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+                &[],
+            ),
+            IngestSource::Publish,
+        );
+        reg.get_or_create(&warming.root_public_sec1(), *NOW);
+        assert!(reg.any_admits(&stranger, *NOW), "the warming slot does");
+        assert!(!reg.any_has_member(&stranger, *NOW));
+        assert!(reg.any_has_member(&member, *NOW));
+        let view: &dyn proxenos_ipc::MembershipView = &reg;
+        assert!(view.is_member(&member) && !view.is_member(&stranger));
+
+        // Its slot's entitlement lapses, and only a slot that warms then lets it in.
+        slot.ratchet(*NOW);
+        let lapsed = *NOW + SLACK + 1;
+        reg.get_or_create(&MeshRoot::generate().root_public_sec1(), lapsed);
+        assert!(slot.is_member_at(&member, lapsed) && reg.any_admits(&member, lapsed));
+        assert!(!reg.any_has_member(&member, lapsed));
     }
 
     /// Which mesh a relayed dial is counted in: the slots where its endpoint is a
