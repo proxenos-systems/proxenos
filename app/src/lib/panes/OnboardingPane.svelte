@@ -138,7 +138,7 @@
     serverRows(
       backends,
       lists.pools.read ? pools : null,
-      lists.pools.error !== null,
+      { backends: lists.backends.error !== null, pools: lists.pools.error !== null },
       looks,
       addedAt,
       now,

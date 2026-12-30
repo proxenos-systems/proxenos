@@ -139,14 +139,13 @@ const models = (n: number) => `${n} model${n === 1 ? "" : "s"}`;
 
 /** Each added model server, then each address that answers and is not added.
  * `pools` is `null` while the models were not read: an added server then has no
- * row, which would say that it has none. `poolsOld`: the newest read of them
- * failed, so a server without a model in the old list may have some.
- * `addedAt` holds when a server was added on this page. A server without a
- * model has one place, whatever is said of it. */
+ * row, which would say that it has none. `old`: whether the newest read of the
+ * servers, or of the models, failed. `addedAt` holds when a server was added on
+ * this page. A server without a model has one place, whatever is said of it. */
 export function serverRows(
   backends: BackendView[],
   pools: PoolView[] | null,
-  poolsOld: boolean,
+  old: { backends: boolean; pools: boolean },
   looks: ModelServerLook[],
   addedAt: Record<string, number>,
   now: number,
@@ -156,35 +155,28 @@ export function serverRows(
     const address = bare(b.endpoint_url);
     const own = (pools ?? []).filter((p) => p.backend_instance === b.id);
     const count = own.length;
-    const row = { key: b.id, address, place: null, add: null, refresh: true };
+    const row = { key: b.id, address, place: null, ok: false, add: null, refresh: true };
+    const isThere = `The server at ${address} is added.`;
+    // That something is not there, or can't be used now, is not said from an old
+    // list: `on` is the list that the sentence rests on. Its place stays.
+    const unlessOld = (on: "backends" | "pools", text: string): ServerRow =>
+      old[on] ? { ...row, text: isThere, place: text } : { ...row, text };
     if (count > 0 && b.reachability === "unreachable") {
-      return {
-        ...row,
-        ok: false,
-        text: `Proxenos can't read the models at ${address} now. Start the server or load a model, then press Refresh.`,
-      };
+      return unlessOld(
+        "backends",
+        `Proxenos can't read the models at ${address} now. Start the server or load a model, then press Refresh.`,
+      );
     }
     if (count > 0) {
       return own.some((p) => p.enabled)
-        ? { ...row, ok: true, text: `The server at ${address} is added. ${models(count)} found.` }
-        : {
-            ...row,
-            ok: false,
-            text: `The server at ${address} is added. All its models are turned off in Pools.`,
-          };
+        ? { ...row, ok: true, text: `${isThere} ${models(count)} found.` }
+        : unlessOld("pools", `${isThere} All its models are turned off in Pools.`);
     }
     const none = `No model found at ${address} yet. Load one in your model server, then press Refresh.`;
     if (now - (addedAt[address] ?? -Infinity) < FIRST_MODELS_MS) {
-      return {
-        ...row,
-        ok: false,
-        text: `The server at ${address} is added. Looking for its models…`,
-        place: none,
-      };
+      return { ...row, text: `${isThere} Looking for its models…`, place: none };
     }
-    return poolsOld
-      ? { ...row, ok: false, text: `The server at ${address} is added.`, place: none }
-      : { ...row, ok: false, text: none };
+    return unlessOld("pools", none);
   });
   for (const look of looks) {
     const address = bare(look.address);

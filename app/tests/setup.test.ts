@@ -51,6 +51,8 @@ const look = (address: string, engine: string | null, answers = true) => ({
   engine,
 });
 const NOW = 1_000_000;
+/** The newest read of neither list failed. */
+const NEWEST = { backends: false, pools: false };
 
 describe("the daemon of step 1, while nothing is connected", () => {
   const nobody = { nobody: true, error: "no daemon" };
@@ -197,7 +199,7 @@ describe("how often the lists are read again", () => {
 
 describe("the model servers of step 2", () => {
   it("shows one row for each server found, two at once too", () => {
-    const rows = serverRows([], [], false, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
+    const rows = serverRows([], [], NEWEST, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
     expect(rows.map((r) => [r.text, r.add])).toEqual([
       [`Model server found at ${A}.`, "mlx"],
       [`Model server found at ${B}.`, "lm_studio"],
@@ -205,21 +207,21 @@ describe("the model servers of step 2", () => {
   });
 
   it("offers nothing for another program, and is silent where nobody answers", () => {
-    const rows = serverRows([], [], false, [look(A, null), look(B, null, false)], {}, NOW);
+    const rows = serverRows([], [], NEWEST, [look(A, null), look(B, null, false)], {}, NOW);
     expect(rows.map((r) => [r.text, r.ok, r.add])).toEqual([
       [`Something answers at ${A}, but this page can't add it.`, false, null],
     ]);
   });
 
   it("gives an added server no row while the models were not read", () => {
-    const rows = serverRows([backend("a")], null, false, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
+    const rows = serverRows([backend("a")], null, NEWEST, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
     expect(rows.map((r) => [r.address, r.add])).toEqual([[B, "lm_studio"]]);
   });
 
   it("counts the models of that server alone", () => {
     const backends = [backend("a"), backend("b", { kind: "lm_studio", endpoint_url: `${B}/` })];
     const pools = [pool("a"), pool("b"), pool("b"), pool("hosted")];
-    const rows = serverRows(backends, pools, false, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
+    const rows = serverRows(backends, pools, NEWEST, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
     expect(rows.map((r) => r.text)).toEqual([
       `The server at ${A} is added. 1 model found.`,
       `The server at ${B} is added. 2 models found.`,
@@ -229,7 +231,7 @@ describe("the model servers of step 2", () => {
 
   it("keeps apart two servers that were added at one address", () => {
     const backends = [backend("a"), backend("b", { kind: "lm_studio", endpoint_url: `${A}/` })];
-    const rows = serverRows(backends, [], false, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
+    const rows = serverRows(backends, [], NEWEST, [look(A, "mlx"), look(B, "lm_studio")], {}, NOW);
     expect(rows.map((r) => r.address)).toEqual([A, A, B]);
     expect(new Set(rows.map((r) => r.key)).size).toBe(3);
   });
@@ -241,7 +243,7 @@ describe("the model servers of step 2", () => {
       "http://LOCALHOST:8000/v1/",
       "http://[::1]:8000",
     ]) {
-      const rows = serverRows([backend("a", { endpoint_url })], [], false, [look(A, "mlx")], {}, NOW);
+      const rows = serverRows([backend("a", { endpoint_url })], [], NEWEST, [look(A, "mlx")], {}, NOW);
       expect(rows.map((r) => r.add)).toEqual([null]);
     }
   });
@@ -255,7 +257,7 @@ describe("the model servers of step 2", () => {
 
   it("looks for models for 15 seconds, then says that there is none", () => {
     const text = (at: Record<string, number>, now: number) =>
-      serverRows([backend("a")], [], false, [], at, now)[0].text;
+      serverRows([backend("a")], [], NEWEST, [], at, now)[0].text;
     const looking = `The server at ${A} is added. Looking for its models…`;
     const none = `No model found at ${A} yet. Load one in your model server, then press Refresh.`;
     expect(text({ [A]: NOW }, NOW)).toBe(looking);
@@ -267,7 +269,7 @@ describe("the model servers of step 2", () => {
 
   it("does not say from an old list of models that a server has none", () => {
     const text = (pools: PoolView[], old: boolean) =>
-      serverRows([backend("a")], pools, old, [], {}, NOW)[0].text;
+      serverRows([backend("a")], pools, { ...NEWEST, pools: old }, [], {}, NOW)[0].text;
     expect(text([], true)).toBe(`The server at ${A} is added.`);
     expect(text([], false)).toMatch(/^No model found/);
     // Those that were read stay known.
@@ -276,7 +278,7 @@ describe("the model servers of step 2", () => {
 
   it("keeps one place for a server without a model, whatever is said of it", () => {
     const row = (old: boolean, now: number) =>
-      serverRows([backend("a")], [], old, [], { [A]: NOW }, now)[0];
+      serverRows([backend("a")], [], { ...NEWEST, pools: old }, [], { [A]: NOW }, now)[0];
     const none = `No model found at ${A} yet. Load one in your model server, then press Refresh.`;
     const looking = { text: `The server at ${A} is added. Looking for its models…`, place: none };
     const later = NOW + FIRST_MODELS_MS;
@@ -289,7 +291,7 @@ describe("the model servers of step 2", () => {
 
   it("does not call an added server that is off ready", () => {
     const [row] = serverRows(
-      [backend("a", { reachability: "unreachable" })], [pool("a")], false, [], {}, NOW,
+      [backend("a", { reachability: "unreachable" })], [pool("a")], NEWEST, [], {}, NOW,
     );
     expect(row.ok).toBe(false);
     expect(row.text).toBe(
@@ -299,7 +301,7 @@ describe("the model servers of step 2", () => {
 
   it("does not call a server ready while all its models are turned off", () => {
     const row = (...pools: PoolView[]) => {
-      const [{ ok, text }] = serverRows([backend("a")], pools, false, [], {}, NOW);
+      const [{ ok, text }] = serverRows([backend("a")], pools, NEWEST, [], {}, NOW);
       return { ok, text };
     };
     const off = {
@@ -410,28 +412,55 @@ describe("the launch of step 4", () => {
 
 describe("a read that fails after good ones", () => {
   const hosted = backend("h", { kind: "openai_compatible", endpoint_url: "https://h.example" });
-  const states: Record<string, [BackendView[], PoolView[]]> = {
-    "nothing added": [[], []],
-    "a hosted provider alone": [[hosted], [pool("h")]],
-    "a server without a model": [[backend("a")], []],
-    "a server with models": [[backend("a")], [pool("a")]],
+  type List = keyof SetupLists;
+  /** The servers, their models, and how each sentence that is seen begins, with
+   * the reads that it rests on: once one of them has failed it is not seen. */
+  type State = [BackendView[], PoolView[], [string, List[]][]];
+  const noLocal = (...on: List[]): [string, List[]] => ["No local model yet", ["backends", "pools", ...on]];
+  const ready: [string, List[]] = ["You're ready.", []];
+  const states: Record<string, State> = {
+    "nothing added": [[], [], [[`Model server found at ${A}.`, []], noLocal()]],
+    "a hosted provider alone": [
+      [hosted], [pool("h")], [[`Model server found at ${A}.`, []], noLocal("routes")],
+    ],
+    "a server without a model": [
+      [backend("a")], [], [[`No model found at ${A}`, ["pools"]], noLocal()],
+    ],
+    "a server with models": [
+      [backend("a")], [pool("a")], [[`The server at ${A} is added. 1 model`, []], ready],
+    ],
     "a server with models that is off": [
       [backend("a", { reachability: "unreachable" })],
       [pool("a")],
+      [[`Proxenos can't read the models at ${A} now.`, ["backends"]], noLocal()],
     ],
-    "a server found and not added": [[backend("b", { endpoint_url: B })], [pool("b")]],
-    "a server without a model, and a hosted provider": [[backend("a"), hosted], [pool("h")]],
+    "a server whose models are all turned off": [
+      [backend("a")],
+      [pool("a", false)],
+      [[`The server at ${A} is added. All its models are turned off`, ["pools"]], noLocal()],
+    ],
+    "a server found and not added": [
+      [backend("b", { endpoint_url: B })],
+      [pool("b")],
+      [[`The server at ${B} is added. 1 model`, []], [`Model server found at ${A}.`, []], ready],
+    ],
+    "a server without a model, and a hosted provider": [
+      [backend("a"), hosted],
+      [pool("h")],
+      [[`No model found at ${A}`, ["pools"]], noLocal("routes")],
+    ],
   };
   const names = ["backends", "pools", "routes"] as const;
   /** The seven ways in which one, two or all of the three reads fail. */
   const ways = [1, 2, 3, 4, 5, 6, 7].map((n) => names.filter((_, i) => n & (1 << i)));
 
   /** What the page lays out, and what of it is seen. */
-  function page([backends, pools]: [BackendView[], PoolView[]], lists: SetupLists, added: number) {
+  function page([backends, pools]: State, lists: SetupLists, added: number) {
     const local = hasLocalModel(backends, pools);
     const known = whatIsKnown(lists, local, backends.some(servesAgents));
     const looks = [look(A, "mlx")];
-    const rows = serverRows(backends, pools, lists.pools.error !== null, looks, { [A]: added }, NOW);
+    const old = { backends: lists.backends.error !== null, pools: lists.pools.error !== null };
+    const rows = serverRows(backends, pools, old, looks, { [A]: added }, NOW);
     const last = stepFour(true, known.launch, local, hasHostedModel(backends, pools));
     return {
       laidOut: [
@@ -443,22 +472,29 @@ describe("a read that fails after good ones", () => {
     };
   }
 
+  const read = { read: true, error: null };
+  const good: SetupLists = { backends: read, pools: read, routes: read };
+  const after = (way: List[]): SetupLists => {
+    const lists = { ...good };
+    for (const list of way) lists[list] = afterRead(good[list], "why");
+    return lists;
+  };
+
   it.each(Object.entries(states))("moves nothing, with %s", (_, state) => {
-    const read = { read: true, error: null };
-    const good: SetupLists = { backends: read, pools: read, routes: read };
     // Added long ago, and just now.
     for (const added of [0, NOW]) {
-      const before = page(state, good, added);
+      const { laidOut } = page(state, good, added);
       for (const way of ways) {
-        const lists = { ...good };
-        for (const list of way) lists[list] = afterRead(good[list], "why");
-        const after = page(state, lists, added);
-        expect(after.laidOut, `${way}`).toEqual(before.laidOut);
-        // That something is not there is no longer said once the models are old.
-        if (way.includes("pools")) {
-          expect(after.seen.filter((text) => /^No (local )?model/.test(text))).toEqual([]);
-        }
+        expect(page(state, after(way), added).laidOut, `${way}`).toEqual(laidOut);
       }
+    }
+  });
+
+  it.each(Object.entries(states))("says nothing from an old list, with %s", (_, state) => {
+    for (const way of [[], ...ways]) {
+      const { seen } = page(state, after(way), 0);
+      const said = state[2].map(([begins]) => seen.some((text) => text.startsWith(begins)));
+      expect(said, `${way}`).toEqual(state[2].map(([, on]) => !on.some((list) => way.includes(list))));
     }
   });
 
