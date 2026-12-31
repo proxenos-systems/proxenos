@@ -155,7 +155,8 @@ it("goes to the terminal it opened, unless the person has begun something else m
       ui.active = goes;
       open = dialog;
     });
-    await showTerminal(pi, { dialogOpen: () => open, reload: async () => {} });
+    const page = { dialogOpen: () => open, reload: async () => {} };
+    expect(await showTerminal(pi, page)).toBe(true);
     expect(ui.active).toBe(shows);
     expect(openTerminal).toHaveBeenCalledExactlyOnceWith("s1", "pi", ["pi"]);
   }
@@ -171,7 +172,8 @@ it("reads the list before it says why a terminal did not open, and stays on the 
   const reload = async () => {
     before = errors.launch.length;
   };
-  await showTerminal({ sandboxId: "s1", title: "pi", argv: [] }, { dialogOpen: () => false, reload });
+  const pi = { sandboxId: "s1", title: "pi", argv: [] };
+  expect(await showTerminal(pi, { dialogOpen: () => false, reload })).toBe(false);
   expect(before).toBe(0);
   expect(errors.withoutRow([])).toEqual(["pi: attach failed: sandbox not found"]);
   expect(ui.active).toBe("Sandboxes");

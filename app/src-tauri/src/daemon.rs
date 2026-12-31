@@ -15,8 +15,9 @@ use crate::types::{AppError, DaemonStatus, SessionCapability};
 use proxenos_ipc::{Connection, IpcError};
 use proxenos_proto::ipc as proto;
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::ops::{Deref, DerefMut};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use tauri::Emitter;
 use tokio::sync::{Mutex, MutexGuard};
@@ -292,6 +293,46 @@ impl DaemonSession {
     }
 }
 
+/// The state dir a launcher (e.g. the tools/selfhost dev daemon) names for this
+/// app. It counts where Settings holds no override, before the per-OS default;
+/// unset, the shipped app's behaviour is unchanged.
+fn named_state_dir() -> Option<PathBuf> {
+    std::env::var_os("PROXENOS_STATE_DIR").map(PathBuf::from)
+}
+
+/// Whether this app, without an override in Settings, looks for its daemon in
+/// the default state dir: the one the login item's bare `proxd` uses.
+pub(crate) fn looks_in_default_dir() -> bool {
+    proxenos_store::default_state_dir()
+        .is_ok_and(|default| is_default_dir(named_state_dir().as_deref(), &default))
+}
+
+/// Whether the folder that a launcher named, if any, is the default one, under
+/// any spelling. A folder that does not exist yet, as before the daemon's first
+/// start, counts as written.
+fn is_default_dir(named: Option<&Path>, default: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    named.is_none_or(|named| real(named) == real(default))
+}
+
+/// Whether a connect failed because nobody listens: no discovery file, no
+/// socket, or a socket that a killed daemon left. The kinds are the same on
+/// macOS and Linux. On macOS a daemon that hangs with a full queue of waiting
+/// connections answers `ConnectionRefused` too, and cannot be told apart.
+fn nobody_listens(kind: ErrorKind) -> bool {
+    matches!(kind, ErrorKind::NotFound | ErrorKind::ConnectionRefused)
+}
+
+/// The code of a failed connect: `not_running` where nobody listens, which the
+/// Setup page reads, and `io` for every other failure.
+fn connect_code(kind: Option<ErrorKind>) -> &'static str {
+    if kind.is_some_and(nobody_listens) {
+        "not_running"
+    } else {
+        "io"
+    }
+}
+
 /// Resolve the daemon socket: explicit state dir if given, else the
 /// `PROXENOS_STATE_DIR` env var, else the canonical per-OS default, then
 /// the `socket-path` discovery file — byte-for-byte the test-client's
@@ -301,23 +342,15 @@ impl DaemonSession {
 pub(crate) fn resolve_state_and_socket(
     state_dir: Option<String>,
 ) -> Result<(PathBuf, PathBuf), AppError> {
-    let state_dir = match state_dir {
-        Some(p) => PathBuf::from(p),
-        // No explicit (Settings) override: fall back to PROXENOS_STATE_DIR
-        // before the per-OS default. Lets a launcher (e.g. the tools/selfhost
-        // dev daemon) point the app at a non-default state dir with no manual
-        // Settings entry; the Settings override still takes precedence, and an
-        // unset env var leaves the shipped app's behaviour unchanged.
-        None => match std::env::var_os("PROXENOS_STATE_DIR") {
-            Some(p) => PathBuf::from(p),
-            None => proxenos_store::default_state_dir()
-                .map_err(|e| AppError::local("io", format!("resolve default state dir: {e}")))?,
-        },
+    let state_dir = match state_dir.map(PathBuf::from).or_else(named_state_dir) {
+        Some(dir) => dir,
+        None => proxenos_store::default_state_dir()
+            .map_err(|e| AppError::local("io", format!("resolve default state dir: {e}")))?,
     };
     let discovery = state_dir.join("socket-path");
     let raw = std::fs::read_to_string(&discovery).map_err(|e| {
         AppError::local(
-            "io",
+            connect_code(Some(e.kind())),
             format!(
                 "read discovery file {} (is the daemon running?): {e}",
                 discovery.display()
@@ -349,8 +382,12 @@ async fn connect_into(
 ) -> Result<DaemonStatus, AppError> {
     let (resolved_state_dir, socket_path) = resolve_state_and_socket(state_dir)?;
     let conn = Connection::connect(&socket_path).await.map_err(|e| {
+        let kind = match &e {
+            IpcError::Io(source) => Some(source.kind()),
+            _ => None,
+        };
         AppError::local(
-            "io",
+            connect_code(kind),
             format!("connect to daemon at {}: {e}", socket_path.display()),
         )
     })?;
@@ -417,6 +454,39 @@ pub async fn daemon_connect(
 ) -> Result<DaemonStatus, AppError> {
     let mut slot = state.lock().await;
     connect_into(&mut slot, state_dir).await
+}
+
+/// Whether a daemon listens on the socket path that every daemon of this user
+/// shares, whatever its state dir. A second one takes the path from the first
+/// (`proxenos_ipc::Listener::bind`), so the app starts none beside it. An error
+/// is no answer: the page then starts none either.
+#[tauri::command]
+pub async fn daemon_socket_taken() -> Result<bool, AppError> {
+    let uid = rustix::process::getuid().as_raw();
+    someone_listens(&proxenos_ipc::default_socket_path(uid)).await
+}
+
+/// Whether anyone accepts a connection at `socket`.
+async fn someone_listens(socket: &Path) -> Result<bool, AppError> {
+    match tokio::net::UnixStream::connect(socket).await {
+        Ok(_) => Ok(true),
+        Err(e) => refused_by_someone(e.kind()).ok_or_else(|| {
+            AppError::local(
+                "io",
+                format!("connect to daemon at {}: {e}", socket.display()),
+            )
+        }),
+    }
+}
+
+/// Whether a connect that failed says that somebody listens, `None` where it
+/// does not say. `WouldBlock` is Linux's answer for a listener whose queue is
+/// full.
+fn refused_by_someone(kind: ErrorKind) -> Option<bool> {
+    if kind == ErrorKind::WouldBlock {
+        return Some(true);
+    }
+    nobody_listens(kind).then_some(false)
 }
 
 /// Report the current connection state. Pings an open session so a
@@ -609,10 +679,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_discovery_file_is_an_io_error_naming_the_path() {
+    fn missing_discovery_file_means_not_running_and_names_the_path() {
         let dir = tempfile::tempdir().unwrap();
         let err = resolve_state_and_socket(Some(dir.path().display().to_string())).unwrap_err();
-        assert_eq!(err.code, "io");
+        assert_eq!(err.code, "not_running");
         assert!(err.message.contains("socket-path"));
         assert!(err.message.contains("is the daemon running?"));
     }
@@ -627,6 +697,97 @@ mod tests {
         // The override dir round-trips: the session's config-file surface
         // targets the daemon actually connected to, never the default dir.
         assert_eq!(state_dir, dir.path());
+    }
+
+    /// The code that a connect fails with when the discovery file in `dir`
+    /// names `socket`.
+    async fn connect_code_at(dir: &Path, socket: &Path) -> String {
+        std::fs::write(dir.join("socket-path"), socket.display().to_string()).unwrap();
+        connect_into(&mut None, Some(dir.display().to_string()))
+            .await
+            .unwrap_err()
+            .code
+    }
+
+    /// Setup offers to start a daemon only where nobody listens.
+    #[tokio::test]
+    async fn a_connect_says_not_running_only_where_nobody_listens() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let none = connect_code_at(dir.path(), &at("none")).await;
+        assert_eq!(none, "not_running");
+        // What a killed daemon leaves: the socket's file, and nobody behind it.
+        drop(std::os::unix::net::UnixListener::bind(at("left")).unwrap());
+        let left = connect_code_at(dir.path(), &at("left")).await;
+        assert_eq!(left, "not_running");
+        // A folder in the discovery file's place: it is there, but unreadable.
+        let odd = tempfile::tempdir().unwrap();
+        std::fs::create_dir(odd.path().join("socket-path")).unwrap();
+        let err = resolve_state_and_socket(Some(odd.path().display().to_string())).unwrap_err();
+        assert_eq!(err.code, "io");
+    }
+
+    #[test]
+    fn a_socket_without_permission_is_not_nobody() {
+        assert_eq!(connect_code(Some(ErrorKind::PermissionDenied)), "io");
+        assert_eq!(connect_code(None), "io");
+    }
+
+    /// A daemon that runs and ends the connection before a session is open.
+    #[tokio::test]
+    async fn a_daemon_that_refuses_the_session_is_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("refuses.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            let _ = listener.accept().await;
+        });
+        assert_eq!(connect_code_at(dir.path(), &socket).await, "io");
+    }
+
+    /// The guard before the login item is turned on: a real socket.
+    #[tokio::test]
+    async fn a_listening_daemon_holds_the_shared_socket_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("shared.sock");
+        assert!(!someone_listens(&socket).await.unwrap(), "no socket");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        assert!(someone_listens(&socket).await.unwrap(), "a daemon listens");
+        drop(listener);
+        assert!(
+            !someone_listens(&socket).await.unwrap(),
+            "a killed daemon's socket"
+        );
+    }
+
+    /// No start on an error that does not say whether somebody listens.
+    #[tokio::test]
+    async fn a_shared_socket_that_cannot_be_asked_is_not_free() {
+        assert_eq!(refused_by_someone(ErrorKind::WouldBlock), Some(true));
+        for nobody in [ErrorKind::NotFound, ErrorKind::ConnectionRefused] {
+            assert_eq!(refused_by_someone(nobody), Some(false));
+        }
+        assert_eq!(refused_by_someone(ErrorKind::PermissionDenied), None);
+        // Longer than a socket's path may be: refused before anyone is asked.
+        let long = PathBuf::from(format!("/{}", "x".repeat(200)));
+        let err = someone_listens(&long).await.unwrap_err();
+        assert_eq!(err.code, "io");
+        assert!(err.message.contains("connect to daemon at"));
+    }
+
+    #[test]
+    fn a_folder_is_the_default_one_under_any_spelling() {
+        let home = tempfile::tempdir().unwrap();
+        let (default, link) = (home.path().join("state"), home.path().join("link"));
+        assert!(is_default_dir(None, &default), "no folder is named");
+        // Before the daemon's first start the folder is not there.
+        assert!(is_default_dir(Some(&default), &default));
+        std::fs::create_dir(&default).unwrap();
+        std::os::unix::fs::symlink(&default, &link).unwrap();
+        assert!(is_default_dir(Some(&link), &default));
+        assert!(!is_default_dir(Some(home.path()), &default));
+        let missing = home.path().join("not-there");
+        assert!(!is_default_dir(Some(&missing), &default));
     }
 
     /// A `DaemonSession` standing in for a live one: a real `Connection` to a
@@ -666,7 +827,7 @@ mod tests {
         let err = connect_into(&mut slot, Some(bad.path().display().to_string()))
             .await
             .unwrap_err();
-        assert_eq!(err.code, "io");
+        assert_eq!(err.code, "not_running");
         assert!(err.message.contains("socket-path"));
 
         assert_eq!(
@@ -691,7 +852,7 @@ mod tests {
         let err = connect_into(&mut slot, Some(bad.path().display().to_string()))
             .await
             .unwrap_err();
-        assert_eq!(err.code, "io");
+        assert_eq!(err.code, "not_running");
         assert!(err.message.contains("connect to daemon at"));
 
         assert_eq!(

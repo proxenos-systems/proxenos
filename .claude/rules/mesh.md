@@ -43,9 +43,12 @@ only cross-cutting rules.
   non-member goes unanswered before the handshake; relays are self-hosted only.
 - A seat's 64 handshake slots are shared out before the handshake: at most 32 to
   unproven direct addresses, then QUIC Retry; at most 8 per proven source (an
-  IPv4 address, an IPv6 /48); at most 32 relayed ones per endpoint id, then
-  unanswered. A relay's coordinator gives relayed dials 4 per endpoint id and,
-  hosted, 16 per mesh, the last 16 only to a mesh that holds none.
+  IPv4 address, an IPv6 /48); at most 48 direct ones together, here and at a
+  relay's coordinator, then unanswered; at most 32 relayed ones per endpoint id,
+  then unanswered. A relay's coordinator gives relayed dials 4 per endpoint id
+  and, hosted, 16 per mesh, the last 16 only to a mesh that holds none. A seat
+  gives up an unfinished relayed handshake after 10 s; every other unfinished
+  one is given up after 30.
 - An ended handshake keeps its slot 3 s at every mesh endpoint, unless it
   finished under a member's key or, by relay, under the key that the relay
   named; at the snapshot door every one does.

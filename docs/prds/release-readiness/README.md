@@ -266,6 +266,8 @@ outside user reaches runs a build that holds it.
   *(2026-12-27: since 2026-12-26 (#1111, rr-t13-109-slots-2) dials that come over
   a relay have shares of the slots, on a seat and on a relay's coordinator. The
   closed port covers the direct dials there.)*
+  *(2026-12-29: direct dials together now hold at most 48 of the 64 slots, on a seat and on a
+  relay's coordinator (rr-operator-3559).)*
 - **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
   an outside tester gets: a mesh member with no capability key, such as a
   relay coordinator, is limited to coordination. It does not gate internal
@@ -6554,6 +6556,10 @@ were authored by the building session.)*
     **Update (2026-12-29, #1175):** a member list that waits for its turn keeps the slot as well.
     Once the slot is marked, no further list is taken, so the two ticks count from the end of that
     turn.
+
+    **Update (2026-12-29):** not only a member list keeps the slot. Any certificate pass that runs or
+    waits for its turn does: for a list, for a heal, for an offer at the door. A marked slot starts
+    no new pass, so the two ticks count from the end of the last one.
   - **The pins, proved to discriminate** (head 65246aa3):
     - `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks`, in which the door's intake
       holds the decision lock at every tick. S16 (`door_offer` ignores the mark) `20261201-015913Z-60950-000000` MET, 1 run,

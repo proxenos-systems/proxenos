@@ -132,6 +132,9 @@ above: `20261227-083107Z-95481-000000`, `20261227-083100Z-91032-000000`,
 `20261227-083113Z-1475-000000` and `20261227-083141Z-16843-000000`, both with all three shares
 off: they hold the shares together, not one alone.
 
+*2026-12-29:* direct dials together hold at most 48 of the 64 slots there (rr-operator-3559). The
+rule stands, and the closed port keeps direct dials out.
+
 ## Related
 
 - Operator ruling rr-join-r2-flood-1 (the rulings ledger).

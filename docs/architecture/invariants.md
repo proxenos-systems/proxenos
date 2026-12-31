@@ -5128,9 +5128,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   slots go to direct dialers whose address is not proven. Past that, a direct
   dialer proves its address (QUIC Retry) before it takes a slot. One proven
   source, an IPv4 address or an IPv6 /48, holds at most 8; a machine with several
-  sources holds more. The count is of handshakes, not connections, and each is
-  released when its slot comes back (below), or when the transport is dropped. A
-  relayed dial has no address: it counts by the
+  sources holds more. Direct dials together hold at most 48, proven or not, so the
+  other 16 are for dials by relay, which may use all 64. A direct dial past that is
+  left unanswered, as when every slot is held. The count is of handshakes, not
+  connections, and each is released when its slot comes back (below), or when the
+  transport is dropped. A relayed dial has no address: it counts by the
   endpoint id that the relay names, and one id holds at most 32. Past that it is
   left unanswered: its dialer sends again after waits that grow from one second to
   seven, and gets in on the same dial if a slot frees in time, otherwise on its next
@@ -5138,20 +5140,31 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   names its share, and admits nobody. Not every
   dialer is asked for the proof: a member that dials by relay and directly at once
   would leave a handshake that only the handshake deadline ends each time (measured
-  at iroh 1.7.0).
+  at iroh 1.7.0). A handshake that is not complete is given up after 10 seconds
+  there if its first message came by relay, after 30 otherwise. The 30 is the
+  longest that a dial of ours tries, the 10 is a choice. An honest dial by relay can
+  take longer on a very slow or lossy way. It then fails: a machine's standing
+  connection is dialed again by itself, a single call can return an error. Pinned by
+  `direct_dials_hold_no_more_than_their_part_of_the_slots`,
+  `a_direct_dial_past_the_direct_part_is_left_unanswered_and_the_log_says_so` and
+  `a_seat_ends_a_relayed_handshake_sooner_than_a_direct_one`.
 - **A relay's coordinator shares out its 64 handshake slots among relayed dials.**
   One endpoint id holds at most 4. On a hosted relay one mesh holds at most 16,
   whichever of its endpoints dial, and once 48 slots are held, direct dials counted
   too, a relayed dial gets one only if its mesh holds none. An endpoint that several
   meshes let in counts in the one that holds the fewest. A dial past a share is left
   unanswered, as on a seat. The numbers are choices, not measurements. Direct dials
-  have no share there: whoever runs the relay keeps the coordinator's port closed
-  (`crates/proxenos-agora/README.md`). Pinned by
+  together hold at most 48 there too, and have no share by source: whoever runs the
+  relay keeps the coordinator's port closed (`crates/proxenos-agora/README.md`). A
+  handshake that is not complete there is given up after 30 seconds, by relay too.
+  The snapshot door is on no relay and has no such part. Pinned by
   `one_endpoint_id_holds_no_more_relayed_handshakes_than_its_share`,
   `only_a_seats_endpoint_shares_out_its_handshake_slots`,
-  `one_mesh_holds_no_more_relayed_handshakes_than_its_share` and
-  `the_last_slots_go_to_meshes_that_hold_none`; that together they leave room for
-  another mesh over a real relay, by
+  `one_mesh_holds_no_more_relayed_handshakes_than_its_share`,
+  `the_last_slots_go_to_meshes_that_hold_none`,
+  `direct_dials_leave_slots_for_relayed_ones` and
+  `a_coordinator_gives_a_relayed_handshake_its_full_time`; that together they leave
+  room for another mesh over a real relay, by
   `one_endpoint_over_the_relay_cannot_hold_every_slot` and
   `one_mesh_over_the_relay_cannot_hold_every_slot`.
 - **An ended handshake keeps its slot for 3 seconds**, unless it finished under a
@@ -5972,7 +5985,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   device or slot id (`peer`, `endpoint_id`, `slot`, `connection_id`, or any
   unlisted name) never reaches it. Two lines there tell of the handshake slots,
   each at most once a minute for each endpoint and with counts only: that every
-  slot is held, and that relayed dials were left unanswered. The second counts
+  slot, or the direct dials' part of them, is held, and that relayed dials were
+  left unanswered. The second counts
   attempts since its last line: a dial that sends again counts again, and the
   rest of a short burst can go unwritten. One more line, `mesh_at_capacity`,
   says that a mesh's ceiling refused a member's connection: at most once a

@@ -18,7 +18,7 @@
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { check, type Update } from "@tauri-apps/plugin-updater";
   import { relaunch } from "@tauri-apps/plugin-process";
-  import { connect, daemon, disconnect } from "../daemon.svelte";
+  import { connect, daemon, disconnect, forgetAttempt } from "../daemon.svelte";
   import {
     appVersion,
     defaultStateDir,
@@ -211,6 +211,7 @@
   function useDefault() {
     dirDraft = "";
     setStateDir("");
+    forgetAttempt();
   }
 
   // The currently-effective state dir for display: the override, else
@@ -449,7 +450,7 @@
 <section>
   <h2 aria-labelledby="{uid}-h4">
     <span id="{uid}-h4">Auto-refresh</span><Info
-      text="How often the live-data views (pools, credentials, recipes) re-read from the daemon in the background, and how often relative times tick. The routing-decision feed always streams live. Set to Off to refresh only with each pane's Refresh button."
+      text="How often Pools and Setup read their data again, and how often ages, such as 5m ago, are updated in Sandboxes and Credentials. With Off, Pools and Setup read their data again only when you open them, change something there or press their button. Fleet and the routing-decision feed always update by themselves."
     />
   </h2>
   <div class="field">

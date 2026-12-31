@@ -24,13 +24,14 @@
     unknownScratchNotes,
   } from "../launchPlan";
   import Icon from "../icons/Icon.svelte";
+  import { tick } from "svelte";
   import { errors } from "../launchErrors.svelte";
   import { NewestRead } from "../newestRead";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { attach } from "../attach.svelte";
   import { connect, daemon } from "../daemon.svelte";
-  import { launchesEnded, launchRows } from "../jobs.svelte";
+  import { launchesEnded, launchRows, newestFirst } from "../jobs.svelte";
   import {
     checkAndLaunch,
     launch,
@@ -76,12 +77,16 @@
   import { relTime } from "../format";
   import { offersPrivateBox, setPrivateOptIn } from "../privateOptIn";
   import { argvField, clearedField, recipeToSave, type ArgvField } from "../recipeDraft";
+  import { builtInLine } from "../setup";
   import { instructionsDraft, instructionsProblem, instructionsToSave } from "../agentInstructions";
   import AgentInstructionsPart from "../AgentInstructionsPart.svelte";
   import InstructionsMark from "../InstructionsMark.svelte";
   import { launchInstructions, instructionsRead } from "../launchInstructions.svelte";
 
   let recipes: RecipeView[] = $state([]);
+  /** Whether an empty list means that there is nothing: no read of the lists
+   * runs, and the last one ended well. */
+  let listsRead = $state(false);
   const reads = new NewestRead();
   /** The person has left this page. What still runs here may read on, but the
    * error line is the next page's: the person can have come back to a new one. */
@@ -237,11 +242,10 @@
   const sandboxRecipeId = $derived(
     new Map(launches.map((l) => [l.sandbox_id, l.recipe_id])),
   );
-  const liveSandboxes = $derived(
-    sandboxes.filter((s) => s.terminated_at === null),
-  );
+  const liveSandboxes = $derived(sandboxes.filter((s) => s.terminated_at === null));
   /** The launches that run, and those that failed. */
   const launchList = $derived(launchRows());
+  const runningRows = $derived(newestFirst(launchList, liveSandboxes));
   const anyLaunchRuns = $derived(launchList.some((l) => l.reason === null));
 
   /** Re-read the list; `true` when the recipes now on screen came from the
@@ -251,6 +255,7 @@
   function load(): Promise<boolean> {
     return reads.run(async (isNewest) => {
       const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
+      listsRead = false;
       try {
         const [list, running, launched, found] = await Promise.all([
           recipesList(),
@@ -268,6 +273,7 @@
         credentials = found;
         instructionsRead(launched, list.recipes.map((r) => r.id));
         listSession = session;
+        listsRead = true;
         listed = true;
         if (!left) errors.read = null;
         // Egress groups are a reading aid: a failure leaves the column empty.
@@ -290,6 +296,7 @@
     // "Connect" can go from one daemon to the next without a disconnect.
     if (session === null || session !== untrack(() => listSession)) {
       recipes = [];
+      listsRead = false;
       sandboxes = [];
       launches = [];
       listed = false;
@@ -315,6 +322,34 @@
     const t = setInterval(() => (launchClock = Date.now()), 1000);
     return () => clearInterval(t);
   });
+
+  /** The area of the running sandboxes. It shows the row in question when a
+   * launch begins, when one fails, and when the terminal that a launch was to
+   * open does not open. Not after Attach in a row: the person looks at that
+   * row. */
+  let runningEl: HTMLElement | undefined = $state();
+  /** Brings the row of a launch or a sandbox into the area, below its heading
+   * row. A row in sight moves nothing, and the page itself never scrolls, as it
+   * would with `scrollIntoView`. */
+  async function showRow(id: string) {
+    await tick();
+    const head = runningEl?.querySelector("th");
+    const row = runningEl?.querySelector(`[data-row="${CSS.escape(id)}"]`);
+    if (!runningEl || !head || !row) return;
+    const { top, bottom } = row.getBoundingClientRect();
+    const edge = runningEl.getBoundingClientRect().top + runningEl.clientHeight;
+    const above = top - head.getBoundingClientRect().bottom;
+    // A row higher than the area shows its top.
+    if (above < 0) runningEl.scrollTop += above;
+    else if (bottom > edge) runningEl.scrollTop += Math.min(above, bottom - edge);
+  }
+  let newestLaunch = 0;
+  $effect(() => {
+    const newest = launchList.at(0);
+    if (!newest || newest.startedAt <= newestLaunch) return;
+    newestLaunch = newest.startedAt;
+    void showRow(newest.jobId);
+  });
   const hasSetup = (id: string | null) =>
     (recipes.find((r) => r.id === id)?.setup_command ?? []).length > 0;
 
@@ -336,7 +371,13 @@
       terminalOpen: attach.sessions.some((s) => s.status === "open"),
     });
     returning = false;
-    if (ended.attach) void showTerminal(ended.attach, { dialogOpen, reload: load });
+    if (ended.failed) void showRow(ended.failed);
+    const terminal = ended.attach;
+    if (terminal) {
+      void showTerminal(terminal, { dialogOpen, reload: load }).then((opened) => {
+        if (!opened) void showRow(terminal.sandboxId);
+      });
+    }
     if (ended.any) void load();
   });
 
@@ -1135,8 +1176,8 @@
     inference goes, and which credentials it gets handles to. Launching
     creates the sandbox, runs the recipe's setup, and injects
     everything — the agent starts contained, with nothing it wasn't
-    given. The seeded <span class="mono">claude-code</span> routes
-    through the broker out of the box.
+    given. The built-in recipes use your local models. Setup says how long a
+    model's context must be.
   </p>
 </PaneLede>
 
@@ -1158,11 +1199,107 @@
     <p class="error">{text}</p>
   {/each}
 
+  <h2 aria-labelledby="{uid}-h1">
+    <span id="{uid}-h1">Running sandboxes</span><Info
+      text="Live sandboxes launched from recipes (or by hand via the CLI). A destroyed sandbox shuts down gracefully, then hard-stops after a grace period."
+    />
+  </h2>
+  <!-- As high with nothing in it as with three sandboxes, and it scrolls inside
+       itself, so the recipes below never move. The keyboard scrolls it too. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="running"
+    role="region"
+    aria-labelledby="{uid}-h1"
+    tabindex="0"
+    bind:this={runningEl}
+  >
+  {#if runningRows.length === 0}
+    <p class="muted" class:unread={!listsRead}>
+      No sandbox is running. Launch a recipe below.
+    </p>
+  {:else}
+    <table class="data sandboxes">
+      <thead>
+        <tr>
+          <th>Recipe</th>
+          <th>Sandbox</th>
+          <th>Created</th>
+          <th>Memory</th>
+          <th>CPU</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each runningRows as row (row.id)}
+        {#if row.launch}
+          {@const l = row.launch}
+          <tr data-row={l.jobId}>
+            <td class="mono">{l.name}</td>
+            {#if l.reason === null}
+              <td class="muted" colspan="4">
+                {startingLine(launchClock - l.startedAt, hasSetup(l.recipeId))}
+              </td>
+            {:else}
+              <td class="error" colspan="4">{l.reason}</td>
+            {/if}
+            <td></td>
+          </tr>
+        {:else}
+          {@const s = row.sandbox}
+          {@const attachError = errors.launch.find((e) => e.sandbox === s.id)}
+          <tr data-row={s.id}>
+            <td class="mono">{sandboxRecipeName.get(s.id) ?? "—"}</td>
+            <td>
+              <span class="mono" title={s.id}>{s.name || s.id.slice(0, 8)}</span>
+              <InstructionsMark sandboxId={s.id} />
+            </td>
+            {#if attachError}
+              <td class="error" colspan="3">{attachError.text}</td>
+            {:else}
+              <td>{relTime(s.created_at, now)}</td>
+              <td>{gb(s.memory_bytes).toFixed(0)} GB</td>
+              <td>{(s.cpu_millicores / 1000).toFixed(1)} cores</td>
+            {/if}
+            <td class="row-actions">
+              <button
+                class="btn small primary"
+                title="Open a terminal in this sandbox (the recipe's harness, or a shell)"
+                onclick={() => {
+                  errors.startAfresh();
+                  void showTerminal(
+                    {
+                      sandboxId: s.id,
+                      title: sandboxRecipeName.get(s.id) ?? (s.name || s.id.slice(0, 8)),
+                      argv: entrypointOf(sandboxRecipeId.get(s.id), recipes),
+                    },
+                    { dialogOpen, reload: load },
+                  );
+                }}
+              >
+                Attach
+              </button>
+              <button
+                class="btn small"
+                class:danger={confirmDestroy === s.id}
+                onclick={() => destroySandbox(s)}
+              >
+                {confirmDestroy === s.id ? "Confirm destroy" : "Destroy"}
+              </button>
+            </td>
+          </tr>
+        {/if}
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  </div>
+
+  <h2>Recipes</h2>
   {#if recipes.length === 0}
-    <p class="muted">
-      No recipes. The daemon seeds <span class="mono">claude-code</span>
-      (brokered — routes to your local models automatically) on a fresh
-      state dir; removed seeds stay removed.
+    <p class="muted" class:unread={!listsRead}>
+      No recipes. The built-in ones were removed, and they do not come back
+      by themselves. Use New recipe to make one.
     </p>
   {:else}
     <table class="data recipes">
@@ -1180,7 +1317,8 @@
       </thead>
       <tbody>
         {#each recipes as r (r.id)}
-          <tr class:disabled-row={!r.enabled}>
+          {@const line = builtInLine(r.id, r.endpoint_config.base_url)}
+          <tr class:disabled-row={!r.enabled} class:has-line={line}>
             <td class="mono">{r.name}</td>
             <td class="mono">{r.recipe_version}</td>
             <td class="mono">{endpointLabel(r)}</td>
@@ -1229,86 +1367,13 @@
               </button>
             </td>
           </tr>
-        {/each}
-      </tbody>
-    </table>
-  {/if}
-
-  <h2 aria-labelledby="{uid}-h1">
-    <span id="{uid}-h1">Running sandboxes</span><Info
-      text="Live sandboxes launched from recipes (or by hand via the CLI). A destroyed sandbox shuts down gracefully, then hard-stops after a grace period."
-    />
-  </h2>
-  {#if launchList.length === 0 && liveSandboxes.length === 0}
-    <p class="muted">Nothing running. Launch a recipe above.</p>
-  {:else}
-    <table class="data sandboxes">
-      <thead>
-        <tr>
-          <th>Recipe</th>
-          <th>Sandbox</th>
-          <th>Created</th>
-          <th>Memory</th>
-          <th>CPU</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each launchList as l (l.jobId)}
-          <tr>
-            <td class="mono">{l.name}</td>
-            {#if l.reason === null}
-              <td class="muted" colspan="4">
-                {startingLine(launchClock - l.startedAt, hasSetup(l.recipeId))}
-              </td>
-            {:else}
-              <td class="error" colspan="4">{l.reason}</td>
-            {/if}
-            <td></td>
-          </tr>
-        {/each}
-        {#each liveSandboxes as s (s.id)}
-          {@const attachError = errors.launch.find((e) => e.sandbox === s.id)}
-          <tr>
-            <td class="mono">{sandboxRecipeName.get(s.id) ?? "—"}</td>
-            <td>
-              <span class="mono" title={s.id}>{s.name || s.id.slice(0, 8)}</span>
-              <InstructionsMark sandboxId={s.id} />
-            </td>
-            {#if attachError}
-              <td class="error" colspan="3">{attachError.text}</td>
-            {:else}
-              <td>{relTime(s.created_at, now)}</td>
-              <td>{gb(s.memory_bytes).toFixed(0)} GB</td>
-              <td>{(s.cpu_millicores / 1000).toFixed(1)} cores</td>
-            {/if}
-            <td class="row-actions">
-              <button
-                class="btn small primary"
-                title="Open a terminal in this sandbox (the recipe's harness, or a shell)"
-                onclick={() => {
-                  errors.startAfresh();
-                  void showTerminal(
-                    {
-                      sandboxId: s.id,
-                      title: sandboxRecipeName.get(s.id) ?? (s.name || s.id.slice(0, 8)),
-                      argv: entrypointOf(sandboxRecipeId.get(s.id), recipes),
-                    },
-                    { dialogOpen, reload: load },
-                  );
-                }}
-              >
-                Attach
-              </button>
-              <button
-                class="btn small"
-                class:danger={confirmDestroy === s.id}
-                onclick={() => destroySandbox(s)}
-              >
-                {confirmDestroy === s.id ? "Confirm destroy" : "Destroy"}
-              </button>
-            </td>
-          </tr>
+          {#if line}
+            <!-- Over the whole width: in the name's cell it made the row high
+                 in a narrow window. -->
+            <tr class:disabled-row={!r.enabled}>
+              <td class="built-in" colspan="8">{line}</td>
+            </tr>
+          {/if}
         {/each}
       </tbody>
     </table>
@@ -1963,6 +2028,16 @@
 </dialog>
 
 <style>
+  .has-line td {
+    border-bottom: none;
+  }
+
+  .recipes .built-in {
+    padding-top: 0;
+    color: var(--fg-muted);
+    font-size: 12px;
+  }
+
   .pane-head {
     display: flex;
     align-items: baseline;
@@ -1999,9 +2074,46 @@
     opacity: 0.55;
   }
 
+  /* Measured (scratch harness, Chromium, 900 and 1100 px): the heading row is
+     29 px and a row 37 px, so three rows take 140 px. The rest shows the edge
+     of a fourth one: there is more. */
+  .running {
+    height: 150px;
+    max-width: 1000px;
+    overflow-y: auto;
+    /* The heading row stays at the top: a row that gets the focus stops below
+       it. */
+    scroll-padding-top: 29px;
+  }
+
+  .running th {
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+  }
+
+  /* Neither seen nor read out, but its space stays: the page does not move
+     when the lists are read again. A line that is there goes only when the read
+     takes longer, or it would blink at every change. */
+  .unread {
+    visibility: hidden;
+    transition: visibility 0s 200ms;
+  }
+
+  /* A table cell, no flex box: the buttons stand in line with their row. In a
+     narrow window they wrap, or the last one is cut off. */
   .row-actions {
-    display: flex;
-    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .row-actions .btn {
+    margin: 1px 2px 1px 0;
+  }
+
+  @media (max-width: 1040px) {
+    .row-actions {
+      white-space: normal;
+    }
   }
 
   .btn.small {

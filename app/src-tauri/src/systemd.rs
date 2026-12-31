@@ -787,6 +787,7 @@ pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
     let registered = is_enabled();
     Ok(LaunchAgentStatus {
         available: proxd.is_some(),
+        default_dir: crate::daemon::looks_in_default_dir(),
         registered,
         running: is_active(),
         proxd_path,

@@ -29,6 +29,7 @@ no firewall, or its router opens a port when iroh asks, that is any machine on t
   slot and leaves no entry (`early_admission`, `crates/proxenos-ipc/src/transport.rs`).
 - Since 2026-12-26 one endpoint id holds at most 4 slots there by relay. Direct dials are as
   described above.
+- Since 2026-12-29 direct dials together hold at most 48 slots there.
 - A seat that is already connected needs no new handshake. One that cannot connect keeps the member
   list it has and misses new ones, a revocation included, until it gets in.
 - A daemon with `serve_coordinator` set is a seat, and is covered as one by

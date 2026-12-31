@@ -125,6 +125,13 @@ through as they arrive.
   (`[mesh] use_fleet_inference = true`), this includes the models served by
   other seats, routed over the mesh.
 
+The same names work in a sandbox, over its own channel. Pi and OpenCode,
+started from their built-in recipes, ask for `proxenos/default` if nothing
+else is set. A default model that you saved in Pi, or a project's own settings
+(for example `.pi/settings.json` or `opencode.json`), can name another model
+or provider. Proxenos still refuses an address outside the recipe's allowed
+hosts.
+
 A hosted model is reachable only through an alias that allows hosted routing.
 Asking for one by its exact name is refused, and the error names the alias
 setting that would allow it.

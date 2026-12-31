@@ -32,6 +32,7 @@ Add LM Studio as a second local inference engine. LM Studio is a flavor-peer to 
 5. Inference dispatch to LM Studio for **both** flavors, byte pass-through, no translation; the seeded `claude-code` recipe routes to an LM Studio pool unchanged.
 6. Optional credential (keyless default; `Bearer`/`x-api-key` when the operator enables LM Studio auth) via the existing bind-time resolver — no new credential code.
 7. App onboarding **detects** a running LM Studio (default `:1234`) and offers registration; the backend/pool panes render LM Studio pools (kind label + residency) with no new panes; engine ops deep-link/CLI-point out (the oMLX tenets, per-engine).
+   > **Note (2026-12-29):** since #1193, Setup names no model server and no longer points to LM Studio's own app or command line. It has one row for each model server that it finds (rr-operator-3279, rr-operator-3284). "Manage in oMLX" is still on the Pools page.
 8. The **live flagship on both platforms**: in-sandbox Claude Code → daemon → LM Studio (Linux *and* macOS), `route.decided` attribution asserted, the alias default proven; plus an OpenAI-flavor harness round-trip to exercise the `/v1/chat/completions` path.
 9. `docs/architecture/landscape.md` entry (dual-flavor local-engine consolidation); the `docs/future/0027` generic-calibrator note; the design-notes amendments + as-built pass; **`0.9.0`**.
 
