@@ -4,6 +4,7 @@
 | rr-operator-3600 | 2026-12-30 | Operator: five texts of the relay add say more: what the relay and a second service get, a pointer for a machine that waits, and two error messages; the phone keeps one more small file. [§](#rr-operator-3600--what-the-relay-adds-pages-say-more) |
 | rr-operator-3608 | 2026-12-30 | Operator: the texts on what a relay gets say what the code sends: no ids of removed machines, but the kinds of service that each machine offers. [§](#rr-operator-3608--what-a-relay-gets-as-the-code-sends-it) |
 | rr-operator-3614 | 2026-12-30 | Operator: when the phone holds a signed grant set, the review of a new list made on the phone names it, because that list does not contain it; two join steps, the testers' notice and a closed phase document say more. [§](#rr-operator-3614--a-new-list-does-not-bring-an-older-grant-set) |
+| rr-operator-3629 | 2026-12-30 | Spent. Operator: the phone apps' privacy file names one kind of system call that needs a stated reason, file timestamps, with Apple's reason C617.1, for files inside the app's own container. |
 
 ### rr-operator-3544 — LLM Root Beta adds the managed relay
 
