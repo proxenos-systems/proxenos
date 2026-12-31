@@ -618,9 +618,9 @@ fn confirm_host(
         Some(typed) => typed.to_string(),
         None => prompt(&format!(
             "This mesh's settings file will name {} for relay vouchers, for relays under {}. Unless \
-             config.toml has its own [mesh.entitlement] settings, which win, that host receives \
-             this mesh's root public key and this machine's network address.\nType the address's \
-             host name to go on: ",
+             config.toml sets url or managed_suffixes under [mesh.entitlement], which then win, \
+             that host receives this mesh's root public key and this machine's network address.\n\
+             Type the address's host name to go on: ",
             pair.url,
             pair.managed_suffixes.join(", ")
         ))?

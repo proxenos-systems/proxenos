@@ -198,7 +198,8 @@ pub enum Command {
         root_fingerprint: Option<String>,
         /// Only for a relay of your own with its own entitlement service: that
         /// service's address (https://, a host and, if needed, a port). It
-        /// receives this mesh's root public key. With --managed-suffix.
+        /// receives this mesh's root public key and this machine's network
+        /// address. With --managed-suffix.
         #[arg(long, value_name = "ADDRESS")]
         entitlement_url: Option<String>,
         /// The host name that your own relays' names end in, such as
