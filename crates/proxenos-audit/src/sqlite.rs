@@ -129,10 +129,15 @@ impl AuditRow {
 }
 
 /// The entries of `filter`, oldest first.
+///
+/// The indexes on the kind and the actors do not give this order, so under those filters
+/// SQLite sorts. It sorts the sequence numbers alone, and each entry is then read by its
+/// number: a sort of whole entries copies their payloads too, to the disk if they do not
+/// fit into SQLite's cache, before the first one comes.
 fn select(filter: &AuditQuery) -> QueryBuilder<Sqlite> {
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT ");
     qb.push(SELECT_COLUMNS);
-    qb.push(" FROM audit_entries WHERE 1=1");
+    qb.push(" FROM (SELECT sequence AS s FROM audit_entries WHERE 1=1");
 
     if let Some(seq) = filter.since_sequence {
         // EXCLUSIVE (`>`), as `AuditQuery::since_sequence`'s own doc states
@@ -162,10 +167,11 @@ fn select(filter: &AuditQuery) -> QueryBuilder<Sqlite> {
         qb.push(" AND actor_sandbox = ")
             .push_bind(sandbox.0.to_string());
     }
-    qb.push(" ORDER BY sequence ASC");
-    if let Some(limit) = filter.limit {
-        qb.push(" LIMIT ").push_bind(limit as i64);
-    }
+    // Always a limit, -1 for none: without one SQLite merges the two parts and sorts whole
+    // entries again. CROSS JOIN keeps the numbers first.
+    qb.push(" ORDER BY sequence ASC LIMIT ")
+        .push_bind(filter.limit.map_or(-1, i64::from));
+    qb.push(") AS k CROSS JOIN audit_entries AS a ON a.sequence = k.s ORDER BY k.s ASC");
     qb
 }
 
@@ -850,6 +856,137 @@ mod tests {
 
         let page = log.query_page(of_kind_k(None), TWO).await.unwrap();
         assert_eq!((page.rows.len(), page.more), (2, true));
+    }
+
+    /// Under no filter does SQLite sort whole entries: a sort at the top level of its plan
+    /// copies whole entries, payload and all, before it gives the first. Asked of
+    /// the SQLite that is built in.
+    #[tokio::test]
+    async fn no_filter_sorts_whole_entries() {
+        let (log, _store, _tmp) = fresh_log().await;
+        let id = Uuid::nil();
+        let mut sorted = Vec::new();
+        for (at, filter) in [
+            ("none", AuditQuery::default()),
+            ("kind", of_kind_k(None)),
+            (
+                "user",
+                AuditQuery {
+                    actor_user: Some(UserId(id)),
+                    ..Default::default()
+                },
+            ),
+            (
+                "session",
+                AuditQuery {
+                    actor_session: Some(SessionId(id)),
+                    ..Default::default()
+                },
+            ),
+            (
+                "task",
+                AuditQuery {
+                    actor_task: Some(TaskId(id)),
+                    ..Default::default()
+                },
+            ),
+            (
+                "sandbox",
+                AuditQuery {
+                    actor_sandbox: Some(SandboxId(id)),
+                    ..Default::default()
+                },
+            ),
+            (
+                "kind and task after a cursor",
+                AuditQuery {
+                    since_sequence: Some(3),
+                    actor_task: Some(TaskId(id)),
+                    ..of_kind_k(None)
+                },
+            ),
+        ] {
+            for limit in [None, Some(5)] {
+                let filter = AuditQuery {
+                    limit,
+                    ..filter.clone()
+                };
+                let sql = format!("EXPLAIN QUERY PLAN {}", select(&filter).into_string());
+                let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                    .fetch_all(&log.pool)
+                    .await
+                    .unwrap();
+                let top: Vec<&str> = plan
+                    .iter()
+                    .filter(|(_, parent, _, _)| *parent == 0)
+                    .map(|(_, _, _, detail)| detail.as_str())
+                    .collect();
+                assert!(!top.is_empty(), "{at}, limit {limit:?}: no plan");
+                if top.iter().any(|step| step.contains("TEMP B-TREE")) {
+                    sorted.push((at, limit));
+                }
+            }
+        }
+        assert!(sorted.is_empty(), "whole entries are sorted: {sorted:?}");
+    }
+
+    /// The entries that fit come by their sequence, not in the order in which they were
+    /// written: here the newest was written first.
+    #[tokio::test]
+    async fn entries_come_by_sequence_under_a_kind_a_task_a_cursor_and_a_limit() {
+        let (log, _store, _tmp) = fresh_log().await;
+        let task = TaskId(Uuid::now_v7());
+        for sequence in (1..=10i64).rev() {
+            sqlx::query(
+                "INSERT INTO audit_entries (\
+                   id, sequence, timestamp, event_kind, actor_task, payload, prev_hash, entry_hash\
+                 ) VALUES (?, ?, '2026-01-01T00:00:00Z', ?, ?, ?, ?, ?)",
+            )
+            .bind(Uuid::now_v7().to_string())
+            .bind(sequence)
+            .bind(if sequence % 3 == 0 { "other" } else { "k" })
+            .bind((sequence % 2 == 0).then(|| task.0.to_string()))
+            .bind(vec![sequence as u8])
+            .bind(vec![0u8; 32])
+            .bind(vec![0u8; 32])
+            .execute(&log.pool)
+            .await
+            .unwrap();
+        }
+        let both = AuditQuery {
+            since_sequence: Some(2),
+            actor_task: Some(task),
+            ..of_kind_k(None)
+        };
+        for (at, filter, want) in [
+            ("the kind", of_kind_k(None), &[1, 2, 4, 5, 7, 8, 10][..]),
+            ("the kind, a limit", of_kind_k(Some(3)), &[1, 2, 4]),
+            ("two filters after a cursor", both.clone(), &[4, 8, 10]),
+            (
+                "the same, a limit",
+                AuditQuery {
+                    limit: Some(2),
+                    ..both
+                },
+                &[4, 8],
+            ),
+            (
+                "no filter, a limit",
+                AuditQuery {
+                    limit: Some(4),
+                    ..Default::default()
+                },
+                &[0, 1, 2, 3],
+            ),
+            ("a limit of zero", of_kind_k(Some(0)), &[]),
+        ] {
+            let entries = log.query(filter).await.unwrap();
+            let got: Vec<u64> = entries.iter().map(|e| e.sequence).collect();
+            assert_eq!(got, want, "{at}");
+            for entry in entries.iter().filter(|e| e.sequence > 0) {
+                assert_eq!(entry.payload, [entry.sequence as u8], "{at}");
+            }
+        }
     }
 
     #[tokio::test]

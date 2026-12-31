@@ -177,11 +177,39 @@ volumes:
 #
 # A Caddyfile that satisfies them, that last point excepted:
 #
+#   {
+#           servers {
+#                   protocols h1
+#                   timeouts {
+#                           read_header 20s
+#                           read_body 90s
+#                           idle 60s
+#                   }
+#           }
+#   }
+#
+#   http://entitlement.example.com {
+#           redir https://{host}{uri} permanent
+#   }
+#
 #   entitlement.example.com {
 #           reverse_proxy 127.0.0.1:8650 {
 #                   header_up X-Forwarded-For {remote_host}
 #           }
 #   }
+#
+# The first block holds for every site of this Caddy. It offers HTTP/1.1 only
+# and limits how long a caller's connection may wait: 20 seconds for the
+# headers, then at most 90 seconds for the content, 60 seconds between two
+# requests. `serve` answers slow content after 30 seconds by itself, but over
+# the proxy that answer can arrive late: the proxy may hold it back while it
+# still waits for the caller. `read_body` ends that wait after 90 seconds at the
+# latest and frees the caller's connection. The time limit on a request's
+# headers is the proxy's part: keep `read_header`, or its like in another proxy.
+# Checked with Caddy 2.6.2 and 2.11.9.
+#
+# The block for port 80 is there because Caddy's own redirect gets none of
+# these limits.
 #
 # There is no admin surface to protect: comp grants and the Apple
 # reconciliation calls are CLI-only (ADR 0028), reached with
