@@ -26,7 +26,7 @@
 - Point 1 needs a member list with relays of both rings and a machine that joins as its own coordinator. The coordinator
   of the managed beta relay is the relay's own, which never runs `proxd join`.
 - Point 2 needs both mistakes: with a suffix that covers a signed relay, the join names `relay_selection`.
-- Point 3 needs a block made or changed by hand: today the phone writes no coordinator line. It also needs a pair in
+- Point 3 needs a block made or changed by hand: the phone writes the right line itself. It also needs a pair in
   force that serves no relay in use, for example the default one, production's, where only beta relays are in use.
 - All of it was read in the code at `e8d4c964`, not run.
 

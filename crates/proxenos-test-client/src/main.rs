@@ -960,8 +960,8 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "recipe_content_hash": p.recipe_content_hash,
                 "kind_requested": p.kind_requested,
                 "mounts": mount_records_to_json(&p.mounts),
-                "agent_note_result": p.agent_note_result,
-                "agent_note_exit_code": p.agent_note_exit_code,
+                "agent_instructions_result": p.agent_instructions_result,
+                "agent_instructions_exit_code": p.agent_instructions_exit_code,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -4213,7 +4213,7 @@ async fn recipe_launch(
         r => Ok(r)
     )?;
     // The launch succeeded all the same, so this changes no exit status.
-    if let Some(line) = note_failure_line(&launched) {
+    if let Some(line) = install_failure_line(&launched) {
         eprintln!("{line}");
     }
     if driver.steps.is_empty() {
@@ -4348,12 +4348,15 @@ fn unix_nanos() -> u64 {
         .unwrap_or(0)
 }
 
-/// Why the launch's note to the agent was not placed, in one line, or `None`
+/// Why the launch's agent instructions were not installed, in one line, or `None`
 /// when it ran or the recipe has none (`future/0214`). The end of the command's
 /// own output goes along, without characters that could steer a terminal.
-fn note_failure_line(r: &proto::LaunchRecipeResponse) -> Option<String> {
-    let note = r.agent_note_report.as_ref().filter(|n| n.result != "ran")?;
-    let printed = [&note.stderr, &note.stdout]
+fn install_failure_line(r: &proto::LaunchRecipeResponse) -> Option<String> {
+    let report = r
+        .agent_instructions_report
+        .as_ref()
+        .filter(|n| n.result != "ran")?;
+    let printed = [&report.stderr, &report.stdout]
         .into_iter()
         .find_map(|out| {
             let out = String::from_utf8_lossy(out);
@@ -4362,8 +4365,8 @@ fn note_failure_line(r: &proto::LaunchRecipeResponse) -> Option<String> {
         })
         .unwrap_or_default();
     let why: Vec<String> = [
-        note.exit_code.map(|code| format!("exit code {code}")),
-        Some(note.detail.clone()),
+        report.exit_code.map(|code| format!("exit code {code}")),
+        Some(report.detail.clone()),
         Some(printed),
     ]
     .into_iter()
@@ -4371,7 +4374,7 @@ fn note_failure_line(r: &proto::LaunchRecipeResponse) -> Option<String> {
     .filter(|s| !s.is_empty())
     .collect();
     Some(format!(
-        "The note to the agent was not placed: {}",
+        "Agent instructions not installed: {}",
         why.join(": ")
     ))
 }
@@ -4395,8 +4398,8 @@ fn launch_response_to_json(r: &proto::LaunchRecipeResponse) -> anyhow::Result<Va
         "exec_capability_id": r.exec_capability_id,
         "entrypoint": r.entrypoint,
         "setup_report": setup_report,
-        // null = the recipe has no note to the agent.
-        "agent_note_report": r.agent_note_report.as_ref().map(|n| json!({
+        // null = the recipe has no agent instructions.
+        "agent_instructions_report": r.agent_instructions_report.as_ref().map(|n| json!({
             "result": n.result,
             "exit_code": n.exit_code,
             "detail": n.detail,
@@ -4550,11 +4553,13 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             Ok(cap_proto::AgentApprovalProto::AgentApprovalPrompt) => "prompt",
             Err(_) => "<unknown rung>",
         },
-        // future/0214: null = no note to the agent; a null text in it = the
-        // default text of the proxd that launches, "" = none.
-        "agent_note": r.agent_note.as_ref().map(|n| json!({
+        // future/0214: null = no agent instructions; a null text in it = the
+        // default text of the proxd that launches, "" = none. off = the recipe
+        // keeps them, and a launch installs nothing.
+        "agent_instructions": r.agent_instructions.as_ref().map(|n| json!({
             "command": n.command,
             "text": n.text,
+            "off": n.off,
         })),
         // Handle REFS only — a credential id + target env var; a recipe row
         // (and so this dump) never holds key material.
@@ -5242,20 +5247,23 @@ mod register_kind_tests {
 }
 
 #[cfg(test)]
-mod register_note_tests {
+mod register_instructions_tests {
     //! No agent is forgotten (future/0214): every recipe that `recipe register`
     //! builds and every seeded one tells its agent where refusals are written.
 
     use super::*;
     use cli::HarnessArg;
-    use proxenos_recipes::{AGENT_NOTE_PRESETS, AgentNote, HarnessRecipe};
+    use proxenos_recipes::{AGENT_INSTRUCTIONS_PRESETS, AgentInstructions, HarnessRecipe};
 
     /// The shipped command for `agent`, with proxd's default text.
-    fn note_for(agent: &str) -> Option<AgentNote> {
-        let preset = AGENT_NOTE_PRESETS.iter().find(|p| p.agent == agent)?;
-        Some(AgentNote {
+    fn instructions_for(agent: &str) -> Option<AgentInstructions> {
+        let preset = AGENT_INSTRUCTIONS_PRESETS
+            .iter()
+            .find(|p| p.agent == agent)?;
+        Some(AgentInstructions {
             command: preset.command.into(),
             text: None,
+            off: false,
         })
     }
 
@@ -5277,7 +5285,7 @@ mod register_note_tests {
     }
 
     #[test]
-    fn every_built_in_recipe_carries_the_note_of_its_agent() {
+    fn every_built_in_recipe_carries_the_instructions_of_its_agent() {
         for &harness in <HarnessArg as clap::ValueEnum>::value_variants() {
             // A new harness does not compile here until its agent has a command.
             let agent = match harness {
@@ -5286,14 +5294,21 @@ mod register_note_tests {
                 HarnessArg::Opencode => "OpenCode",
                 HarnessArg::Hermes => "Hermes",
             };
-            let note = note_for(agent);
-            assert!(note.is_some(), "{agent} has a command");
-            assert_eq!(register(harness, None, false).agent_note, note, "{agent}");
+            let instructions = instructions_for(agent);
+            assert!(instructions.is_some(), "{agent} has a command");
+            assert_eq!(
+                register(harness, None, false).agent_instructions,
+                instructions,
+                "{agent}"
+            );
             if matches!(harness, HarnessArg::ClaudeCode) {
                 let direct = register(harness, Some("https://api.anthropic.com"), false);
-                assert_eq!(direct.agent_note, note, "--base-url");
+                assert_eq!(direct.agent_instructions, instructions, "--base-url");
                 let interactive = register(harness, None, true);
-                assert_eq!(interactive.agent_note, note, "--interactive");
+                assert_eq!(
+                    interactive.agent_instructions, instructions,
+                    "--interactive"
+                );
             }
         }
         for seed in proxenos_recipes::seeded_recipes() {
@@ -5303,7 +5318,12 @@ mod register_note_tests {
                 "opencode" => "OpenCode",
                 other => panic!("name the agent of the seeded recipe {other}"),
             };
-            assert_eq!(seed.recipe.agent_note, note_for(agent), "{}", seed.sentinel);
+            assert_eq!(
+                seed.recipe.agent_instructions,
+                instructions_for(agent),
+                "{}",
+                seed.sentinel
+            );
         }
     }
 }
@@ -5405,17 +5425,18 @@ mod register_approval_tests {
                     value: "C.UTF-8".into(),
                 },
             ],
-            agent_note: Some(recipesproto::AgentNoteProto {
+            agent_instructions: Some(recipesproto::AgentInstructionsProto {
                 command: "place it".into(),
                 text: None,
+                off: true,
             }),
             ..Default::default()
         };
         let j = recipe_summary_json(&r);
         assert_eq!(
-            j["agent_note"],
-            json!({ "command": "place it", "text": null }),
-            "a null text is the default one"
+            j["agent_instructions"],
+            json!({ "command": "place it", "text": null, "off": true }),
+            "a null text is the default one, and off is always there"
         );
         assert_eq!(
             j["limits"],
@@ -5438,7 +5459,7 @@ mod register_approval_tests {
         let bare = recipe_summary_json(&recipesproto::HarnessRecipeProto::default());
         assert_eq!(bare["limits"], Value::Null);
         assert_eq!(bare["extra_env"], json!([]));
-        assert_eq!(bare["agent_note"], Value::Null);
+        assert_eq!(bare["agent_instructions"], Value::Null);
     }
 
     #[test]
@@ -6661,8 +6682,8 @@ mod audit_payload_tests {
             }],
             recipe_content_hash: "abc".into(),
             kind_requested: "native_vm".into(),
-            agent_note_result: "failed".into(),
-            agent_note_exit_code: Some(0),
+            agent_instructions_result: "failed".into(),
+            agent_instructions_exit_code: Some(0),
         };
         let v = decode_payload("recipe.launched", &launched.encode_to_vec());
         no_stub(&v);
@@ -6673,18 +6694,21 @@ mod audit_payload_tests {
         assert_eq!(v["mounts"][0]["realization"], "tmpfs");
         assert_eq!(v["mounts"][0]["host_path"], "");
         assert_eq!(v["kind_requested"], "native_vm");
-        assert_eq!(v["agent_note_result"], "failed");
-        assert_eq!(v["agent_note_exit_code"], 0, "0 is a value, not an absence");
+        assert_eq!(v["agent_instructions_result"], "failed");
+        assert_eq!(
+            v["agent_instructions_exit_code"], 0,
+            "0 is a value, not an absence"
+        );
     }
 
-    /// future/0214: `recipe launch` says on stderr why a note was not placed, and
-    /// nothing when it ran or there is none. What the command printed cannot
-    /// steer the terminal.
+    /// future/0214: `recipe launch` says on stderr why the instructions were not
+    /// installed, and nothing when the command ran or there is none. What it printed
+    /// cannot steer the terminal.
     #[test]
-    fn a_note_that_was_not_placed_is_one_plain_line() {
+    fn instructions_that_were_not_installed_are_one_plain_line() {
         let report =
             |result: &str, exit_code, detail: &str, stderr: &[u8]| proto::LaunchRecipeResponse {
-                agent_note_report: Some(proto::AgentNoteReportProto {
+                agent_instructions_report: Some(proto::AgentInstructionsReportProto {
                     result: result.into(),
                     exit_code,
                     detail: detail.into(),
@@ -6694,31 +6718,34 @@ mod audit_payload_tests {
                 ..Default::default()
             };
         assert_eq!(
-            note_failure_line(&proto::LaunchRecipeResponse::default()),
+            install_failure_line(&proto::LaunchRecipeResponse::default()),
             None
         );
         assert_eq!(
-            note_failure_line(&report("ran", Some(0), "", b"hello")),
+            install_failure_line(&report("ran", Some(0), "", b"hello")),
             None
         );
         assert_eq!(
-            note_failure_line(&report(
+            install_failure_line(&report(
                 "failed",
                 Some(1),
                 "",
                 b"first\nln: \x1b[2Jx: File exists\n\n"
             ))
             .as_deref(),
-            Some("The note to the agent was not placed: exit code 1: ln:  [2Jx: File exists")
+            Some("Agent instructions not installed: exit code 1: ln:  [2Jx: File exists")
         );
         assert_eq!(
-            note_failure_line(&report("wall_clock", None, "it took too long", b"")).as_deref(),
-            Some("The note to the agent was not placed: it took too long")
+            install_failure_line(&report("wall_clock", None, "it took too long", b"")).as_deref(),
+            Some("Agent instructions not installed: it took too long")
         );
         let json = launch_response_to_json(&report("failed", Some(1), "", b"no")).unwrap();
-        assert_eq!(json["agent_note_report"]["result"], "failed");
-        assert_eq!(json["agent_note_report"]["exit_code"], 1);
-        assert_eq!(json["agent_note_report"]["stderr_base64"], B64.encode("no"));
+        assert_eq!(json["agent_instructions_report"]["result"], "failed");
+        assert_eq!(json["agent_instructions_report"]["exit_code"], 1);
+        assert_eq!(
+            json["agent_instructions_report"]["stderr_base64"],
+            B64.encode("no")
+        );
     }
 
     #[test]

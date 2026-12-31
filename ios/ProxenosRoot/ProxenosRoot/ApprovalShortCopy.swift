@@ -51,6 +51,18 @@ enum ApprovalShortCopy {
         return "\(origin.words) · epoch \(next - 1) → \(next)"
     }
 
+    /// A list can be signed and never reach a machine: the next one does not
+    /// wait for it.
+    static func replaces(_ epoch: UInt64) -> String {
+        "This makes list \(epoch). Your machines need only the newest list. It does not matter "
+            + "if list \(epoch - 1) never reached them."
+    }
+
+    /// The same is not true for a grant set: a request made here brings none.
+    static let noGrantSet =
+        "The new list contains no grant set. If your machines never got the newest grant set that "
+        + "you signed, put its file on one of them too."
+
     /// The line for a request that changes no member and no relay. One that
     /// also replaces the grant set is not called a renewal.
     static func unchangedLine(_ grantDiff: GrantDiff?) -> String {

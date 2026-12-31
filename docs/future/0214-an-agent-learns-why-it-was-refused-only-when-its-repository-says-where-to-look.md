@@ -168,10 +168,18 @@ asking your user". The acceptance below is built to find out.
 
 *2026-12-28: built, first of two parts. A recipe has a note to the agent
 (recipe field 28): a text, and the command that puts it in place at each launch.
-The four recipes for Claude Code, OpenCode, Pi and Hermes have one. The second
-part shows it in the app's recipe editor. Whether an agent behaves better with
-it is open until the scored runs with Layer 2, so this entry stays open and
-keeps its gate.*
+The four recipes for Claude Code, OpenCode, Pi and Hermes have one. Whether an
+agent behaves better with it is open until the scored runs with Layer 2, so this
+entry stays open and keeps its gate.*
+
+*2026-12-29: the second part is built. The note is named "agent instructions" now, on
+the screen and in the code (`agent_instructions`). The app's recipe editor shows the
+text and the install command and can switch them off, and a sandbox whose instructions
+were not installed has a sign. One edge stays in Hermes's command: if the user types
+exactly our new text into Hermes's setting themselves, and the command is stopped
+before it has written its second file, no file of ours holds that text, and the next,
+different text is refused as if the value were the user's. Nothing is lost, and the
+refusal says why.*
 
 ## The tie to `0096` piece 2
 

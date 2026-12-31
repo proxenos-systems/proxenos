@@ -48,6 +48,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// room; an honest frame is far smaller).
 pub const MAX_FRAME_LEN: u32 = 4 * 1024 * 1024;
 
+/// The bytes of a frame's own length.
+const FRAME_LEN_BYTES: usize = 4;
+
 /// The most bytes that a request may hold beside those of the snapshot it
 /// publishes. The largest request without a snapshot is a member's own directory
 /// entry, and the serving side takes none over 1,024 bytes: twice that, so that an
@@ -280,6 +283,13 @@ pub enum FrameError {
         /// The claimed length.
         claimed: u32,
     },
+    /// A request over [`MAX_REQUEST_BESIDE_SNAPSHOT`] bytes on a hosted session that
+    /// has not fetched yet.
+    #[error("coord request of {claimed} bytes before a fetch, over {MAX_REQUEST_BESIDE_SNAPSHOT}")]
+    TooLargeBeforeFetch {
+        /// The claimed length.
+        claimed: u32,
+    },
     /// A request with more than [`MAX_REQUEST_BESIDE_SNAPSHOT`] bytes that are not
     /// its snapshot's.
     #[error(
@@ -300,13 +310,28 @@ where
     S: AsyncWrite + Unpin + ?Sized,
     M: Message,
 {
-    let bytes = msg.encode_to_vec();
-    let len = u32::try_from(bytes.len()).map_err(|_| FrameError::TooLarge { claimed: u32::MAX })?;
-    if len > MAX_FRAME_LEN {
-        return Err(FrameError::TooLarge { claimed: len });
+    write_encoded(stream, &encode_frame(msg)?).await
+}
+
+/// One frame, its length first, for [`write_encoded`].
+pub(crate) fn encode_frame<M: Message>(msg: &M) -> Result<Vec<u8>, FrameError> {
+    let len = msg.encoded_len();
+    let claimed = u32::try_from(len).unwrap_or(u32::MAX);
+    if claimed > MAX_FRAME_LEN {
+        return Err(FrameError::TooLarge { claimed });
     }
-    stream.write_all(&len.to_be_bytes()).await?;
-    stream.write_all(&bytes).await?;
+    let mut frame = Vec::with_capacity(FRAME_LEN_BYTES + len);
+    frame.extend_from_slice(&claimed.to_be_bytes());
+    msg.encode(&mut frame).expect("a Vec has room");
+    Ok(frame)
+}
+
+/// Write a frame that [`encode_frame`] made.
+pub(crate) async fn write_encoded<S>(stream: &mut S, frame: &[u8]) -> Result<(), FrameError>
+where
+    S: AsyncWrite + Unpin + ?Sized,
+{
+    stream.write_all(frame).await?;
     stream.flush().await?;
     Ok(())
 }
@@ -337,7 +362,11 @@ pub async fn read_request<S>(stream: &mut S) -> Result<CoordRequest, FrameError>
 where
     S: AsyncRead + Unpin + ?Sized,
 {
-    let frame = read_frame_bytes(stream).await?;
+    decode_request(&read_frame_bytes(stream).await?)
+}
+
+/// The request in a whole frame, within its bound ([`read_request`]).
+pub(crate) fn decode_request(frame: &[u8]) -> Result<CoordRequest, FrameError> {
     let ask = |snapshot: usize| {
         let bytes = frame.len() - snapshot;
         if bytes > MAX_REQUEST_BESIDE_SNAPSHOT {
@@ -345,9 +374,9 @@ where
         }
         Ok(())
     };
-    let ahead = RequestSnapshot::decode(frame.as_slice())?;
+    let ahead = RequestSnapshot::decode(frame)?;
     ask(ahead.publish.map_or(0, |publish| publish.snapshot.len()))?;
-    let request = CoordRequest::decode(frame.as_slice())?;
+    let request = CoordRequest::decode(frame)?;
     ask(match &request.body {
         Some(coord_request::Body::Publish(publish)) => publish.snapshot.len(),
         _ => 0,
@@ -360,15 +389,45 @@ async fn read_frame_bytes<S>(stream: &mut S) -> Result<Vec<u8>, FrameError>
 where
     S: AsyncRead + Unpin + ?Sized,
 {
-    let mut len_bytes = [0u8; 4];
+    let len = read_frame_len(stream).await?;
+    read_frame_body(stream, len).await
+}
+
+/// The length that a frame claims, at most [`MAX_FRAME_LEN`].
+pub(crate) async fn read_frame_len<S>(stream: &mut S) -> Result<u32, FrameError>
+where
+    S: AsyncRead + Unpin + ?Sized,
+{
+    let mut len_bytes = [0u8; FRAME_LEN_BYTES];
     stream.read_exact(&mut len_bytes).await?;
     let len = u32::from_be_bytes(len_bytes);
     if len > MAX_FRAME_LEN {
         return Err(FrameError::TooLarge { claimed: len });
     }
+    Ok(len)
+}
+
+/// The `len` bytes that follow a frame's length.
+pub(crate) async fn read_frame_body<S>(stream: &mut S, len: u32) -> Result<Vec<u8>, FrameError>
+where
+    S: AsyncRead + Unpin + ?Sized,
+{
     let mut buf = vec![0u8; len as usize];
     stream.read_exact(&mut buf).await?;
     Ok(buf)
+}
+
+/// Read the `len` bytes that follow a frame's length in small pieces, and keep none.
+pub(crate) async fn skip_frame_body<S>(stream: &mut S, len: u32) -> Result<(), FrameError>
+where
+    S: AsyncRead + Unpin + ?Sized,
+{
+    let mut body = stream.take(len.into());
+    let read = tokio::io::copy(&mut body, &mut tokio::io::sink()).await?;
+    if read < len.into() {
+        return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

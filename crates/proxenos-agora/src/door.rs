@@ -319,6 +319,10 @@ impl MembershipView for AdmitAny {
         Vec::new()
     }
 
+    fn has_room(&self, _: Option<&MeshId>) -> bool {
+        true
+    }
+
     fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
         KeylessAnswer::Exempt
     }

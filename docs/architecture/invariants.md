@@ -2727,14 +2727,15 @@ See also `docs/architecture/sandboxing.md`,
   capability's owner and the launching session; a revocation is unrecorded only
   under an audit-store fault, which the ERROR log names, `future/0156`). A failed setup
   leaves the created sandbox + an error carrying its id —
-  evidence over tidiness. A failed note to the agent (`agent_note`, `future/0214`) does not
-  fail a launch: the launch goes on, and `recipe.launched` says how the note ended, with an
-  append-only word and the exit code, never with the command's output. The launch still ends
+  evidence over tidiness. A failed install command for the agent instructions
+  (`agent_instructions`, `future/0214`) does not fail a launch: the launch goes on, and
+  `recipe.launched` says how that command ended, with an append-only word and the exit code,
+  never with its output. The launch still ends
   if the sandbox has ended, its control channel is lost, the exec capability no longer holds,
   the caller is gone or proxd stops. The text reaches the command as a variable of that one
   exec and is in no sandbox's spec or row. (Pinned by
-  `a_note_that_fails_never_fails_the_launch` and
-  `a_note_runs_after_the_setup_with_its_text_in_that_execs_env`.)
+  `an_install_command_that_fails_never_fails_the_launch` and
+  `the_install_command_runs_after_the_setup_with_its_text_in_that_execs_env`.)
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
   `a_failed_create_revokes_the_launchs_pre_issues`,
   `a_failed_create_revokes_every_kind_of_pre_issue`,
@@ -2895,7 +2896,7 @@ See also `docs/architecture/sandboxing.md`,
   is a validation error. An `extra_env` literal can never carry a key past the placeholder
   — real keys go through the broker, and of those a recipe row (and a `recipe get` dump)
   holds only the credential's id. Text that the owner types into `extra_env`,
-  `setup_command`, `agent_note`, `entrypoint` or the endpoint address is stored and shown as
+  `setup_command`, `agent_instructions`, `entrypoint` or the endpoint address is stored and shown as
   typed.
   proxd writes no literal environment variable into a sandbox's row, neither its name nor
   its value.
@@ -5200,6 +5201,62 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `a_dropped_transport_keeps_no_ended_handshakes_slot`,
   `the_doors_view_admits_everybody_and_knows_no_member` and
   `a_finished_handshake_under_another_key_keeps_its_place_while_a_slot_warms`.
+- **A hosted relay bounds its coordinator's sessions.** It serves at most 8 sessions of
+  one machine in a mesh, 512 of a mesh and 2,048 on the box. Past a number the oldest
+  one ends, of the same machine, of the machine with the most in its mesh, or of the
+  mesh with the most on the box. Until a fetch has bound it to a mesh, a session counts
+  in each mesh that its key belongs to; those whose key belongs to none count together
+  as one mesh. A closed session counts on until the library has let its connection go:
+  for the id that the relay named for its dial, in each mesh that let it in then, or,
+  after a direct dial, for its own key, in each mesh that the key belonged to. A session
+  whose handshake finished under another key than the relay named counts for the named id
+  in this way from its start.
+  While 8 of a machine in a mesh, 64 of a mesh or 256 on the box are left, a new dial by
+  relay is left unanswered before its handshake. A dial that several meshes let in needs
+  room in one of them. Past the box's number, a mesh that has none left still gets in. A
+  direct dial names nobody before its handshake, so only the box's number holds for it.
+  Otherwise a new session is always served. A machine may have 4 streams open on a
+  connection, and at most 64 KiB wait on it in each direction: sent and not read, or
+  sent and not confirmed. A request before that fetch, and the fetch
+  itself, hold at most 2 KiB, a later one 1 MiB and 2 KiB. A larger one, up to the
+  frame's 4 MiB, is read to its end and answered `too large`. A request over 2 KiB while
+  it is read, and a directory answer while it is sent, take room of their size: one at a
+  time for a machine, 4 MiB for a mesh, 32 MiB for the box. Whoever finds no room waits,
+  inside the 30 s of its exchange, and a directory answer then goes only to a peer that
+  is still let in. A directory answer larger than a frame asks for no room, and its
+  session ends. All sessions send an installed list from one copy. The numbers are
+  choices. Pinned by `the_decided_numbers` (agora's `sessions`),
+  `a_machine_s_ninth_session_ends_its_oldest`,
+  `a_full_mesh_makes_room_with_the_machine_that_holds_the_most`,
+  `a_full_box_makes_room_with_the_mesh_that_holds_the_most`,
+  `a_session_that_is_gone_gives_its_place_back`,
+  `a_session_counts_in_each_of_its_meshes_until_it_is_bound`,
+  `all_sessions_of_a_machine_share_its_one_place`,
+  `a_machine_with_eight_closed_sessions_left_waits_for_one_to_go`,
+  `a_mesh_that_closes_all_at_once_waits_and_another_does_not`,
+  `the_box_holds_every_mesh_that_has_some_left_to_its_number`,
+  `what_is_left_counts_in_each_mesh_that_let_it_in_also_when_bound_to_one`,
+  `what_is_left_counts_for_the_machine_that_the_relay_named`,
+  `a_session_under_another_key_counts_for_the_named_machine_from_its_start`,
+  `a_mesh_s_dials_that_finish_in_two_meshes_fill_its_own_number`,
+  `a_mesh_at_its_number_does_not_keep_another_s_machine_out`,
+  `the_library_is_not_asked_for_each_dial`,
+  `the_hosted_coordinator_s_config_differs_from_the_mesh_s_in_four_limits`,
+  `an_unbound_session_ends_at_the_length_of_a_large_request`,
+  `a_list_past_the_limit_is_answered_and_its_session_goes_on`,
+  `a_large_request_waits_for_its_room`,
+  `a_large_request_that_is_never_whole_gives_its_room_back`,
+  `a_directory_answer_holds_its_room_until_it_is_sent`,
+  `a_peer_removed_while_it_waits_for_room_is_sent_no_directory`,
+  `a_directory_past_a_frame_waits_for_no_room` and
+  `an_installed_list_s_answer_is_made_once`; with real endpoints, by
+  `a_member_s_ninth_session_closes_its_oldest`,
+  `a_dial_that_finds_no_room_gets_in_once_there_is_some`,
+  `a_machine_with_many_closed_sessions_waits_for_them_to_go`,
+  `what_other_keys_leave_counts_for_the_relays_own`,
+  `data_that_no_session_reads_stops_at_the_window`,
+  `one_session_makes_many_exchanges_of_every_kind` and
+  `a_list_far_too_large_hears_why_from_a_real_relay`.
 - **A hosted relay replaces its coordinator's endpoint** after 450,000 arrivals, at most
   once in 2 minutes. An arrival is a relay connection that the gate lets in, a direct dial
   to the coordinator whose handshake finishes, is refused or fails, or a dial by relay
@@ -5226,8 +5283,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   and the revocations stay, by `a_replacement_keeps_the_slots_and_the_revocations`.
 - **A mesh endpoint limits each connection:** at most 32 MiB that the peer has sent and
   nobody has read yet, at most 100 streams both ways at once, no one-way stream and no
-  datagram, set at every bind and rebind. The relay's snapshot door has tighter limits of
-  its own. Pinned by
+  datagram, set at every bind and rebind. The relay's snapshot door and a hosted relay's
+  coordinator have tighter limits of their own. Pinned by
   `unread_data_on_one_connection_stops_at_the_limit_also_after_a_rebind` and
   `the_mesh_config_sets_its_limits_and_keeps_iroh_s_other_values`.
 - **A seat limits how many connections of one member it keeps at a time:** 16 for stoa,
@@ -6001,8 +6058,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   attempts since its last line: a dial that sends again counts again, and the
   rest of a short burst can go unwritten. One more line, `mesh_at_capacity`,
   says that a mesh's ceiling refused a member's connection: at most once a
-  minute for each mesh, with a count and no name. So unsetting
-  `events_jsonl` keeps the paying roster off disk at any filter. An
+  minute for each mesh, with a count and no name.
+  Two more tell of a hosted coordinator's sessions:
+  `coord_sessions_at_capacity`, that some were ended because the box was full,
+  and that dials were left unanswered because too many closed sessions still
+  count. Each comes at most once a minute, with a count and no name. So
+  unsetting `events_jsonl` keeps the paying roster off disk at any filter. An
   identifier written into a message's text is not covered; the build-time
   identifying build is release-readiness T8.6's. `membership_is_empty`
   (the warming predicate's input) reports non-empty on a poisoned lock — fail
@@ -6572,16 +6633,21 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   parity is fixture-pinned in the app core's tests. The phone's diff +
   replay ledger remain the gate; the app never signs and holds no key
   custody.
-  LLM Root is a third composer, for a renewal or for one added machine:
-  it prepares the request from its own record (`existing[]` and `relays`
-  as recorded, `grants` pinned to `{"op":"none"}`), in memory, and it
-  passes the same decode checks and review. It shares no definition and
-  no fixtures with the other two, because its request never leaves the
-  phone. `new` is empty, or holds one machine: no request with it exists
-  before the person has entered the eight words which that machine shows
-  for its two keys. `existing[]` leaves out only a machine that was added
-  on this phone, whose join code was never entered, and that the person
-  chose to take out; the review shows it as removed.
+  LLM Root is a third composer, for a renewal, for one added machine or
+  for the relay that its build names: it prepares the request from its
+  own record (`existing[]` and `relays` as recorded, `grants` pinned to
+  `{"op":"none"}`), in memory, and it passes the same decode checks and
+  review. It shares no definition and no fixtures with the other two,
+  because its request never leaves the phone. `new` is empty, or holds
+  one member. For a machine, no request with it exists before the person
+  has entered the eight words which that machine shows for its two keys.
+  The only other member it can hold is the coordinator of the build's own
+  relay: it has no capability key, and its id is built in beside the
+  relay's address (`ProxenosRelay.swift`, pinned by
+  `assert-bounded-egress.sh`). Only the request for that relay adds to
+  `relays`, and it adds only that relay. `existing[]` leaves out only a
+  machine that was added on this phone, whose join code was never entered,
+  and that the person chose to take out; the review shows it as removed.
   Its `installed_epoch` is the
   epoch this phone last signed: it says nothing about the fleet and its
   floor can never refuse, so on this path only what the phone keeps

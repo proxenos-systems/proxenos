@@ -111,6 +111,10 @@ coordinator's keys was removed from the composing Mac on 2026-11-11.
    connection, how the file reaches the phone, and that the app's build matches this tree. The session
    ends at the first of these that fails (`docs/beta/operator-runbook.md`, Part E).*
 
+   *2026-12-30: LLM Root Beta makes the requests for a first mesh itself, the relay's included
+   (rr-operator-3544). So no request file has to reach the phone, and that point falls away. The
+   other points stand.*
+
 ## Related
 
 - `owed/release-readiness/t13/83`: adding a member needs its private keys on the composing machine.

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
+import CoreTransferable
 import CryptoKit
 import Foundation
+import UniformTypeIdentifiers
 
 /// What a new machine needs from this phone: the root's public key and the
 /// signed list that names it. The root's fingerprint is never part of it: the
@@ -31,14 +33,53 @@ struct JoinFiles: Equatable {
 
     /// The block of text that `proxd join -` reads, in the form that its reader
     /// fixes (`crates/proxenos-daemon/src/join/intake.rs`) and
-    /// `join-phone-v1.json` pins.
-    var text: String {
+    /// `join-phone-v1.json` pins. With `relay` it names the coordinator too, so
+    /// `proxd join` can write the machine's settings. The line is not signed:
+    /// `proxd` takes it only where the signed list holds both.
+    func text(naming relay: ProxenosRelay? = nil) -> String {
         """
         proxenos-join v1
         root-pub \(rootPublicKey.base64EncodedString())
         snapshot \(list.base64EncodedString())
 
-        """
+        """ + (relay.map { "coordinator \($0.coordinatorIDHex) \($0.relay.url)\n" } ?? "")
+    }
+}
+
+/// The same text as one file, for a machine whose settings `proxd join` can
+/// write from it.
+struct JoinFile: Hashable, Transferable {
+    let name: String
+    let text: String
+
+    /// The list's number and the time of its signing: another root's lists have
+    /// the same numbers, and a second download of one name gets a number of its
+    /// own from the system. No machine's name and nothing of the root's
+    /// fingerprint is in it.
+    static func name(epoch: UInt64, signed: Date?, in zone: TimeZone = .current) -> String {
+        let time = signed.map { date in
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.timeZone = zone
+            format.dateFormat = "-yyyyMMdd-HHmm"
+            return format.string(from: date)
+        }
+        return "mesh-join-\(epoch)\(time ?? "").txt"
+    }
+
+    /// Written only when it is shared, into a folder that the system clears.
+    func write() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("JoinFiles", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(name)
+        try Data(text.utf8).write(to: url, options: .atomic)
+        return url
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .plainText) { SentTransferredFile(try $0.write()) }
+            .suggestedFileName { $0.name }
     }
 }
 

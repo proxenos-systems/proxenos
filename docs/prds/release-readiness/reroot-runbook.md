@@ -267,7 +267,10 @@ Per proxd seat:
    against §3's record. `--transition` is NOT the tool here: its
    request carries the installed epoch, and a fresh phone refuses it
    (`epochBehindFleet`).
-2. **Import on the NEW app** (§4's gate). EXPECT: the fresh root's
+2. **Import on the NEW app** (§4's gate). LLM Root Beta refuses this file
+   from the build on that can add the managed relay: see the re-pair steps
+   in [`tools/fleet/test-mesh.md`](../../../tools/fleet/test-mesh.md),
+   step 3. EXPECT: the fresh root's
    baseline (nothing signed yet; the test mesh's 2026-09-30 genesis went
    through this screen, test-mesh.md §Setup 4 **(verify)** — a fresh root
    that asks for "last signed" numbers is answered 0 and 0, because it has
@@ -792,8 +795,9 @@ removal is one-way. Then:
    removal: a 200 there mints a fresh old-root voucher and moves the
    horizon.
 2. **Record** the cutoff = the removal time plus the longest in-flight
-   request. The service sets no request timeout of its own, so bound it from
-   the service's log where the build allows. A build from before
+   request. The service gives a request's content 30 seconds and the request
+   as a whole no limit, so bound it from the service's log where the build
+   allows. A build from before
    `future/0189`'s fix (production, until `future/0325`'s redeploy) names the
    root on each mint line: read on the box, count and time only, the time of
    the last old-root mint and that none follows the removal, with the new

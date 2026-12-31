@@ -370,8 +370,13 @@ impl Rig {
             .resolve_by_authority(&authority)
             .expect("slot");
         match slot.coord_state().fetch(&authority, 0) {
-            proxenos_mesh::coord_server::FetchOutcome::Newer { snapshot } => {
-                snapshot_epoch(&snapshot)
+            proxenos_mesh::coord_server::FetchOutcome::Newer { frame } => {
+                use prost::Message as _;
+                use proxenos_mesh::coord::{CoordResponse, coord_response::Body};
+                match CoordResponse::decode(&frame[4..]).unwrap().body {
+                    Some(Body::Newer(newer)) => snapshot_epoch(&newer.snapshot),
+                    other => panic!("not a list: {other:?}"),
+                }
             }
             _ => 0,
         }
@@ -420,6 +425,10 @@ impl proxenos_ipc::MembershipView for SetAnd {
 
     fn relayed_meshes(&self, _: &proxenos_ipc::MeshId) -> Vec<[u8; 32]> {
         Vec::new()
+    }
+
+    fn has_room(&self, _: Option<&proxenos_ipc::MeshId>) -> bool {
+        true
     }
 
     /// A seat's join endpoint carries the seat's rule (coordinator-roles part

@@ -12,8 +12,8 @@ use proxenos_capabilities::{
 };
 use proxenos_recipes::diff::{FieldChange, FieldClass, RecipeDiff, VOCABULARY, diff, member};
 use proxenos_recipes::{
-    AgentNote, ApiFlavor, CredentialHandleRef, CredentialId, HarnessRecipe, Lifetime, MountRole,
-    RecipeEnvEntry, RecipeMount, SandboxKindRequest, claude_code_broker_recipe,
+    AgentInstructions, ApiFlavor, CredentialHandleRef, CredentialId, HarnessRecipe, Lifetime,
+    MountRole, RecipeEnvEntry, RecipeMount, SandboxKindRequest, claude_code_broker_recipe,
 };
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -353,31 +353,60 @@ fn each_changed_only_field_records_its_name_alone() {
     }
 }
 
-/// The note's two parts are named apart, never with their content: a user can
+/// The instructions' two parts are named apart, never with their content: a user can
 /// paste anything into them, and the audit chain cannot be edited.
 #[test]
-fn the_notes_command_and_text_record_their_names_alone() {
-    let noted = |command: &str, text: Option<&str>| {
+fn the_instructions_command_and_text_record_their_names_alone() {
+    let instructed = |command: &str, text: Option<&str>| {
         edited(|r| {
-            r.agent_note = Some(AgentNote {
+            r.agent_instructions = Some(AgentInstructions {
                 command: command.into(),
                 text: text.map(Into::into),
+                off: false,
             });
         })
     };
-    let default_text = noted("a", None);
+    let default_text = instructed("a", None);
     changed_only(
-        &diff(&default_text, &noted("b", None)),
-        "agent_note.command",
+        &diff(&default_text, &instructed("b", None)),
+        "agent_instructions.command",
     );
     for text in ["", "sk-live-do-not-record"] {
-        let d = diff(&default_text, &noted("a", Some(text)));
-        changed_only(&d, "agent_note.text");
+        let d = diff(&default_text, &instructed("a", Some(text)));
+        changed_only(&d, "agent_instructions.text");
         assert!(!format!("{d:?}").contains("sk-live"));
     }
     changed_only(
-        &diff(&noted("a", Some("")), &noted("a", Some("mine"))),
-        "agent_note.text",
+        &diff(&instructed("a", Some("")), &instructed("a", Some("mine"))),
+        "agent_instructions.text",
+    );
+}
+
+/// The switch is recorded with its values, and the command and the text that the
+/// recipe keeps are not named with it. Removing what is switched off does not
+/// read as switching it on.
+#[test]
+fn switching_the_instructions_off_and_on_names_the_switch_alone() {
+    let instructed = |off| {
+        edited(|r| {
+            r.agent_instructions = Some(AgentInstructions {
+                command: "a".into(),
+                text: Some("mine".into()),
+                off,
+            });
+        })
+    };
+    for (old, new) in [(false, true), (true, false)] {
+        let d = diff(&instructed(old), &instructed(new));
+        assert_eq!(d.changed_fields, ["agent_instructions.off"]);
+        assert_eq!(d.changes.len(), 1);
+        assert_eq!(d.changes[0].old_value, old.to_string());
+        assert_eq!(d.changes[0].new_value, new.to_string());
+    }
+    let removed = diff(&instructed(true), &edited(|r| r.agent_instructions = None));
+    assert_eq!(
+        removed.changed_fields,
+        ["agent_instructions.command", "agent_instructions.text"]
     );
 }
 
@@ -452,7 +481,9 @@ fn every_sub_message_compares_whole() {
 #[test]
 fn every_descriptor_field_is_classified() {
     use proxenos_proto::capabilities::NetworkPolicyProto;
-    use proxenos_proto::recipes::{AgentNoteProto, EndpointConfigProto, HarnessRecipeProto};
+    use proxenos_proto::recipes::{
+        AgentInstructionsProto, EndpointConfigProto, HarnessRecipeProto,
+    };
     let HarnessRecipeProto {
         id: _,
         name: _,
@@ -471,12 +502,13 @@ fn every_descriptor_field_is_classified() {
         agent_brokering: _,
         agent_forward_target: _,
         agent_approval: _,
-        agent_note: _,
+        agent_instructions: _,
     } = HarnessRecipeProto::default();
-    let AgentNoteProto {
+    let AgentInstructionsProto {
         command: _,
         text: _,
-    } = AgentNoteProto::default();
+        off: _,
+    } = AgentInstructionsProto::default();
     let NetworkPolicyProto {
         allowed_destinations: _,
         allow_http: _,
@@ -510,8 +542,9 @@ fn every_descriptor_field_is_classified() {
         "agent_brokering",
         "agent_forward_target",
         "agent_approval",
-        "agent_note.command",
-        "agent_note.text",
+        "agent_instructions.command",
+        "agent_instructions.text",
+        "agent_instructions.off",
     ]
     .into_iter()
     .collect();
@@ -548,9 +581,10 @@ fn a_changed_field_carries_a_change_entry_iff_value_recorded() {
         r.agent_brokering = true;
         r.agent_forward_target = Some("0b5c2d3e-1111-4222-8333-444455556666".into());
         r.agent_approval = AgentApproval::Prompt;
-        r.agent_note = Some(AgentNote {
+        r.agent_instructions = Some(AgentInstructions {
             command: "a-command".into(),
             text: Some("a text".into()),
+            off: true,
         });
         r.endpoint_config.base_url = "http://localhost:1".into();
         r.endpoint_config.api_flavor = ApiFlavor::OpenAiCompatible;

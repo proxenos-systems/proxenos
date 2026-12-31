@@ -119,6 +119,8 @@ struct ContentView: View {
                 // ceremony flow rather than folded into it: nothing on this
                 // screen gained an origin.
                 Section("Relays") {
+                    RelayRows(model: model)
+                        .disabled(model.busy)
                     RelayPageLink(rootExists: model.rootExists)
                 }
 
@@ -146,6 +148,8 @@ struct ContentView: View {
                 case .newMachine: NewMachineView(model: model)
                 case .review: ReviewView(model: model, close: { model.screens = [] })
                 case .finish(let machine): FinishView(model: model, machine: machine)
+                case .relay(let without): AddRelayView(model: model, without: without)
+                case .connect: ConnectView(model: model)
                 }
             }
             .onOpenURL { model.openIdentity($0) }
@@ -234,6 +238,23 @@ struct RenewRows: View {
     }
 }
 
+/// What a request made here means for the files of earlier signings that never
+/// reached a machine.
+struct EarlierSigningRows: View {
+    let model: CeremonyModel
+
+    var body: some View {
+        if model.origin == .thisPhone, let epoch = model.pendingEpoch, epoch > 1 {
+            Group {
+                Text(verbatim: ApprovalShortCopy.replaces(epoch))
+                if model.signedAGrantSet { Text(verbatim: ApprovalShortCopy.noGrantSet) }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// The review of a request, on its own screen: where it came from, this
 /// phone's records, every change, and signing last. Closing it
 /// signs nothing and keeps the request loaded.
@@ -252,6 +273,7 @@ struct ReviewView: View {
             if model.request != nil {
                 Section {
                     ReviewHeader(origin: model.origin, pendingEpoch: model.pendingEpoch)
+                    EarlierSigningRows(model: model)
                     baselineStatus
                     ApprovalRows(
                         model: model,
@@ -555,8 +577,33 @@ final class CeremonyModel {
     private var notSettled: Error?
     /// The epoch of the last signed list, as the record had it at that try.
     private var newestSigned: UInt64?
+    /// The number of the last signed grant set, as the record had it when it could last
+    /// be read. A set that was signed stays signed, so a failed try does not clear it.
+    private var newestGrantSet: UInt64?
     private(set) var question: JoinQuestion?
     var newMachine = NewMachine()
+    /// The relay that this build can add, or `nil`.
+    let proxenosRelay: ProxenosRelay?
+    /// Whether the record holds it, as of the last look.
+    private(set) var usesRelay = false
+    /// What machines that were in the mesh before the relay need to use it.
+    /// `nil` without such a machine, as far as this phone has noted. One that
+    /// still waits for its join code is left out: it has its own last steps, and
+    /// if it had joined with an older list, `proxd join` sends the person to
+    /// `proxd leave` first. The phone never learns that a machine was connected,
+    /// so this stays.
+    private(set) var toConnect: ToConnect?
+    /// Whether a machine that was in the mesh before the relay still waits for its
+    /// join code: the page of `toConnect` has no steps for it, and points to it.
+    /// Read on that page alone, which is there once the relay is.
+    private(set) var olderWaits = false
+    /// Whether the mesh has a machine at all, one that waits included.
+    private(set) var meshHasMachines = false
+
+    struct ToConnect: Equatable {
+        /// `nil` when this phone cannot read its newest list or its root key.
+        let files: WaitingMachine.Files?
+    }
 
     /// The error sheet's OK or swipe: clears the error only if it is still
     /// the one that sheet showed — a newer error that arrived meanwhile
@@ -569,18 +616,17 @@ final class CeremonyModel {
     private let files: SignedFiles
     private let root: RootKey
     private let adds: PendingAdds
-    private let refusesNewKeys: Bool
 
     init(
         store: BaselineStore = KeychainBaselineStore(), files: SignedFiles = .onThisPhone,
         root: RootKey = .secureEnclave, adds: PendingAdds = .onThisPhone,
-        refusesNewKeys: Bool = RequestFileRule.refusesNewKeys
+        relay: ProxenosRelay? = .offered
     ) {
         self.store = store
         self.files = files
         self.root = root
         self.adds = adds
-        self.refusesNewKeys = refusesNewKeys
+        proxenosRelay = relay
         signedExports = []
         settleFiles(try? CeremonyEngine.StoredRecords(in: store))
         readRootKey()
@@ -617,6 +663,7 @@ final class CeremonyModel {
         var records: CeremonyEngine.StoredRecords?
         do { records = try .init(in: store) } catch { notSettled = error }
         newestSigned = records?.baseline?.lastSignedEpoch
+        if let last = records?.baseline?.grants?.lastSignedSeq { newestGrantSet = last }
         let key = rootPublicKeyHex.flatMap { Data(hexString: $0) }
         do {
             if let records {
@@ -630,8 +677,32 @@ final class CeremonyModel {
         }
         let listed = try? adds.all()
         waitingUnreadable = listed == nil
+        let record = records?.baseline
         waiting = (listed ?? []).map {
-            WaitingMachine($0, record: records?.baseline, root: key, exports: signedExports)
+            WaitingMachine(
+                $0, record: record, root: key, exports: signedExports, relay: proxenosRelay)
+        }
+        usesRelay = proxenosRelay?.isIn(record) == true
+        let machines = record?.machines ?? []
+        meshHasMachines = !machines.isEmpty
+        toConnect =
+            usesRelay && hasOlder(machines.filter { id in !waiting.contains { $0.uuid == id } })
+            ? ToConnect(
+                files: .init(
+                    since: record?.lastSignedEpoch ?? 0, record: record, root: key,
+                    exports: signedExports, relay: proxenosRelay))
+            : nil
+        olderWaits = hasOlder(waiting.map(\.uuid).filter(machines.contains))
+    }
+
+    /// Whether one of `machines` was in the mesh before the relay. When the note
+    /// cannot be read, each of them may have been.
+    private func hasOlder(_ machines: [String]) -> Bool {
+        do {
+            guard let noted = try BeforeTheRelay(beside: adds).ids() else { return false }
+            return machines.contains(where: noted.contains)
+        } catch {
+            return !machines.isEmpty
         }
     }
 
@@ -639,6 +710,14 @@ final class CeremonyModel {
     func startNewWaitingList() {
         do { try adds.startOver() } catch { lastError = PresentedError(error) }
         settleAdds()
+    }
+
+    /// Whether this phone signed a grant set, by its record as it was last read or by
+    /// the one that the open review was made from: another window can have signed the
+    /// first set since. Which set is the newest is not said, because the record, the
+    /// review and the signed files can each be behind.
+    var signedAGrantSet: Bool {
+        [newestGrantSet, baseline?.grants?.lastSignedSeq].contains { ($0 ?? 0) > 0 }
     }
 
     private func readRootKey() {
@@ -730,7 +809,7 @@ final class CeremonyModel {
 
     func openFromFile(_ loaded: CeremonyRequest) {
         do {
-            if refusesNewKeys {
+            if proxenosRelay != nil {
                 try RequestFileRule.check(
                     loaded, against: CeremonyEngine.StoredRecords(in: store).baseline)
             }
@@ -741,7 +820,7 @@ final class CeremonyModel {
         }
     }
 
-    /// The first screen's two buttons for a request made here. Each machine that
+    /// The first screen's buttons for a request made here. Each machine that
     /// has not shown its join code is asked about first.
     func start(_ next: JoinQuestion.Next) {
         settleAdds()
@@ -795,6 +874,42 @@ final class CeremonyModel {
             newMachine = NewMachine(without: question.without)
             screens = [.newMachine]
             if let identity { take { identity } }
+        case .relay:
+            openRelay(without: question.without)
+        }
+    }
+
+    /// The page before the review of the relay. What cannot be added is refused
+    /// here, before a person reads it.
+    private func openRelay(without: Set<String>) {
+        do {
+            _ = try relayRequest(without: without)
+            screens = [.relay(without: without)]
+        } catch {
+            screens = []
+            lastError = PresentedError(error)
+        }
+    }
+
+    private func relayRequest(without: Set<String>) throws -> CeremonyRequest? {
+        lookForRoot()
+        return try proxenosRelay?.request(
+            from: CeremonyEngine.StoredRecords(in: store), rootExists: rootExists,
+            without: without)
+    }
+
+    /// The review of the request with the relay. A machine that showed its code
+    /// since the answer stays in the mesh, as in `answer`.
+    func addRelay(without: Set<String>) {
+        settleAdds()
+        do {
+            if waitingUnreadable, !without.isEmpty { throw PendingAdds.Failure.unreadable }
+            let without = without.intersection(waiting.map(\.uuid))
+            guard let prepared = try relayRequest(without: without) else { return }
+            try review(prepared, from: .thisPhone)
+            screens = [.relay(without: without), .review]
+        } catch {
+            lastError = PresentedError(error)
         }
     }
 
@@ -887,7 +1002,7 @@ final class CeremonyModel {
             }
             if add.accepts(typed) {
                 try adds.remove(add.uuid)
-                waiting.removeAll { $0.uuid == add.uuid }
+                settleAdds()
                 return .joined
             }
             // Until the list is in line with every signed one, a code that is not
@@ -974,7 +1089,13 @@ final class CeremonyModel {
             requestedRelays: loaded.relays)
         revokeAllAcknowledged = false
         allocatedNewUUIDs = allocated
-        editedPetnames = loaded.new.map { $0.proposedPetname ?? "" }
+        // The review asks for no name for the built-in coordinator, so a file's
+        // proposal would be recorded unseen.
+        editedPetnames = loaded.new.map {
+            proxenosRelay?.isCoordinator(
+                $0.endpointIDHex, capabilityKey: $0.capabilityPubkeyHex) == true
+                ? RelayCopy.coordinatorName : $0.proposedPetname ?? ""
+        }
         witnessIntact = records.witnessPresent
         confirmedInstalledText = ""
         confirmedGrantSeqText = ""
@@ -1024,8 +1145,23 @@ final class CeremonyModel {
             // Before the signing, so that no stop of the app forgets a machine
             // that was signed; a list that cannot take it stops the signing. A
             // request from a file has its machines set up some other way.
+            // The relay's coordinator is no machine and never shows a code.
+            // Read now: another window can have signed since this model looked, and
+            // a signing that `sign` refuses must leave the note as it is.
+            let records = try CeremonyEngine.StoredRecords(in: store)
+            guard records == reviewed else { throw CeremonyError.recordsChangedSinceReview }
+            let hadRelay = proxenosRelay?.isIn(records.baseline) == true
+            // Before the signing too: afterwards nothing tells which machines were
+            // there first. One that a file brings together with the relay is set up
+            // by whoever made that file.
+            if !hadRelay, proxenosRelay?.isIn(request) == true {
+                try BeforeTheRelay(beside: adds).replace(
+                    with: request.existing.filter { !($0.capabilityPubkeyHex ?? "").isEmpty }
+                        .map(\.uuid))
+            }
             var added: String?
             if origin == .thisPhone, let new = request.new.first,
+                !(new.capabilityPubkeyHex ?? "").isEmpty,
                 let uuid = allocatedNewUUIDs.first, let epoch = pendingEpoch
             {
                 try adds.add(
@@ -1098,7 +1234,9 @@ final class CeremonyModel {
             restoreConfirmed = false
             newMachine = NewMachine()
             settleAdds()
-            screens = waiting.filter { $0.uuid == added }.map(Screen.finish)
+            screens =
+                usesRelay && !hadRelay
+                ? [.connect] : waiting.filter { $0.uuid == added }.map(Screen.finish)
         } catch {
             // An error of the save can come after the record: the epoch counts.
             signedExports = files.exports()

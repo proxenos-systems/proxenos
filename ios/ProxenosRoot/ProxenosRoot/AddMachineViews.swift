@@ -4,7 +4,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct Note: View {
+struct Note: View {
     let text: String
 
     init(_ text: String) { self.text = text }
@@ -15,7 +15,7 @@ private struct Note: View {
 }
 
 /// A numbered step, with its number beside it at every text size.
-private struct NumberedStep: View {
+struct NumberedStep: View {
     let number: Int
     let sentence: Sentence
 
@@ -31,7 +31,7 @@ private struct NumberedStep: View {
 extension View {
     /// The rows of these screens hold commands, words and characters that a
     /// person copies: no added hyphen in any of them (`ApprovalRows`).
-    fileprivate func copiedByHand() -> some View {
+    func copiedByHand() -> some View {
         typesettingLanguage(
             Locale.Language(identifier: ApprovalRows.typesettingLanguageIdentifier))
     }
@@ -220,8 +220,8 @@ struct FinishView: View {
     var body: some View {
         Form {
             FinishRows(
-                machine: machine, check: { model.enterCode($0, for: machine) },
-                later: { model.screens = [] })
+                machine: machine, othersToConnect: model.toConnect != nil,
+                check: { model.enterCode($0, for: machine) }, later: { model.screens = [] })
         }
         .navigationTitle(Text(verbatim: AddMachineCopy.finish(machine.name)))
         .navigationBarTitleDisplayMode(.inline)
@@ -233,15 +233,21 @@ struct FinishRows: View {
     /// steps of their own, so that each can go once nobody does it by hand.
     enum Step: Equatable {
         case send, run, characters, config, listOnOthers, code
+        /// With the one file that names the coordinator, in place of the config
+        /// lines: the machine finds the relay, and the others get the list there.
+        case start
 
         static func list(for machine: WaitingMachine) -> [Step] {
-            guard machine.files != nil else { return [.code] }
+            guard let files = machine.files else { return [.code] }
+            if files.joinFile != nil { return [.send, .run, .characters, .start, .code] }
             return [.send, .run, .characters, .config]
                 + (machine.meshHasOthers ? [.listOnOthers] : []) + [.code]
         }
     }
 
     let machine: WaitingMachine
+    /// Whether the first screen has the button that the last line names.
+    let othersToConnect: Bool
     let check: (String) -> CeremonyModel.CodeAnswer?
     let later: () -> Void
     @State var typed = ""
@@ -267,14 +273,23 @@ struct FinishRows: View {
     private func rows(_ step: Step, number: Int) -> some View {
         switch step {
         case .send:
-            numbered(number, AddMachineCopy.send(machine.name))
             if let files = machine.files {
-                ShareLink(items: files.urls) { Text(verbatim: AddMachineCopy.shareFiles) }
-                ShareLink(item: files.text) { Text(verbatim: AddMachineCopy.shareText) }
+                if let file = files.joinFile {
+                    numbered(number, RelayCopy.send(machine.name))
+                    ShareJoinFile(file: file)
+                    ShareLink(item: files.text) { Text(verbatim: AddMachineCopy.shareText) }
+                    Note(RelayCopy.fileIsPublic)
+                } else {
+                    numbered(number, AddMachineCopy.send(machine.name))
+                    ShareLink(items: files.urls) { Text(verbatim: AddMachineCopy.shareFiles) }
+                    ShareLink(item: files.text) { Text(verbatim: AddMachineCopy.shareText) }
+                    Note(AddMachineCopy.filesArePublic)
+                }
             }
-            Note(AddMachineCopy.filesArePublic)
         case .run:
-            if let files = machine.files {
+            if let file = machine.files?.joinFile {
+                NumberedStep(number: number, sentence: RelayCopy.join(machine.name, file: file.name))
+            } else if let files = machine.files {
                 NumberedStep(
                     number: number,
                     sentence: AddMachineCopy.joinWithFiles(machine.name, listName: files.listName))
@@ -285,12 +300,14 @@ struct FinishRows: View {
             if let files = machine.files {
                 Text(verbatim: files.fingerprint).font(.title.monospaced().bold())
             }
-            Note(AddMachineCopy.neverSend)
+            Note(machine.files?.joinFile == nil ? AddMachineCopy.neverSend : RelayCopy.neverSend)
         case .config:
             numbered(number, machine.configStep)
             if machine.meshHasOthers && !machine.meshHasRelay {
                 Note(AddMachineCopy.configOnOthers(machine.name))
             }
+        case .start:
+            numbered(number, RelayCopy.start(machine.name))
         case .listOnOthers:
             if let files = machine.files {
                 numbered(
@@ -306,6 +323,7 @@ struct FinishRows: View {
                 .onChange(of: typed) { judge(whole: true) }
                 .onSubmit { judge(whole: false) }
             if answer == .wrong { Text(verbatim: AddMachineCopy.wrongCode(machine.name)) }
+            if machine.files?.joinFile != nil, othersToConnect { Note(RelayCopy.others) }
         }
     }
 

@@ -12,11 +12,18 @@ the LLM Root app on your phone. You run three commands on the machine:
 None of them starts the daemon. Their output and flags may still change
 between releases, so don't build scripts around them yet.
 
-**What the phone cannot do yet.** LLM Root cannot add a relay by itself. The
-first list of a mesh that uses a relay still comes from a request file that a
-computer makes. After that, "Add a machine" adds each further machine and keeps
-the relay. LLM Root also needs such a request file to remove a machine, unless
-that machine still waits for its join code on the phone.
+**What the phone cannot do yet.**
+
+- **Remove a machine.** LLM Root needs a request file for this, which a computer
+  makes. If the machine still waits for its join code on the phone, no file is
+  needed.
+- **Add a relay other than the managed relay.** This needs a request file too.
+  LLM Root Beta adds the managed relay itself (see
+  [Add the managed relay first](#add-the-managed-relay-first)). It refuses a
+  request file that adds a machine or a coordinator, or that changes the keys of
+  a machine.
+
+After the relay is in your mesh, "Add a machine" keeps it.
 
 ## Before you start: stop the daemon
 
@@ -41,6 +48,26 @@ switch is off. On both, turn that switch on once first (it also writes the
 first `config.toml`), and type the full path wherever this guide says
 `proxd`. `proxd identity` and `proxd join` need the daemon stopped: turn the
 switch off before step 1, and on again at the end of step 3.
+
+## Add the managed relay first
+
+Proxenos Systems PBC operates this relay. Only LLM Root Beta offers it for now.
+Do it before you add your first machine.
+Each machine then gets the relay's settings when it joins.
+
+1. Tap **Add the managed relay**. The app tells you what the relay gets and
+   what it sees.
+2. Tap **Review and sign**. The review shows the relay and its coordinator, and
+   the coordinator's id. The app has both built in, so you do not need to compare
+   them. Then sign.
+3. Your mesh also needs access to the relay. In the beta, we add the access after
+   you sign. Connect your machines after that.
+4. Go on with step 1 below.
+
+If your mesh had machines before the relay, the phone shows the steps for them.
+You find these steps again under **Connect your machines** on the first screen.
+A machine that still waits for its join code has its own steps. Tap it on the
+first screen.
 
 ## 1. Show the machine's identity
 
@@ -80,8 +107,9 @@ keys exist, `proxd identity` shows them even while the daemon runs.
 4. Tap **Review and sign**. The review shows what changes in your mesh, with the
    new machine and its eight words. Then sign.
 5. The phone now shows **Finish on** and the machine's name. It gives you the
-   files for the machine: the mesh's root key and the signed member list, as two
-   files or as one block of text. Go on with step 3 below.
+   mesh's root key and the signed member list for the machine. In a mesh with the
+   managed relay you get one join file. In any other mesh you get two files. In
+   both cases you can also share one block of text. Go on with step 3 below.
 
 You can leave that screen and come back: LLM Root's first screen lists each
 machine that is "waiting for its join code". Before the next request it asks
@@ -91,7 +119,17 @@ join, it loses its place in the mesh with that list.
 
 ## 3. Join
 
-With the files:
+With the join file, if your mesh has the managed relay:
+
+```
+proxd join mesh-join-2-20270104-0930.txt
+```
+
+The name holds the number of the member list and the date and time when you
+signed it. Use the name of the file that the phone gave you. The file also names
+the relay's coordinator, so you do not edit `config.toml`.
+
+With the two files, in any other mesh:
 
 ```
 proxd join root-pub.sec1 snapshot-1.bin
@@ -123,8 +161,9 @@ When it has installed the files, it writes this mesh's settings to
 code. Type the join code into the phone's "Finish on" screen to finish: the
 phone then says that the machine has joined. A machine that a request file
 added has no such screen, and needs no code.
-If the mesh had machines before, copy the same member list over the one that one
-of them uses, as the phone says: the others take it from there. Then start the
+If the phone tells you to, copy the same member list over the one that one of
+your other machines uses: the others take it from there. In a mesh with the
+managed relay they get the list through the relay's coordinator. Then start the
 daemon.
 
 `proxd join` wrote `join.toml`, a next join replaces it, and `proxd leave`
@@ -345,8 +384,10 @@ Replace them:
    the phone, tap **Renew certificates** there, choose **Take it out** and
    sign (if it is your only machine, leave it for now: the phone asks about it
    at step 5, choose **Take it out** there). Otherwise the phone needs a request
-   file for that (see "What the phone cannot do yet" above). The other machines
-   stop trusting the old keys once they have the new member list.
+   file for that (see "What the phone cannot do yet" above). If the machine has
+   joined, is your only one and your mesh has no relay, do steps 2 to 6 first and
+   remove the old entry after them: a mesh needs at least one machine. The other
+   machines stop trusting the old keys once they have the new member list.
    In a mesh with no relay, and no coordinator other than this machine, put the
    new member list on one of the other machines: the rest take it from there
    when they are on and can reach it. Until a machine has it, it keeps trusting

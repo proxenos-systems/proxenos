@@ -832,6 +832,10 @@ gets a surface).**
 > the phone. "No shared crate until a third composer exists" below is no
 > longer a plan for one.
 
+> **Amended (phone-ux, 2026-12-30, rr-operator-3544):** LLM Root also
+> prepares the request for the managed relay that its build names. It
+> adds that relay and the relay's coordinator to the list.
+
 *What lands where:* `app/src-tauri/src/ceremony.rs` — the composer
 (pure v3 JSON emission + mint-rule validation) + a
 `compose_ceiling_request` command; fixture-parity tests against

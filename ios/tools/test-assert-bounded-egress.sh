@@ -83,6 +83,7 @@ EC="$APP/EntitlementClient.swift"
 SUB="$APP/Subscription.swift"
 SK="$APP/Proxenos.storekit"
 SV="$APP/SubscriptionView.swift"
+PR="$APP/ProxenosRelay.swift"
 PBX="ios/ProxenosRoot/ProxenosRoot.xcodeproj/project.pbxproj"
 CP="ee/crates/proxenos-entitlementd/compose.yaml"
 CB="ee/crates/proxenos-entitlementd/compose.beta.yaml"
@@ -405,6 +406,12 @@ m60() { odd_name_link 'Links&Help.swift'; }
 m61() { after_import "$APP/RingBanner.swift" 'func go(_ u: URL) { UIApplication.shared.open (u) }'; }
 m62() { after_import "$APP/GrantCardView.swift" 'func preview(_ u: URL) -> LPLinkView { LPLinkView(url: u) }'; }
 m63() { after_import "$APP/ApprovalCopy.swift" 'func detect(_ t: UITextView) { t.dataDetectorTypes = .all }'; }
+# The relay that a build can add. `-v` text holds no backslash.
+m85() { edit "$PR" '{ sub(/usw1-1\.relay\.beta/, "usw1-2.relay.beta"); print }'; }
+m86() { edit "$PR" '{ sub(/7b430383/, "8b430383"); print }'; }
+m87() { edit "$PR" '/static let offered: ProxenosRelay\? = nil/ { print line; next } { print }' -v line='    static let offered: ProxenosRelay? = ProxenosRelay(relay: .init(name: "x", url: "https://relay.example", region: ""), coordinatorIDHex: "")'; }
+m88() { after_import "$PR" 'private let mirror = "https://mirror.example"'; }
+m89() { edit "$PR" '/^#(if|else|endif)/ { next } /static let offered: ProxenosRelay\? = nil/ { next } { print }'; }
 m83() { after_import "$APP/ContentView.swift" '@preconcurrency import DeclaredAgeRange'; }
 m84() { edit "$APP/AgeCheck.swift" '!/^import DeclaredAgeRange$/ { print }'; }
 # Check 6's other direction: spellings next to a hand-off that are not one.
@@ -517,6 +524,11 @@ CASES=(
   "M61|m61|$FAIL6|hand-off outside SubscriptionView.swift: RingBanner.swift:|.open (u), whitespace before the paren, in RingBanner.swift"
   "M62|m62|$FAIL6|hand-off outside SubscriptionView.swift: GrantCardView.swift:|LPLinkView(url: u) in GrantCardView.swift"
   "M63|m63|$FAIL6|hand-off outside SubscriptionView.swift: ApprovalCopy.swift:|dataDetectorTypes = .all in ApprovalCopy.swift"
+  "M85|m85|$FAIL6|arm's texts in ProxenosRelay.swift are|another relay's address"
+  "M86|m86|$FAIL6|arm's texts in ProxenosRelay.swift are|another coordinator's id"
+  "M87|m87|$FAIL6|a quoted text in ProxenosRelay.swift outside the PROXENOS_RING_BETA arm|a relay in the production build"
+  "M88|m88|$FAIL6|a quoted text in ProxenosRelay.swift outside the PROXENOS_RING_BETA arm|a second address beside the ring block"
+  "M89|m89|$FAIL6|compilation directives in ProxenosRelay.swift|the beta relay in every build"
   "M83|m83|$FAIL7|$APP/ContentView.swift|a second file that asks for the age range"
   "M84|m84|$FAIL7|is in: no file; expected|no file that asks for the age range"
 )

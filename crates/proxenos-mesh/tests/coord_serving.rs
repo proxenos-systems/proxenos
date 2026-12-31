@@ -120,6 +120,10 @@ impl proxenos_ipc::MembershipView for MembershipOnly {
         Vec::new()
     }
 
+    fn has_room(&self, _: Option<&proxenos_ipc::MeshId>) -> bool {
+        true
+    }
+
     fn keyless_answer(
         &self,
         _: &proxenos_ipc::MeshId,

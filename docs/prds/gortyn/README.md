@@ -1,13 +1,14 @@
 # gortyn — generation Γ phase plan (the factor-grant plane + fleet SSH)
 
-> **Status:** OPEN — track opened 2026-08-08. Phases 1–5 authored, vetted
+> **Status:** Eight phases CLOSED — track opened 2026-08-08. Phases 1–5 authored, vetted
 > against the tree, and landed (phases 1–4 recast from the 2026-07-29 /
 > 2026-08-06 drafts; phase 4 re-partitioned out of phase 3 on 2026-09-04:
 > phase 3 is the sandbox door, phase 4 is mesh agent forwarding + the joint
 > demo; phase 5 drafted from the Hermes demo's roadmap on 2026-09-24, phase
-> 6 scoped at phase 5's close on 2026-09-28); phases 1–6 CLOSED (`0.24.0` on
+> 6 scoped at phase 5's close on 2026-09-28); phases 1–8 CLOSED (`0.24.0` on
 > 2026-08-19, `0.25.0` on 2026-09-01, `0.26.0` on 2026-09-15, `0.27.0` on
-> 2026-09-23, `0.28.0` on 2026-09-28, `0.29.0` on 2026-10-07); no phase is
+> 2026-09-23, `0.28.0` on 2026-09-28, `0.29.0` on 2026-10-07, `0.30.0` on
+> 2026-10-22, `0.31.0` on 2026-10-23); no phase is
 > open. `gortyn/phase-1` is the producer every SSH phase consumes, and each
 > consumed it on the real fleet — phase 2's admission class, phase 3's
 > signing class under the seq-4 ceremony that first carried `ssh-signing`
@@ -17,8 +18,12 @@
 > the first signing records to serve a sandbox under the epoch-27 / seq-9
 > ceremony, then phase 6's first human-in-loop allowances — a Touch ID touch
 > at the seat spending a phone-signed budget — under the epoch-29 / seq-11
-> ceremony. The full live factor channel (phone approvals, YubiKey-held
-> factor keys) stays the candidate after it, additive to phase-6; its ADR
+> ceremony, then phase 8's first two records, for the key that the Windows
+> seat holds and for the admission to that seat, under the epoch-30 / seq-12
+> ceremony, then phase 7's two allowances and phase 8's other two records, for
+> connections from the Windows seat, under the epoch-31 / seq-13 ceremony. The
+> full live factor channel (phone approvals; YubiKey-held factor keys became
+> phase 7) stays the candidate after it, additive to phase-6; its ADR
 > takes gortyn/phase-4's as-built requester model and counted-budget evidence
 > as inputs, and gortyn/phase-5's sandbox requester shape.
 > **The track is open-ended**: later phases append as they earn a number (the

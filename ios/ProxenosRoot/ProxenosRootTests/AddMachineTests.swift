@@ -27,9 +27,12 @@ private struct PhoneVectors: Decodable {
     struct Identity: Decodable {
         let name, endpointIdHex, capabilityPubkeyHex, line, words: String
     }
-    struct Block: Decodable { let rootPubHex, snapshotHex, text: String }
+    struct Block: Decodable {
+        let rootPubHex, snapshotHex, text: String
+        let coordinatorIdHex, coordinatorRelayUrl: String?
+    }
     let identities: [Identity]
-    let block: Block
+    let block, blockWithCoordinator: Block
 }
 
 private struct CodeVectors: Decodable {
@@ -268,13 +271,26 @@ struct JoinFilesTests {
         let files = JoinFiles(
             rootPublicKey: try #require(Data(hexString: block.rootPubHex)),
             list: try #require(Data(hexString: block.snapshotHex)))
-        #expect(files.text == block.text)
+        #expect(files.text() == block.text)
+    }
+
+    /// The join file of a mesh with the managed relay, byte for byte.
+    @Test(.enabled(if: vectorsDir != nil))
+    func theTextWithTheCoordinatorIsTheOneThatProxdReads() throws {
+        let block = try shared("join-phone-v1.json", as: PhoneVectors.self).blockWithCoordinator
+        let files = JoinFiles(
+            rootPublicKey: try #require(Data(hexString: block.rootPubHex)),
+            list: try #require(Data(hexString: block.snapshotHex)))
+        let named = ProxenosRelay(
+            relay: .init(name: "any", url: try #require(block.coordinatorRelayUrl)),
+            coordinatorIDHex: try #require(block.coordinatorIdHex))
+        #expect(files.text(naming: named) == block.text)
     }
 
     @Test func theFingerprintIsNotInWhatIsShared() {
         let root = Data([4] + (0..<64).map { UInt8($0) })
         let shown = RootFingerprint.short(x963: root)
-        let text = JoinFiles(rootPublicKey: root, list: Data("list".utf8)).text
+        let text = JoinFiles(rootPublicKey: root, list: Data("list".utf8)).text()
         for form in [shown, shown.replacingOccurrences(of: " ", with: "")] {
             #expect(!text.lowercased().contains(form.lowercased()))
         }

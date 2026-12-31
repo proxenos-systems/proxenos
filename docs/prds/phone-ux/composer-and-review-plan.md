@@ -165,7 +165,9 @@ Each build PR adds a changelog fragment: B1 for the review's new shape, B2 for "
 renew your machines' certificates without a request from a computer. Grants keep their own end
 dates.", B3 for the relay add. B3 also updates the tester notice's "Joining"
 section and the build's "What to Test" note, as the phone-compose PRD's §Disclosure
-proposed. The privacy rows do not change, because the composer sends nothing.
+proposed. B1 and B2 change no privacy row, because the composer sends nothing. B3 corrects
+one, "The relay's memory" (rr-operator-3608), and adds a sentence to another, "Your first member
+list and your root's public key" (rr-operator-3614).
 
 ### Evidence
 
@@ -341,12 +343,15 @@ plan above:
 - **A refusal opens no review.** It does not end in the review's record-problem state: the tap
   says why.
 
-An Android app that composes a renewal follows these rules. "Add a machine" follows them too,
-with the exceptions that rule 1 names (changed on 2026-12-29, with its screens):
+An Android app that composes a renewal follows these rules. "Add a machine" and "Add the managed
+relay" follow them too, with the exceptions that rules 1, 2 and 7 name (changed on 2026-12-29 and
+on 2026-12-30, with their screens):
 
 1. `existing` holds every member of the phone's own record, with the keys on record; a member
    without a capability key stays without one. `new` is empty in a renewal. "Add a machine" puts
-   one machine there, whose eight words the person has entered. One kind of member can be left
+   one machine there, whose eight words the person has entered. "Add the managed relay" puts the
+   relay's coordinator there. It has no capability key, and its id is built into the app, so no
+   words are entered. One kind of member can be left
    out: a machine that was added on this phone and whose join code was never entered. The phone
    asks about each one before it prepares a request, and leaves it out only on the answer "Take
    it out". The review shows it as a removed member, like any other. It does not say "check with
@@ -354,7 +359,10 @@ with the exceptions that rule 1 names (changed on 2026-12-29, with its screens):
    that a member gave up, in this request or an earlier one, the review names that member, and
    **Close without signing** is the prominent action.
 2. `relays` is the record's list, as it is, an empty one too. A record WITHOUT a list refuses: it
-   is never read as "no relays", because the signing would take every relay away.
+   is never read as "no relays", because the signing would take every relay away. The one
+   exception is a new root, which has signed nothing: "Add a machine" and "Add the managed relay"
+   start it with an empty list. "Add the managed relay" adds the one relay that its build names,
+   and nothing else changes.
 3. `grants` is the op `none`. A renewal never moves a grant or its end date.
 4. `installed_epoch` is the epoch that this phone last signed. It proves nothing about the
    machines; a restored phone still asks for both installed numbers.
@@ -362,9 +370,9 @@ with the exceptions that rule 1 names (changed on 2026-12-29, with its screens):
 6. The request passes the same validation as one from a file before the review opens. A record
    that fails it (an old name in the place of an id, one key in two roles) refuses with the same
    words.
-7. A record that is missing, unreadable or went backwards refuses, and so does one without
-   members. A refusal opens nothing, and a request that is open stays as it is, with the names
-   typed into it. The same holds for an error later, when the review reads the record again
+7. A record that is missing, unreadable or went backwards refuses, and so does a renewal of one
+   without members. A refusal opens nothing, and a request that is open stays as it is, with the
+   names typed into it. The same holds for an error later, when the review reads the record again
    (changed on 2026-12-28 by #1165: as #1152 built it, that error left no request open).
 8. The review says where its request came from. It goes by what this phone last signed: a change
    that was signed and never installed is renewed with the rest, and the review shows no row for

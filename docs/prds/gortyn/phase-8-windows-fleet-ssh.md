@@ -1,5 +1,8 @@
 # PRD: gortyn/phase-8 — Windows fleet-SSH parity (the key-holding Windows seat)
 
+> **Status: CLOSED (2026-10-23, `0.31.0`)**, [`results/M8.5.jsonl`](results/M8.5.jsonl). Below stand the plan, with
+> its later amendments, and the close texts of the milestones. The status line that follows is from before the close.
+>
 > **Status: PLANNED (2026-10-12).** Written at the release-readiness S0
 > wave from `.claude/kickoff-rr-phase8-prd.md` against `main` at
 > `d3fedc74` (workspace `0.29.0`; ADR 0034 Accepted 2026-10-07). Operator

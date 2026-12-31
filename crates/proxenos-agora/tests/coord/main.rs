@@ -48,6 +48,7 @@ mod replace;
 mod replace_proptest;
 mod replace_table;
 mod seat_slots;
+mod session_bounds;
 mod starvation_measure;
 mod stranger_memory_measure;
 
@@ -1494,7 +1495,7 @@ mod hosted_multitenant {
     use proxenos_agora::slots::SlotRegistry;
     use proxenos_ipc::MembershipView;
 
-    fn now_unix() -> u64 {
+    pub(crate) fn now_unix() -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -1503,9 +1504,9 @@ mod hosted_multitenant {
 
     /// A served HOSTED agora over loopback: the slot registry + a
     /// `bind_endpoint_view` coordinator endpoint + the `serve_hosted` task.
-    struct HostedAgora {
-        registry: Arc<SlotRegistry>,
-        id: [u8; 32],
+    pub(crate) struct HostedAgora {
+        pub(crate) registry: Arc<SlotRegistry>,
+        pub(crate) id: [u8; 32],
         hints: Vec<std::net::SocketAddr>,
         transport: Arc<IrohTransport>,
         token: CancellationToken,
@@ -1513,7 +1514,7 @@ mod hosted_multitenant {
     }
 
     impl HostedAgora {
-        async fn start(dir: &Path) -> Self {
+        pub(crate) async fn start(dir: &Path) -> Self {
             let key_path = dir.join("transport.key");
             std::fs::write(&key_path, "aa".repeat(32)).unwrap();
             #[cfg(unix)]
@@ -1563,14 +1564,14 @@ mod hosted_multitenant {
             }
         }
 
-        async fn stop(self) {
+        pub(crate) async fn stop(self) {
             self.token.cancel();
             let _ = self.task.await;
         }
     }
 
     /// Dial the hosted coordinator as a member (its own hook admits agora's id).
-    async fn dial(
+    pub(crate) async fn dial(
         seed: u8,
         member_set: AuthorizedSet,
         agora: &HostedAgora,
