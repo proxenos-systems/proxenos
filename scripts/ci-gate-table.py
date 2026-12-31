@@ -1271,7 +1271,8 @@ def tag_policy_rows(root):
     """release.yml's tag-policy job (operator ruling rr-release-env-1 Q1): it
     holds no secret, both signing jobs need it, and its step, run as written
     against a fixture origin, passes a production tag only on main's history,
-    passes any well-formed pre-release tag, and fails every other shape."""
+    passes any well-formed pre-release tag, and fails every other shape. Every
+    other job waits for it, and every build for the job `advisories` too."""
     release_jobs = jobs(RELEASE_WORKFLOW.read_text())
     policy = release_jobs.get("tag-policy", "")
     check("tag-policy-holds-no-secret",
