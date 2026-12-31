@@ -4,8 +4,9 @@
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
 > **Blocking:** None: grants are no condition of the hold on onboarding (`owed/release-readiness/t13/83`). Until it is
-> built, SSH over the mesh needs a request file that a computer makes (below). Before the first public release, the
-> README and the release text say what SSH over the mesh and SSH signing with another machine's key need.
+> built, SSH over the mesh needs, at the default setting, a request file that a computer makes (below). Before the first
+> public release, the README and the release text say what SSH over the mesh and SSH signing with another machine's key
+> need.
 > **Filed:** 2026-12-31 — split from `owed/release-readiness/t13/83`, point 1; number assigned by the orchestrator
 
 ## The gap
@@ -26,7 +27,8 @@ makes only requests that touch no grants, and `mesh-root`, which can, ships in n
 - A recipe that names a machine of the mesh starts only where enforcement is `on`.
 - Not affected at `off`: the member list, the coordinator, and the use of models on other machines.
 - LLM Root still reads, shows and signs a request file that carries grants.
-- In LLM Root Beta such a file may add no machine and change no machine's keys.
+- In LLM Root Beta such a file may add no machine and change no machine's keys, unless the phone has lost its member
+  list (`owed/release-readiness/t14/10`).
 
 ## Candidate fix
 

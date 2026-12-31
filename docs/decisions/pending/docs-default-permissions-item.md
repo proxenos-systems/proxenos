@@ -1,13 +1,13 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-operator-3690 | 2026-12-31 | Operator: default permissions made on the phone become an item of their own, t13/232, which does not hold the first public release; before that release the README and the release text say what each kind of SSH needs. The security page's row on t13/83 and one paragraph for beta testers say what is true now. [§](#rr-operator-3690--default-permissions-from-the-phone-are-their-own-item) |
+| rr-operator-3690 | 2026-12-31 | Operator: default permissions made on the phone become an item of their own, t13/232, which does not hold the first public release; before that release the README and the release text say what each kind of SSH needs. The security page's row on t13/83 and two paragraphs for beta testers say what is true now. [§](#rr-operator-3690--default-permissions-from-the-phone-are-their-own-item) |
 
 ### rr-operator-3690 — default permissions from the phone are their own item
 
 - **Date:** 2026-12-31
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** Owed t13/83 asked for three things on the phone: adding a machine by its public identity, a first mesh, and default permissions. The first two are on `main`, the third is not built. Without permissions the machines of a mesh find each other and use each other's models, but SSH over the mesh does not work at the default setting, and SSH signing with a key that another machine holds works at none. Does the third part hold the first public release? What does the security page's row on t13/83 say now, and do beta testers read that SSH needs one more step?
-- **Decision:** The third part becomes an item of its own, t13/232, and does not hold the release. Before the first public release, the README and the release text say what each kind of SSH needs. The security page's row and the paragraph in `docs/beta/README.md` are approved word for word.
+- **Question:** Owed t13/83 asked for three things on the phone: adding a machine by its public identity, a first mesh, and default permissions. The first two are on `main`, the third is not built. Without permissions the machines of a mesh find each other and use each other's models, but SSH over the mesh does not work at the default setting, and SSH signing with a key that another machine holds works at none. Does the third part hold the first public release? What does the security page's row on t13/83 say now, and what do beta testers read on SSH and on using another machine's models?
+- **Decision:** The third part becomes an item of its own, t13/232, and does not hold the release. Before the first public release, the README and the release text say what each kind of SSH needs. The security page's row and two paragraphs in `docs/beta/README.md`, one on SSH and one on the settings for using another machine's models, are approved word for word, after a check against the code corrected the first wording.
 - **Why:** The reasons shown: a new user reads about SSH signing with another machine's key and cannot use it yet; holding the release would have needed a design and a build of unknown size first.
 - **Supersedes:** none
