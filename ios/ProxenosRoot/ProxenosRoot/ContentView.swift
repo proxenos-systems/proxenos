@@ -247,9 +247,7 @@ struct EarlierSigningRows: View {
         if model.origin == .thisPhone, let epoch = model.pendingEpoch, epoch > 1 {
             Group {
                 Text(verbatim: ApprovalShortCopy.replaces(epoch))
-                if let signed = model.signedGrantSet {
-                    Text(verbatim: ApprovalShortCopy.grantSet(signed.file, list: signed.list))
-                }
+                if model.signedAGrantSet { Text(verbatim: ApprovalShortCopy.noGrantSet) }
             }
             .font(.footnote)
             .foregroundStyle(.secondary)
@@ -579,6 +577,9 @@ final class CeremonyModel {
     private var notSettled: Error?
     /// The epoch of the last signed list, as the record had it at that try.
     private var newestSigned: UInt64?
+    /// The number of the last signed grant set, as the record had it when it could last
+    /// be read. A set that was signed stays signed, so a failed try does not clear it.
+    private var newestGrantSet: UInt64?
     private(set) var question: JoinQuestion?
     var newMachine = NewMachine()
     /// The relay that this build can add, or `nil`.
@@ -662,6 +663,7 @@ final class CeremonyModel {
         var records: CeremonyEngine.StoredRecords?
         do { records = try .init(in: store) } catch { notSettled = error }
         newestSigned = records?.baseline?.lastSignedEpoch
+        if let last = records?.baseline?.grants?.lastSignedSeq { newestGrantSet = last }
         let key = rootPublicKeyHex.flatMap { Data(hexString: $0) }
         do {
             if let records {
@@ -710,19 +712,12 @@ final class CeremonyModel {
         settleAdds()
     }
 
-    /// The newest grant set that this phone's own root signed, and the list it was
-    /// signed with. Another root's files can be in the list too. Whether a machine
-    /// has the file is not known here.
-    var signedGrantSet: (file: String, list: UInt64)? {
-        guard let key = rootPublicKeyHex.flatMap({ Data(hexString: $0) }) else { return nil }
-        for export in signedExports {
-            let names = export.urls.map(\.lastPathComponent)
-            guard let file = names.first(where: { $0.hasPrefix("grant-set-") }),
-                JoinFiles(export)?.rootPublicKey == key
-            else { continue }
-            return (file, export.epoch)
-        }
-        return nil
+    /// Whether this phone signed a grant set, by its record as it was last read or by
+    /// the one that the open review was made from: another window can have signed the
+    /// first set since. Which set is the newest is not said, because the record, the
+    /// review and the signed files can each be behind.
+    var signedAGrantSet: Bool {
+        [newestGrantSet, baseline?.grants?.lastSignedSeq].contains { ($0 ?? 0) > 0 }
     }
 
     private func readRootKey() {

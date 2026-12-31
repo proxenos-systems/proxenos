@@ -616,30 +616,28 @@ struct JoinFileTests {
     }
 }
 
-/// What the review of a request made here says of earlier signings. A drawn text is
-/// known by its length and width, so the numbers in a test differ in length.
+/// What the review of a request made here says of earlier signings.
 @MainActor
 struct EarlierSigningTests {
-    /// Files as an earlier signing left them in the list.
-    private func leave(
-        _ epoch: UInt64, grantSet: String? = nil, root: Data?, on phone: Phone
-    ) throws {
-        let folder = phone.files.folder(epoch: epoch)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for name in ["snapshot-\(epoch).bin", grantSet].compactMap({ $0 }) {
-            try Data(name.utf8).write(to: folder.appendingPathComponent(name))
-        }
-        try root?.write(to: folder.appendingPathComponent("root-pub.sec1"))
+    /// At list 12, and its record names grant set `last` as the last one it signed.
+    private func phoneWith(lastGrantSet last: UInt64) -> Phone {
+        var baseline = record(epoch: 12)
+        baseline.grants = GrantPlaneBaseline(lastSignedSeq: last, records: [])
+        return Phone(baseline)
     }
 
-    /// The review of a renewal draws `lines` and nothing else about them. The
-    /// renderer draws a text more than once and in an order of its own.
-    private func expectReview(
-        on phone: Phone, draws lines: [String], sourceLocation: SourceLocation = #_sourceLocation
-    ) throws {
+    private func review(on phone: Phone) throws -> CeremonyModel {
         let model = phone.start()
         model.start(.renewal)
         try #require(model.screens == [.review] && model.lastError == nil)
+        return model
+    }
+
+    /// The renderer draws a text more than once and in an order of its own.
+    private func expect(
+        _ model: CeremonyModel, draws lines: [String],
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
         let expected = lines.flatMap { drawnTexts(of: Text(verbatim: $0).font(.footnote)) }
         #expect(
             Set(drawnTexts(of: EarlierSigningRows(model: model))) == Set(expected),
@@ -647,59 +645,62 @@ struct EarlierSigningTests {
     }
 
     private let list13 = ApprovalShortCopy.replaces(13)
+    private let noGrantSet = ApprovalShortCopy.noGrantSet
 
+    /// A record that was typed in can hold a 0.
     @Test func withoutAGrantSetThereIsNoLineAboutOne() throws {
-        let phone = Phone(record(epoch: 12))
-        try leave(12, root: phone.signer.publicKeyX963, on: phone)
-        try expectReview(on: phone, draws: [list13])
+        for phone in [Phone(record(epoch: 12)), phoneWith(lastGrantSet: 0)] {
+            expect(try review(on: phone), draws: [list13])
+        }
     }
 
-    @Test func aGrantSetIsNamedWithTheListItWasSignedWith() throws {
-        let phone = Phone(record(epoch: 12))
-        let root = phone.signer.publicKeyX963
-        try leave(9, grantSet: "grant-set-7.bin", root: root, on: phone)
-        try leave(12, root: root, on: phone)
-        try expectReview(
-            on: phone, draws: [list13, ApprovalShortCopy.grantSet("grant-set-7.bin", list: 9)])
+    /// The files do not count: on this phone there are none.
+    @Test func afterAGrantSetTheReviewSaysThatTheListHasNone() throws {
+        expect(try review(on: phoneWith(lastGrantSet: 7)), draws: [list13, noGrantSet])
     }
 
-    /// A grant set replaces the whole set before it.
-    @Test func onlyTheNewestGrantSetIsNamed() throws {
+    /// Two windows: the other one signs the first set while this one's review is open.
+    /// The refused review stays open, with the record that it was made from.
+    @Test func aSetThatAnotherWindowSignedCounts() throws {
         let phone = Phone(record(epoch: 12))
-        let root = phone.signer.publicKeyX963
-        try leave(9, grantSet: "grant-set-7.bin", root: root, on: phone)
-        try leave(11, grantSet: "grant-set-10.bin", root: root, on: phone)
-        try expectReview(
-            on: phone, draws: [list13, ApprovalShortCopy.grantSet("grant-set-10.bin", list: 11)])
+        let model = try review(on: phone)
+        var signed = try #require(try phone.store.load())
+        signed.lastSignedEpoch = 13
+        signed.grants = GrantPlaneBaseline(lastSignedSeq: 1, records: [])
+        try phone.store.save(signed)
+        model.approveAndSign()
+        #expect(model.lastError?.code == "CeremonyError.recordsChangedSinceReview")
+        expect(model, draws: [list13, noGrantSet])
+
+        // It still counts when the record cannot be read at the next try.
+        phone.store.beforeLoad = { throw CocoaError(.fileReadUnknown) }
+        model.approveAndSign()
+        expect(model, draws: [list13, noGrantSet])
     }
 
-    /// A new phone can hold the files of the phone it was restored from.
-    @Test func anotherRootsGrantSetIsNotNamed() throws {
-        let phone = Phone(record(epoch: 12))
-        try leave(12, grantSet: "grant-set-10.bin", root: SoftwareSigner().publicKeyX963, on: phone)
-        try expectReview(on: phone, draws: [list13])
-        try leave(9, grantSet: "grant-set-7.bin", root: phone.signer.publicKeyX963, on: phone)
-        try expectReview(
-            on: phone, draws: [list13, ApprovalShortCopy.grantSet("grant-set-7.bin", list: 9)])
-    }
-
-    @Test func aGrantSetWithoutAReadableRootKeyIsNotNamed() throws {
-        let phone = Phone(record(epoch: 12))
-        try leave(12, grantSet: "grant-set-10.bin", root: nil, on: phone)
-        try expectReview(on: phone, draws: [list13])
+    /// The record cannot be read when the app looks at the start and once more, but can
+    /// be when the review opens: then the review's own record counts alone.
+    @Test func theRecordOfTheReviewCounts() throws {
+        let phone = phoneWith(lastGrantSet: 7)
+        let store = phone.store
+        store.beforeLoad = { throw CocoaError(.fileReadUnknown) }
+        let model = phone.start()
+        store.beforeLoad = {
+            store.beforeLoad = {}
+            throw CocoaError(.fileReadUnknown)
+        }
+        model.start(.renewal)
+        try #require(model.screens == [.review] && model.lastError == nil)
+        expect(model, draws: [list13, noGrantSet])
     }
 
     /// A file from a computer can bring a grant set of its own.
     @Test func aRequestFromAFileHasNoLineAboutEarlierSignings() throws {
-        let phone = Phone(record(epoch: 12))
-        try leave(12, grantSet: "grant-set-10.bin", root: phone.signer.publicKeyX963, on: phone)
-        let model = phone.start()
-        model.start(.renewal)
+        let model = try review(on: phoneWith(lastGrantSet: 7))
         let request = try #require(model.request)
-        #expect(!drawnTexts(of: EarlierSigningRows(model: model)).isEmpty)
         model.openFromFile(request)
         try #require(model.origin == .file && model.screens == [.review])
-        #expect(drawnTexts(of: EarlierSigningRows(model: model)).isEmpty)
+        expect(model, draws: [])
     }
 }
 
@@ -835,8 +836,8 @@ struct RelayCopyTests {
                 "This makes list 6. Your machines need only the newest list. It does not matter if list 5 never reached them."
             ),
             (
-                ApprovalShortCopy.grantSet("grant-set-3.bin", list: 4),
-                "With list 4 you also signed a new grant set, grant-set-3.bin. The new list does not contain it. If your machines never got that file, put it on one of them too."
+                ApprovalShortCopy.noGrantSet,
+                "The new list contains no grant set. If your machines never got the newest grant set that you signed, put its file on one of them too."
             ),
         ] {
             #expect(shown == written)

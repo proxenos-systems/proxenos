@@ -59,10 +59,9 @@ enum ApprovalShortCopy {
     }
 
     /// The same is not true for a grant set: a request made here brings none.
-    static func grantSet(_ file: String, list: UInt64) -> String {
-        "With list \(list) you also signed a new grant set, \(file). The new list does not contain "
-            + "it. If your machines never got that file, put it on one of them too."
-    }
+    static let noGrantSet =
+        "The new list contains no grant set. If your machines never got the newest grant set that "
+        + "you signed, put its file on one of them too."
 
     /// The line for a request that changes no member and no relay. One that
     /// also replaces the grant set is not called a renewal.
