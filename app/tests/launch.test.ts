@@ -65,6 +65,22 @@ it("launches nothing when the dialog is closed while the memory is checked", asy
   expect(ipc.recipeLaunchSubmit).not.toHaveBeenCalled();
 });
 
+it("says that it launched nothing when the connection ends while the memory is checked", async () => {
+  // No daemon answers any more, or another one does.
+  for (const now of [null, "two"]) {
+    fresh();
+    const { dialog, press } = pressed();
+    ipc.recipeLaunchMemoryCheck.mockImplementation(async () => {
+      connected(now);
+      dialog.open = false;
+      throw "daemon closed the connection";
+    });
+    const error = "the connection ended before it was sent";
+    expect(await checkAndLaunch(press)).toEqual({ error });
+    expect(ipc.recipeLaunchSubmit).not.toHaveBeenCalled();
+  }
+});
+
 it("shows a launch as running, no more, when the dialog is closed while the daemon is asked", async () => {
   fresh();
   const { dialog, press } = pressed();

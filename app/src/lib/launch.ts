@@ -35,7 +35,8 @@ export interface LaunchPress {
 }
 
 /** `over`: not launched, the host's memory budget is in the way. `error`: the
- * launch was refused. Neither: it began, or the dialog was closed in time. */
+ * launch was refused, or its connection ended before it was sent. Neither: it
+ * began, or the dialog was closed in time. */
 export interface LaunchOutcome {
   over?: MemoryOvercommit;
   error?: string;
@@ -49,7 +50,11 @@ export async function checkAndLaunch(press: LaunchPress): Promise<LaunchOutcome>
   const over = await recipeLaunchMemoryCheck(press.recipe.limits.memory_bytes).catch(
     () => null,
   );
-  if (!press.open()) return {};
+  if (!press.open()) {
+    return connectedSession() === press.session
+      ? {}
+      : { error: "the connection ended before it was sent" };
+  }
   return over ? { over } : launch(press, clearEarlier);
 }
 
