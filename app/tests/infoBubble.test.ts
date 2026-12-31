@@ -17,7 +17,20 @@ const SENTENCE = "Since proxd on this machine started.";
 function rig() {
   const asked = new Map<number, () => void>();
   let last = 0;
+  const watched = new Set<unknown>();
+  let tell = (_seen: { isIntersecting: boolean }[]) => {};
   const view = {
+    IntersectionObserver: class {
+      constructor(run: typeof tell) {
+        tell = run;
+      }
+      observe(what: unknown) {
+        watched.add(what);
+      }
+      disconnect() {
+        watched.clear();
+      }
+    },
     innerWidth: 1000,
     innerHeight: 700,
     requestAnimationFrame(run: () => void) {
@@ -34,6 +47,10 @@ function rig() {
     asked.clear();
     for (const run of runs) run();
     return runs.length;
+  };
+  /** Tells whether the glyph is in sight, oldest first, if anybody watches it. */
+  const see = (...inSight: boolean[]) => {
+    if (watched.has(glyph)) tell(inSight.map((isIntersecting) => ({ isIntersecting })));
   };
   const box = { left: 100, top: 50, bottom: 64 };
   const page = { defaultView: view, activeElement: null as unknown };
@@ -72,7 +89,7 @@ function rig() {
     glyph.dispatchEvent(event);
     return { prevented: event.defaultPrevented, passedOn };
   };
-  return { page, box, bubble, heard, off, send, frame };
+  return { page, box, bubble, heard, off, send, frame, see, watched };
 }
 
 describe("the (i) glyph for a screen reader", () => {
@@ -186,30 +203,25 @@ describe("the place of the bubble", () => {
     ["Escape", (r: ReturnType<typeof rig>) => r.send("keydown", { key: "Escape" })],
     ["the focus leaves", (r: ReturnType<typeof rig>) => r.send("blur")],
     ["the glyph goes away", (r: ReturnType<typeof rig>) => r.off()],
-  ])("asks for no more frames once closed: %s", (_name, close) => {
+  ])("asks for no more frames and watches nothing once closed: %s", (_name, close) => {
     const r = rig();
     r.send("click");
     r.frame();
+    expect(r.watched.size).toBe(1);
     close(r);
     expect(r.frame()).toBe(0);
+    expect(r.watched.size).toBe(0);
   });
 
-  it.each([
-    ["the upper", { top: -15, bottom: -1 }, { top: -14, bottom: 0 }],
-    ["the lower", { top: 701, bottom: 715 }, { top: 700, bottom: 714 }],
-  ])("goes with a glyph that scrolls out at %s edge, and not before", (_name, out, still) => {
+  it("goes with a glyph that scrolls out of sight, and not before", () => {
     const r = rig();
     r.send("click");
-    Object.assign(r.box, still);
-    r.frame();
+    r.see(true);
     expect(r.bubble.shown).toBe(true);
-    const top = Number.parseInt(r.bubble.style.top);
-    expect(top).toBeGreaterThanOrEqual(0);
-    expect(top + r.bubble.offsetHeight).toBeLessThanOrEqual(700);
-    Object.assign(r.box, out);
-    r.frame();
+    r.see(true, false);
     expect(r.bubble.shown).toBe(false);
     expect(r.frame()).toBe(0);
+    expect(r.watched.size).toBe(0);
   });
 
   it("closes in the next frame when the focus went without a blur, and opens again", () => {
@@ -221,6 +233,7 @@ describe("the place of the bubble", () => {
     expect(r.bubble.shown).toBe(false);
     expect(r.heard).toEqual([true, false]);
     expect(r.frame()).toBe(0);
+    expect(r.watched.size).toBe(0);
     r.page.activeElement = glyph;
     r.send("click");
     expect(r.bubble.shown).toBe(true);

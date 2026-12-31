@@ -26,8 +26,11 @@ Unverified: the component shows its sentence on focus and on a tap too, closes i
 moves nothing around it. A test holds the label, and somebody listens to it once with VoiceOver.
 
 **Update, 2026-12-31: the cure is in; VoiceOver is left.** With the change that adds this note, the
-sentence also opens in a bubble: when Tab reaches the glyph, on Enter or Space, and on a click or a
-tap. Escape or leaving the glyph closes it, and it lies over the page, so nothing moves. The label
-is as before, and `app/tests/infoBubble.test.ts` holds it, with what opens and closes the bubble. No
-test holds that the component uses that code. The item stays Owed for one thing: nobody has
-listened to a glyph with VoiceOver yet.
+sentence also opens in a bubble: when Tab reaches the glyph, on Enter or Space, and on a click (a
+tap on a touch screen was not tried). It closes on Escape, when the focus leaves the glyph, and when
+the glyph scrolls out of sight. A limit: in a test page it stayed open with the glyph 2 px past the
+right or the bottom edge of a small pane's inner area, by reading under its scroll bar; further out
+was not tried. The bubble lies over the page, so nothing moves. The label is as before, and
+`app/tests/infoBubble.test.ts` holds it, with what opens and closes the bubble. No test holds that
+the component uses that code. The item stays Owed for one thing: nobody has listened to a glyph with
+VoiceOver yet.

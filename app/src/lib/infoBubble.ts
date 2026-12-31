@@ -55,15 +55,18 @@ export function infoBubble(
     bubble.style.top = `${at.top}px`;
   };
 
+  // Scrolled out of sight, the glyph takes its bubble along. The observer also
+  // sees what a scrolling pane or dialog cuts off, which its box does not tell.
+  const sight = new view.IntersectionObserver((seen) => {
+    if (!seen.at(-1)!.isIntersecting) hide();
+  });
+
   // Once a frame while the bubble is open: a scroll, a new sentence or a line
   // that appears above can move the glyph or change the bubble's size, and no
   // one event tells of them all.
   const follow = () => {
     // Moved within a list, the glyph can lose the focus without a blur event.
     if (glyph.ownerDocument.activeElement !== glyph) return hide();
-    // Scrolled out of the window, it takes its bubble along.
-    const box = glyph.getBoundingClientRect();
-    if (box.bottom < 0 || box.top > view.innerHeight) return hide();
     place();
     frame = view.requestAnimationFrame(follow);
   };
@@ -75,6 +78,7 @@ export function infoBubble(
     bubble.showPopover();
     place();
     frame = view.requestAnimationFrame(follow);
+    sight.observe(glyph);
     onchange(true);
   };
 
@@ -82,6 +86,7 @@ export function infoBubble(
     if (!open) return;
     open = false;
     view.cancelAnimationFrame(frame);
+    sight.disconnect();
     bubble.hidePopover();
     onchange(false);
   };
