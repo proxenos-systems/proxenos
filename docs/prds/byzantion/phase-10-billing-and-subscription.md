@@ -1051,6 +1051,10 @@ reason in the Fleet pane.
 > (deny → H7 nudge → fresh voucher → rebind → admitted). The cycle stands as
 > written — it feeds relay actors created later and, via every fresh
 > admission, the slot horizon.
+>
+> *2026-12-31: a stored credential that only differs is no longer enough. It must be
+> one that a relay could answer differently (`worth_a_rebind`); the rule is in
+> `docs/architecture/invariants.md`.*
 
 > **AS-BUILT (10.5a verification) — the bootstrap relay list: the banner
 > could not reach the activation moment.** Verification's pane half found
