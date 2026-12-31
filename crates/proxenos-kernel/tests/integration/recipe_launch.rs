@@ -1412,9 +1412,11 @@ async fn a_channel_lost_during_the_note_fails_the_launch() {
     assert_eq!(count_kind(&h.audit, "recipe.launched").await, 0);
 }
 
-/// Drive a launch whose sandbox never readies through its ready-wait, on the
-/// paused clock (`setup_exec_gives_up_when_the_sandbox_never_readies` says why
-/// it pauses only then). `ends` ends the sandbox's row during the wait.
+/// Drive a launch whose sandbox never readies through its ready-wait. The clock
+/// stands still for most of that wait and runs again before it ends, because the
+/// launch then writes to the database (the clock discipline of
+/// `setup_exec_gives_up_when_the_sandbox_never_readies`). `ends` ends the
+/// sandbox's row during the wait.
 async fn launch_never_ready(
     ends: bool,
 ) -> (
@@ -1422,6 +1424,9 @@ async fn launch_never_ready(
     Result<proxenos_kernel::LaunchOutcome, RecipeLaunchError>,
 ) {
     const NEVER_READY_ROUNDS: u32 = 400;
+    // Ends before the launch's own wait of 30 s, so that the clock runs when the
+    // launch writes to the database.
+    const STANDS_STILL: Duration = Duration::from_secs(29);
     let fake = Arc::new(FakeSandboxRegistry::new(0).not_ready_for_first(NEVER_READY_ROUNDS));
     let h = harness(Some(fake.clone())).await;
     let id = h
@@ -1429,28 +1434,28 @@ async fn launch_never_ready(
         .register_recipe(noted("never-ready", None), h.session)
         .await
         .unwrap();
-    let result = {
-        let launch = recipe_launch(&h.kernel, h.user, h.session, id, params());
-        tokio::pin!(launch);
-        let mut paused = false;
-        loop {
-            tokio::select! {
-                biased;
-                res = &mut launch => break res,
-                _ = tokio::time::sleep(Duration::from_millis(2)), if !paused => {
-                    if *fake.exec_not_ready_first.lock().unwrap() < NEVER_READY_ROUNDS {
-                        if ends {
-                            let id = fake.sandboxes.lock().unwrap()[0].id;
-                            fake.terminate(id);
-                        }
-                        tokio::time::pause();
-                        paused = true;
-                    }
-                }
-            }
+    let clock = async {
+        // The last look before the launch's wait began. The 29 s count from here:
+        // on a busy machine the next look can come more than a second late.
+        let mut before_wait = tokio::time::Instant::now();
+        while *fake.exec_not_ready_first.lock().unwrap() == NEVER_READY_ROUNDS {
+            before_wait = tokio::time::Instant::now();
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
+        if ends {
+            let id = fake.sandboxes.lock().unwrap()[0].id;
+            fake.terminate(id);
+        }
+        tokio::time::pause();
+        tokio::time::sleep_until(before_wait + STANDS_STILL).await;
+        tokio::time::resume();
+        std::future::pending::<std::convert::Infallible>().await
     };
-    tokio::time::resume();
+    let result = tokio::select! {
+        biased;
+        res = recipe_launch(&h.kernel, h.user, h.session, id, params()) => res,
+        never = clock => match never {},
+    };
     assert!(fake.execs.lock().unwrap().is_empty(), "no command ran");
     (h, result)
 }
