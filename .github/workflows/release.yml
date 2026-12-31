@@ -1533,6 +1533,9 @@ jobs:
             if (-not $answer.value) { throw 'GitHub gave no token' }
             Write-Output "::add-mask::$($answer.value)"
             [IO.File]::WriteAllText($env:AZURE_FEDERATED_TOKEN_FILE, $answer.value)
+            # With these two, Microsoft's client could ask GitHub for a token for another
+            # service. Removing them narrows that and does not rule it out.
+            Remove-Item -Path Env:ACTIONS_ID_TOKEN_REQUEST_URL, Env:ACTIONS_ID_TOKEN_REQUEST_TOKEN
             & 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe' sign /v /debug /fd SHA256 `
               /tr http://timestamp.acs.microsoft.com /td SHA256 `
               /dlib "$client\bin\x64\Azure.CodeSigning.Dlib.dll" /dmdf "$env:RUNNER_TEMP\signing.json" $programs

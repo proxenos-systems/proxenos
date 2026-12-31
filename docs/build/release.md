@@ -48,7 +48,7 @@ age (`tag-policy`), its check of our locks for advisories (the `advisories` job)
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
 build (the `app-frontend` job, whose files both building jobs ship), its downloads by artifact id, its
 source archives (below), its signing jobs, which are separate from the jobs that build, with the
-attestation of the DMG, the AppImage and the `proxd` bundle in a job of its own (`attest`), its two jobs that rebuild the
+attestation of the DMG, the AppImage and the `proxd` bundle in a job of its own (`attest`), its jobs that rebuild the
 guest images and compare them, its list of the guest images' hashes (`guest-images.sha256`), and the
 step in both building jobs that reads the release's date.
 Before publishing that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
@@ -80,6 +80,10 @@ days ago. Then run `scripts/rebuild-guest-image.sh linux` and
 `scripts/rebuild-guest-image.sh windows`: a new day can bring a compiler that gives another kernel.
 The build then stops and prints the kernel's sum, and "A new kernel sum" in the same document says
 what to change.
+
+Before you tag, read `.github/release-windows.txt` on the commit that you tag. A production tag takes
+`leave-out` or `ship`. With `test` the run is refused, and the version number is used up, because a
+`v*` tag is final.
 
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table
 lists the crates whose pinned licence file changed, so each shipped what cargo-about found unaided,

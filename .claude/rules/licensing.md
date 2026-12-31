@@ -35,4 +35,4 @@ HERE, never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 - Every release file that carries a guest image or bundled libraries ships their
   licence texts, and its release names the archives that hold their source;
   `release.yml` uploads each archive before anything built from it, and makes no
-  draft unless all four are there.
+  draft unless all of them are there.

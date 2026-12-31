@@ -1,9 +1,20 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-3721 | 2026-12-31 | Operator: a published Windows build means a GitHub Release, not a run's artifacts; the rules on source archives and rebuilt guest images name what a release with Windows files adds, and the release guide says to read the Windows word before a tag. [§](#rr-operator-3721--what-counts-as-published-and-four-texts-on-releases-with-windows-files) |
 | rr-operator-3708 | 2026-12-31 | Operator: the rule on source archives counts a fifth archive when a release has Windows files, `docs/versioning.md` and the release guide say what changes with them, and the release page says more exactly what the rebuild of the Windows guest image compares. [§](#rr-operator-3708--the-words-that-change-when-a-release-has-windows-files) |
 | rr-operator-3694 | 2026-12-31 | Operator: the CI check's row on the two signature checks also asks that the second one looks at the unpacked bundle. [§](#rr-operator-3694--the-second-signature-check-is-at-the-unpacked-bundle) |
 | rr-operator-3672 | 2026-12-30 | Operator: `scripts/ci-gate-table.py`, a check of our own that reads workflow text, gets rows for the Windows signing jobs. [§](#rr-operator-3672--rows-for-the-windows-signing-jobs-in-our-own-ci-check) |
 | rr-operator-3653 | 2026-12-30 | Operator: Microsoft's public root certificate for test signatures lies in our repository, and the release page of a release with Windows files gets five texts. [§](#rr-operator-3653--the-test-root-certificate-and-the-release-pages-texts-on-windows) |
+
+### rr-operator-3721 — what counts as published, and four texts on releases with Windows files
+
+- **Date:** 2026-12-31
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The jobs of a release run hand files to each other as artifacts of the run, which a person signed in to GitHub can download for a day; unsigned Windows programs are among them. Does "published" in the rule that no Windows build is published with an unsigned helper mean a GitHub Release, or artifacts too? May the rule on rebuilt guest images in `docs/architecture/invariants.md` name the Windows guest and what is compared for it, with its short form and the short form of the rule on source archives beside it? May the release guide stop counting the jobs that rebuild guest images, and say that `.github/release-windows.txt` is read on the commit before it is tagged?
+- **Decision:** A GitHub Release. Yes to the texts, as shown.
+- **Why:** The operator gave no reason. Shown with the question: handing the files over encrypted would need a new mechanism with a key of its own; the rules cover one guest and one archive more and loosen nothing; a tag made with the word `test` is refused, and its version number is used up.
+- **Supersedes:** none; it says what "published" means in rr-posture-rows-13.
 
 ### rr-operator-3708 — the words that change when a release has Windows files
 

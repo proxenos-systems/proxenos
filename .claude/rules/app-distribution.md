@@ -33,10 +33,10 @@ into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 - macOS signing is inside-out (`proxd` signed first with its entitlements);
   the release embeds the REAL guest image; the codesign self-probe is
   startup-logging only.
-- A tag's macOS and Firecracker guest images are release builds
-  (`assets/guest-snapshot`, `assets/guest-tools`): no live mirror, no host
-  compiler, and no draft unless a rebuild gave the same hashes (invariants.md
-  §"Build, image & versioning").
+- A tag's guest images are release builds (`assets/guest-snapshot`,
+  `assets/guest-tools`): no live mirror, no host compiler, and no draft
+  unless a rebuild gave the same hashes, or for the Windows guest the same
+  disk (invariants.md §"Build, image & versioning").
 
 ### Linux packaging — AppImage + systemd user service
 - `proxd` never runs inside a sandbox-packaged app: the unsandboxed AppImage is

@@ -4506,7 +4506,8 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   `assets/guest-snapshot` and compiles the guest agent in `assets/guest-tools`; it
   stops rather than fall back to the live mirror or the host's compiler. `release.yml`
   makes no draft unless jobs on fresh machines have rebuilt the macOS and the
-  Firecracker guest with the same hashes.
+  Firecracker guest with the same hashes, and, in a release with Windows files,
+  the Windows guest with the same disk that goes into its image file.
 
 - **Every checked-in `Cargo.lock` is already what cargo would write.**
   Enforced by `scripts/check-lockfiles.sh` (`gate.sh` fast and full, and CI's

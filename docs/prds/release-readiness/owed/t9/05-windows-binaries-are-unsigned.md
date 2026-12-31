@@ -25,8 +25,10 @@ Developers building from source hit it today.
 
 RELEASE (the public release), but for the helper: every published Windows build that contains
 `proxenos-hcs-helper.exe` has it signed, a beta included (operator, 2026-12-23,
-rr-posture-rows-13). For the other Windows programs this item gates neither a beta nor earlier
-testing (operator, 2026-10-20). Other gates stand beside it: what gortyn/phase-8 added ships in a
+rr-posture-rows-13). Published means a GitHub Release. A run's artifacts, which a person signed in
+to GitHub can download for a short time, do not count (operator, 2026-12-31). For the other Windows
+programs this item gates neither a beta nor earlier testing (operator, 2026-10-20). Other gates
+stand beside it: what gortyn/phase-8 added ships in a
 tagged release only once signing exists (`docs/prds/gortyn/README.md`, its entry gate of
 2026-10-05), and the beta's Windows seat is source-only (`docs/prds/release-readiness/README.md`,
 after BETA-7).
@@ -109,13 +111,17 @@ unsigned builds (operator ruling, 2026-10-22). `gortyn/results/M8.5-real-fleet.m
   service and runs the check, `package-windows` packs them and runs the check again on what it unpacks from the bundle.
   `.github/release-windows.txt` decides, and it says `leave-out`: no release has a Windows file yet. None of it has run: the
   workflow runs on a tag only. A rehearsal with `test` shows the login, the tools on GitHub's machine and where the test
-  certificate ends. One with `ship` shows the publisher's name as Windows shows it, before any real release. This item stays
+  certificate ends; the signing step takes GitHub's two token variables away before signtool starts, so it must show that
+  the login still works. One with `ship` shows the publisher's name as Windows shows it, before any real release. This item stays
   open until then.
 - **Before `main` says `ship`** *(2026-12-31)*: the release guide gets a check that the guest in the Windows bundle starts, as
   it has for the other two. Texts that are right only until then change: that no release has a Windows build
   (`docs/build/release.md`, section 4), that none carries the Windows guest (`docs/build/base-image.md`, "Rebuilding a guest
   image", and the head of `guest-rebuild.yml`, with what the weekly rebuild covers), and that Windows programs are not signed
   yet (`docs/threat-model.md`, `docs/release-engineering-followups.md`, `docs/security-posture.md`).
+  The bundle's manifest says `"signed": null`. Its one reader, `tools/selfhost` on macOS, takes the field for a macOS
+  signature: say so where the field is written, or give it a value for Windows.
+  Three more items wait before the first published Windows build: t13/182, t9/167 and t9/179. t9/79 waits before any release.
 - **False positives:** for a release that is flagged, submit it through Microsoft's security
   intelligence portal (the software developer form). Record the steps in the release runbook.
 - **Developers:** state in the Windows build-from-source notes that Defender may flag a local
