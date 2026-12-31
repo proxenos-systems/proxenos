@@ -323,6 +323,27 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
              return m
          }(),
          { $0.origin == .thisPhone && $0.diff?.unchanged.count == 2 }),
+        ("the relay, added here",
+         {
+             let m = CeremonyModel(
+                store: InMemoryBaselineStore(
+                    baseline: Baseline(
+                        lastSignedEpoch: 3, members: [seatMember], signedRequestDigests: [:],
+                        relays: [fsn1], petnames: [seat: longName], keyHistory: .whole)),
+                files: .temporary(),
+                root: RootKey(stored: { _ in nil }, loadOrCreate: { _ in SoftwareSigner() }),
+                adds: PendingAdds(
+                    file: FileManager.default.temporaryDirectory
+                        .appendingPathComponent("\(UUID().uuidString).json")),
+                relay: .madeUp)
+             m.rootExists = true
+             m.addRelay(without: [])
+             return m
+         }(),
+         {
+             $0.origin == .thisPhone && $0.diff?.relaysAdded == [ProxenosRelay.madeUp.relay]
+                 && $0.diff?.newMembers.first.map($0.isRelayCoordinator) == true
+         }),
         ("refusal banner",
          model(
             existing: [.init(uuid: fixtureUUID("ghost"), endpointIDHex: endpoint(9))],
@@ -574,13 +595,16 @@ func newMachineRows() throws -> [(String, AnyView)] {
             .appendingPathComponent("rows-\(UUID().uuidString)", isDirectory: true)
             .appendingPathComponent("PendingAdds.json"))
     try adds.add(PendingAdd(uuid: seat, name: "", endpointIDHex: endpoint(1), epoch: 3))
-    func phone() -> CeremonyModel {
+    func phone(
+        relay: ProxenosRelay? = nil, members: [CeremonyRequest.Member] = [seatMember],
+        relays: [CeremonyRequest.Relay] = [fsn1]
+    ) -> CeremonyModel {
         CeremonyModel(
             store: AnchorBackedBaselineStore.healthy(
                 Baseline(
-                    lastSignedEpoch: 3, members: [seatMember], signedRequestDigests: [:],
-                    relays: [fsn1], petnames: [seat: longestName])),
-            files: .temporary(), adds: adds)
+                    lastSignedEpoch: 3, members: members, signedRequestDigests: [:],
+                    relays: relays, petnames: [seat: longestName])),
+            files: .temporary(), adds: adds, relay: relay)
     }
     let identity = try MachineIdentity(
         Data(
@@ -596,7 +620,11 @@ func newMachineRows() throws -> [(String, AnyView)] {
     }
     let files = WaitingMachine.Files(
         urls: [], listName: "snapshot-18446744073709551615.bin", text: "",
-        fingerprint: RootFingerprint.short(x963: Data([4])))
+        fingerprint: RootFingerprint.short(x963: Data([4])), joinFile: nil)
+    let withJoinFile = WaitingMachine.Files(
+        urls: [URL(fileURLWithPath: files.listName)], listName: files.listName, text: "",
+        fingerprint: files.fingerprint,
+        joinFile: JoinFile(name: JoinFile.name(epoch: .max, signed: Date()), text: ""))
     func finish(
         _ files: WaitingMachine.Files?, others: Bool = true, relay: Bool = false,
         unreadable: Bool = false,
@@ -607,8 +635,15 @@ func newMachineRows() throws -> [(String, AnyView)] {
                 machine: WaitingMachine(
                     uuid: seat, name: longestName, files: files, rootUnreadable: unreadable,
                     meshHasOthers: others, meshHasRelay: relay),
-                check: { _ in nil }, later: {}, answer: answer))
+                othersToConnect: true, check: { _ in nil }, later: {}, answer: answer))
     }
+    let older = CeremonyRequest.Member(
+        name: fixtureUUID("older"), endpointIDHex: endpoint(3), capabilityPubkeyHex: key(3))
+    try BeforeTheRelay(beside: adds).replace(with: [older.name])
+    let withRelay = phone(
+        relay: .madeUp, members: [seatMember, older, ProxenosRelay.madeUp.member],
+        relays: [ProxenosRelay.madeUp.relay])
+    try #require(withRelay.toConnect != nil)
     let first = phone()
     let waiting = try #require(first.waiting.first)
     var rows = [
@@ -625,6 +660,24 @@ func newMachineRows() throws -> [(String, AnyView)] {
         ("finish, no files", finish(nil)),
         ("finish, no key", finish(nil, unreadable: true)),
         ("the question", AnyView(JoinQuestionRows(model: first, machine: waiting))),
+        ("finish, the join file", finish(withJoinFile, relay: true)),
+        ("first screen, no managed relay", AnyView(RelayRows(model: phone(relay: .madeUp)))),
+        ("first screen, the managed relay", AnyView(RelayRows(model: withRelay))),
+        ("before the relay's review", AnyView(AddRelayRows {})),
+        (
+            "connect the first machine",
+            AnyView(ConnectRows(toConnect: nil, olderWaits: false, addFirst: {}))
+        ),
+        (
+            "connect the others",
+            AnyView(
+                ConnectRows(
+                    toConnect: .init(files: withJoinFile), olderWaits: true, addFirst: nil))
+        ),
+        (
+            "connect the others, no files",
+            AnyView(ConnectRows(toConnect: .init(files: nil), olderWaits: false, addFirst: nil))
+        ),
     ]
     try Data("{ not a list".utf8).write(to: adds.file)
     let unreadable = phone()
@@ -1432,8 +1485,9 @@ struct ApprovalChangeDetail {
     }
 
     /// The review itself shows the sender warning once beside each change
-    /// that carries one, and nowhere else. The warning is found by its
-    /// length and width: other lines of the review are exactly as long.
+    /// that carries one, and nowhere else: a request made on this phone has
+    /// no sender. The warning is found by its length and width: other lines of
+    /// the review are exactly as long.
     @MainActor
     @Test func theReviewWarnsBesideTheChangesARenewalWouldNotCarry() throws {
         // Drawn alone: the warning's one text, once per drawing pass.
@@ -1443,8 +1497,8 @@ struct ApprovalChangeDetail {
         try #require(warning.length == ApprovalShortCopy.checkWithSender.count)
         var warnings = 0
         for (name, model, _) in cases() {
-            let warned = ApprovalChange.list(model.diff, model.grantDiff)
-                .filter(\.checkWithSender).count
+            let warned = model.origin == .thisPhone ? 0
+                : ApprovalChange.list(model.diff, model.grantDiff).filter(\.checkWithSender).count
             warnings += warned
             #expect(
                 drawnTexts(of: ApprovalRows(model: model)).filter { $0 == warning }.count
@@ -1611,7 +1665,7 @@ struct ApprovalRowSources {
         "ApprovalRows.swift", "MembershipRows.swift", "GrantCardView.swift",
         "ApprovalGlyph.swift", "ApprovalShortCopy.swift", "ChangeDetailView.swift",
         "IconGuideView.swift", "UnchangedMembersView.swift", "AddMachineCopy.swift",
-        "AddMachineViews.swift",
+        "AddMachineViews.swift", "RelayViews.swift",
     ]
 
     /// The views whose first argument may be a localizable title.

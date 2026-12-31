@@ -6561,16 +6561,21 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   parity is fixture-pinned in the app core's tests. The phone's diff +
   replay ledger remain the gate; the app never signs and holds no key
   custody.
-  LLM Root is a third composer, for a renewal or for one added machine:
-  it prepares the request from its own record (`existing[]` and `relays`
-  as recorded, `grants` pinned to `{"op":"none"}`), in memory, and it
-  passes the same decode checks and review. It shares no definition and
-  no fixtures with the other two, because its request never leaves the
-  phone. `new` is empty, or holds one machine: no request with it exists
-  before the person has entered the eight words which that machine shows
-  for its two keys. `existing[]` leaves out only a machine that was added
-  on this phone, whose join code was never entered, and that the person
-  chose to take out; the review shows it as removed.
+  LLM Root is a third composer, for a renewal, for one added machine or
+  for the relay that its build names: it prepares the request from its
+  own record (`existing[]` and `relays` as recorded, `grants` pinned to
+  `{"op":"none"}`), in memory, and it passes the same decode checks and
+  review. It shares no definition and no fixtures with the other two,
+  because its request never leaves the phone. `new` is empty, or holds
+  one member. For a machine, no request with it exists before the person
+  has entered the eight words which that machine shows for its two keys.
+  The only other member it can hold is the coordinator of the build's own
+  relay: it has no capability key, and its id is built in beside the
+  relay's address (`ProxenosRelay.swift`, pinned by
+  `assert-bounded-egress.sh`). Only the request for that relay adds to
+  `relays`, and it adds only that relay. `existing[]` leaves out only a
+  machine that was added on this phone, whose join code was never entered,
+  and that the person chose to take out; the review shows it as removed.
   Its `installed_epoch` is the
   epoch this phone last signed: it says nothing about the fleet and its
   floor can never refuse, so on this path only what the phone keeps

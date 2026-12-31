@@ -7,6 +7,9 @@ import Foundation
 enum Screen: Hashable {
     case question, newMachine, review
     case finish(WaitingMachine)
+    /// `without`: machines that the request leaves out (`JoinQuestion`).
+    case relay(without: Set<String>)
+    case connect
 }
 
 /// "Add a machine" while a person fills it in: the identity, the words as they
@@ -61,6 +64,8 @@ struct WaitingMachine: Hashable, Identifiable {
         let listName: String
         let text: String
         let fingerprint: String
+        /// The text as one file, when it names the relay's coordinator.
+        let joinFile: JoinFile?
     }
 
     let uuid: String
@@ -82,8 +87,8 @@ struct WaitingMachine: Hashable, Identifiable {
         return rootUnreadable ? RootCopy.unreadableKey : AddMachineCopy.noFiles(name)
     }
 
-    /// The join files name no coordinator, so only the relay's operator can give
-    /// the machine those lines.
+    /// For files that name no coordinator: only the relay's operator can give the
+    /// machine those lines.
     var configStep: String {
         meshHasRelay ? AddMachineCopy.configWithRelay(name) : AddMachineCopy.config(name)
     }
@@ -100,7 +105,10 @@ struct WaitingMachine: Hashable, Identifiable {
         self.meshHasRelay = meshHasRelay
     }
 
-    init(_ add: PendingAdd, record: Baseline?, root: Data?, exports: [SignedExport]) {
+    init(
+        _ add: PendingAdd, record: Baseline?, root: Data?, exports: [SignedExport],
+        relay: ProxenosRelay?
+    ) {
         let tail = "…\(add.uuid.suffix(12))"
         self.init(
             uuid: add.uuid,
@@ -108,30 +116,57 @@ struct WaitingMachine: Hashable, Identifiable {
             // names nobody.
             name: record.map { CeremonyModel.distinctName(add.uuid, in: $0) }
                 ?? (add.name.isEmpty ? tail : add.name),
-            files: Files(add, root: root, exports: exports),
+            files: Files(
+                since: add.epoch, record: record, root: root, exports: exports, relay: relay),
             rootUnreadable: root == nil,
-            // Without a capability key it is a relay's coordinator.
-            meshHasOthers: record?.members.contains {
-                $0.name != add.uuid && !($0.capabilityPubkeyHex ?? "").isEmpty
-            } ?? false,
+            meshHasOthers: record?.machines.contains { $0 != add.uuid } ?? false,
             meshHasRelay: !(record?.relays ?? []).isEmpty)
     }
 }
 
+extension Baseline {
+    /// Their ids. Without a capability key a member is a relay's coordinator, no
+    /// machine.
+    var machines: [String] {
+        members.filter { !($0.capabilityPubkeyHex ?? "").isEmpty }.map(\.name)
+    }
+}
+
+extension CeremonyRequest.Relay {
+    /// The decode takes an address with and without a final "/", and no other
+    /// spelling of it.
+    func isAt(_ address: String) -> Bool { url == address || url == address + "/" }
+}
+
 extension WaitingMachine.Files {
-    /// The newest list since the add that this phone's own root signed: a new
+    /// The newest list from `epoch` on that this phone's own root signed: a new
     /// phone can hold those of the phone it was restored from.
-    init?(_ add: PendingAdd, root: Data?, exports: [SignedExport]) {
+    init?(
+        since epoch: UInt64, record: Baseline?, root: Data?, exports: [SignedExport],
+        relay: ProxenosRelay?
+    ) {
         guard let root else { return nil }
-        for export in exports.sorted(by: { $0.epoch > $1.epoch }) where export.epoch >= add.epoch {
+        for export in exports.sorted(by: { $0.epoch > $1.epoch }) where export.epoch >= epoch {
             guard let files = JoinFiles(export), files.rootPublicKey == root else { continue }
             let listName = "snapshot-\(export.epoch).bin"
+            // The record speaks for the list that it was saved with, no other.
+            let named = export.epoch == record?.lastSignedEpoch && relay?.isIn(record) == true
+                ? relay : nil
+            let text = files.text(naming: named)
+            let list = export.urls.first { $0.lastPathComponent == listName }
+            let signed = list.flatMap {
+                try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate]
+                    as? Date
+            }
             self.init(
                 urls: export.urls.filter {
                     ["root-pub.sec1", listName].contains($0.lastPathComponent)
                 },
-                listName: listName, text: files.text,
-                fingerprint: RootFingerprint.short(x963: root))
+                listName: listName, text: text,
+                fingerprint: RootFingerprint.short(x963: root),
+                joinFile: named.map { _ in
+                    JoinFile(name: JoinFile.name(epoch: export.epoch, signed: signed), text: text)
+                })
             return
         }
         return nil
@@ -145,6 +180,7 @@ struct JoinQuestion: Equatable {
         case renewal
         /// With the identity from a file that a person tapped.
         case newMachine(MachineIdentity?)
+        case relay
     }
 
     let next: Next
@@ -168,13 +204,10 @@ struct JoinQuestion: Equatable {
     }
 }
 
-/// The builds that testers install will take no request file that brings keys
-/// which nobody compared with a machine (owed release-readiness/t14/10). Off
-/// until the phone can add a relay itself: until then a first mesh with a relay
-/// needs such a file.
+/// A build that can add the relay itself takes no request file that brings keys
+/// which nobody compared with a machine (`CeremonyModel.openFromFile`). In the
+/// other builds a first mesh with a relay still needs such a file.
 enum RequestFileRule {
-    static let refusesNewKeys = false
-
     enum Refusal: Error, LocalizedError, Equatable {
         case addsAMachine
         case changesKeys(String)
@@ -191,10 +224,17 @@ enum RequestFileRule {
         }
     }
 
-    /// Without a member list only an all-new request can sign, and this phone
-    /// cannot make one: it is not refused.
+    /// Without a member list, a missing or a damaged one, only an all-new request
+    /// can sign, and this phone cannot make one: it is not refused, or the phone
+    /// could never sign again. Any other is refused as the signing would. A new
+    /// root has a list, an empty one.
     static func check(_ request: CeremonyRequest, against record: Baseline?) throws {
-        guard let record else { return }
+        guard let record else {
+            guard request.existing.isEmpty else {
+                throw CeremonyError.existingMembersWithoutBaseline
+            }
+            return
+        }
         guard request.new.isEmpty else { throw Refusal.addsAMachine }
         for entry in request.existing {
             guard let member = record.members.first(where: { $0.name == entry.uuid }) else {

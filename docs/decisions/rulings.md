@@ -8087,7 +8087,7 @@ Field meanings:
 
 - **Date:** 2026-11-13
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3544
 - **Question:** When adding the relay, how does the phone learn the Proxenos relay's address and its coordinator's identity?
 - **Decision:** From a constant built into the app for each ring, with a presented file as the manual fallback until an app update follows a relay change. This approves one named edit to the guard script: a clause in `ios/tools/assert-bounded-egress.sh` pinning that file's relay addresses and nothing else, shown to fire. It approves no other guard edit.
 - **Why:** The operator picked the recommended option: a single tap, and no one has to compare a 64-character id by eye. The constant can be taken out in a later build.

@@ -414,4 +414,10 @@ private func expectOrigin(
             record.texts.contains(header) == (origin == words), "\(origin)",
             sourceLocation: sourceLocation)
     }
+    // Only a request made here says what it means for the list before it.
+    let earlier = try #require(
+        drawnTexts(of: Text(verbatim: ApprovalShortCopy.replaces(4)).font(.footnote)).first)
+    #expect(
+        record.texts.contains(earlier) == (words == "Prepared here"),
+        sourceLocation: sourceLocation)
 }
