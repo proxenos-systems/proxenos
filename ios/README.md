@@ -20,8 +20,8 @@ Three pieces, one build order:
   commit body.
 - `tools/test-assert-bounded-egress.sh` — the mutation harness proving that
   tripwire's checks 3 to 7 still fire; CI's `agent-hooks` job runs it.
-- `tools/test-archive-licences.sh` — the table over the licence page and the
-  archive check, against fakes; macOS only, not in CI.
+- `tools/test-archive-licences.sh` — the table over the licence page, the
+  privacy file and the archive check, against fakes; macOS only, not in CI.
 - `tools/simulator-tests.sh` — the app's unit tests on an iOS simulator with
   every environment-gated test armed. CI's `ios` lane runs it; so can you.
 
@@ -57,6 +57,18 @@ targets have Beta configurations too, with their usual bundle ids and no
 flag; the Beta
 scheme runs no tests (a Release-derived configuration cannot build
 `@testable` imports), so the suite runs through `ProxenosRoot`.
+
+The configuration also picks the privacy file that Apple reads
+(`EXCLUDED_SOURCE_FILE_NAMES` leaves the other one out):
+`ProxenosRoot/Privacy/Production/PrivacyInfo.xcprivacy` declares no collected
+data, `Privacy/Beta/PrivacyInfo.xcprivacy` the two types that the subscription
+needs. If a configuration loses that line, the build stops, since both files
+want one place (seen for Release). A unit test compares the production app's
+file with `RelaySales.offered`. No check reads what the beta app's file says:
+`archive.sh` only makes sure that the beta app holds that file. Whoever changes
+it reads it whole. To start a sale in production, change the setting and the
+production app's file together, and the privacy answers in App Store Connect
+when that version goes live.
 
 Product ids are yearly only: `systems.proxenos.relay.yearly` (production)
 and `systems.proxenos.beta.relay.yearly` (beta). The monthly plan is retired
@@ -108,13 +120,15 @@ other than the PBC team's id, `UFJ6SAQ6QR`, on every configuration (so it
 refuses a placeholder, any value that is not a team id, and the personal team
 or any other team). It builds the xcframework, archives, and exports an
 `.ipa` for App Store Connect (`destination export`: it never uploads),
-then writes `archive-record.txt` beside it (ring, scheme, configuration,
+then writes `archive-record.txt` one folder above it (ring, scheme, configuration,
 commit, version and build number, bundle id, Xcode, the `.ipa`'s SHA-256; no
 signing material). Before the export it refuses an archive whose app does not
 carry `NOTICE` and the licence texts this build generated, as files and in its
-Settings page, and it refuses the exported `.ipa` the same way, before the
-record. `ios/tools/archive.sh --check-archive PATH` makes only that check, on an
-`.xcarchive` or an `.ipa`, against what `ios/mesh-cert-ffi/target/` holds now.
+Settings page, and the privacy file of its own app ("Builds and rings"), and it refuses the
+exported `.ipa` the same way, before the record.
+`ios/tools/archive.sh --check-archive PATH` makes only that check, on an
+`.xcarchive` or an `.ipa`: the texts against what `ios/mesh-cert-ffi/target/`
+holds now, `NOTICE` and the privacy file against this checkout's.
 An archive made in Xcode itself is not checked: run that on it. `--print`
 resolves and checks everything and prints the commands without building; it
 reports a team that is not the PBC team's id instead of refusing, so it still

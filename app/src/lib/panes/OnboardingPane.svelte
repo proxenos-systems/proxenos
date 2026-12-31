@@ -19,6 +19,7 @@
     backendsList,
     describeError,
     hostedRegister,
+    hostOs,
     localEngineRegister,
     modelServerLook,
     poolsList,
@@ -35,6 +36,7 @@
     AGENTS_ROUTE,
     CONTEXT_LINE,
     FIRST_MODELS_MS,
+    NO_SANDBOX_REMEDY,
     afterRead,
     hasHostedModel,
     hasLocalModel,
@@ -42,6 +44,7 @@
     isAdded,
     isHosted,
     isModelServer,
+    noSandboxLine,
     noServerLine,
     nothingSaid,
     providerLine,
@@ -65,6 +68,15 @@
       proxdRefresh.loginItem.default_dir &&
       !settings.stateDir,
   );
+  /** The system, `null` until it is known: the steps wait for it, since step 1
+   * is higher on Linux and would move the others. */
+  let os: string | null = $state(null);
+  void hostOs()
+    .catch(() => "")
+    .then((name) => (os = name));
+  /** Why no sandbox can start here. Only a daemon on Linux says it. */
+  const noSandbox = $derived(daemon.status.sandbox_unavailable_reason);
+
   let starting = $state(false);
   let startProblem: string | null = $state(null);
 
@@ -171,6 +183,7 @@
       known.launch,
       localModel,
       hasHostedModel(backends, pools) && (agentsRoute?.allow_hosted ?? false),
+      noSandbox !== null,
     ),
   );
   let routeBusy = $state(false);
@@ -462,6 +475,7 @@
     </ul>
   </PaneLede>
 
+  {#if os !== null}
   <ol class="rail">
   <!-- Step 1: connection -->
   <li class="step" class:done={stepDone[0]} class:now={currentStep === 0}>
@@ -473,9 +487,10 @@
         />
       </h2>
       <!-- One fixed-height state block (no-CLS): connected and disconnected
-           take the same space, and the error line is always reserved, so a
-           failed Connect or a dropped session never moves steps 2-4. -->
-      <div class="step1-state">
+           take the same space, with room for the error line, so a failed
+           Connect or a dropped session never moves step 2. On Linux it also
+           has room for why no sandbox can start. -->
+      <div class="step1-state" class:tall={os === "linux"}>
       {#if daemon.status.connected}
         <p class="ok-line">
           <span class="glyph-ok"><Icon name="done" label="done" /></span> Connected to <span class="mono">proxd</span>
@@ -484,6 +499,12 @@
           {/if}
           as <span class="mono">{daemon.status.user_handle}</span>.
         </p>
+        {#if noSandbox !== null}
+          <!-- The Tab key reaches it, or nobody without a mouse could scroll. -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <p class="muted reason" tabindex="0">{noSandboxLine(noSandbox)}</p>
+          <p class="muted">{NO_SANDBOX_REMEDY}</p>
+        {/if}
       {:else}
         <p class="muted">{first.line}</p>
         {#if first.starts}
@@ -501,7 +522,10 @@
           </button>
         {/if}
       {/if}
-      <p class="error error-slot" title={stepOneError}>{stepOneError}</p>
+      <!-- Empty while the app is connected: the reason takes its place. -->
+      {#if noSandbox === null}
+        <p class="error error-slot" title={stepOneError}>{stepOneError}</p>
+      {/if}
       </div>
     </div>
   </li>
@@ -703,7 +727,7 @@
       </h2>
       <p class="muted" class:unsaid={!ready.said}>{ready.text}</p>
       {#if daemon.status.connected}
-        <p class="muted">{CONTEXT_LINE}</p>
+        <p class="muted" class:unsaid={noSandbox !== null}>{CONTEXT_LINE}</p>
       {/if}
       <div class="row">
         <button
@@ -718,6 +742,7 @@
     </div>
   </li>
   </ol>
+  {/if}
 </div>
 
 <!-- One rail step's marker: a check when done, its number otherwise (the
@@ -849,6 +874,34 @@
   .step1-state {
     display: flow-root;
     min-height: 104px;
+  }
+
+  /* Room for five and a half lines of the reason, so that a longer one is seen
+     to go on: it scrolls. The one for no KVM takes four, measured at the
+     window's 1100 px. */
+  .step1-state.tall {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    height: 188px;
+  }
+
+  .tall > * {
+    flex: none;
+  }
+
+  .tall > .reason {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    /* Room between the letters and the focus frame; the text stays in line. */
+    margin-inline: -6px;
+    padding-inline: 6px;
+  }
+
+  .tall > .error-slot {
+    align-self: stretch;
   }
 
   .body p.beside {

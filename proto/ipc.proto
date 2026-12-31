@@ -484,6 +484,11 @@ message MeshCoordinatorConnProto {
   bytes endpoint_id = 1;
   string origin = 2;   // `static` (config) | `derived` (directory-learned)
   bool connected = 3;  // a live session exists (advisory)
+  // Whether this coordinator holds the member list that the seat has installed,
+  // by its own answer to the seat's last poll (advisory: it compares epochs).
+  // Absent = not known: no session, no recent answer, a newer list there, a refused
+  // fetch, nothing installed, or a daemon from before this field.
+  optional bool has_installed_list = 4;
 }
 
 // The coordinator surface: whether THIS seat serves `proxenos/coord/1`,
@@ -787,7 +792,12 @@ message AuditEntry {
 }
 
 message PingRequest {}
-message PingResponse { string daemon_version = 1; }
+message PingResponse {
+  string daemon_version = 1;
+  // Why no sandbox can start on this computer, as proxd found it when it started.
+  // Absent: one can start, or this proxd does not say.
+  optional string sandbox_unavailable_reason = 2;
+}
 
 message Error {
   string code = 1;

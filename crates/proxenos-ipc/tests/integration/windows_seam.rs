@@ -82,6 +82,7 @@ async fn named_pipe_roundtrip_attributes_client_pid() {
         assert!(req.is_some(), "expected a PingRequest");
         conn.send(&PingResponse {
             daemon_version: "pipe-test".into(),
+            sandbox_unavailable_reason: None,
         })
         .await
         .expect("send PingResponse");
@@ -133,6 +134,7 @@ async fn from_owned_hvsocket_roundtrip_over_tcp_socketpair() {
     server
         .send(&PingResponse {
             daemon_version: "hvsocket-test".into(),
+            sandbox_unavailable_reason: None,
         })
         .await
         .expect("send resp");

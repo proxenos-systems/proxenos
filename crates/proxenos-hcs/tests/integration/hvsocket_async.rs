@@ -140,6 +140,7 @@ async fn connection_from_owned_hvsocket_roundtrip() {
     // Prove the write direction — the guest drains-and-discards until EOF.
     conn.send(&PingResponse {
         daemon_version: "hvsocket-frame".into(),
+        sandbox_unavailable_reason: None,
     })
     .await
     .expect("send PingResponse over AF_HYPERV");

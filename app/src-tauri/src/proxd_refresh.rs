@@ -856,6 +856,7 @@ mod tests {
                     request_id: frame.request_id,
                     body: Some(proto::server_frame::Body::Ping(proto::PingResponse {
                         daemon_version: "0.0.0-stub".into(),
+                        sandbox_unavailable_reason: None,
                     })),
                 };
                 let _ = conn.send(&reply).await;

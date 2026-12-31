@@ -184,7 +184,8 @@ Every connection runs the same sequence; the audit log records the whole arc:
    so a slow answer never reads as `allowed` followed by a cut.
 7. **`network.connection_allowed`** — records the authorizing
    `policy_capability_id`. A connection that gets here after proxd's stop
-   began ends instead, with no answer and no decision row.
+   began, or after proxd has seen its sandbox end, ends instead, with no answer
+   and no decision row.
 8. **Splice** — open the upstream, reply `200 Connection established`, and
    `copy_bidirectional` the two streams.
    - An ordinary destination gets a daemon-side `TcpStream` to exactly the
@@ -215,6 +216,9 @@ Every connection runs the same sequence; the audit log records the whole arc:
      close recording zero bytes (`owed/release-readiness/t13/13`).
    - **proxd's stop ends the connection too**: a live tunnel, or an upstream
      open or a status line still in progress, as an unclean zero-byte close.
+   - **The sandbox's end ends the connection too**, once proxd has seen it: an
+     upstream open or a status line still in progress at once, a live tunnel that
+     is still open 5 s later (`SANDBOX_END_GRACE`), as an unclean zero-byte close.
 9. **`network.connection_closed`** — bytes uploaded/downloaded, duration, and a
    `clean_close` flag, at teardown (including step 8's post-`allowed` 403 or
    502, by failure class (invariants.md §Mesh), the post-`allowed` 403 and a

@@ -458,6 +458,7 @@ fn mesh_status_json(s: &proto::QueryMeshStatusResponse) -> Value {
                 "endpoint_id": hex(&conn.endpoint_id),
                 "origin": conn.origin,
                 "connected": conn.connected,
+                "has_installed_list": conn.has_installed_list,
             })).collect::<Vec<_>>(),
         })
     });
@@ -5943,9 +5944,29 @@ mod pool_discriminant_tests {
                 relay_url: String::new(),
                 advertises_inference: false,
             }],
-            coordinator: None,
+            coordinator: Some(proto::MeshCoordinatorProto {
+                serving: false,
+                served_epoch: 2,
+                connections: [Some(true), Some(false), None]
+                    .map(|has_installed_list| proto::MeshCoordinatorConnProto {
+                        endpoint_id: vec![0x02],
+                        origin: "static".to_string(),
+                        connected: true,
+                        has_installed_list,
+                    })
+                    .to_vec(),
+            }),
         };
         let v = mesh_status_json(&s);
+        let has = |row: usize| &v["coordinator"]["connections"][row]["has_installed_list"];
+        assert_eq!(has(0), true);
+        assert_eq!(has(1), false);
+        let unknown = &v["coordinator"]["connections"][2];
+        assert_eq!(
+            unknown.get("has_installed_list"),
+            Some(&Value::Null),
+            "not known renders null, never false"
+        );
         assert_eq!(v["endpoint_id"], "abcd");
         assert_eq!(v["installed_epoch"], 2);
         assert!(

@@ -13,7 +13,7 @@ of them:
 - **The daemon does not start.** `proxd` tries the machine's password store at every start and stops if that fails. The
   reason is in its own log.
 - **No sandbox can run.** On Linux `proxd` writes one line at its start that names each missing prerequisite. The app shows
-  the reason only when a launch fails (owed `t7/18`).
+  the reason in Setup while it is connected, and when a launch fails.
 - **The app cannot reach the daemon.** Its Status screen shows the error of the last try, and nothing about the cause.
 
 `proxenos-doctor` answers part of this. `probe` tries the password store. `virtualization` says whether the machine can run

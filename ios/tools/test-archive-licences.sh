@@ -2,19 +2,19 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# The table over LLM Root's licence page (owed t13/59): what
-# ios/mesh-cert-ffi/build-ios.sh leaves in Settings.bundle, and what
-# `ios/tools/archive.sh --check-archive` refuses. Registered as panoptest's
+# The table over LLM Root's licence page (owed t13/59) and its privacy file
+# (owed t14/08): what ios/mesh-cert-ffi/build-ios.sh leaves in Settings.bundle,
+# and what `ios/tools/archive.sh --check-archive` refuses. Registered as panoptest's
 # `archive-licences-table` suite.
 #
 # Nothing real is built, archived or signed: the rows run in a scratch
-# repository holding the two scripts, the project file, .gitignore, NOTICE and
-# Root.plist, with fake node, cargo, rustup and xcodebuild on PATH, and judge
+# repository holding the two scripts, the project file, .gitignore, NOTICE,
+# Root.plist and both privacy files, with fake node, cargo, rustup and xcodebuild on PATH, and judge
 # made-up archives and .ipa files. The last rows run archive.sh whole against
 # those fakes. plutil, ditto and PlistBuddy are the system's own, so it runs
 # on macOS only and not in CI, whose script tables run on Linux. That Xcode
-# copies the bundle into a real archive is not tested here; archive.sh refuses
-# the archive if it does not.
+# copies the bundle and the right privacy file into a real archive is not
+# tested here; archive.sh refuses the archive if it does not.
 # One line per row, PASS/FAIL; exit 1 if any row failed.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
@@ -40,9 +40,11 @@ cp ios/mesh-cert-ffi/build-ios.sh "$R/ios/mesh-cert-ffi/"
 cp NOTICE .gitignore "$R/"
 cp ios/ProxenosRoot/ProxenosRoot.xcodeproj/project.pbxproj "$R/ios/ProxenosRoot/ProxenosRoot.xcodeproj/"
 cp ios/ProxenosRoot/ProxenosRoot/Settings.bundle/Root.plist "$BUNDLE/"
+cp -R ios/ProxenosRoot/ProxenosRoot/Privacy "$R/ios/ProxenosRoot/ProxenosRoot/"
 R="$(cd "$R" && pwd -P)"
 BUNDLE="$R/ios/ProxenosRoot/ProxenosRoot/Settings.bundle"
 TEXTS="$R/ios/mesh-cert-ffi/target/THIRD-PARTY-LICENSES.txt"
+PRIVACY="$R/ios/ProxenosRoot/ProxenosRoot/Privacy"
 
 # The generated texts: characters XML must escape, a non-ASCII name, and two
 # newlines at the end, which a careless copy into the page would lose.
@@ -52,8 +54,9 @@ cat >"$T/bin/node" <<'EOF'
 for out in "$@"; do :; done
 printf 'Licences <a@b.example> & "quotes"\nCopyright J\303\266rg\n  indented\n\n' >"$out"
 EOF
-# The XCFramework, the settings archive.sh reads back, the archive (the tree's
-# bundle inside, or none), its export (the same choice), and the version.
+# The XCFramework, the settings archive.sh reads back, the archive of the
+# production app (the tree's bundle inside, or none), its export (the same
+# choice, or the beta app's privacy file), and the version.
 cat >"$T/bin/xcodebuild" <<'EOF'
 #!/usr/bin/env bash
 arg_after() { local want="$1"; shift; while [ "$#" -gt 1 ]; do [ "$1" = "$want" ] && { printf '%s\n' "$2"; return; }; shift; done; }
@@ -70,11 +73,16 @@ case " $* " in
     mkdir -p "$out" "$TMPDIR/payload/Payload"
     cp -R "$(arg_after -archivePath "$@")/$app" "$TMPDIR/payload/Payload/"
     [ "${FAKE_IPA_WITHOUT_TEXTS:-}" != 1 ] || rm -r "$TMPDIR/payload/Payload/ProxenosRoot.app/Settings.bundle"
+    [ "${FAKE_IPA_WITH_BETA_PRIVACY:-}" != 1 ] \
+      || cp ios/ProxenosRoot/ProxenosRoot/Privacy/Beta/PrivacyInfo.xcprivacy "$TMPDIR/payload/Payload/ProxenosRoot.app/"
     ditto -c -k "$TMPDIR/payload" "$out/ProxenosRoot.ipa"
     rm -r "$TMPDIR/payload" ;;
   *" archive "*)
     a="$(arg_after -archivePath "$@")"
     mkdir -p "$a/$app"
+    plutil -create xml1 "$a/$app/Info.plist"
+    plutil -insert CFBundleIdentifier -string systems.proxenos.Root "$a/$app/Info.plist"
+    cp ios/ProxenosRoot/ProxenosRoot/Privacy/Production/PrivacyInfo.xcprivacy "$a/$app/"
     [ "${FAKE_ARCHIVE_WITHOUT_TEXTS:-}" = 1 ] || cp -R ios/ProxenosRoot/ProxenosRoot/Settings.bundle "$a/$app/" ;;
   *) echo "fake xcodebuild: $*" >&2; exit 64 ;;
 esac
@@ -141,13 +149,22 @@ is "both cargo builds go to the target dir the XCFramework is made from" builds_
 
 build >/dev/null 2>&1
 n=0
-# A made-up archive holding the bundle as built, in A.
+# A made-up archive of the production app holding the bundle as built and its
+# own privacy file, in A. archive beta: the beta app, the same way.
 archive() {
   n=$((n + 1))
   A="$T/a-$n.xcarchive"
   APP="$A/Products/Applications/ProxenosRoot.app"
   mkdir -p "$APP"
   cp -R "$BUNDLE" "$APP/"
+  plutil -create xml1 "$APP/Info.plist"
+  if [ "${1:-}" = beta ]; then
+    plutil -insert CFBundleIdentifier -string systems.proxenos.Root.beta "$APP/Info.plist"
+    cp "$PRIVACY/Beta/PrivacyInfo.xcprivacy" "$APP/"
+  else
+    plutil -insert CFBundleIdentifier -string systems.proxenos.Root "$APP/Info.plist"
+    cp "$PRIVACY/Production/PrivacyInfo.xcprivacy" "$APP/"
+  fi
 }
 # The same app as an .ipa, in I.
 ipa() {
@@ -184,6 +201,24 @@ archive; plutil -replace PreferenceSpecifiers.1.FooterText -string short "$APP/S
 row "a page whose texts are cut: refused" 1 "FAIL: $A has no Settings page holding THIRD-PARTY-LICENSES.txt whole *" judge "$A"
 archive; mv "$APP" "$A/Products/Applications/Other.app"
 row "no ProxenosRoot.app: refused" 1 "FAIL: $A holds no ProxenosRoot.app; *" judge "$A"
+archive beta
+row "the beta app with its own privacy file: passes" 0 "archive.sh: $A carries NOTICE and the licence texts, *" judge "$A"
+archive; plutil -convert binary1 "$APP/PrivacyInfo.xcprivacy"
+row "the right privacy file in Apple's binary form: passes" 0 "archive.sh: $A carries NOTICE and the licence texts, *" judge "$A"
+archive; cp "$PRIVACY/Beta/PrivacyInfo.xcprivacy" "$APP/"
+row "the production app with the beta app's privacy file: refused" 1 "FAIL: $A does not carry this app's own privacy file *Privacy/Production/*" judge "$A"
+ipa
+row "the same as an .ipa: refused" 1 "FAIL: $I does not carry this app's own privacy file *; it must not leave the PBC" judge "$I"
+archive beta; cp "$PRIVACY/Production/PrivacyInfo.xcprivacy" "$APP/"
+row "the beta app with the production app's privacy file: refused" 1 "FAIL: $A does not carry this app's own privacy file *Privacy/Beta/*" judge "$A"
+archive; rm "$APP/PrivacyInfo.xcprivacy"
+row "no privacy file: refused" 1 "FAIL: $A does not carry this app's own privacy file *" judge "$A"
+archive; plutil -insert NSPrivacyTrackingDomains.0 -string example.invalid "$APP/PrivacyInfo.xcprivacy"
+row "a privacy file with one entry more: refused" 1 "FAIL: $A does not carry this app's own privacy file *" judge "$A"
+archive; plutil -replace CFBundleIdentifier -string systems.proxenos.Other "$APP/Info.plist"
+row "another bundle id: refused" 1 "FAIL: $A holds an app whose bundle id is neither *" judge "$A"
+archive; rm "$APP/Info.plist"
+row "no bundle id: refused" 1 "FAIL: $A holds an app whose bundle id is neither *" judge "$A"
 row "neither an .xcarchive nor an .ipa: refused" 1 "FAIL: $R/NOTICE is neither an .xcarchive nor an .ipa" judge "$R/NOTICE"
 row "--check-archive with no path: usage" 2 "usage: *" "$R/ios/tools/archive.sh" --check-archive
 archive; rm "$TEXTS"
@@ -208,6 +243,8 @@ FAKE_ARCHIVE_WITHOUT_TEXTS=1 row "an archive without the texts: refused" 1 "FAIL
 is "that refusal came before the export" test ! -e "$T/out-2/export"
 FAKE_IPA_WITHOUT_TEXTS=1 row "an exported .ipa without the texts: refused" 1 "FAIL: *.ipa does not carry this build's licence texts *; do not upload it" whole out-3
 is "that refusal left no record" test ! -e "$T/out-3/archive-record.txt"
+FAKE_IPA_WITH_BETA_PRIVACY=1 row "an exported .ipa with the beta app's privacy file: refused" 1 "FAIL: *.ipa does not carry this app's own privacy file *; do not upload it" whole out-5
+is "that refusal left no record either" test ! -e "$T/out-5/archive-record.txt"
 CARGO_ABOUT=no-such-tool PROXENOS_ALLOW_NO_LICENCES=1 row "an inherited opt-out without the tools: refused at the build" 1 "FAIL: ios/mesh-cert-ffi/build-ios.sh failed" whole out-4
 is "that refusal came before the archive" test -z "$(ls "$T/out-4" 2>/dev/null)"
 

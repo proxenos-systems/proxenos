@@ -33,6 +33,9 @@ pub struct DaemonStatus {
     pub capabilities_issued: Option<u32>,
     /// The daemon socket the session is connected over.
     pub socket_path: Option<String>,
+    /// Why no sandbox can start on this computer, in the daemon's words. `None` also
+    /// where the daemon does not say.
+    pub sandbox_unavailable_reason: Option<String>,
 }
 
 impl DaemonStatus {
@@ -45,6 +48,7 @@ impl DaemonStatus {
             user_handle: None,
             capabilities_issued: None,
             socket_path: None,
+            sandbox_unavailable_reason: None,
         }
     }
 }
@@ -1376,6 +1380,9 @@ pub struct MeshCoordinatorConnView {
     pub origin: String,
     /// A live session exists (advisory).
     pub connected: bool,
+    /// Whether it holds the member list that is installed here, by its own
+    /// answer; `None` = not known, or proxd is an older version.
+    pub has_installed_list: Option<bool>,
 }
 
 /// One relay row of a compose draft (byzantion/6.4): the operator's

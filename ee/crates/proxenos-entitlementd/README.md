@@ -782,9 +782,10 @@ Part A. It is written for the host of its own that the beta ring has had since
 W2 (2026-11-10). For a ring that does share a host, do not follow its A7 and
 A10 as written: A7 replaces the whole Caddyfile and A10 stops Caddy and deletes
 the host, which would take the other ring down. Add and remove only that ring's
-own site block there. On a shared host, too: copy the Caddyfile before each
-edit and run `caddy validate` before the reload; after each start, reload or
-removal check the other ring's `/healthz`; and remove only that ring's stored
+own two site blocks there; A7's first block holds for both rings and stands in
+the file once. On a shared host, too: copy the Caddyfile before each edit and
+run `caddy validate` before the reload; after each start, reload or removal
+check the other ring's `/healthz`; and remove only that ring's stored
 certificate, since the ACME account is shared. Three rules carry over to any
 later ring:
 

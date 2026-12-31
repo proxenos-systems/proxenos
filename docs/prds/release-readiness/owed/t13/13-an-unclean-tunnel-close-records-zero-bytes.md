@@ -31,6 +31,8 @@ Three paths write 0/0:
   also record 0/0 when proxd stops. Before, a plain tunnel still open at the
   stop got no close row. The field is now `shutdown`.*
 - **A mid-stream copy error** on either branch.
+  *Later (2026-12-31): a fourth path. A tunnel that is still open 5 s after proxd has seen
+  its sandbox end is cut, and that close records 0/0 too.*
 
 ## Bounds
 

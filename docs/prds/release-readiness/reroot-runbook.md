@@ -861,7 +861,8 @@ build signs).
 
 **STOP if §3.2 recorded any `revoked_device_uuids`.** This command passes
 every `members[]` uuid as `--existing`, and `members[]` still holds revoked
-certs (§3.2), so a revoked device would be re-minted. Check first:
+certs (§3.2), so the composer refuses the request; one built before owed
+t9/35 was fixed would take the revoked device into it. Check first:
 `jq -e '.revoked_device_uuids | arrays | length' ~/reroot-evidence/dump-old.json`
 — EXPECT `0`; any other answer, or no answer: stop and ask.
 

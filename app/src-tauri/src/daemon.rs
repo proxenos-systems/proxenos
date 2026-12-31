@@ -45,6 +45,9 @@ pub(crate) struct DaemonSession {
     /// selection surface reads/writes, never the default dir blindly.
     state_dir: PathBuf,
     daemon_version: String,
+    /// Why no sandbox can start on the daemon's computer. The daemon looks once, at
+    /// its start, so what it said at connect holds for the session.
+    sandbox_unavailable_reason: Option<String>,
     /// Discovered session capability ids by grant kind (the
     /// test-client's per-call discovery, cached for the session's
     /// lifetime — session-bound caps live exactly as long as we do).
@@ -170,6 +173,7 @@ impl DaemonSession {
             user_handle: Some(self.user_handle.clone()),
             capabilities_issued: Some(self.capabilities_issued),
             socket_path: Some(self.socket_path.display().to_string()),
+            sandbox_unavailable_reason: self.sandbox_unavailable_reason.clone(),
         }
     }
 
@@ -401,6 +405,7 @@ async fn connect_into(
         socket_path,
         state_dir: resolved_state_dir,
         daemon_version: String::new(),
+        sandbox_unavailable_reason: None,
         cap_cache: HashMap::new(),
         transport_failure: None,
     };
@@ -428,6 +433,7 @@ async fn connect_into(
         return Err(AppError::local("io", "unexpected response to Ping"));
     };
     session.daemon_version = ping.daemon_version;
+    session.sandbox_unavailable_reason = ping.sandbox_unavailable_reason;
 
     let status = session.status();
 
@@ -662,6 +668,7 @@ impl DaemonSession {
             socket_path,
             state_dir,
             daemon_version: "0.0.0-stub".into(),
+            sandbox_unavailable_reason: None,
             cap_cache: HashMap::new(),
             transport_failure: None,
         }
@@ -886,6 +893,50 @@ mod tests {
         });
         let conn = Connection::connect(&socket).await.unwrap();
         DaemonSession::over_stub(conn, id, socket, dir.to_path_buf())
+    }
+
+    /// Why no sandbox can start comes with the connect, and a later status still has
+    /// it; a daemon that gives no reason leaves none.
+    #[tokio::test]
+    async fn the_status_says_why_no_sandbox_can_start() {
+        use proto::client_frame::Body as Ask;
+        use proto::server_frame::Body as Answer;
+        for reason in [None, Some("no /dev/kvm".to_string())] {
+            let home = tempfile::tempdir().unwrap();
+            let discovery = home.path().join("socket-path");
+            let listener = proxenos_ipc::Listener::bind(home.path().join("s.sock"), discovery)
+                .await
+                .unwrap();
+            let said = reason.clone();
+            tokio::spawn(async move {
+                let (_peer, mut conn) = listener.accept().await.unwrap();
+                while let Ok(Some(frame)) = conn.recv::<proto::ClientFrame>().await {
+                    let body = match frame.body {
+                        Some(Ask::OpenSession(_)) => {
+                            Answer::OpenSession(proto::OpenSessionResponse::default())
+                        }
+                        _ => Answer::Ping(proto::PingResponse {
+                            daemon_version: "0.0.0-stub".into(),
+                            sandbox_unavailable_reason: said.clone(),
+                        }),
+                    };
+                    let answer = proto::ServerFrame {
+                        request_id: frame.request_id,
+                        body: Some(body),
+                    };
+                    let _ = conn.send(&answer).await;
+                }
+            });
+            let state = DaemonState::default();
+            let folder = Some(home.path().display().to_string());
+            let at_connect = connect_into(&mut *state.lock().await, folder)
+                .await
+                .unwrap();
+            let later = status_of(&state).await.unwrap();
+            assert!(later.connected);
+            assert_eq!(at_connect.sandbox_unavailable_reason, reason);
+            assert_eq!(later.sandbox_unavailable_reason, reason);
+        }
     }
 
     async fn ping(state: &DaemonState) -> AppError {

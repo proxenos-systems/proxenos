@@ -318,6 +318,7 @@ async fn echo_frames(mut framed: IpcConnection) {
             request_id: frame.request_id,
             body: Some(server_frame::Body::Ping(PingResponse {
                 daemon_version: "m11-relay-echo".to_string(),
+                sandbox_unavailable_reason: None,
             })),
         };
         if framed.send(&reply).await.is_err() {

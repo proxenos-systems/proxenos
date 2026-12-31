@@ -419,6 +419,7 @@ async fn h5_run() -> anyhow::Result<bool> {
             request_id: 42,
             body: Some(server_frame::Body::Ping(PingResponse {
                 daemon_version: "spike-0.0.1".to_string(),
+                sandbox_unavailable_reason: None,
             })),
         };
         framed.send(&sf).await?;

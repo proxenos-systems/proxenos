@@ -379,7 +379,8 @@ opened at once on a devbox). On every
 tier, if a client's bytes end while its request runs, the inference door takes the
 client for gone and drops the request, unless the client had sent more bytes after
 that request. An egress tunnel whose client has left can keep its permit for as
-long as its destination stays open and sends nothing. G1 holds inside a booted VM
+long as its destination stays open and sends nothing, at the latest until 5 s after
+proxd has seen the sandbox end. G1 holds inside a booted VM
 on both tiers, the per-request revocation on a connection held from INSIDE the
 guest included (`results/M3.3.jsonl`).
 Windows (HCS) refuses the directive typed at two doors — the guest half

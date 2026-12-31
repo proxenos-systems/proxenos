@@ -810,6 +810,37 @@ async fn a_peer_that_is_not_the_owner_is_refused_unauthenticated() {
     store.close().await;
 }
 
+/// A ping says why no sandbox can start here, in the daemon's words, and leaves the
+/// field out when the daemon gave no reason: absent, not empty.
+#[tokio::test]
+async fn a_ping_carries_the_reason_only_when_there_is_one() {
+    for reason in [None, Some("/dev/kvm does not exist on this host")] {
+        let h = Harness::start().await;
+        if let Some(reason) = reason {
+            h.kernel
+                .sandbox_unavailable_reason
+                .set(reason.into())
+                .unwrap();
+        }
+        let mut conn = h.connect().await;
+        conn.send(&open_session_frame(1)).await.unwrap();
+        let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+        conn.send(&ping_frame(2)).await.unwrap();
+        let frame: proto::ServerFrame =
+            tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+                .await
+                .expect("no response within 5s")
+                .unwrap()
+                .unwrap();
+        let Some(proto::server_frame::Body::Ping(ping)) = frame.body else {
+            panic!("expected Ping, got {:?}", frame.body);
+        };
+        assert_eq!(ping.sandbox_unavailable_reason.as_deref(), reason);
+        drop(conn);
+        h.shutdown().await;
+    }
+}
+
 #[tokio::test]
 async fn session_lifecycle_in_process() {
     let h = Harness::start().await;
@@ -2213,6 +2244,7 @@ async fn query_mesh_status_gates_and_relays_the_report() {
                 endpoint_id: vec![0xcc; 32],
                 origin: "static".to_string(),
                 connected: true,
+                has_installed_list: Some(false),
             }],
         }),
     };

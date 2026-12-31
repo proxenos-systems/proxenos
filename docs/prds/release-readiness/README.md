@@ -1444,7 +1444,11 @@ ADR 0028 decision 21)*; App Review
 purchase path *(2026-12-27: only when relay access is sold. A release that
 sells nothing must offer customers no product and no way to buy one; ADR 0028
 decision 21. Its review notes say that the purchase code is in the app, unused,
-and that the product is not part of the submission)*); privacy nutrition labels; export compliance (H6: the
+and that the product is not part of the submission)*); privacy nutrition labels
+*(2026-12-31: each phone app has its own privacy file, and the production app's
+declares no collected data. When a sale starts there, the setting and that file
+change together, and the answers in App Store Connect when that version goes
+live; `owed/release-readiness/t14/08`)*; export compliance (H6: the
 operator's answers to App Store Connect's questions, before any tester gets a
 build; counsel only if documentation is required or in doubt); the DSA trader
 declaration; **AGPL and the App Store** — every
@@ -2670,6 +2674,8 @@ recorded runs stand.*
     it is); the exact-label rule trusts any profile named `proxd` with
     `flags=(unconfined)`, so a user's own such profile without `userns`
     reads as the shipped one and the hint and caveat stay quiet.
+    *Note (2026-12-31): `t7/18` is fixed: the app shows in Setup why a Linux computer
+    cannot start a sandbox.*
 
 *Close texts (2026-10-21, release-readiness/T7i — the referenced form, as
 T9's block above: the item below is indexed by `results/T7i.jsonl`,
@@ -3858,6 +3864,8 @@ records what shipped and the evidence.)*
       egress tunnel spliced before the refused append stays open, and so do
       the accept loops the entry holds (AVF: control, egress, inference,
       agent; HCS: control, egress, inference), until the stop is observed.
+      (Later, 2026-12-31: unregistering egress now ends the sandbox's open
+      tunnels too, at the latest 5 s after it.)
 
     An observed stop whose row write then fails leaves the row ACTIVE with
     no entry until the next start's reconcile, and the caller reads the bare
