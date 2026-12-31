@@ -4,7 +4,8 @@
 | rr-operator-3600 | 2026-12-30 | Operator: five texts of the relay add say more: what the relay and a second service get, a pointer for a machine that waits, and two error messages; the phone keeps one more small file. [§](#rr-operator-3600--what-the-relay-adds-pages-say-more) |
 | rr-operator-3608 | 2026-12-30 | Operator: the texts on what a relay gets say what the code sends: no ids of removed machines, but the kinds of service that each machine offers. [§](#rr-operator-3608--what-a-relay-gets-as-the-code-sends-it) |
 | rr-operator-3614 | 2026-12-30 | Operator: when the phone holds a signed grant set, the review of a new list made on the phone names it, because that list does not contain it; two join steps, the testers' notice and a closed phase document say more. [§](#rr-operator-3614--a-new-list-does-not-bring-an-older-grant-set) |
-| rr-operator-3629 | 2026-12-30 | Spent. Operator: the phone apps' privacy file names one kind of system call that needs a stated reason, file timestamps, with Apple's reason C617.1, for files inside the app's own container. |
+| rr-operator-3629 | 2026-12-30 | Spent. Operator: the phone apps' privacy file names one kind of system call that needs a stated reason, file timestamps, with Apple's reason C617.1, for files inside the app's own container. It supersedes rr-operator-3156 as far as this entry goes; what the file declares about collected data stays. |
+| rr-operator-3644 | 2026-12-30 | Operator: if the phone's record holds a grant set that it signed, the review of a new list made on the phone says that the list contains none, and names no file; the step that starts the daemon after the two files or the pasted text begins with what to do if `proxd join` asks for something else. [§](#rr-operator-3644--the-review-names-no-grant-set-file) |
 
 ### rr-operator-3544 — LLM Root Beta adds the managed relay
 
@@ -40,8 +41,18 @@
 
 - **Date:** 2026-12-30
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3644
 - **Question:** The review of a new list says that it does not matter if the list before it never reached the machines. That is true for the list of members, not for a grant set that was signed with an earlier list: the new list does not contain it, so a permission that was just taken back could stay in force. May the review say so, and only on a phone that holds such a file? May three other texts say what they left out: that `proxd join` can ask for something else first, that a tester's first list can name no machine of theirs, and that one app now has a relay's name built in?
 - **Decision:** Yes to all four, word for word. The approved sentence stays, and a second text below it names the list and the file. Both steps on the relay's pages that start the daemon begin with what to do if `proxd join` asks for something else. The row on the first member list in `docs/beta/README.md` gets one sentence, and byzantion/phase-1 a dated note.
 - **Why:** What was shown: the fault, each old text beside the new one, and the other way, one longer sentence for everybody, which would tell people without grants about a file that they do not have. The phone cannot see what reached the machines, so the line can appear again at a later list.
 - **Supersedes:** rr-operator-3544, as far as the two sentences that start the daemon go
+
+### rr-operator-3644 — the review names no grant-set file
+
+- **Date:** 2026-12-30
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The second text in the review of a new list named the newest grant set that the phone found, and its list. Three ways to find that set each named one that had been replaced already, in some state of the phone. May the text say the same without a file name or a number? And may the step that starts the daemon after the two files or the pasted text begin with the sentence that the steps on the relay's pages have?
+- **Decision:** Yes to both, word for word. The text now says that the new list contains no grant set, and that the file of the newest one goes to a machine if none got it. It appears if the phone's record holds a grant set that it signed. In "Finish on", the step that starts the daemon after the two files or the pasted text begins with what to do if `proxd join` asks for something else first.
+- **Why:** What was shown: cases in which the text could name a grant set that had been replaced, the new text word for word, and its price: a person has to know which file is the newest. For the two older join texts, the sentence that goes in front of them. The operator gave no reason.
+- **Supersedes:** rr-operator-3614, as far as the text that names the list and the file goes; rr-operator-3354, as far as the step on config.toml in "Finish on" goes, its later form for a mesh with a relay included

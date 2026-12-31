@@ -17,7 +17,7 @@
 
 - **Date:** 2026-12-27
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3629
 - **Question:** The review of #1138 found that the egress rule speaks only of a purchase screen, that no test sees whether the beta app still offers the subscription, and that Apple's privacy file declares data which the production app does not collect without a sale. What changes?
 - **Decision:** The egress bullet names the page without a sale and the second reason for its privacy link, App Review 5.1.1(i). A sentence beside the setting says that no test sees the beta value. The privacy file stays; an owed item settles it together with the answers in App Store Connect before the first submission.
 - **Why:** What was shown: somebody could take the links off the short page, which holds the app's only privacy link. Testers would see a missing purchase page at once. The beta app shares the privacy file and does collect the data; Apple's pages do not say whether declaring too much does harm.
