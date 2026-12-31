@@ -103,4 +103,43 @@ proptest! {
         prop_assert_eq!(&named, &expected);
         prop_assert_eq!(found.len(), named.len(), "each once");
     }
+
+    /// A new directory names whom the same entries would name on a directory or on
+    /// the program, if each entry said something about the object that carries it.
+    #[test]
+    fn a_new_directory_names_whom_a_directory_or_a_program_would(
+        account in sid(),
+        owner in sid(),
+        entries in prop::collection::vec(
+            (prop_oneof![sid(), Just("S-1-3-0".to_string())], any::<u8>(), mask()),
+            0..6,
+        ),
+    ) {
+        let object = |entries: Vec<(String, u8, u32)>| ObjectSecurity {
+            owner_sid: owner.clone(),
+            protected: false,
+            dacl: Some(
+                entries
+                    .into_iter()
+                    .map(|(sid, flags, mask)| DaclEntry::Allow { sid, flags, mask })
+                    .collect(),
+            ),
+        };
+        let effective = object(
+            entries
+                .iter()
+                .filter(|(sid, flags, _)| flags & 0x08 == 0 || sid != "S-1-3-0")
+                .map(|(sid, flags, mask)| (sid.clone(), flags & !0x08, *mask))
+                .collect(),
+        );
+        let names = |object: &ObjectSecurity, step| -> BTreeSet<String> {
+            others_who_can_change(object, step, &account)
+                .iter()
+                .map(|other| format!("{other:?}"))
+                .collect()
+        };
+        let mut expected = names(&effective, ProgramStep::Directory);
+        expected.extend(names(&effective, ProgramStep::Program));
+        prop_assert_eq!(names(&object(entries), ProgramStep::NewDirectory), expected);
+    }
 }

@@ -8,7 +8,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3732
 - **Question:** The helper service runs as LocalSystem from wherever its file was when it was installed. Should the installer copy it to
   a fixed folder, or refuse a folder that ordinary users can change?
 - **Decision:** install-service copies the helper into C:\Program Files\Proxenos and registers that copy.
@@ -33,7 +33,7 @@
 
 - **Date:** 2026-12-21
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3732
 - **Question:** An install that deletes an older C:\Program Files\Proxenos does so as administrator. A user who can change that folder can put
   other files in it, and they are deleted too. Should install-service check the folder more closely, or delete nothing?
 - **Decision:** It deletes nothing. If anything has that name, install-service refuses and says what to do: uninstall the service, move out

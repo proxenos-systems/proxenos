@@ -280,8 +280,9 @@ so a clone and a source build is the way in. Roughly:
    administrator rights: [`vc_redist.x64.exe`](https://aka.ms/vc14/vc_redist.x64.exe) from
    Microsoft, or `winget install --id Microsoft.VCRedist.2015+.x64 -e`. Without it Windows
    does not start them; at the desktop it may show an error that names `VCRUNTIME140.dll`.
-   On Windows, install the helper service once from an
-   elevated prompt (`proxenos-hcs-helper install-service --allow-sid <your user's SID>`)
+   On Windows, install the helper service once from the Command Prompt or PowerShell,
+   started with "Run as administrator" and not from Git Bash, MSYS2 or Cygwin
+   (`proxenos-hcs-helper install-service --allow-sid <your user's SID>`)
    and supply a guest image built on a Linux machine. The command copies the helper to
    `C:\Program Files\Proxenos` and the service runs that copy. Before you run it,
    make sure that other users cannot change the helper you run, its folder or any folder

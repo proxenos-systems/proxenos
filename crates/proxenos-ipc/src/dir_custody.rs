@@ -35,7 +35,8 @@ use crate::LOCAL_SYSTEM_SID;
 pub const BUILTIN_ADMINISTRATORS_SID: &str = "S-1-5-32-544";
 
 /// `CREATOR OWNER`: a placeholder an inheritable ACE names, replaced by the
-/// creating account on each child. Tolerated only by [`state_dir_adoptable`].
+/// creating account on each child. Tolerated by [`state_dir_adoptable`], and by
+/// [`others_who_can_change`] at a [`ProgramStep::NewDirectory`].
 const CREATOR_OWNER_SID: &str = "S-1-3-0";
 
 /// The SDDL a state directory proxd creates (or adopts) is given: owned by
@@ -290,6 +291,9 @@ pub enum ProgramStep {
     Directory,
     /// The program.
     Program,
+    /// A directory that was just made for a program and is still empty. It answers
+    /// for the program too, which inherits from it.
+    NewDirectory,
 }
 
 impl ProgramStep {
@@ -301,6 +305,7 @@ impl ProgramStep {
     /// the program's own directory it counts, because Windows looks there for the
     /// program's DLLs. On the program, writing its attributes counts too: it is not
     /// known to be enough to change what runs, but nobody else needs that right.
+    /// On a new directory, what counts on a directory or on the program counts.
     fn changing_rights(self) -> u32 {
         const ANY: u32 = WRITE_DAC | WRITE_OWNER | GENERIC_ALL | GENERIC_WRITE;
         ANY | match self {
@@ -308,6 +313,9 @@ impl ProgramStep {
             Self::DirectoryAbove => DELETE | FILE_DELETE_CHILD,
             Self::Directory => DELETE | FILE_DELETE_CHILD | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
             Self::Program => DELETE | FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES,
+            Self::NewDirectory => {
+                Self::Directory.changing_rights() | Self::Program.changing_rights()
+            }
         }
     }
 }
@@ -319,8 +327,11 @@ impl ProgramStep {
 /// may. Any other owner is named, because an owner can rewrite the DACL whatever
 /// it says; so is any other SID that an entry allows one of the step's
 /// `changing_rights`, once. A NULL DACL and an entry of a type that is not read
-/// are named too. An inherit-only entry says nothing about the step itself. A
-/// deny entry is ignored, so a grant that one takes back still counts.
+/// are named too. An inherit-only entry says nothing about the step itself, so it
+/// counts at a [`ProgramStep::NewDirectory`] alone, whatever is to inherit it. Not
+/// `CREATOR OWNER`'s there: that names whoever will own the program, and the
+/// caller makes both, so it is the owner looked at here. A deny entry is ignored,
+/// so a grant that one takes back still counts.
 pub fn others_who_can_change(
     security: &ObjectSecurity,
     step: ProgramStep,
@@ -338,7 +349,8 @@ pub fn others_who_can_change(
     for entry in entries {
         let other = match entry {
             DaclEntry::Allow { sid, flags, mask }
-                if flags & INHERIT_ONLY_ACE == 0
+                if (flags & INHERIT_ONLY_ACE == 0
+                    || (step == ProgramStep::NewDirectory && sid != CREATOR_OWNER_SID))
                     && mask & step.changing_rights() != 0
                     && !admitted(sid) =>
             {

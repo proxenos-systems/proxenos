@@ -60,7 +60,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::Context;
-use proxenos_ipc::ProgramStep;
+use proxenos_ipc::{BUILTIN_ADMINISTRATORS_SID, ProgramStep};
 use tokio_util::sync::CancellationToken;
 use windows_service::define_windows_service;
 use windows_service::service::{
@@ -303,20 +303,62 @@ fn refuse_another_file(from: &File, source: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Put a copy of the helper exe, open as `from`, in `folder` and return the
+/// A folder that [`place_helper`] is to make, and what tells it who can change that
+/// folder once it is there, a line for each.
+struct NewFolder<'a> {
+    path: &'a Path,
+    others: &'a dyn Fn(&Path) -> anyhow::Result<Vec<String>>,
+}
+
+impl<'a> NewFolder<'a> {
+    /// An install's folder: nobody but Windows' own accounts may be able to change it,
+    /// or the copy by what the folder hands down to it.
+    /// The caller's own account is not one of them: without elevation it must not be
+    /// able to change what runs as LocalSystem.
+    fn for_install(path: &'a Path) -> Self {
+        Self {
+            path,
+            others: &|new| others_at(new, ProgramStep::NewDirectory, BUILTIN_ADMINISTRATORS_SID),
+        }
+    }
+}
+
+/// Put a copy of the helper exe, open as `from`, in the new `folder` and return the
 /// copy's path. `source` is where it lies; it is not opened again.
 ///
 /// Folder and copy are both made new, so their access lists are what the
-/// folder above hands down, never those of the source or of anything older. No
-/// permission is read. Whatever already has the folder's name is refused and
-/// left alone: this runs as administrator, and a user may be able to change
-/// what is there, so nothing is deleted.
+/// folder above hands down, never those of the source or of anything older. Their
+/// owner is what the process's token says, and that is not always Administrators:
+/// Cygwin's runtime, which Git Bash and MSYS2 have too, sets it to the user, also in
+/// an elevated prompt (read in its sources). An owner can always change the access
+/// list. So once the folder is there, and before the copy, it is looked at; if
+/// somebody else can change it, or the look fails, it is deleted and nothing is
+/// installed.
+///
+/// Whatever already has the folder's name is refused and left alone: this runs as
+/// administrator, and a user may be able to change what is there, so nothing but
+/// the folder made here is deleted, and that only while it is empty. The deletion
+/// goes by name: somebody who can change the new folder may have put another empty
+/// folder or a link in its place, and then that is deleted, but nothing a link leads to.
+///
+/// **Not covered:** somebody who could change the new folder, opened it, or put
+/// something in it, before the look, and has given up every right to it by then.
+/// Nor somebody with rights on Program Files itself that the new folder does not
+/// inherit: they could move the folder away. By default Windows gives such rights
+/// to its own accounts alone.
 ///
 /// If the copy, or a later step of the install, fails, the new folder stays, and
 /// the next install refuses it like any other.
-fn place_helper(mut from: &File, source: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
+fn place_helper(
+    mut from: &File,
+    source: &Path,
+    NewFolder {
+        path: folder,
+        others,
+    }: NewFolder<'_>,
+) -> anyhow::Result<PathBuf> {
     let installed = folder.join(INSTALLED_EXE);
-    // The first write, and the only check: it fails if anything has the name,
+    // The first write, and the only check of the name: it fails if anything has it,
     // a link included, so nothing can change between a look and an act.
     if let Err(e) = std::fs::create_dir(folder) {
         if e.kind() != std::io::ErrorKind::AlreadyExists {
@@ -338,6 +380,26 @@ fn place_helper(mut from: &File, source: &Path, folder: &Path) -> anyhow::Result
             folder.display()
         );
     }
+    let looked = others(folder);
+    if !looked.as_ref().is_ok_and(Vec::is_empty) {
+        let left = match std::fs::remove_dir(folder) {
+            Ok(()) => "Nothing was installed, and the new folder is gone again.".to_owned(),
+            Err(e) => format!("Nothing was installed. Delete the new folder by hand: {e}."),
+        };
+        let others = match looked {
+            Ok(others) => others,
+            Err(e) => anyhow::bail!("{left} The reason: {e:#}."),
+        };
+        anyhow::bail!(
+            "another account may be able to change {}:\n{}\n{left} If this is the account that ran \
+             this command, run install-service from the Command Prompt or PowerShell, started with \
+             \"Run as administrator\": Git Bash, MSYS2 and Cygwin can give new files to your own \
+             account even then, and any program of yours could change the helper. Otherwise, look \
+             at who has rights on Program Files.",
+            folder.display(),
+            others.join("\n")
+        );
+    }
     let mut copy = || -> std::io::Result<()> {
         let mut to = File::create_new(&installed)?;
         std::io::copy(&mut from, &mut to)?;
@@ -353,7 +415,7 @@ fn place_helper(mut from: &File, source: &Path, folder: &Path) -> anyhow::Result
 fn prepare_service(
     name: &str,
     source: &Path,
-    folder: &Path,
+    folder: NewFolder<'_>,
     allow_sid: &str,
     account: &str,
     pipe: Option<&str>,
@@ -390,7 +452,8 @@ fn prepare_service(
 /// `Program Files\Proxenos`, and the service runs that copy: the service starts
 /// as LocalSystem, and by default nobody but an administrator can change a file
 /// there or rename a folder above it (owed release-readiness/t9/20). A folder
-/// that is already there is refused (`place_helper`). The
+/// that is already there is refused, and so is a new one that anybody else could
+/// change (`place_helper`). The
 /// ImagePath is `<the copy> run-service --allow-sid <sid> [--pipe <p>]`, so the
 /// service starts the dispatcher and reads its config from those (reliable)
 /// ImagePath args.
@@ -459,6 +522,7 @@ fn install_service_in(
     let source = std::env::current_exe().context("resolve the helper's own exe path")?;
     let caller = proxenos_hcs::current_user_sid().context("find this account's SID")?;
     let judge = |source: &Path| refuse_if_others_can_change(source, &caller);
+    let folder = NewFolder::for_install(folder);
     let service_info = prepare_service(name, &source, folder, allow_sid, account, pipe, judge)?;
 
     let service = manager
@@ -716,11 +780,7 @@ fn judge_program(
 fn refuse_if_others_can_change(program: &Path, account: &str) -> anyhow::Result<()> {
     let mut found = Vec::new();
     for (path, step) in program_steps(program) {
-        let read = proxenos_ipc::read_object_security_no_link(path)
-            .with_context(|| format!("read who can change {}", path.display()))?;
-        for other in proxenos_ipc::others_who_can_change(read.security(), step, account) {
-            found.push(format!("  {}: {}", path.display(), read.describe(&other)));
-        }
+        found.extend(others_at(path, step, account)?);
     }
     if found.is_empty() {
         return Ok(());
@@ -732,6 +792,19 @@ fn refuse_if_others_can_change(program: &Path, account: &str) -> anyhow::Result<
         program.display(),
         found.join("\n")
     )
+}
+
+/// Who, besides `account` and Windows' own, can change what runs from `path`, one
+/// step of a program's path, a line of a refusal for each
+/// ([`proxenos_ipc::others_who_can_change`]).
+fn others_at(path: &Path, step: ProgramStep, account: &str) -> anyhow::Result<Vec<String>> {
+    let read = proxenos_ipc::read_object_security_no_link(path)
+        .with_context(|| format!("read who can change {}", path.display()))?;
+    let others = proxenos_ipc::others_who_can_change(read.security(), step, account);
+    Ok(others
+        .iter()
+        .map(|other| format!("  {}: {}", path.display(), read.describe(other)))
+        .collect())
 }
 
 /// Every step of `program`, a full path, and what it is. The drive's root comes
@@ -887,11 +960,29 @@ mod tests {
         );
     }
 
+    /// A new folder that passes, whoever can change it: the temp folder's access list
+    /// is the machine's, and what this account makes there may belong to it.
+    fn passes(path: &Path) -> NewFolder<'_> {
+        NewFolder {
+            path,
+            others: &|_| Ok(Vec::new()),
+        }
+    }
+
     /// [`prepare_service`] with the arguments these tests do not vary, and a
     /// judge of the test's own.
     fn prepare_judged(
         source: &Path,
         folder: &Path,
+        judge: impl FnMut(&Path) -> anyhow::Result<()>,
+    ) -> anyhow::Result<ServiceInfo> {
+        prepare_in(source, passes(folder), judge)
+    }
+
+    /// The same with the new folder's look of the test's own.
+    fn prepare_in(
+        source: &Path,
+        folder: NewFolder<'_>,
         judge: impl FnMut(&Path) -> anyhow::Result<()>,
     ) -> anyhow::Result<ServiceInfo> {
         prepare_service(
@@ -1114,7 +1205,7 @@ mod tests {
         let installed = place_helper(
             &File::open(&opened).unwrap(),
             &path,
-            &root.0.join("Proxenos"),
+            passes(&root.0.join("Proxenos")),
         )
         .unwrap();
         assert_eq!(std::fs::read(installed).unwrap(), b"the judged helper");
@@ -1141,6 +1232,156 @@ mod tests {
             assert_only_names_everyone_at(&refusal, opened);
             assert!(!folder.exists(), "{case}");
         }
+    }
+
+    /// What a refusal of the new folder says after its first lines and what became of
+    /// the folder.
+    const ADVICE: &str = " If this is the account that ran this command, run install-service from \
+         the Command Prompt or PowerShell, started with \"Run as administrator\": Git Bash, MSYS2 \
+         and Cygwin can give new files to your own account even then, and any program of yours \
+         could change the helper. Otherwise, look at who has rights on Program Files.";
+
+    /// A new folder that Everyone may change, by an entry that the folder above hands
+    /// down, is deleted again, and no service is described. The look is the
+    /// install's own.
+    #[test]
+    fn a_new_folder_that_another_account_can_change_is_deleted_again() {
+        let (_downloads, source) = download("proxenos-new-folder-source");
+        let root = Folder::new("proxenos-new-folder");
+        let status = Command::new("icacls")
+            .arg(&root.0)
+            .args(["/grant", &format!("*{EVERYONE}:(OI)(CI)F")])
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant");
+        let folder = root.0.join("Proxenos");
+        let refusal = prepare_in(&source, NewFolder::for_install(&folder), |_| Ok(()))
+            .expect_err("refused")
+            .to_string();
+        let place = folder.display();
+        let first = format!("another account may be able to change {place}:\n  {place}: ");
+        assert!(refusal.starts_with(&first), "{refusal}");
+        assert!(refusal.contains(EVERYONE), "{refusal}");
+        let last = format!("\nNothing was installed, and the new folder is gone again.{ADVICE}");
+        assert!(refusal.ends_with(&last), "{refusal}");
+        assert!(!folder.exists());
+    }
+
+    /// An entry for files alone says nothing about the new folder, but the copy would
+    /// inherit it: refused as well, by the install's own look.
+    #[test]
+    fn a_new_folder_that_hands_the_copy_to_another_account_is_deleted_again() {
+        let (_downloads, source) = download("proxenos-new-folder-files-source");
+        let root = Folder::new("proxenos-new-folder-files");
+        let status = Command::new("icacls")
+            .arg(&root.0)
+            .args(["/grant", &format!("*{EVERYONE}:(OI)(IO)F")])
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /grant");
+        let probe = root.0.join("probe");
+        std::fs::create_dir(&probe).unwrap();
+        let read = proxenos_ipc::read_object_security(&probe).unwrap();
+        let flags: Vec<u8> = read
+            .security()
+            .dacl
+            .iter()
+            .flatten()
+            .filter_map(|entry| match entry {
+                proxenos_ipc::DaclEntry::Allow { sid, flags, .. } if sid == EVERYONE => {
+                    Some(*flags)
+                }
+                _ => None,
+            })
+            .collect();
+        // Inherited, for files, and not for the folder itself.
+        assert_eq!(
+            flags,
+            [0x19],
+            "INSTRUMENT: what a new folder here gets for Everyone"
+        );
+        let folder = root.0.join("Proxenos");
+        let refusal = prepare_in(&source, NewFolder::for_install(&folder), |_| Ok(()))
+            .expect_err("refused")
+            .to_string();
+        assert!(refusal.contains(EVERYONE), "{refusal}");
+        assert!(!folder.exists());
+    }
+
+    /// The owner alone is enough: a folder that this account owns is named, though the
+    /// install runs as this account.
+    #[test]
+    fn a_folder_that_the_callers_own_account_owns_is_named() {
+        let root = Folder::new("proxenos-new-folder-owner");
+        let status = Command::new("icacls")
+            .arg(&root.0)
+            .args(["/setowner", &format!("*{}", account())])
+            .status()
+            .expect("INSTRUMENT: icacls runs");
+        assert!(status.success(), "INSTRUMENT: icacls /setowner");
+        let others = (NewFolder::for_install(&root.0).others)(&root.0).unwrap();
+        let owned = format!("  {}: it is owned by ", root.0.display());
+        let owner = others.first().expect("somebody is named");
+        assert!(owner.starts_with(&owned), "{others:?}");
+        assert!(owner.contains(&account()), "{others:?}");
+    }
+
+    /// The other side: the install's look names nobody at a folder that only Windows'
+    /// own accounts can change. Nothing this test makes could show that.
+    #[test]
+    fn a_folder_that_only_windows_can_change_passes_the_installs_look() {
+        let folder = proxenos_ipc::system_dir().unwrap();
+        let others = (NewFolder::for_install(&folder).others)(&folder).unwrap();
+        assert!(others.is_empty(), "{others:?}");
+    }
+
+    /// A look that fails is no yes: the new folder is deleted again, nothing is
+    /// installed, and the reason is kept.
+    #[test]
+    fn a_new_folder_that_cannot_be_looked_at_is_deleted_again() {
+        let (_downloads, source) = download("proxenos-new-folder-unread-source");
+        let root = Folder::new("proxenos-new-folder-unread");
+        let folder = root.0.join("Proxenos");
+        let install = NewFolder {
+            path: &folder,
+            others: &|_| anyhow::bail!("the look failed"),
+        };
+        let failure = prepare_in(&source, install, |_| Ok(()))
+            .expect_err("no look, no service")
+            .to_string();
+        assert_eq!(
+            failure,
+            "Nothing was installed, and the new folder is gone again. The reason: the look failed."
+        );
+        assert!(!folder.exists());
+    }
+
+    /// Only an empty folder is deleted. One that somebody has put something into
+    /// meanwhile stays as it is, and the refusal says so.
+    #[test]
+    fn a_new_folder_that_holds_something_is_not_deleted() {
+        let (_downloads, source) = download("proxenos-new-folder-kept-source");
+        let root = Folder::new("proxenos-new-folder-kept");
+        let folder = root.0.join("Proxenos");
+        let install = NewFolder {
+            path: &folder,
+            others: &|new| {
+                std::fs::write(new.join("theirs"), b"not ours").unwrap();
+                Ok(vec!["  a line".to_owned()])
+            },
+        };
+        let refusal = prepare_in(&source, install, |_| Ok(()))
+            .expect_err("refused")
+            .to_string();
+        let first = format!(
+            "another account may be able to change {}:\n  a line\nNothing was installed. Delete \
+             the new folder by hand: ",
+            folder.display()
+        );
+        assert!(refusal.starts_with(&first), "{refusal}");
+        assert!(refusal.ends_with(ADVICE), "{refusal}");
+        assert_eq!(std::fs::read(folder.join("theirs")).unwrap(), b"not ours");
+        assert!(!folder.join(INSTALLED_EXE).exists());
     }
 
     /// The real install, under a test name and a test folder in Program

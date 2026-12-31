@@ -4034,7 +4034,10 @@ recorded ruling `rr-container-tier-removed-3`.)
   check itself. `install-service` opens the helper at its resolved path, sharing
   reads only, and refuses it when an account other than the caller's, SYSTEM,
   Administrators and TrustedInstaller can change it, its folder or a folder above
-  it; what it then copies is that open file. `install-daemon-task` registers a
+  it; what it then copies is that open file. The folder that it makes for the copy
+  may be changed by SYSTEM, Administrators and TrustedInstaller alone, not by the
+  caller's own account; if anybody else can, or that cannot be read, it deletes that
+  folder again while it is empty and installs nothing. `install-daemon-task` registers a
   `proxd.exe` by its resolved path, and only when no account but the caller's,
   SYSTEM, Administrators and TrustedInstaller can change it, its folder or a folder
   above it. Both refuse a program whose path as given holds a symbolic link, a
