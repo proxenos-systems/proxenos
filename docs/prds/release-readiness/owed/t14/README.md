@@ -18,7 +18,7 @@
 
 **[07](./07-the-fleet-pane-reads-subscribed-for-every-kind-of-relay-access.md)** the Fleet pane reads "subscribed" for every kind of relay access — Owed · defect · low · later-phase.
 
-**[08](./08-apples-privacy-file-declares-data-that-the-production-app-does-not-collect.md)** Apple's privacy file declares data that the production app does not collect — Owed · limitation · later-phase.
+**[08](./08-apples-privacy-file-declares-data-that-the-production-app-does-not-collect.md)** The privacy answer for the production app in App Store Connect is still to be published — Owed · limitation · later-phase.
 
 **[09](./09-the-desktop-app-must-name-the-way-to-subscribe-again-when-a-sale-starts.md)** the desktop app must name the way to subscribe again when a sale starts — Owed · deferred-feature · later-phase.
 
