@@ -547,7 +547,13 @@ fn join_with(
                 write!(
                     out,
                     "{}",
-                    config_lines::refused_beside(&reason, &paths.settings, &config, pair)
+                    config_lines::refused_beside(
+                        &reason,
+                        &paths.settings,
+                        &config,
+                        pair,
+                        typed_pair
+                    )
                 )?;
             } else if no_relay {
                 print_no_relay_lines(state_dir, &set, &endpoint_id, out)?;
@@ -558,7 +564,7 @@ fn join_with(
                         write!(
                             out,
                             "{}",
-                            config_lines::pair_not_saved(&reason, pair, &config)
+                            config_lines::pair_not_saved(&reason, pair, &config, typed_pair)
                         )?;
                     }
                 } else {
@@ -573,7 +579,8 @@ fn join_with(
                         &config,
                         typed,
                         settings::both_rings_in_use(&set, selection),
-                        pair
+                        pair,
+                        typed_pair
                     )
                 )?;
             }

@@ -278,8 +278,15 @@ fn an_unsaved_pair_is_judged_by_the_relays_in_use_whatever_the_reason() {
                 config_lines::Typed::Table,
                 both_rings_in_use(&set, selection),
                 Some(got),
+                config_lines::TypedPair::NoTable,
             ),
-            config_lines::refused_beside(&reason, config, config, Some(got)),
+            config_lines::refused_beside(
+                &reason,
+                config,
+                config,
+                Some(got),
+                config_lines::TypedPair::NoTable,
+            ),
         ] {
             assert!(text.contains("given are not saved"), "{row}: {text}");
             assert_eq!(
@@ -370,7 +377,7 @@ fn a_rings_pair_is_printed_only_where_the_pair_in_force_covers_no_relay_in_use()
             Printed => "are not saved.\n",
             _ => "only one entitlement address at a time",
         };
-        let text = config_lines::pair_not_saved("", got, config);
+        let text = config_lines::pair_not_saved("", got, config, config_lines::TypedPair::NoTable);
         assert!(text.contains(words), "{row}: {text}");
     }
 }
