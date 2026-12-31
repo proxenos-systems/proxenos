@@ -395,7 +395,9 @@ async fn dial_at(key: iroh::SecretKey, at: std::net::SocketAddr) -> String {
 
 /// Carries datagrams between a socket of the test's own and the coordinator,
 /// over one relay connection under a member's key. A dial of the socket
-/// reaches the coordinator by relay, under a key of the dialer's own.
+/// reaches the coordinator by relay, under a key of the dialer's own. What comes
+/// back goes to every socket that has dialed: a datagram does not say for which
+/// it is, and each drops what is not its own.
 pub(crate) struct Carrier {
     pub(crate) at: std::net::SocketAddr,
     _carrying: tokio::task::JoinSet<()>,
@@ -413,14 +415,14 @@ impl Carrier {
         let at = socket.local_addr().expect("rig: the socket's address");
         let mut carrying = tokio::task::JoinSet::new();
         carrying.spawn(async move {
-            let mut dialer = None;
+            let mut dialers = std::collections::BTreeSet::new();
             let mut buf = vec![0u8; 65_535];
             loop {
                 let send = tokio::select! {
                     got = socket.recv_from(&mut buf) => {
                         // Windows answers here for a dialer that has gone.
                         let Ok((n, from)) = got else { continue };
-                        dialer = Some(from);
+                        dialers.insert(from);
                         ClientToRelayMsg::Datagrams {
                             dst_endpoint_id: secret(COORD_SEED).public(),
                             datagrams: Datagrams::from(&buf[..n]),
@@ -428,12 +430,13 @@ impl Carrier {
                     }
                     msg = from_relay.next() => match msg {
                         Some(Ok(RelayToClientMsg::Datagrams { datagrams, .. })) => {
-                            let Some(dialer) = dialer else { continue };
                             let one = datagrams
                                 .segment_size
                                 .map_or(datagrams.contents.len(), |size| size.get().into());
                             for datagram in datagrams.contents.chunks(one.max(1)) {
-                                let _ = socket.send_to(datagram, dialer).await;
+                                for dialer in &dialers {
+                                    let _ = socket.send_to(datagram, dialer).await;
+                                }
                             }
                             continue;
                         }

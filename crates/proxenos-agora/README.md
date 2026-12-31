@@ -260,6 +260,27 @@ means that a list had to wait, found no place to wait in, lost its place to a ne
 one, or that its check broke off, as when the relay stops. A mesh can have one list
 waiting, and it keeps its place in the queue unless a newer one takes it.
 
+**Sessions with the coordinator.** A hosted relay serves 8 of one machine in a
+mesh, 512 of one mesh and 2,048 in all. A new one is always served. Past a number the
+relay closes the oldest one of the same machine in that mesh, of the machine with the
+most in that mesh, or of the mesh with the most on the relay. That machine connects
+again by itself if it is still there; its own journal calls the close a shutdown of
+the coordinator, as when the relay stops. No setting changes the numbers. At debug
+level the journal has a `coord_session_replaced` line when a full mesh or a full box
+closed one. While the box is full, it has a `coord_sessions_at_capacity` line, at most
+once a minute, with the number closed for that since the last such line.
+
+A closed session counts on until its connection is gone. While 8 of one machine in a
+mesh, 64 of one mesh or 256 in all are left, the relay leaves a new connection
+unanswered, and the machine tries again by itself; past the 256, a mesh that has none
+left still gets in. For a connection that comes directly and not by the relay, only the
+256 count. The journal then has a line that starts with `dials left unanswered`, at most
+once a minute, with the number of attempts since the last such line.
+
+A list of 1 MiB takes about 20 round trips to or from a hosted coordinator, and has
+30 seconds: a line slower than about 260 kbit/s does not get it. While a
+mesh has several large lists or directory answers under way, some wait for others.
+
 ## The hosted coordinator's endpoint is replaced
 
 A hosted relay closes its coordinator's endpoint and binds a new one under the

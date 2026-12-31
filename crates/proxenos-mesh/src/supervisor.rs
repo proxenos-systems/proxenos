@@ -24413,6 +24413,10 @@ mod tests {
                 self.set.relayed_meshes(id)
             }
 
+            fn has_room(&self, relay_named: Option<&MeshId>) -> bool {
+                self.set.has_room(relay_named)
+            }
+
             fn keyless_answer(
                 &self,
                 peer: &MeshId,

@@ -35,18 +35,20 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use proxenos_ipc::{
-    ConnSide, ExemptTransport, KeylessAnswer, MembershipView, MeshId, RegistrationExemption,
-    SourceCap,
+    Arrival, ConnSide, ExemptTransport, KeylessAnswer, MembershipView, MeshId,
+    RegistrationExemption, SourceCap,
 };
 use proxenos_mesh::coord_server::{
-    self, CarrierPolicy, CoordInstallSink, CoordSlotResolver, ResolvedSlot,
+    self, CarrierPolicy, CoordInstallSink, CoordSlotResolver, ExchangeRoom, ResolvedSlot,
 };
-use proxenos_mesh::{MeshStartError, TransportKey};
-use proxenos_mesh_cert::AuthorizedSet;
+use proxenos_mesh::{CLOSE_SHUTDOWN, MeshStartError, TransportKey};
+use proxenos_mesh_cert::{AuthorizedSet, root_pub_hash};
+use proxenos_types::hex;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::door::{ENDPOINT_CLOSE_BOUND, close_within};
+use crate::sessions::Session;
 use crate::slots::SlotRegistry;
 use crate::store::AgoraState;
 
@@ -72,6 +74,10 @@ impl MembershipView for SingleMeshAdmission {
     /// One mesh: there is nothing to share out between meshes.
     fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
         Vec::new()
+    }
+
+    fn has_room(&self, _: Option<&MeshId>) -> bool {
+        true
     }
 
     fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
@@ -169,12 +175,15 @@ pub async fn serve(
 /// resolves each connection's slot on its first fetch, via the slot registry
 /// ([`coord_server::serve_conn_routed`]). Used only in `[relay.entitlement]`
 /// mode; the single-mesh persona (seats, non-hosted agora) stays on [`serve`].
+///
+/// It serves a bounded number of sessions (`crate::sessions`). One that has to make
+/// room is dropped wherever it stands: a publish that waits for its turn stays in
+/// its slot's queue without it.
 pub async fn serve_hosted(
     registry: Arc<SlotRegistry>,
     transport: ExemptTransport,
     shutdown: CancellationToken,
 ) {
-    let resolver: Arc<dyn CoordSlotResolver> = Arc::new(RegistryResolver { registry });
     let mut tasks: JoinSet<()> = JoinSet::new();
     loop {
         while let Some(res) = tasks.try_join_next() {
@@ -187,13 +196,38 @@ pub async fn serve_hosted(
         tokio::select! {
             biased;
             _ = shutdown.cancelled() => break,
-            res = transport.accept() => match res {
-                Ok(conn) => {
-                    tasks.spawn(coord_server::serve_conn_routed(
-                        resolver.clone(),
-                        conn,
+            res = transport.accept_with_arrival() => match res {
+                Ok((conn, arrival)) => {
+                    let peer = conn.peer_id();
+                    let (remains, let_in) =
+                        arrival.map(|Arrival { remains, let_in }| (remains, let_in)).unzip();
+                    let still_there = move || remains.as_ref().is_some_and(|r| r.still_there());
+                    let session = registry.sessions().enter(
+                        peer,
+                        registry.relayed_meshes(&peer),
+                        let_in.flatten(),
+                        Arc::new(still_there),
+                    );
+                    let ended = session.ended.clone();
+                    let resolver = Arc::new(SessionResolver {
+                        registry: registry.clone(),
+                        session,
+                    });
+                    let serving = coord_server::serve_conn_routed(
+                        resolver,
+                        conn.clone(),
                         shutdown.child_token(),
-                    ));
+                    );
+                    tasks.spawn(async move {
+                        tokio::select! {
+                            biased;
+                            () = ended.cancelled() => {
+                                conn.close(CLOSE_SHUTDOWN, b"shutdown");
+                                tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+                            }
+                            () = serving => {}
+                        }
+                    });
                 }
                 Err(_) => break,
             },
@@ -212,20 +246,22 @@ pub async fn serve_hosted(
     tracing::debug!(target: "agora", "coord serving stopped (hosted)");
 }
 
-/// Bridges the [`SlotRegistry`] to the shared coord router: resolve a fetch
+/// Bridges the [`SlotRegistry`] to the shared coord router for one session: resolve a fetch
 /// authority claim to its slot (NEVER creating one — creation is the
 /// voucher-verified relay path's), exposing the slot's serving state, its
 /// install sink, and the session admission predicate.
-struct RegistryResolver {
+struct SessionResolver {
     registry: Arc<SlotRegistry>,
+    /// Its place in the count, for as long as it is served.
+    session: Session,
 }
 
-impl CoordSlotResolver for RegistryResolver {
+impl CoordSlotResolver for SessionResolver {
     fn resolve(&self, authority_claim: &[u8]) -> Option<ResolvedSlot> {
         let slot = self.registry.resolve_by_authority(authority_claim)?;
         let warming_secs = self.registry.warming_secs();
         let slack_secs = self.registry.sweep_slack_secs();
-        let admits_slot = slot.clone();
+        let (admits_slot, large_slot) = (slot.clone(), slot.clone());
         Some(ResolvedSlot {
             state: slot.coord_state(),
             sink: slot.clone(), // MeshSlot: CoordInstallSink
@@ -237,6 +273,16 @@ impl CoordSlotResolver for RegistryResolver {
             admits: Arc::new(move |peer: &[u8; 32]| {
                 admits_slot.admits_session(peer, crate::boot::now_unix(), warming_secs, slack_secs)
             }),
+            room: ExchangeRoom {
+                machine: self.session.large.clone(),
+                mesh: slot.exchanges(),
+                all: self.registry.exchanges(),
+            },
+            list_too_large: Arc::new(move || large_slot.list_too_large(crate::boot::now_unix())),
         })
+    }
+
+    fn bound(&self, authority_claim: &[u8]) {
+        self.session.bound(root_pub_hash(authority_claim));
     }
 }

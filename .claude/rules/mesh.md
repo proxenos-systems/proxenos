@@ -55,6 +55,11 @@ only cross-cutting rules.
 - A hosted relay replaces its coordinator's endpoint after 450,000 arrivals, at
   most every 2 minutes, the old one out of the relay first (two 5 s waits, then
   anyway, logged if still held); slots, revocations and relay connections stay.
+- A hosted coordinator serves 8 sessions of a machine in a mesh, 512 of a mesh,
+  2,048 in all; past one the oldest ends. While 8, 64 or 256 closed ones are left,
+  a new dial goes unanswered before its handshake. 4 streams, 64 KiB waiting each way; a
+  request 2 KiB until a fetch has bound it, then 1 MiB and 2 KiB; room for large
+  requests and directory answers: one a machine, 4 MiB a mesh, 32 MiB the box.
 - A mesh endpoint limits each connection, at every bind and rebind: 32 MiB sent
   and not yet read, 100 streams both ways, no one-way stream, no datagram.
 - One member's connections that a seat keeps at a time: 16 stoa, 288 inference

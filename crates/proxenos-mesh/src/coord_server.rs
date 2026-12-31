@@ -32,19 +32,22 @@
 //! own pinned root + policy (H9 — the sink's verify-on-ingest is hygiene).
 
 use std::collections::HashMap;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use prost::Message as _;
 use proxenos_ipc::{MeshConn, MeshId};
 use proxenos_mesh_cert::AuthorizedSet;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio_util::sync::CancellationToken;
 
 use crate::carrier::{CarrierGate, SendAdmission};
 use crate::coord::{
     CoordRequest, CoordResponse, DirectoryAck, DirectoryListing, DirectoryRefused, FetchNewer,
-    FetchNotNewer, FetchRefused, FetchSendMeYours, NodeAddr, Notify, PublishInstalled,
-    PublishRefused, coord_request, coord_response, read_request, write_frame,
+    FetchNotNewer, FetchRefused, FetchSendMeYours, FrameError, MAX_REQUEST_BESIDE_SNAPSHOT,
+    NodeAddr, Notify, PublishInstalled, PublishRefused, coord_request, coord_response,
+    decode_request, encode_frame, read_frame_body, read_frame_len, read_request, skip_frame_body,
+    write_encoded, write_frame,
 };
 use crate::supervisor::{hex, now_unix};
 use crate::{CLOSE_PROTOCOL_ERROR, CLOSE_REVOKED, CLOSE_SHUTDOWN};
@@ -70,7 +73,12 @@ const PHASE1_BIND_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How long one wait on the peer may take before the session is dropped:
 /// reading a request, writing its answer, or pushing a [`Notify`]. Both
-/// [`serve_conn`] and Phase 2 of [`serve_conn_routed`] use it.
+/// [`serve_conn`] and [`serve_conn_routed`] use it, the latter once its session is
+/// bound: from the answer to the binding fetch on.
+///
+/// On a hosted relay's coordinator it holds any wait for room too
+/// ([`ExchangeRoom`]), and there a write returns when all but
+/// `proxenos_ipc::HOSTED_COORDINATOR_WINDOW` of the answer is confirmed.
 ///
 /// Not a policy bound — a liveness one. A `select!` arm's body is not polled by
 /// the select, so an unbounded `read_request`/`write_frame`/`open_stream` inside
@@ -106,9 +114,9 @@ pub const PUBLISH_LIMIT: Duration = Duration::from_secs(13);
 /// into a teardown, and it makes the coord plane's entitlement bound
 /// `sweep_slack_secs + PHASE2_ADMISSION_RECHECK` (the relay plane's bound is
 /// `sweep_slack_secs` alone, since the registry sweep can reach a relay
-/// connection directly). The tick stands still while a request is served, a
-/// publish that waits for its turn included, so a lapse in that time ends the
-/// session only after it.
+/// connection directly). The tick stands still while a request is served, so a
+/// lapse in that time ends the session only after it. A publish that waits for its
+/// turn and a wait for room are part of that.
 ///
 /// A module const rather than config: a configurable value would cost a field
 /// on `ResolvedSlot` and let a tenant-facing knob move a payment bound.
@@ -123,6 +131,13 @@ const PHASE2_ADMISSION_RECHECK: Duration = Duration::from_secs(30);
 const MAX_DIRECTORY_ENTRY_BYTES: usize = 1024;
 // An entry over the limit must still be read, so that its member hears why it is refused.
 const _: () = assert!(crate::coord::MAX_REQUEST_BESIDE_SNAPSHOT >= 2 * MAX_DIRECTORY_ENTRY_BYTES);
+
+/// Bytes of one list that a member publishes to a hosted slot.
+pub const MAX_HOSTED_LIST_BYTES: usize = 1024 * 1024;
+
+/// The largest request that a bound hosted session reads whole: the largest list,
+/// and what may stand beside it.
+const MAX_HOSTED_REQUEST: usize = MAX_HOSTED_LIST_BYTES + MAX_REQUEST_BESIDE_SNAPSHOT;
 
 /// The most service names one directory entry may carry. A count beside the
 /// byte limit, because a short name takes more memory than bytes. A seat
@@ -160,14 +175,15 @@ pub struct InstalledSnapshot {
 pub enum FetchOutcome {
     /// The slot holds a strictly newer snapshot.
     Newer {
-        /// The encoded `SignedSnapshot`.
-        snapshot: Vec<u8>,
+        /// The whole answer, a [`FetchNewer`] frame with its length first. Every
+        /// session that asks for this list sends from this one copy.
+        frame: Arc<Vec<u8>>,
     },
     /// The claim is current.
     NotNewer,
     /// The client is ahead — the reconciliation arm.
     SendMeYours,
-    /// Unknown authority (or a future refusal class).
+    /// Unknown authority, or a list whose answer is larger than a frame.
     Refused {
         /// Operational text.
         reason: String,
@@ -263,6 +279,9 @@ pub struct CoordServerState {
     /// The advisory directory: self-published entries, stored VERBATIM,
     /// pruned to members on every install. Never authorization.
     directory: RwLock<HashMap<[u8; 32], NodeAddr>>,
+    /// The finished answer with the installed list and its epoch, made when it is
+    /// first asked for.
+    newer: Mutex<Option<(u64, Arc<Vec<u8>>)>>,
     /// Install push signal (per-conn notify subscribes here).
     epoch_tx: tokio::sync::watch::Sender<u64>,
 }
@@ -286,6 +305,7 @@ impl CoordServerState {
             authorized,
             installed,
             directory: RwLock::new(HashMap::new()),
+            newer: Mutex::new(None),
             epoch_tx,
         }
     }
@@ -338,14 +358,34 @@ impl CoordServerState {
             .read()
             .unwrap_or_else(PoisonError::into_inner);
         match installed_epoch.cmp(&installed.epoch) {
-            std::cmp::Ordering::Less => FetchOutcome::Newer {
-                snapshot: installed.bytes.clone().unwrap_or_default(),
+            std::cmp::Ordering::Less => match self.newer_frame(&installed) {
+                Ok(frame) => FetchOutcome::Newer { frame },
+                Err(e) => FetchOutcome::Refused {
+                    reason: e.to_string(),
+                },
             },
             std::cmp::Ordering::Equal => FetchOutcome::NotNewer,
             // The client is ahead — every member is a re-feeder (the ZDR
             // stale-restart recovery: ~one poll interval to current).
             std::cmp::Ordering::Greater => FetchOutcome::SendMeYours,
         }
+    }
+
+    /// The answer that carries `installed`, made once for each installed list. The
+    /// caller holds the installed slot, so no install lands in between.
+    fn newer_frame(&self, installed: &InstalledSnapshot) -> Result<Arc<Vec<u8>>, FrameError> {
+        let mut newer = self.newer.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((epoch, frame)) = &*newer
+            && *epoch == installed.epoch
+        {
+            return Ok(frame.clone());
+        }
+        let snapshot = installed.bytes.clone().unwrap_or_default();
+        let frame = Arc::new(encode_frame(&CoordResponse {
+            body: Some(coord_response::Body::Newer(FetchNewer { snapshot })),
+        })?);
+        *newer = Some((installed.epoch, frame.clone()));
+        Ok(frame)
     }
 
     /// Upsert a member's self-published directory entry (about-self
@@ -383,13 +423,18 @@ impl CoordServerState {
     /// here too, because a certificate can lapse with no install to prune it.
     /// Takes the set's lock under the directory's, so a caller holds neither.
     pub fn directory_list(&self) -> Vec<NodeAddr> {
+        self.member_entries(NodeAddr::clone)
+    }
+
+    /// `of` for the entry of each current member.
+    fn member_entries<T>(&self, of: impl Fn(&NodeAddr) -> T) -> Vec<T> {
         let now = now_unix();
         self.directory
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|(id, _)| self.is_member_at(id, now))
-            .map(|(_, entry)| entry.clone())
+            .map(|(_, entry)| of(entry))
             .collect()
     }
 
@@ -398,6 +443,8 @@ impl CoordServerState {
     /// to current members, then push the epoch to live connections.
     pub fn on_installed(&self, epoch: u64) {
         self.prune_directory(epoch);
+        // The last list's answer goes with it; sessions that still send it have it.
+        *self.newer.lock().unwrap_or_else(PoisonError::into_inner) = None;
         // Push signal — receivers (live coord connections) fetch on the
         // SAME path they poll on; push is a latency optimization, never the
         // only path.
@@ -573,11 +620,9 @@ pub async fn serve_conn(
                     conn.close(CLOSE_PROTOCOL_ERROR, b"no-body");
                     break;
                 };
-                let written = tokio::time::timeout(
-                    REQUEST_EXCHANGE_DEADLINE,
-                    write_frame(&mut stream, &response),
-                )
-                .await;
+                let written =
+                    tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, response.write(&mut stream))
+                        .await;
                 match written {
                     Ok(Ok(())) => {}
                     Ok(Err(_)) => {
@@ -613,6 +658,125 @@ pub struct ResolvedSlot {
     /// only the Phase-2 epoch-advance recheck of an already-bound member
     /// closes with `CLOSE_REVOKED`.
     pub admits: Arc<dyn Fn(&MeshId) -> bool + Send + Sync>,
+    /// Room for the session's large requests and its directory answers.
+    pub room: ExchangeRoom,
+    /// Why a list past [`MAX_HOSTED_LIST_BYTES`] is refused. Asked once for each
+    /// such list, whose bytes nobody kept.
+    pub list_too_large: Arc<dyn Fn() -> String + Send + Sync>,
+}
+
+/// Room for a session's large requests while they are read, and for its directory
+/// answers while they are sent, in bytes. Whoever finds none waits, within the
+/// limit of its exchange.
+pub struct ExchangeRoom {
+    /// One place, for all sessions of the machine.
+    pub machine: Arc<Semaphore>,
+    /// The mesh's bytes.
+    pub mesh: Arc<Semaphore>,
+    /// The bytes of the box, over all meshes.
+    pub all: Arc<Semaphore>,
+}
+
+/// What [`ExchangeRoom::take`] gave, back when it is dropped.
+#[must_use = "the room is given back when this is dropped"]
+struct HeldRoom<'a> {
+    _machine: SemaphorePermit<'a>,
+    _mesh: SemaphorePermit<'a>,
+    _all: SemaphorePermit<'a>,
+}
+
+impl ExchangeRoom {
+    /// The machine's place first, then the mesh's room, then the box's: so what
+    /// waits for the box holds no more than its own mesh's room.
+    async fn take(&self, bytes: usize) -> Result<HeldRoom<'_>, FrameError> {
+        let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+        let closed = std::io::Error::other;
+        Ok(HeldRoom {
+            _machine: self.machine.acquire().await.map_err(closed)?,
+            _mesh: self.mesh.acquire_many(bytes).await.map_err(closed)?,
+            _all: self.all.acquire_many(bytes).await.map_err(closed)?,
+        })
+    }
+}
+
+/// What a bound hosted session read.
+enum HostedRequest {
+    Whole(CoordRequest),
+    /// A frame larger than any that is served: nothing of it was kept.
+    ListTooLarge,
+}
+
+/// Read one request of a bound hosted session. A large one has its room before its
+/// buffer is made, and gives it back when it is decoded. One past
+/// [`MAX_HOSTED_REQUEST`] is read to its end all the same, because a seat reads no
+/// answer before it has sent the whole request.
+async fn read_hosted_request<S>(
+    stream: &mut S,
+    room: &ExchangeRoom,
+) -> Result<HostedRequest, FrameError>
+where
+    S: tokio::io::AsyncRead + Unpin + ?Sized,
+{
+    let len = read_frame_len(stream).await?;
+    let bytes = len as usize;
+    if bytes > MAX_HOSTED_REQUEST {
+        skip_frame_body(stream, len).await?;
+        return Ok(HostedRequest::ListTooLarge);
+    }
+    let _room = if bytes > MAX_REQUEST_BESIDE_SNAPSHOT {
+        Some(room.take(bytes).await?)
+    } else {
+        None
+    };
+    let frame = read_frame_body(stream, len).await?;
+    Ok(HostedRequest::Whole(decode_request(&frame)?))
+}
+
+/// Read one request of a hosted session that no slot is bound to yet. A seat
+/// fetches first, and nothing else is served, so a larger frame is not read.
+async fn read_unbound_request<S>(stream: &mut S) -> Result<CoordRequest, FrameError>
+where
+    S: tokio::io::AsyncRead + Unpin + ?Sized,
+{
+    let len = read_frame_len(stream).await?;
+    if len as usize > MAX_REQUEST_BESIDE_SNAPSHOT {
+        return Err(FrameError::TooLargeBeforeFetch { claimed: len });
+    }
+    decode_request(&read_frame_body(stream, len).await?)
+}
+
+/// Answer a directory query of a bound hosted session, with room for the answer
+/// until it is written. `Ok(false)`, and nothing is sent, if the peer is no longer
+/// admitted once there is room.
+async fn send_directory<S>(
+    stream: &mut S,
+    state: &CoordServerState,
+    room: &ExchangeRoom,
+    admitted: impl Fn() -> bool,
+) -> Result<bool, FrameError>
+where
+    S: tokio::io::AsyncWrite + Unpin + ?Sized,
+{
+    loop {
+        // An entry's tag and length take three bytes at most, the frame's own 16.
+        let entries = state.member_entries(|entry| entry.encoded_len() + 3);
+        let bytes = 16 + entries.iter().sum::<usize>();
+        // A mesh has room for one frame of the largest size. A wait for more would
+        // never end by itself, and would hold up the others of its mesh.
+        let claimed = u32::try_from(bytes).unwrap_or(u32::MAX);
+        if claimed > crate::coord::MAX_FRAME_LEN {
+            return Err(FrameError::TooLarge { claimed });
+        }
+        let _room = room.take(bytes).await?;
+        if !admitted() {
+            return Ok(false);
+        }
+        let frame = encode_frame(&directory_listing(state))?;
+        // Entries that came while this waited: ask for their room too.
+        if frame.len() <= bytes {
+            return write_encoded(stream, &frame).await.map(|()| true);
+        }
+    }
 }
 
 /// Resolve a fetch authority claim to its per-slot [`ResolvedSlot`] — the
@@ -624,6 +788,10 @@ pub struct ResolvedSlot {
 pub trait CoordSlotResolver: Send + Sync {
     /// Resolve `authority_claim` (SEC1 root bytes) to its slot, or `None`.
     fn resolve(&self, authority_claim: &[u8]) -> Option<ResolvedSlot>;
+
+    /// The session is bound to the slot that `authority_claim` resolved to, and
+    /// stays with it.
+    fn bound(&self, authority_claim: &[u8]);
 }
 
 /// Serve one accepted coord connection in HOSTED (multi-slot) mode
@@ -635,9 +803,17 @@ pub trait CoordSlotResolver: Send + Sync {
 /// answered byte-identically to the unknown-authority arm and the session
 /// stays in Phase 1 — no paid-status enumeration oracle (H1). Once bound, the
 /// session serves exactly one authority — a fetch for a different authority is
-/// refused by the bound state's byte-check. The per-request semantics reuse
-/// `dispatch` verbatim, so a slot's isolation is the resolver's routing plus
-/// each slot's own install gate.
+/// refused by the bound state's byte-check. A slot's isolation is the resolver's
+/// routing plus each slot's own install gate.
+///
+/// The per-request semantics are `dispatch`'s, with two requests of a bound session
+/// answered here: a directory query, whose answer waits for room, and a list that is
+/// too large, whose bytes nobody kept.
+///
+/// An unbound session reads small requests only. A bound one waits for room
+/// ([`ExchangeRoom`]) for a large request and for a directory answer. All sessions
+/// send an installed list from one copy. How many sessions there are is the
+/// caller's to bound.
 pub async fn serve_conn_routed(
     resolver: Arc<dyn CoordSlotResolver>,
     conn: Arc<dyn MeshConn>,
@@ -655,8 +831,8 @@ pub async fn serve_conn_routed(
     // The WHOLE phase runs under ONE absolute deadline rather than a select
     // arm, because a select arm does not bound its own body: once
     // `accept_stream` wins, `select!` drops the other branch futures and runs
-    // the handler, so an `await` inside it — `read_request`, a `write_frame`
-    // against a peer that will not read, `dispatch` — parks the deadline and
+    // the handler, so an `await` inside it — `read_unbound_request`, a
+    // `write_frame` against a peer that will not read — parks the deadline and
     // the shutdown arm along with it. A peer that opens one stream and sends
     // three bytes of a length prefix would otherwise sit here for the process
     // lifetime, which is exactly the leak the deadline exists to close.
@@ -671,7 +847,7 @@ pub async fn serve_conn_routed(
                 }
                 res = conn.accept_stream() => {
                     let mut stream = match res { Ok(s) => s, Err(_) => return None };
-                    let request = match read_request(&mut stream).await {
+                    let request = match read_unbound_request(&mut stream).await {
                         Ok(r) => r,
                         Err(e) => {
                             tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
@@ -716,16 +892,8 @@ pub async fn serve_conn_routed(
                                 let _ = write_frame(&mut stream, &fetch_unknown_authority()).await;
                                 continue;
                             }
-                            let by = SendAdmission::agora_exempt();
-                            match dispatch(&rs.state, rs.sink.as_ref(), peer, by, request).await {
-                                Some(r) => {
-                                    if write_frame(&mut stream, &r).await.is_err() {
-                                        return None;
-                                    }
-                                }
-                                None => return None,
-                            }
-                            return Some((rs, rx));
+                            resolver.bound(&claim);
+                            return Some((rs, rx, stream, request));
                         }
                     }
                 }
@@ -733,7 +901,7 @@ pub async fn serve_conn_routed(
         }
     })
     .await;
-    let (bound, mut epoch_rx) = match outcome {
+    let (bound, mut epoch_rx, mut stream, fetch) = match outcome {
         Ok(Some(bound)) => bound,
         Ok(None) => return, // closed inside Phase 1; it logged its own reason
         Err(_elapsed) => {
@@ -745,6 +913,17 @@ pub async fn serve_conn_routed(
             return;
         }
     };
+
+    // The fetch that bound it is answered outside that deadline, which is for a
+    // peer that names no slot: a list on a slow line has the limit that every other
+    // answer has.
+    let fetch = HostedRequest::Whole(fetch);
+    let served = serve_bound(&bound, &conn, &peer, &mut stream, fetch).await;
+    drop(stream);
+    if !served {
+        tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+        return;
+    }
 
     // Phase 2 — bound to one slot. The epoch arm mirrors serve_conn (Notify a
     // survivor, CLOSE_REVOKED a departed peer — the warming→filled squatter);
@@ -805,8 +984,11 @@ pub async fn serve_conn_routed(
                 // session that stalls mid-frame would never be torn down, only
                 // never served. A real client opens the stream and writes the
                 // frame in the same breath.
-                let framed =
-                    tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, read_request(&mut stream)).await;
+                let framed = tokio::time::timeout(
+                    REQUEST_EXCHANGE_DEADLINE,
+                    read_hosted_request(&mut stream, &bound.room),
+                )
+                .await;
                 let request = match framed {
                     Ok(Ok(r)) => r,
                     Ok(Err(e)) => {
@@ -814,35 +996,80 @@ pub async fn serve_conn_routed(
                         break;
                     }
                     Err(_elapsed) => {
-                        tracing::debug!(target: "agora", peer = %hex(&peer), "coord request read timed out");
+                        tracing::debug!(target: "agora", peer = %hex(&peer), "coord request read timed out, any wait for room included");
                         break;
                     }
                 };
-                // Re-check before serving, not only on the tick: between two
-                // ticks a session can lapse, and this is the request that
-                // would have been served for free.
-                if !(bound.admits)(&peer) {
-                    close_revoked(&conn, &peer);
+                if !serve_bound(&bound, &conn, &peer, &mut stream, request).await {
                     break;
-                }
-                let by = SendAdmission::agora_exempt();
-                match dispatch(&bound.state, bound.sink.as_ref(), peer, by, request).await {
-                    Some(r) => {
-                        // Bounded too: a peer that stops reading its own
-                        // response is the same stall wearing a different hat.
-                        let written =
-                            tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, write_frame(&mut stream, &r))
-                                .await;
-                        if !matches!(written, Ok(Ok(()))) {
-                            break;
-                        }
-                    }
-                    None => break,
                 }
             }
         }
     }
     tracing::info!(target: "agora", peer = %hex(&peer), "coord_conn_closed");
+}
+
+/// Answer one request of a bound session. `false`: the session is over.
+async fn serve_bound(
+    bound: &ResolvedSlot,
+    conn: &Arc<dyn MeshConn>,
+    peer: &MeshId,
+    stream: &mut Box<dyn proxenos_ipc::MeshStream>,
+    request: HostedRequest,
+) -> bool {
+    // Re-check before serving, not only on the tick: between two
+    // ticks a session can lapse, and this is the request that
+    // would have been served for free.
+    if !(bound.admits)(peer) {
+        close_revoked(conn, peer);
+        return false;
+    }
+    let answer = match request {
+        HostedRequest::ListTooLarge => {
+            Some(Answer::Message(publish_refused((bound.list_too_large)())))
+        }
+        // Not through `dispatch`: its answer waits for room.
+        HostedRequest::Whole(CoordRequest {
+            body: Some(coord_request::Body::DirQuery(_)),
+        }) => None,
+        HostedRequest::Whole(request) => {
+            let by = SendAdmission::agora_exempt();
+            let sink = bound.sink.as_ref();
+            match dispatch(&bound.state, sink, *peer, by, request).await {
+                Some(answer) => Some(answer),
+                None => return false,
+            }
+        }
+    };
+    // Bounded too: a peer that stops reading its own
+    // response is the same stall wearing a different hat.
+    let written = tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, async {
+        match answer {
+            Some(answer) => answer.write(stream).await.map(|()| true),
+            None => {
+                let admitted = || (bound.admits)(peer);
+                send_directory(stream, &bound.state, &bound.room, admitted).await
+            }
+        }
+    })
+    .await;
+    match written {
+        Ok(Ok(true)) => {}
+        // It lapsed while the answer waited for room.
+        Ok(Ok(false)) => {
+            close_revoked(conn, peer);
+            return false;
+        }
+        Ok(Err(e)) => {
+            tracing::debug!(target: "agora", peer = %hex(peer), error = %e, "coord answer not sent");
+            return false;
+        }
+        Err(_elapsed) => {
+            tracing::debug!(target: "agora", peer = %hex(peer), "coord answer timed out, any wait for room included");
+            return false;
+        }
+    }
+    true
 }
 
 /// Push one epoch advance, and say whether it was written. Best effort: the
@@ -874,11 +1101,45 @@ fn refused_before_fetch(directory: bool) -> CoordResponse {
             })),
         }
     } else {
-        CoordResponse {
-            body: Some(coord_response::Body::PublishRefused(PublishRefused {
-                reason: "publish before fetch".to_string(),
-            })),
-        }
+        publish_refused("publish before fetch".to_string())
+    }
+}
+
+fn publish_refused(reason: String) -> CoordResponse {
+    CoordResponse {
+        body: Some(coord_response::Body::PublishRefused(PublishRefused {
+            reason,
+        })),
+    }
+}
+
+/// The current members' directory entries, as an answer.
+fn directory_listing(state: &CoordServerState) -> CoordResponse {
+    CoordResponse {
+        body: Some(coord_response::Body::Listing(DirectoryListing {
+            entries: state.directory_list(),
+        })),
+    }
+}
+
+/// What [`dispatch`] answers with.
+enum Answer {
+    Message(CoordResponse),
+    /// The installed list's finished frame, which all sessions share.
+    List(Arc<Vec<u8>>),
+}
+
+impl Answer {
+    async fn write<S>(self, stream: &mut S) -> Result<(), FrameError>
+    where
+        S: tokio::io::AsyncWrite + Unpin + ?Sized,
+    {
+        let frame = match self {
+            // The message is gone before the peer is waited for.
+            Self::Message(message) => Arc::new(encode_frame(&message)?),
+            Self::List(frame) => frame,
+        };
+        write_encoded(stream, &frame).await
     }
 }
 
@@ -911,13 +1172,11 @@ async fn dispatch(
     peer: MeshId,
     _by: SendAdmission,
     request: CoordRequest,
-) -> Option<CoordResponse> {
+) -> Option<Answer> {
     let body = match request.body? {
         coord_request::Body::Fetch(f) => {
             match state.fetch(&f.authority_key_sec1, f.installed_epoch) {
-                FetchOutcome::Newer { snapshot } => {
-                    coord_response::Body::Newer(FetchNewer { snapshot })
-                }
+                FetchOutcome::Newer { frame } => return Some(Answer::List(frame)),
                 FetchOutcome::NotNewer => coord_response::Body::NotNewer(FetchNotNewer {}),
                 FetchOutcome::SendMeYours => coord_response::Body::SendMeYours(FetchSendMeYours {}),
                 FetchOutcome::Refused { reason } => {
@@ -948,11 +1207,9 @@ async fn dispatch(
                 Err(reason) => coord_response::Body::DirRefused(DirectoryRefused { reason }),
             },
         },
-        coord_request::Body::DirQuery(_) => coord_response::Body::Listing(DirectoryListing {
-            entries: state.directory_list(),
-        }),
+        coord_request::Body::DirQuery(_) => return Some(Answer::Message(directory_listing(state))),
     };
-    Some(CoordResponse { body: Some(body) })
+    Some(Answer::Message(CoordResponse { body: Some(body) }))
 }
 
 #[cfg(test)]
@@ -1085,6 +1342,9 @@ mod tests {
     impl CoordSlotResolver for NeverResolves {
         fn resolve(&self, _authority_claim: &[u8]) -> Option<ResolvedSlot> {
             panic!("Phase 1 resolves only on a fetch; this connection sent none")
+        }
+        fn bound(&self, _authority_claim: &[u8]) {
+            panic!("nothing was resolved")
         }
     }
 
@@ -1273,8 +1533,15 @@ mod tests {
                 state: self.0.clone(),
                 sink: Arc::new(NoInstalls),
                 admits: Arc::new(|_| true),
+                room: ExchangeRoom {
+                    machine: Arc::new(Semaphore::new(1)),
+                    mesh: Arc::new(Semaphore::new(4 << 20)),
+                    all: Arc::new(Semaphore::new(32 << 20)),
+                },
+                list_too_large: Arc::new(|| "too large".to_string()),
             })
         }
+        fn bound(&self, _authority_claim: &[u8]) {}
     }
 
     /// Run one loop to its end and say how long that took. The outer limit is
@@ -1753,6 +2020,430 @@ mod tests {
             assert_at_the_deadline(took, &format!("opens: {opens}"));
             assert_eq!(conn.closes(), [], "opens: {opens}");
         }
+    }
+
+    /// Says how long a published list was, and installs none.
+    struct SaysHowLong;
+    #[async_trait::async_trait]
+    impl CoordInstallSink for SaysHowLong {
+        async fn publish(&self, _peer: MeshId, bytes: Vec<u8>) -> InstallDisposition {
+            InstallDisposition::Invalid {
+                reason: format!("{} bytes", bytes.len()),
+            }
+        }
+    }
+
+    /// One slot for every authority, with its room in the test's hands.
+    struct SlotWithRoom {
+        state: Arc<CoordServerState>,
+        machine: Arc<Semaphore>,
+        mesh: Arc<Semaphore>,
+        all: Arc<Semaphore>,
+        bound: Mutex<Vec<Vec<u8>>>,
+        admits: Arc<AtomicBool>,
+    }
+
+    /// The room of the slot below, for one large list and not for two.
+    const ROOM: usize = 1_500_000;
+
+    impl SlotWithRoom {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                state: one_member(),
+                machine: Arc::new(Semaphore::new(1)),
+                mesh: Arc::new(Semaphore::new(ROOM)),
+                all: Arc::new(Semaphore::new(ROOM)),
+                bound: Mutex::default(),
+                admits: Arc::new(AtomicBool::new(true)),
+            })
+        }
+
+        /// What is free: the machine's place, the mesh's bytes and the box's.
+        fn free(&self) -> (usize, usize, usize) {
+            let free = |room: &Arc<Semaphore>| room.available_permits();
+            (free(&self.machine), free(&self.mesh), free(&self.all))
+        }
+    }
+
+    impl CoordSlotResolver for SlotWithRoom {
+        fn resolve(&self, _authority_claim: &[u8]) -> Option<ResolvedSlot> {
+            let admits = self.admits.clone();
+            Some(ResolvedSlot {
+                state: self.state.clone(),
+                sink: Arc::new(SaysHowLong),
+                admits: Arc::new(move |_| admits.load(Ordering::Relaxed)),
+                room: ExchangeRoom {
+                    machine: self.machine.clone(),
+                    mesh: self.mesh.clone(),
+                    all: self.all.clone(),
+                },
+                list_too_large: Arc::new(|| "past the limit".to_string()),
+            })
+        }
+        fn bound(&self, authority_claim: &[u8]) {
+            self.bound.lock().unwrap().push(authority_claim.to_vec());
+        }
+    }
+
+    fn list_frame(bytes: usize) -> Vec<u8> {
+        let snapshot = vec![7; bytes];
+        let body = coord_request::Body::Publish(crate::coord::PublishRequest { snapshot });
+        encode_frame(&CoordRequest { body: Some(body) }).unwrap()
+    }
+
+    fn query_frame() -> Vec<u8> {
+        let body = coord_request::Body::DirQuery(crate::coord::DirectoryQuery {});
+        encode_frame(&CoordRequest { body: Some(body) }).unwrap()
+    }
+
+    /// A session on `slot` that has fetched, so that it is bound, and the peer's
+    /// ends of `more` further streams. It ends when `done` is cancelled.
+    async fn bound_session(
+        slot: &Arc<SlotWithRoom>,
+        more: usize,
+        done: &CancellationToken,
+    ) -> (tokio::task::JoinHandle<()>, Vec<tokio::io::DuplexStream>) {
+        let conn = OneStreamConn::new(None, None);
+        let mut theirs = Vec::new();
+        for _ in 0..=more {
+            let (end, ours) = tokio::io::duplex(4096);
+            theirs.push(end);
+            // The connection hands out its last stream first.
+            conn.accepts.lock().unwrap().insert(0, ours);
+        }
+        let task = tokio::spawn(serve_conn_routed(slot.clone(), conn, done.clone()));
+        let mut first = theirs.remove(0);
+        tokio::io::AsyncWriteExt::write_all(&mut first, &fetch_frame().await)
+            .await
+            .unwrap();
+        let _: CoordResponse = read_frame(&mut first).await.unwrap();
+        (task, theirs)
+    }
+
+    /// Why a publish was refused.
+    async fn refusal(stream: &mut tokio::io::DuplexStream) -> String {
+        let answer: CoordResponse = read_frame(stream).await.expect("an answer");
+        match answer.body {
+            Some(coord_response::Body::PublishRefused(refused)) => refused.reason,
+            other => panic!("not a refused publish: {other:?}"),
+        }
+    }
+
+    /// Before its first fetch a session reads no frame over 2 KiB: the claimed
+    /// length is enough to end it, and nothing waits for the rest.
+    #[tokio::test(start_paused = true)]
+    async fn an_unbound_session_ends_at_the_length_of_a_large_request() {
+        for (claimed, waits) in [
+            (MAX_REQUEST_BESIDE_SNAPSHOT, PHASE1_BIND_DEADLINE),
+            (MAX_REQUEST_BESIDE_SNAPSHOT + 1, Duration::ZERO),
+        ] {
+            let (_theirs, ours) = stream_with(&(claimed as u32).to_be_bytes()).await;
+            let conn = OneStreamConn::new(Some(ours), None);
+            let serving = serve_conn_routed(SlotWithRoom::new(), conn, CancellationToken::new());
+            assert_eq!(ends(serving).await, waits, "{claimed}");
+        }
+    }
+
+    /// Up to the largest request a list is read whole, and past it the peer still
+    /// hears why, once it has sent all of it. The session goes on, and no room is
+    /// left taken.
+    #[tokio::test(start_paused = true)]
+    async fn a_list_past_the_limit_is_answered_and_its_session_goes_on() {
+        let slot = SlotWithRoom::new();
+        // The tags and lengths around a list of this size take eight bytes.
+        let largest = MAX_HOSTED_REQUEST - 8;
+        assert_eq!(list_frame(largest).len(), 4 + MAX_HOSTED_REQUEST);
+        let rows = [
+            (100, "100 bytes".to_string()),
+            (largest, format!("{largest} bytes")),
+            (largest + 1, "past the limit".to_string()),
+            (4 * 1024 * 1024 - 100, "past the limit".to_string()),
+            (100, "100 bytes".to_string()),
+        ];
+        let done = CancellationToken::new();
+        let (task, theirs) = bound_session(&slot, rows.len(), &done).await;
+        for ((bytes, says), mut stream) in rows.into_iter().zip(theirs) {
+            tokio::io::AsyncWriteExt::write_all(&mut stream, &list_frame(bytes))
+                .await
+                .unwrap();
+            assert_eq!(refusal(&mut stream).await, says, "{bytes}");
+            assert_eq!(slot.free(), (1, ROOM, ROOM), "{bytes}");
+        }
+        assert_eq!(*slot.bound.lock().unwrap(), [AUTHORITY.to_vec()], "once");
+        done.cancel();
+        task.await.unwrap();
+    }
+
+    /// A large request takes its room before a byte of it is read, and waits for
+    /// it. A small one needs none.
+    #[tokio::test(start_paused = true)]
+    async fn a_large_request_waits_for_its_room() {
+        const LIST: usize = 1_000_000;
+        // Who holds the room: this machine, others of its mesh, or other meshes.
+        for held_by in 0..3 {
+            let slot = SlotWithRoom::new();
+            let done = CancellationToken::new();
+            let (task, theirs) = bound_session(&slot, 2, &done).await;
+            let [mut small, mut large] = <[_; 2]>::try_from(theirs).unwrap();
+            let (room, held) = [
+                (&slot.machine, 1),
+                (&slot.mesh, ROOM - LIST / 2),
+                (&slot.all, ROOM - LIST / 2),
+            ][held_by];
+            let holder = room.clone().acquire_many_owned(held as u32).await.unwrap();
+
+            tokio::io::AsyncWriteExt::write_all(&mut small, &list_frame(100))
+                .await
+                .unwrap();
+            assert_eq!(refusal(&mut small).await, "100 bytes", "{held_by}");
+
+            let frame = list_frame(LIST);
+            let sends = tokio::io::AsyncWriteExt::write_all(&mut large, &frame);
+            tokio::pin!(sends);
+            let wait = REQUEST_EXCHANGE_DEADLINE / 2;
+            assert!(
+                tokio::time::timeout(wait, &mut sends).await.is_err(),
+                "{held_by}: it was read with no room"
+            );
+            drop(holder);
+            sends.await.unwrap();
+            assert_eq!(refusal(&mut large).await, format!("{LIST} bytes"));
+            assert_eq!(slot.free(), (1, ROOM, ROOM), "{held_by}");
+            done.cancel();
+            task.await.unwrap();
+        }
+    }
+
+    /// Each other way out of a large read gives its room back too.
+    #[tokio::test(start_paused = true)]
+    async fn a_large_request_that_is_never_whole_gives_its_room_back() {
+        const LIST: usize = 1_000_000;
+        for row in [
+            "unreadable",
+            "hung up",
+            "deadline",
+            "the session is dropped",
+        ] {
+            let slot = SlotWithRoom::new();
+            let done = CancellationToken::new();
+            let (task, mut theirs) = bound_session(&slot, 1, &done).await;
+            let mut stream = theirs.remove(0);
+            let mut frame = list_frame(LIST);
+            if row == "unreadable" {
+                // No such field type.
+                frame[4] = 0xff;
+            } else {
+                frame.truncate(LIST / 2);
+            }
+            tokio::io::AsyncWriteExt::write_all(&mut stream, &frame)
+                .await
+                .unwrap();
+            if row != "unreadable" {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                let (machine, mesh, all) = slot.free();
+                assert_eq!((machine, mesh), (0, all), "{row}");
+                assert!(mesh < ROOM - LIST, "{row}: {mesh}");
+            }
+            match row {
+                "hung up" => drop(stream),
+                "the session is dropped" => task.abort(),
+                _ => {}
+            }
+            let ended = tokio::time::timeout(2 * REQUEST_EXCHANGE_DEADLINE, task).await;
+            assert!(ended.is_ok(), "{row}: the session goes on");
+            assert_eq!(slot.free(), (1, ROOM, ROOM), "{row}");
+        }
+    }
+
+    /// A directory answer has room of its size until the peer has taken it, and
+    /// waits for that.
+    #[tokio::test(start_paused = true)]
+    async fn a_directory_answer_holds_its_room_until_it_is_sent() {
+        let slot = SlotWithRoom::new();
+        let entry = entry_of(MAX_DIRECTORY_ENTRY_BYTES, 1);
+        slot.state.directory_publish(PEER, entry.clone()).unwrap();
+        let answer = encode_frame(&directory_listing(&slot.state)).unwrap().len();
+        let done = CancellationToken::new();
+        let conn = OneStreamConn::new(None, None);
+        // Room for less than the answer on the way to the peer.
+        let (mut theirs, ours) = tokio::io::duplex(answer / 2);
+        let (mut first, fetch) = stream_with(&fetch_frame().await).await;
+        conn.accepts.lock().unwrap().extend([ours, fetch]);
+        let task = tokio::spawn(serve_conn_routed(slot.clone(), conn, done.clone()));
+        let _: CoordResponse = read_frame(&mut first).await.unwrap();
+
+        let all_but_a_little = slot.mesh.clone().acquire_many_owned(ROOM as u32 - 100);
+        let holder = all_but_a_little.await.unwrap();
+        tokio::io::AsyncWriteExt::write_all(&mut theirs, &query_frame())
+            .await
+            .unwrap();
+        let mut byte = [0];
+        let first_byte = tokio::io::AsyncReadExt::read_exact(&mut theirs, &mut byte);
+        let wait = tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE / 2, first_byte).await;
+        assert!(wait.is_err(), "it was sent with no room");
+        drop(holder);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let (machine, mesh, all) = slot.free();
+        assert_eq!((machine, mesh), (0, all), "half of it is sent");
+        assert!((answer..answer + 32).contains(&(ROOM - mesh)), "{mesh}");
+
+        let listed: CoordResponse = read_frame(&mut theirs).await.unwrap();
+        let entries = vec![entry];
+        let want = coord_response::Body::Listing(DirectoryListing { entries });
+        assert_eq!(listed.body, Some(want));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(slot.free(), (1, ROOM, ROOM));
+        done.cancel();
+        task.await.unwrap();
+    }
+
+    /// The answer to the fetch that binds a session has the limit that every other
+    /// answer has, from the fetch on, and the session does not end as an unbound one.
+    #[tokio::test(start_paused = true)]
+    async fn the_first_answer_has_a_whole_limit_of_its_own() {
+        let slot = SlotWithRoom::new();
+        // More than the way to the peer takes.
+        *slot.state.installed.write().unwrap() = InstalledSnapshot {
+            bytes: Some(vec![7; 10_000]),
+            epoch: 1,
+        };
+        slot.state.on_installed(1);
+        let (mut theirs, ours) = tokio::io::duplex(4096);
+        let conn = OneStreamConn::new(Some(ours), None);
+        let done = CancellationToken::new();
+        let task = tokio::spawn(serve_conn_routed(slot, conn.clone(), done));
+        tokio::time::sleep(PHASE1_BIND_DEADLINE * 2 / 3).await;
+        tokio::io::AsyncWriteExt::write_all(&mut theirs, &fetch_frame().await)
+            .await
+            .unwrap();
+        let took = ends(async { task.await.unwrap() }).await;
+        assert_at_the_deadline(took, "from the fetch on");
+        assert_eq!(conn.closes(), [], "the close of an unbound session");
+    }
+
+    /// A directory answer that the peer does not take gives its room back, whatever
+    /// ends the exchange.
+    #[tokio::test(start_paused = true)]
+    async fn a_directory_answer_that_is_never_taken_gives_its_room_back() {
+        for row in ["deadline", "hung up", "the session is dropped"] {
+            let slot = SlotWithRoom::new();
+            let entry = entry_of(MAX_DIRECTORY_ENTRY_BYTES, 1);
+            slot.state.directory_publish(PEER, entry).unwrap();
+            let conn = OneStreamConn::new(None, None);
+            // Room for less than the answer on the way to the peer.
+            let (mut theirs, ours) = tokio::io::duplex(256);
+            let (mut first, fetch) = stream_with(&fetch_frame().await).await;
+            conn.accepts.lock().unwrap().extend([ours, fetch]);
+            let done = CancellationToken::new();
+            let task = tokio::spawn(serve_conn_routed(slot.clone(), conn, done));
+            let _: CoordResponse = read_frame(&mut first).await.unwrap();
+            tokio::io::AsyncWriteExt::write_all(&mut theirs, &query_frame())
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            let (machine, mesh, all) = slot.free();
+            assert_eq!((machine, mesh), (0, all), "{row}");
+            assert!(mesh < ROOM, "{row}: it takes no room");
+            match row {
+                "hung up" => drop(theirs),
+                "the session is dropped" => task.abort(),
+                _ => {}
+            }
+            let ended = tokio::time::timeout(2 * REQUEST_EXCHANGE_DEADLINE, task).await;
+            assert!(ended.is_ok(), "{row}: the session goes on");
+            assert_eq!(slot.free(), (1, ROOM, ROOM), "{row}");
+        }
+    }
+
+    /// A directory too large for a frame waits for no room: its session ends at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_directory_past_a_frame_waits_for_no_room() {
+        let slot = SlotWithRoom::new();
+        let mut entry = entry_of(MAX_DIRECTORY_ENTRY_BYTES, 1);
+        entry.relay_url = Some("a".repeat(crate::coord::MAX_FRAME_LEN as usize));
+        // Not through `directory_publish`, which refuses an entry of this size.
+        slot.state.directory.write().unwrap().insert(PEER, entry);
+        let done = CancellationToken::new();
+        let (task, mut theirs) = bound_session(&slot, 1, &done).await;
+        tokio::io::AsyncWriteExt::write_all(&mut theirs[0], &query_frame())
+            .await
+            .unwrap();
+        let ended = ends(async { task.await.unwrap() }).await;
+        assert_eq!(ended, Duration::ZERO, "it waited");
+        assert_eq!(slot.free(), (1, ROOM, ROOM));
+    }
+
+    /// A peer that is let in no longer once there is room for its directory answer is
+    /// sent none, and its session ends as for every other removed peer.
+    #[tokio::test(start_paused = true)]
+    async fn a_peer_removed_while_it_waits_for_room_is_sent_no_directory() {
+        let slot = SlotWithRoom::new();
+        let conn = OneStreamConn::new(None, None);
+        let (mut theirs, ours) = tokio::io::duplex(4096);
+        let (mut first, fetch) = stream_with(&fetch_frame().await).await;
+        conn.accepts.lock().unwrap().extend([ours, fetch]);
+        let task = tokio::spawn(serve_conn_routed(
+            slot.clone(),
+            conn.clone(),
+            CancellationToken::new(),
+        ));
+        let _: CoordResponse = read_frame(&mut first).await.unwrap();
+
+        let holder = slot.mesh.clone().acquire_many_owned(ROOM as u32).await;
+        tokio::io::AsyncWriteExt::write_all(&mut theirs, &query_frame())
+            .await
+            .unwrap();
+        // The query is read, and waits.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(slot.free().0, 0, "it has the machine's place");
+        slot.admits.store(false, Ordering::Relaxed);
+        drop(holder);
+        let mut sent = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut theirs, &mut sent)
+            .await
+            .unwrap();
+        assert!(sent.is_empty(), "{} bytes were sent", sent.len());
+        task.await.unwrap();
+        assert_eq!(conn.closes(), [(CLOSE_REVOKED, b"revoked".to_vec())]);
+        assert_eq!(slot.free(), (1, ROOM, ROOM));
+    }
+
+    /// Every fetch of one installed list gets the same copy of its answer, and the
+    /// next list one of its own.
+    #[test]
+    fn an_installed_list_s_answer_is_made_once() {
+        let state = one_member();
+        let install = |epoch: u64, bytes: &[u8]| {
+            *state.installed.write().unwrap() = InstalledSnapshot {
+                bytes: Some(bytes.to_vec()),
+                epoch,
+            };
+            state.on_installed(epoch);
+        };
+        let fetched = || match state.fetch(AUTHORITY, 0) {
+            FetchOutcome::Newer { frame } => frame,
+            other => panic!("not a list: {other:?}"),
+        };
+        let answer = |snapshot: &[u8]| {
+            let snapshot = snapshot.to_vec();
+            let body = coord_response::Body::Newer(FetchNewer { snapshot });
+            encode_frame(&CoordResponse { body: Some(body) }).unwrap()
+        };
+        install(1, b"one");
+        let one = fetched();
+        assert_eq!(*one, answer(b"one"));
+        assert!((0..100).all(|_| Arc::ptr_eq(&one, &fetched())));
+        install(2, b"two");
+        assert_eq!(
+            Arc::strong_count(&one),
+            1,
+            "the state still keeps the old one"
+        );
+        assert_eq!(*fetched(), answer(b"two"));
+        // An install whose hook has not run yet is served all the same.
+        state.installed.write().unwrap().epoch = 3;
+        state.installed.write().unwrap().bytes = Some(b"three".to_vec());
+        assert_eq!(*fetched(), answer(b"three"));
     }
 
     const OTHER: MeshId = [9u8; 32];
