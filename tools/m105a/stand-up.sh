@@ -122,8 +122,8 @@ echo "== agora (relay 127.0.0.1:3340, hosted)"
 echo $! > "$RUN/agora.pid"
 sleep 2
 
-# Each seat gets a PRIVATE TMPDIR so the daemons cannot collide on (or
-# hijack) the default per-uid socket — the selfhost daemon's included.
+# Each seat gets a PRIVATE TMPDIR, so each daemon has a socket of its own. On the
+# default per-uid one, the selfhost daemon's included, a second one does not start.
 echo "== seat A (activates live: fetch -> rebind -> admitted)"
 TMPDIR="$ROOT/seat-a/tmp" RUST_LOG=info,mesh=debug \
   "$BIN/proxd" --state-dir "$ROOT/seat-a" \

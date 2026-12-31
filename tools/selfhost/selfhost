@@ -1318,9 +1318,9 @@ smoke() {
     tmp="$(mktemp -d)"
     info "smoke-testing $(basename "$bin") on 127.0.0.1:$SMOKE_PORT (isolated)..."
     # Isolate the IPC socket too, not just the state dir: proxd's socket path is
-    # $XDG_RUNTIME_DIR/proxenos-<uid>.sock (then $TMPDIR), and Listener::bind
-    # removes-and-rebinds on AddrInUse — so without pinning these to the throwaway
-    # dir the smoke daemon would HIJACK the running daemon's socket. (Mirrors how
+    # $XDG_RUNTIME_DIR/proxenos-<uid>.sock (then $TMPDIR). Without pinning these to
+    # the throwaway dir the smoke daemon would refuse to start beside the running
+    # one, and a build older than that refusal would HIJACK its socket. (Mirrors how
     # cargo-nextest isolates its test daemons.) The smoke runs the default
     # credential backend, as an installed seat does, so it never asks for a
     # test-only one. On an empty state dir only the backend doctor's probe would

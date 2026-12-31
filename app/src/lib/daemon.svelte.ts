@@ -33,7 +33,7 @@ const DISCONNECTED: DaemonStatus = {
 };
 
 /** Said when nobody listens in this app's folder, but somebody does on the
- * socket that all daemons of one user share: one more would knock it out. */
+ * socket that all daemons of one user share: a second one does not start there. */
 export const OTHER_DAEMON =
   "Another Proxenos daemon of yours is running, with a different state folder. Stop it first, or enter its folder in Settings.";
 

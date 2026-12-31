@@ -463,8 +463,9 @@ pub async fn daemon_connect(
 }
 
 /// Whether a daemon listens on the socket path that every daemon of this user
-/// shares, whatever its state dir. A second one takes the path from the first
-/// (`proxenos_ipc::Listener::bind`), so the app starts none beside it. An error
+/// shares, whatever its state dir. A second one refuses to start beside it, and
+/// one from before that refusal takes the path from the first (`future/0020`), so
+/// the app starts none. An error
 /// is no answer: the page then starts none either.
 #[tauri::command]
 pub async fn daemon_socket_taken() -> Result<bool, AppError> {

@@ -79,6 +79,9 @@ mod isolated;
 // The join ceremony's early lock at daemon startup (rr-join-j2-plan-1): a
 // real proxd refuses busy before it reads or prepares anything.
 mod startup_lock_e2e;
+// future/0020: a second proxd with a state directory of its own.
+#[cfg(unix)]
+mod live_socket_e2e;
 // The daemon's log file and its last error, on every platform.
 mod log_file_e2e;
 // The key of the local model port, on every platform.

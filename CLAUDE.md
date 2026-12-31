@@ -157,6 +157,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   refuses any installed root but its own finished join's, and uses default trust
   paths; leave removes only proven join-owned files (`join.toml` by the record's
   mark) and proxd's own kept member list and kept grant set.
+- A starting proxd never takes a Unix socket that answers: it looks before the log and
+  the store and again at the bind, and refuses; what is not a socket is never deleted;
+  at its end it deletes only the socket that it made (`future/0020`).
 - Windows state-dir custody: the state dir and store files (by name), and `config.toml`,
   the join file, the mesh trust chain, `ssh\host-pins` and `http-listen.key` (on the
   read handle) are judged (owner + DACL) before use; only NotFound is absent; a loose

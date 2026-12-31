@@ -57,26 +57,21 @@ async fn second_bind_after_drop_succeeds() {
 }
 
 #[tokio::test]
-async fn stale_socket_recovered_via_retry() {
+async fn a_socket_left_by_an_ended_daemon_is_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let socket_path = dir.path().join("daemon.sock");
     let discovery_path = dir.path().join("socket-path");
 
-    // Simulate a crashed prior daemon: bind, then leak the socket file.
-    let l1 = Listener::bind(socket_path.clone(), discovery_path.clone())
-        .await
-        .unwrap();
-    // Forget the listener so Drop doesn't unlink the socket. After this, the
-    // path on disk still exists (no live process is bound to it).
-    std::mem::forget(l1);
-    assert!(
-        socket_path.exists(),
-        "test setup: stale socket should exist"
-    );
+    // What a killed daemon leaves: the standard library's listener closes
+    // without deleting its file.
+    drop(std::os::unix::net::UnixListener::bind(&socket_path).unwrap());
+    assert!(socket_path.exists(), "INSTRUMENT: the file is left");
 
-    // Fresh bind should EADDRINUSE → unlink → retry → succeed.
     let l2 = Listener::bind(socket_path.clone(), discovery_path.clone())
         .await
-        .expect("bind should recover from a stale socket");
+        .expect("a socket that nothing listens on is replaced");
+    tokio::net::UnixStream::connect(&socket_path)
+        .await
+        .expect("the new listener answers");
     drop(l2);
 }

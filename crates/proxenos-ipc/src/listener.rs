@@ -52,6 +52,8 @@ use crate::peer::{current_uid, verify_uid};
 #[cfg(windows)]
 use crate::pipe_security::PipeSecurity;
 #[cfg(unix)]
+use crate::socket_look::{SocketFile, clear_leftover, socket_file};
+#[cfg(unix)]
 use crate::vsock::AsyncVsockListener;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -711,6 +713,9 @@ pub struct Listener {
     /// [`Listener::socket_path`] and `Drop` cleanup.
     #[cfg(unix)]
     socket_path: Option<PathBuf>,
+    /// The file that the bind made at `socket_path`. `Drop` removes that one only.
+    #[cfg(unix)]
+    socket_file: Option<SocketFile>,
     /// UDS discovery file, removed on drop. None for vsock.
     #[cfg(unix)]
     discovery_path: Option<PathBuf>,
@@ -731,40 +736,39 @@ impl Listener {
     /// Bind a UDS at `socket_path` and write the discovery file at
     /// `discovery_path` containing the absolute socket path.
     ///
-    /// Both files are chmodded to `0600`. On `EADDRINUSE`, attempts a single
-    /// retry after unlinking the stale socket — the caller's daemon-state
-    /// lockfile is what makes that safe.
+    /// Both files are chmodded to `0600`. A socket that an ended daemon left at
+    /// the path is replaced. One that something still listens on is not, nor is a
+    /// file, a folder or a link: the bind refuses and leaves it (`socket_look`,
+    /// `docs/future/0020`). No lock would do instead: two daemons with different
+    /// state directories share this path.
     #[cfg(unix)]
     pub async fn bind(socket_path: PathBuf, discovery_path: PathBuf) -> Result<Self, IpcError> {
         let daemon_uid = current_uid();
         let accept_reserve = AcceptFdReserve::new();
 
-        let inner = match UnixListener::bind(&socket_path) {
-            Ok(l) => l,
-            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                std::fs::remove_file(&socket_path).map_err(|src| IpcError::Bind {
+        clear_leftover(&socket_path).await?;
+        let inner = UnixListener::bind(&socket_path).map_err(|source| {
+            // Somebody took the name since the look: theirs, not to be fought for.
+            if source.kind() == std::io::ErrorKind::AddrInUse {
+                IpcError::SocketChanged {
                     path: socket_path.clone(),
-                    source: src,
-                })?;
-                UnixListener::bind(&socket_path).map_err(|src| IpcError::Bind {
+                }
+            } else {
+                IpcError::Bind {
                     path: socket_path.clone(),
-                    source: src,
-                })?
+                    source,
+                }
             }
-            Err(e) => {
-                return Err(IpcError::Bind {
-                    path: socket_path.clone(),
-                    source: e,
-                });
-            }
-        };
+        })?;
 
         std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(SOCKET_MODE))?;
+        let socket_file = socket_file(&socket_path)?;
         write_discovery_file(&discovery_path, &socket_path)?;
 
         Ok(Self {
             inner: ListenerInner::Unix(inner),
             socket_path: Some(socket_path),
+            socket_file,
             discovery_path: Some(discovery_path),
             daemon_uid,
             vsock_path: None,
@@ -793,6 +797,7 @@ impl Listener {
         Ok(Self {
             inner: ListenerInner::Vsock(inner),
             socket_path: None,
+            socket_file: None,
             discovery_path: None,
             daemon_uid: 0, // unused for vsock; documented in PeerInfo
             vsock_path: Some(PathBuf::from(format!("vsock://{cid}:{port}"))),
@@ -1142,8 +1147,21 @@ impl Drop for Listener {
         // listeners and Windows named pipes have none.
         #[cfg(unix)]
         {
+            // Only the socket this listener made: the name may lead to a
+            // successor's by now. `inner` is still open here, so the file's
+            // number cannot have been given to another socket.
             if let Some(p) = &self.socket_path {
-                let _ = std::fs::remove_file(p);
+                match socket_file(p) {
+                    Ok(None) => {}
+                    Ok(now) if now == self.socket_file => {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    _ => tracing::warn!(
+                        path = %p.display(),
+                        "the daemon's socket path no longer leads to the socket that this \
+                         daemon made; leaving it as it is"
+                    ),
+                }
             }
             if let Some(p) = &self.discovery_path {
                 let _ = std::fs::remove_file(p);

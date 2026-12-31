@@ -14,6 +14,8 @@ mod accept_resilience;
 #[cfg(unix)]
 mod discovery_file;
 #[cfg(unix)]
+mod live_socket;
+#[cfg(unix)]
 mod peer_mismatch;
 #[cfg(unix)]
 mod perms;

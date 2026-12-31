@@ -24,6 +24,29 @@ pub enum IpcError {
         source: std::io::Error,
     },
 
+    /// Something listens on the socket at the given path, so it was not taken
+    /// over (`docs/future/0020`).
+    #[error("another program listens on the socket {path}")]
+    SocketInUse {
+        /// The socket's path.
+        path: PathBuf,
+    },
+
+    /// The socket at the given path became another file while it was looked at, or
+    /// somebody took the path before the bind, so it was not taken over.
+    #[error("the socket {path} changed while it was looked at")]
+    SocketChanged {
+        /// The socket's path.
+        path: PathBuf,
+    },
+
+    /// Something other than a socket is at the socket's path. It was left as it is.
+    #[error("{path} exists and is not a socket")]
+    NotASocket {
+        /// The path.
+        path: PathBuf,
+    },
+
     /// Could not read peer credentials for a connection.
     #[error("peer credential check failed: {0}")]
     PeerCred(#[source] std::io::Error),

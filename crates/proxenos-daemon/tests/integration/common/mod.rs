@@ -652,9 +652,8 @@ impl LiveDaemon {
                 probe_interval_secs.to_string(),
             )
             // Isolate the daemon's socket so concurrent test daemons (and any
-            // live dev daemon) never share one per-uid path and steal it from
-            // each other (AddrInUse -> unlink -> rebind -> deleted on exit;
-            // observed v1.0/8.4, docs/future/0020). `default_socket_path`
+            // live dev daemon) never share one per-uid path, where the second
+            // one refuses to start (docs/future/0020). `default_socket_path`
             // resolves `${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/proxenos-${uid}.sock`
             // — XDG_RUNTIME_DIR takes PRECEDENCE over TMPDIR, so BOTH must point
             // at the per-test state dir or the isolation is silently bypassed on

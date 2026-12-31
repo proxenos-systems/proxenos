@@ -299,6 +299,33 @@ fn busy_or_lock_failure(state_dir: &std::path::Path) -> String {
     )
 }
 
+/// Why the daemon's socket was not taken (`docs/future/0020`), in words that say
+/// what to do. Used by the early look and by the bind.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn socket_refusal(error: proxenos_ipc::IpcError, state_dir: &std::path::Path) -> anyhow::Error {
+    match error {
+        proxenos_ipc::IpcError::SocketInUse { path } => anyhow::anyhow!(
+            "another program listens on the daemon's socket {}. Most likely it is a Proxenos \
+             daemon with another state directory; this one uses {}. This daemon does not start, \
+             because the other one would lose its clients. Stop the other one first.",
+            path.display(),
+            state_dir.display()
+        ),
+        proxenos_ipc::IpcError::SocketChanged { path } => anyhow::anyhow!(
+            "the daemon's socket {} changed while this daemon looked at it, so another daemon \
+             is probably starting or stopping there. This daemon does not start. Try again in a \
+             moment.",
+            path.display()
+        ),
+        proxenos_ipc::IpcError::NotASocket { path } => anyhow::anyhow!(
+            "{} exists and is not a socket, so the daemon cannot listen there. proxd does not \
+             delete it. Remove it, then start proxd again.",
+            path.display()
+        ),
+        error => anyhow::Error::new(error).context("bind IPC listener"),
+    }
+}
+
 async fn daemon_main() -> anyhow::Result<()> {
     // Parse to `ArgMatches` first (not the `Args::parse()` shortcut) so the
     // config layer can see each value's *source* — a flag/env value wins
@@ -349,6 +376,24 @@ async fn daemon_main() -> anyhow::Result<()> {
     // directory's preparation stays inside the store open.
     let early_lock = proxenos_store::EarlyLock::acquire(&state_dir)
         .map_err(|e| anyhow::Error::new(e).context(busy_or_lock_failure(&state_dir)))?;
+
+    // future/0020: a daemon with another state directory holds another lock, but
+    // its socket has this same path. The look comes before the log is up and
+    // before the store opens: launchd or systemd starts a refused daemon again
+    // every few seconds, so a refusal here writes its own words only and touches
+    // no sandbox. The bind, after both, looks again and decides.
+    //
+    // The daemon's listen path is computed ONCE, here: the host agent door is its
+    // sibling, so the door's early refusal below and the listener's bind much
+    // later must name the same path.
+    #[cfg(unix)]
+    let uid = rustix::process::getuid().as_raw();
+    #[cfg(unix)]
+    let socket_path = default_socket_path(uid);
+    #[cfg(unix)]
+    proxenos_ipc::refuse_socket_in_use(&socket_path)
+        .await
+        .map_err(|error| socket_refusal(error, &state_dir))?;
 
     // Layer the config file under the parsed flag/env values. A malformed
     // (or unknown-key) file fails startup here, before tracing is up, so
@@ -448,15 +493,9 @@ async fn daemon_main() -> anyhow::Result<()> {
         launch.ssh_agent_forward_seat.as_ref(),
         mesh_file.is_some(),
     )?;
-    // The daemon's listen path, computed ONCE, here: the host agent door is its
-    // sibling, so the door's early refusal below and the listener's bind much
-    // later must name the same path. On Windows the daemon listens on a named
-    // pipe — no uid, no on-disk socket path — and the door is that pipe's
-    // `-agent` twin, from the same one name.
-    #[cfg(unix)]
-    let uid = rustix::process::getuid().as_raw();
-    #[cfg(unix)]
-    let socket_path = default_socket_path(uid);
+    // On Windows the daemon listens on a named pipe — no uid, no on-disk socket
+    // path — and the host agent door is that pipe's `-agent` twin, from the same
+    // one name.
     #[cfg(windows)]
     let pipe_name = proxenos_ipc::host_pipe_name().context("resolve the daemon's pipe name")?;
     // gortyn/phase-8 review W30: the HOST pipe's held name refuses here,
@@ -1624,7 +1663,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         let discovery_path = state_dir.join("socket-path");
         Listener::bind(socket_path, discovery_path)
             .await
-            .context("bind IPC listener")?
+            .map_err(|error| socket_refusal(error, &state_dir))?
     };
     #[cfg(windows)]
     let listener = Listener::bind_pipe(pipe_name).context("bind IPC named-pipe listener")?;
@@ -3099,6 +3138,70 @@ mod main_rs_code_tests {
         assert!(
             !body[..lock].contains("state_dir.join("),
             "a state-dir path is used before the early lock"
+        );
+    }
+
+    /// future/0020: the look at the daemon's socket comes under the early lock,
+    /// before the log is up (a refused start is repeated every few seconds) and
+    /// before the store opens and the sandboxes are reconciled.
+    #[test]
+    fn main_looks_at_the_socket_before_the_log_and_the_store() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
+        let body = &body[..body.find("\n}\n").expect("daemon_main closes")];
+        let at = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("daemon_main lacks `{needle}`"))
+        };
+        let look = at("proxenos_ipc::refuse_socket_in_use(&socket_path)");
+        assert!(at("EarlyLock::acquire(&state_dir)") < look);
+        assert!(look < at("config::load(&state_dir)"));
+        assert!(look < at("tracing_subscriber::fmt()"));
+        assert!(look < at("Store::open_prepared(early_lock)"));
+        assert!(look < at(".reconcile_at_startup()"));
+        assert!(look < at("Listener::bind(socket_path, discovery_path)"));
+    }
+
+    /// The refusal names the socket and this daemon's state directory, and says
+    /// what to do; any other error keeps its cause.
+    #[test]
+    fn a_socket_refusal_says_what_to_do() {
+        use proxenos_ipc::IpcError;
+        let words = |error| {
+            let state_dir = std::path::Path::new("/state");
+            format!("{:#}", super::socket_refusal(error, state_dir))
+        };
+        let path = std::path::PathBuf::from("/run/proxenos-1.sock");
+        let in_use = words(IpcError::SocketInUse { path: path.clone() });
+        for part in [
+            "/run/proxenos-1.sock",
+            "/state",
+            "Stop the other one first.",
+        ] {
+            assert!(in_use.contains(part), "{part}: {in_use}");
+        }
+        // On Linux two daemons with a runtime directory each hold two locks for the
+        // one slice their micro-VMs share, so that is no way out.
+        assert!(!in_use.contains("XDG_RUNTIME_DIR"), "{in_use}");
+        let changed = words(IpcError::SocketChanged { path: path.clone() });
+        assert!(
+            changed.contains("/run/proxenos-1.sock changed while this daemon looked at it")
+                && changed.contains("Try again in a moment"),
+            "{changed}"
+        );
+        let not_a_socket = words(IpcError::NotASocket { path: path.clone() });
+        assert!(
+            not_a_socket.contains("/run/proxenos-1.sock exists and is not a socket")
+                && not_a_socket.contains("Remove it"),
+            "{not_a_socket}"
+        );
+        let other = words(IpcError::Bind {
+            path,
+            source: std::io::Error::other("the cause"),
+        });
+        assert!(
+            other.contains("bind IPC listener") && other.contains("the cause"),
+            "{other}"
         );
     }
 

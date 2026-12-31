@@ -5,7 +5,7 @@
 # The re-root's loopback rehearsal (release-readiness R4; the re-root
 # runbook §Rehearsal). Everything on 127.0.0.1, in a fresh scratch dir,
 # with the rig's OWN processes only (it never touches a selfhost seat: each
-# daemon gets a private TMPDIR / XDG_RUNTIME_DIR, so no socket is stolen).
+# daemon gets a private TMPDIR / XDG_RUNTIME_DIR, so none meets the seat's).
 #
 #   tools/reroot/rehearse-loopback.sh [--slow]   # needs a built workspace:
 #     cargo build -p proxenos-daemon -p proxenos-agora -p proxenos-test-client

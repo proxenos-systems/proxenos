@@ -156,10 +156,10 @@ default state dir, while the login service keeps failing beside it, counts as
 the service's: the refresh restarts the service, and the old daemon stays
 connected. On Linux that refresh also copies the bundled set over the installed
 one, which may be newer: only the connected daemon's version is compared. And
-all of a user's daemons share one default socket path, and the last one started
-takes it. The app tells them apart by the state dir it connected through, so
-another state dir's daemon that took the socket counts as the login service's
-when the app reached it through the default state dir. Known limit
+all of a user's daemons share one default socket path. The app tells them apart
+by the state dir it connected through, so another state dir's daemon that holds
+the socket counts as the login service's when the app reached it through the
+default state dir. Known limit
 (a recorded residual, operator ruling 2026-10-15): a STOPPED installed set
 that cannot start or connect has no in-app recovery — the toggle will not
 copy over it and Refresh is offered only to a connected daemon. The manual
@@ -251,11 +251,12 @@ a no-op on Linux), and keeps the same `update → smoke → swap → restart →
 auto-rollback` + LKG/`promote`/`rollback` shape over `systemctl --user`. The
 units are distinct, but the dogfood daemon and the app login-item still share the
 per-user IPC socket (`$XDG_RUNTIME_DIR/proxenos-<uid>.sock`) and `:8645` — run one
-or the other. `cargo-nextest` is unaffected: its test daemons isolate
+or the other. The second one to start refuses while the first one answers on the
+socket, and systemd tries it again. `cargo-nextest` is unaffected: its test daemons isolate
 `XDG_RUNTIME_DIR` to a tempdir and use `--backend memory` (no socket, no `:8645`,
 no keychain). The dogfood `smoke` isolates the same socket and uses a throwaway
-port, so it can never hijack the running daemon's socket (`Listener::bind`
-removes-and-rebinds on `AddrInUse`). It runs the default credential backend
+port, so it does not meet the running daemon's socket, where it would refuse to
+start. It runs the default credential backend
 with the backend doctor skipped, and its throwaway state dir holds no
 credential, so it makes no keychain call either.
 Full enumeration: `tools/selfhost/README.md` → "Test isolation".
