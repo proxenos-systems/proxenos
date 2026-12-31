@@ -776,14 +776,11 @@ pub(crate) enum Event {
     /// what ratchets the relay's per-slot entitlement horizon.
     SetRelayAuth { token: Option<String> },
     /// The ordered executor finished a [`RelayOp::Rebind`] (byzantion/10.5a
-    /// as-built): on `ok` the loop records the credential the fresh endpoint
-    /// was bound with and whether it carries a relay posture. Failure leaves
-    /// `relay_auth_bound` standing so the next gated deny retries.
-    RelayRebound {
-        token: Option<String>,
-        relay_bound: bool,
-        ok: bool,
-    },
+    /// as-built): on `ok` the loop goes on with what the fresh endpoint may have
+    /// presented and whether it carries a relay posture, and it forgets the old
+    /// endpoint's gates. Failure leaves the old endpoint's record standing, so the
+    /// next gated deny retries.
+    RelayRebound { relay_bound: bool, ok: bool },
     /// The daemon's grant-set install gate landed a strictly-newer set
     /// (gortyn/1.1 Chunk D — the daemon's [`crate::GrantSweepClient`] sends
     /// these): the loop sweeps IMMEDIATELY, the snapshot-install parity ADR
@@ -1027,9 +1024,10 @@ pub struct RelayAuthClient {
 
 impl RelayAuthClient {
     /// Install `token` as the seat's relay credential and cycle live managed
-    /// relays so it is re-presented. `None` clears it (the cache was found
-    /// unusable) — connections drop back to unauthenticated and the relay
-    /// answers with its typed `entitlement:` deny, which is the honest state.
+    /// relays so it is re-presented. `None` clears it (the service declines the
+    /// mesh, or the cache was found unusable): a relay actor made from here on
+    /// presents none, and a managed relay answers it with its typed
+    /// `entitlement:` deny. A living one goes on presenting what it was made with.
     pub async fn set(&self, token: Option<String>) {
         let _ = self.tx.send(Event::SetRelayAuth { token }).await;
     }
@@ -1422,10 +1420,11 @@ pub(crate) struct RelayHealth {
     /// snapshot, warming contention) must never be rendered as a billing
     /// problem.
     pub(crate) gated: bool,
-    /// The relay's refusal text verbatim, empty when connected. UNTRUSTED
-    /// (hardening H8): a semi-trusted BYO relay operator authors it, so the
-    /// display layer bounds and classifies it — this crate passes it through
-    /// unaltered and asserts nothing about it.
+    /// Why the relay is not connected, empty when it is: the relay's refusal
+    /// text, or this seat's own error when nothing was refused. UNTRUSTED (the
+    /// phase-10 PRD's hardening H8): a semi-trusted BYO relay operator authors a
+    /// refusal, so it is cut at [`GATE_REASON_MAX`] here and the display layer
+    /// bounds and classifies it again.
     pub(crate) gate_reason: String,
     /// The cached voucher's tier, 0 = none cached / not a managed relay.
     pub(crate) tier: u32,
@@ -1450,7 +1449,7 @@ pub(crate) enum DenyClass {
 
 /// Upper bound on a stored `gate_reason`. The relay authors this text, so it
 /// is bounded where it enters the seat rather than only where it is drawn —
-/// the app truncates again, harder, for layout (hardening H8).
+/// the app truncates again, harder, for layout (the phase-10 PRD's hardening H8).
 const GATE_REASON_MAX: usize = 512;
 
 /// H7's floor between forced voucher refreshes, per relay. Long enough that a
@@ -1461,9 +1460,125 @@ const FORCED_REFRESH_MIN_INTERVAL_SECS: u64 = 600;
 
 /// Minimum seconds between endpoint rebinds (byzantion/10.5a as-built) — the
 /// voucher-refresh rebind's flap guard, deliberately the same cadence as
-/// H7's forced-fetch limiter: the rebind only ever follows a fetch, so the
-/// two limiters describe one loop.
+/// H7's forced-fetch limiter: one refusal asks for both, so the two limiters
+/// describe one loop.
 const REBIND_MIN_INTERVAL_SECS: u64 = 600;
+
+/// How much longer a stored voucher is valid than one that a relay may have seen
+/// when that alone is worth a rebind. While the service goes on granting seven-day
+/// vouchers from one key, a relay that refuses each of them costs one rebind in this
+/// time. It is no bound for every case: with a service that declines and grants in
+/// turn, with member lists that bring one new managed relay after another, with
+/// vouchers that by this seat's clock have less than a day left, or with two keys,
+/// tiers, lengths or service clocks in turn, only [`REBIND_MIN_INTERVAL_SECS`] is.
+const REBIND_MIN_GAIN_SECS: u64 = 24 * 3600;
+
+/// What a relay judges of a voucher besides its times and its signature.
+#[derive(PartialEq)]
+struct VoucherKind {
+    format_version: u32,
+    issuer_key_id: Vec<u8>,
+    tier: u32,
+    root_pub_sec1: Vec<u8>,
+}
+
+/// What an endpoint may have presented to a relay: the voucher it was bound with, each
+/// one that went into its relay map after that, and none where a relay could be reached
+/// before the map held it. iroh reads the map when it creates a relay actor, so this
+/// seat does not know which of them a relay refused.
+///
+/// It keeps no voucher, only what [`worth_a_rebind`] compares. It has no `Debug`, so
+/// that no log line can print it.
+#[derive(PartialEq)]
+enum MayHavePresented {
+    /// Not vouchers of one kind alone: none at all, one that does not decode, or two
+    /// kinds. Every stored voucher differs from one of these, so no list is needed.
+    Mixed,
+    OneKind {
+        kind: VoucherKind,
+        earliest_expiry: u64,
+        latest_issue: u64,
+    },
+}
+
+impl MayHavePresented {
+    /// Decoded and not verified, like the tier badge: it only narrows when the seat
+    /// rebinds and admits nothing.
+    fn of(token: Option<&str>) -> Self {
+        match token.and_then(crate::endpoint::decode_voucher_payload) {
+            None => Self::Mixed,
+            Some(p) => Self::OneKind {
+                kind: VoucherKind {
+                    format_version: p.format_version,
+                    issuer_key_id: p.issuer_key_id,
+                    tier: p.tier,
+                    root_pub_sec1: p.root_pub_sec1,
+                },
+                earliest_expiry: p.expires_at_unix,
+                latest_issue: p.issued_at_unix,
+            },
+        }
+    }
+
+    /// `token` goes into the relay map, or `None` takes the credential out of it.
+    fn add(&mut self, token: Option<&str>) {
+        if let Self::OneKind {
+            kind,
+            earliest_expiry,
+            latest_issue,
+        } = self
+            && let Self::OneKind {
+                kind: new_kind,
+                earliest_expiry: expiry,
+                latest_issue: issue,
+            } = Self::of(token)
+            && *kind == new_kind
+        {
+            *earliest_expiry = expiry.min(*earliest_expiry);
+            *latest_issue = issue.max(*latest_issue);
+        } else {
+            *self = Self::Mixed;
+        }
+    }
+}
+
+/// Whether a relay that refused one of the vouchers it `may_have` been presented could
+/// take the `stored` one.
+///
+/// Each refusal makes the daemon fetch a voucher, and each fetched one differs from
+/// the last, because its times do. So "it differs" is no reason to drop every live
+/// connection. What a relay judges and this seat can compare is the [`VoucherKind`]
+/// and the times. A relay judges the signature too, and this seat cannot: one refused
+/// for that alone waits for [`REBIND_MIN_GAIN_SECS`].
+///
+/// A stored one that was issued before one of the others is worth it too: the
+/// service's clock ran ahead and is right again, so the stored one may end earlier and
+/// never be a gain. That does not repeat while the service has one clock, since after
+/// the rebind the record begins with the stored one, and the next one is issued later.
+///
+/// A stored one that has expired itself is not left out: this seat's clock may be the
+/// wrong one. At worst that costs one rebind for nothing.
+fn worth_a_rebind(may_have: &MayHavePresented, stored: Option<&str>, now: u64) -> bool {
+    let MayHavePresented::OneKind {
+        kind: stored_kind,
+        earliest_expiry: stored_expiry,
+        latest_issue: stored_issue,
+    } = MayHavePresented::of(stored)
+    else {
+        return false;
+    };
+    let MayHavePresented::OneKind {
+        kind,
+        earliest_expiry,
+        latest_issue,
+    } = may_have
+    else {
+        return true;
+    };
+    let expired = *earliest_expiry <= now && now < stored_expiry;
+    let gain = stored_expiry.saturating_sub(*earliest_expiry);
+    stored_kind != *kind || expired || stored_issue < *latest_issue || gain >= REBIND_MIN_GAIN_SECS
+}
 
 /// Classify a relay's rendered `last_error`, returning the class and the
 /// relay's OWN reason text extracted from iroh's wrapper. Pure and total.
@@ -1476,7 +1591,10 @@ const REBIND_MIN_INTERVAL_SECS: u64 = 600;
 ///
 /// This is display parsing, not a trust decision. A hostile relay authors its
 /// whole refusal and can simply claim any class it likes — that residual is
-/// inherent (H8) and is why nothing branches on the result but the UI.
+/// inherent (the phase-10 PRD's H8). Two things besides the UI branch on the
+/// result, both for managed relays only: the forced voucher refresh and the
+/// endpoint rebind. So a refusal alone must not be able to repeat a rebind
+/// ([`worth_a_rebind`]).
 pub(crate) fn classify_deny(rendered: &str) -> (DenyClass, String) {
     for (prefix, class) in [
         ("entitlement:", DenyClass::Entitlement),
@@ -1586,15 +1704,20 @@ pub(crate) struct SupervisorCore {
     /// badge. `None` = no voucher cached — the LAN-only, BYO, and
     /// never-subscribed postures all sit here and make no HTTP call.
     relay_auth: Option<String>,
-    /// The credential the LIVE endpoint was (re)bound with — the rebind
+    /// What the LIVE endpoint may have presented to a relay — the rebind
     /// trigger's comparison base (byzantion/10.5a as-built). Distinct from
     /// [`relay_auth`](Self::relay_auth) because iroh resolves a relay's
     /// `auth_token` once, at actor creation: a fresher cached voucher is
-    /// unpresentable until a rebind, and this field is how the trigger knows
-    /// one is pending. Updated ONLY by [`Event::RelayRebound`] (rebind
-    /// completion), never optimistically — a failed rebind must leave the
-    /// difference standing so the next gated deny retries.
-    relay_auth_bound: Option<String>,
+    /// unpresentable to a live actor until a rebind.
+    /// [`may_present`](Self::may_present) adds each credential before it goes into the
+    /// relay map.
+    may_have_presented: MayHavePresented,
+    /// The same for the endpoint that a running rebind makes; `None` = none runs. It
+    /// takes the place of [`may_have_presented`](Self::may_have_presented) ONLY when
+    /// the rebind is done ([`Event::RelayRebound`]), never optimistically: after a
+    /// failed one the old endpoint lives on, and with it all that it may have
+    /// presented, so the next gated deny retries.
+    rebinding: Option<MayHavePresented>,
     /// When the last endpoint rebind was enqueued (unix secs) — the
     /// [`REBIND_MIN_INTERVAL_SECS`] limiter's base. A rebind drops every
     /// live connection on the seat, so a broken credential loop must not
@@ -1607,8 +1730,8 @@ pub(crate) struct SupervisorCore {
     /// RAM-only per-relay display health (byzantion/10.5a) — the tag-98
     /// four-field append's source. Advisory by the standing presence rules:
     /// observation-based, reset at restart, NEVER an authorization input. The
-    /// relay's refusal text is remote-supplied and is classified for display
-    /// only.
+    /// relay's refusal text is remote-supplied; what branches on it:
+    /// [`classify_deny`].
     relay_health: HashMap<RelayUrl, RelayHealth>,
     /// H7's forced-refresh rate limiter: the last unix second at which an
     /// `entitlement:` deny on this relay nudged the daemon's fetch task.
@@ -2488,8 +2611,8 @@ impl SupervisorCore {
     /// The fold is REPLACE-per-sampled-relay, not merge: the sample is the
     /// current truth, so a relay that reconnected must not keep yesterday's
     /// gate reason. Relays absent from the sample keep their last known state
-    /// — iroh reports only relays whose URL it knows, and a momentarily empty
-    /// sample is not evidence that a gate lifted.
+    /// until a rebind — iroh reports only home relays whose URL it knows, and a
+    /// momentarily empty sample is not evidence that a gate lifted.
     pub(crate) fn sample_relay_health(
         &mut self,
         samples: Vec<(RelayUrl, bool, Option<String>)>,
@@ -2550,8 +2673,11 @@ impl SupervisorCore {
         let Some(tx) = &self.entitlement_refresh else {
             return;
         };
+        // The distance and not the order: a stamp far ahead of `now` is from before this
+        // seat's clock was set back, and no deny would force a fetch until that time
+        // comes. A clock set back by a second frees nothing.
         if let Some(last) = self.forced_refresh_at.get(url)
-            && now.saturating_sub(*last) < FORCED_REFRESH_MIN_INTERVAL_SECS
+            && now.abs_diff(*last) < FORCED_REFRESH_MIN_INTERVAL_SECS
         {
             return;
         }
@@ -2621,13 +2747,17 @@ impl SupervisorCore {
     /// loudly). The cycle therefore feeds relay actors created LATER — and
     /// the slot horizon, via every fresh admission — while the live-actor
     /// half is [`maybe_enqueue_rebind`](Self::maybe_enqueue_rebind): when a
-    /// managed relay is GATED and the stored credential differs from the one
-    /// the endpoint was bound with, the whole endpoint rebinds — the one
-    /// client-side lever that reaches a live actor.
+    /// managed relay is GATED and could take the stored credential where it
+    /// refused one that the endpoint may have presented, the whole endpoint
+    /// rebinds — the one client-side lever that reaches a live actor.
     pub(crate) fn set_relay_auth(&mut self, token: Option<String>) {
         if self.relay_auth == token {
             return;
         }
+        // Before the relay map gets it, so that the record holds what a relay actor
+        // finds there. One that is made between the Remove and the Insert below finds
+        // none. That is left out: with it, every daily voucher would be worth a rebind.
+        self.may_present(token.as_deref());
         self.relay_auth = token;
         if !self.relay_transport_bound {
             // The 0→n floor again: no relay transport to cycle. The token is
@@ -2665,14 +2795,25 @@ impl SupervisorCore {
         self.maybe_enqueue_rebind(now_unix());
     }
 
+    /// From now on the endpoint may present `token` to a relay, or with `None` no
+    /// credential. While a rebind runs, the relay map is the old endpoint's or the new
+    /// one's: that shows only when it ends, so both records get it.
+    fn may_present(&mut self, token: Option<&str>) {
+        self.may_have_presented.add(token);
+        if let Some(rebinding) = &mut self.rebinding {
+            rebinding.add(token);
+        }
+    }
+
     /// Enqueue a full endpoint rebind iff the freshly stored credential
     /// cannot reach the live relay actor any other way (byzantion/10.5a
     /// as-built; see [`set_relay_auth`](Self::set_relay_auth) for the
     /// measured iroh behaviour this cures).
     ///
     /// The trigger is deliberately narrow — ALL of:
-    /// - the stored credential differs from the one the endpoint was bound
-    ///   with (a rebind would actually change what is presented);
+    /// - no rebind runs: its end clears the gates or leaves them to a retry;
+    /// - a relay that refused a credential which the endpoint may have presented
+    ///   could take the stored one ([`worth_a_rebind`]);
     /// - some managed relay IN THE LIVE RELAY MAP is currently GATED
     ///   (`entitlement:`-class deny) — the relay is refusing us and only a
     ///   re-presented credential can fix it. A healthy daily refresh never
@@ -2694,9 +2835,11 @@ impl SupervisorCore {
     /// they cover first activation AND the long-uptime case — an endpoint
     /// older than the voucher validity re-presents its expired birth token on
     /// the next reconnect, is denied, H7 refetches, and this rebind is what
-    /// ends the loop (before it, only a daemon restart did).
+    /// ends the loop (before it, only a daemon restart did). What a relay costs
+    /// that refuses every voucher: [`REBIND_MIN_GAIN_SECS`].
     fn maybe_enqueue_rebind(&mut self, now: u64) {
-        if self.relay_auth == self.relay_auth_bound {
+        let stored = self.relay_auth.as_deref();
+        if self.rebinding.is_some() || !worth_a_rebind(&self.may_have_presented, stored, now) {
             return;
         }
         if !self.relay_map_belief.iter().any(|url| {
@@ -2704,10 +2847,12 @@ impl SupervisorCore {
         }) {
             return;
         }
-        if now.saturating_sub(self.last_rebind_at) < REBIND_MIN_INTERVAL_SECS {
+        // The distance, as in `force_entitlement_refresh`.
+        if now.abs_diff(self.last_rebind_at) < REBIND_MIN_INTERVAL_SECS {
             return;
         }
         self.last_rebind_at = now;
+        self.rebinding = Some(MayHavePresented::of(stored));
         let urls: Vec<String> = self
             .relay_map_belief
             .iter()
@@ -2884,6 +3029,11 @@ impl SupervisorCore {
         for url in &removed {
             tracing::warn!(target: "mesh", url = %url, "relay_dropped");
             let _ = self.relay_ops.send(RelayOp::Remove(url.clone()));
+        }
+        if added.iter().any(|url| self.is_managed_relay(url)) {
+            // A dial by a peer's relay hint can reach the relay before the map holds
+            // it, and that connection presents none.
+            self.may_present(None);
         }
         for url in &added {
             let _ = self.relay_ops.send(RelayOp::Insert {
@@ -4370,14 +4520,20 @@ impl SupervisorCore {
                 }
             }
             Event::SetRelayAuth { token } => self.set_relay_auth(token),
-            Event::RelayRebound {
-                token,
-                relay_bound,
-                ok,
-            } => {
+            Event::RelayRebound { relay_bound, ok } => {
+                let rebound = self.rebinding.take();
                 if ok {
-                    self.relay_auth_bound = token;
+                    if let Some(rebound) = rebound {
+                        self.may_have_presented = rebound;
+                    }
                     self.relay_transport_bound = relay_bound;
+                    // Nobody has refused the new endpoint yet. The samples name the
+                    // home relay alone, so one that refused and is no longer it
+                    // would stay gated and make the next voucher rebind again.
+                    for health in self.relay_health.values_mut() {
+                        health.gated = false;
+                        health.gate_reason.clear();
+                    }
                 }
             }
             Event::InferenceDial {
@@ -6616,8 +6772,9 @@ impl MeshSupervisor {
             relay_ops,
             relay_transport_bound,
             relay_map_belief,
-            relay_auth: relay_auth_token.clone(),
-            relay_auth_bound: relay_auth_token,
+            may_have_presented: MayHavePresented::of(relay_auth_token.as_deref()),
+            rebinding: None,
+            relay_auth: relay_auth_token,
             last_rebind_at: 0,
             managed_suffixes: cfg.managed_relay_suffixes,
             relay_health: HashMap::new(),
@@ -6914,7 +7071,7 @@ impl MeshSupervisor {
                                 // byzantion/10.5a as-built: the voucher-refresh
                                 // rebind. The op carries the complete posture;
                                 // completion reports back so the loop's
-                                // `relay_auth_bound` moves only on success.
+                                // `may_have_presented` moves only on success.
                                 let auth = crate::endpoint::RelayAuth {
                                     token: token.as_deref(),
                                     managed_suffixes: &suffixes,
@@ -6943,7 +7100,7 @@ impl MeshSupervisor {
                                 };
                                 let relay_bound = !urls.is_empty();
                                 let _ = events
-                                    .send(Event::RelayRebound { token, relay_bound, ok })
+                                    .send(Event::RelayRebound { relay_bound, ok })
                                     .await;
                             }
                             None => break,
@@ -8920,7 +9077,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
-            relay_auth_bound: None,
+            may_have_presented: MayHavePresented::Mixed,
+            rebinding: None,
             last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
@@ -9071,7 +9229,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
-            relay_auth_bound: None,
+            may_have_presented: MayHavePresented::Mixed,
+            rebinding: None,
             last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
@@ -9537,11 +9696,11 @@ mod tests {
     }
 
     /// The voucher-refresh rebind trigger (byzantion/10.5a as-built): a
-    /// GATED managed relay plus a credential the live endpoint was not bound
-    /// with enqueue exactly one `RelayOp::Rebind` — after the cycle, on the
-    /// same ordered queue — and the trigger stays quiet on every other
-    /// combination (healthy relays, an already-bound credential, the rate
-    /// limiter's window).
+    /// GATED managed relay plus a credential that is worth a rebind
+    /// ([`worth_a_rebind`], whose cases have their own table) enqueue exactly
+    /// one `RelayOp::Rebind` — after the cycle, on the same ordered queue — and
+    /// the trigger stays quiet with no credential, with a healthy relay and in
+    /// the rate limiter's window.
     #[tokio::test]
     async fn a_gated_managed_relay_and_a_fresh_credential_rebind_the_endpoint() {
         let root = MeshRoot::generate();
@@ -9558,6 +9717,9 @@ mod tests {
         cfg.relay_urls = vec![managed.to_string()];
         cfg.managed_relay_suffixes = vec!["relay.proxenos.test".to_string()];
         let (_tap, mut sup) = start_tapped(cfg).await;
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        // Each is valid a day longer than the one before.
+        let [first, second, third] = [1, 2, 3].map(|day| voucher(&issuer, &root, day * DAY));
 
         let wrapped = |reason: &str| {
             Some(format!(
@@ -9565,8 +9727,8 @@ mod tests {
             ))
         };
 
-        // The relay denies (no voucher yet). No credential differs from
-        // `None` bound-at-start, so the fold alone must NOT rebind.
+        // The relay denies (no voucher yet), and none is stored that it could
+        // take, so the fold alone must NOT rebind.
         sup.core.sample_relay_health(
             vec![(
                 managed.clone(),
@@ -9581,7 +9743,7 @@ mod tests {
         );
 
         // The refresh lands: the cycle, THEN the rebind, in queue order.
-        sup.core.set_relay_auth(Some("voucher-1".into()));
+        sup.core.set_relay_auth(Some(first.clone()));
         assert!(matches!(
             sup.relay_ops_rx.try_recv(),
             Ok(RelayOp::Remove(url)) if url == managed
@@ -9597,21 +9759,26 @@ mod tests {
                 suffixes,
             }) => {
                 assert_eq!(urls, vec![managed.to_string()]);
-                assert_eq!(token.as_deref(), Some("voucher-1"));
+                assert_eq!(token.as_ref(), Some(&first));
                 assert_eq!(suffixes, vec!["relay.proxenos.test".to_string()]);
             }
             other => panic!("expected Rebind third, got {other:?}"),
         }
 
-        // Completion moves the bound credential; a rotated token while STILL
-        // gated cycles again but sits out the rebind rate window.
-        sup.core.on_event(Event::RelayRebound {
-            token: Some("voucher-1".into()),
-            relay_bound: true,
-            ok: true,
-        });
-        assert_eq!(sup.core.relay_auth_bound.as_deref(), Some("voucher-1"));
-        sup.core.set_relay_auth(Some("voucher-2".into()));
+        // A finished rebind begins the record anew with its own voucher; a rotated
+        // token while STILL gated cycles again but sits out the rebind rate window.
+        rebind_ended(&mut sup, true);
+        assert!(sup.core.may_have_presented == MayHavePresented::of(Some(&first)));
+        assert!(!sup.core.relay_health[&managed].gated, "not refused yet");
+        sup.core.sample_relay_health(
+            vec![(
+                managed.clone(),
+                false,
+                wrapped("entitlement: invalid voucher"),
+            )],
+            1_100,
+        );
+        sup.core.set_relay_auth(Some(second));
         assert!(matches!(
             sup.relay_ops_rx.try_recv(),
             Ok(RelayOp::Remove(_))
@@ -9631,7 +9798,7 @@ mod tests {
         sup.core.last_rebind_at = 0;
         sup.core
             .sample_relay_health(vec![(managed.clone(), true, None)], 2_000);
-        sup.core.set_relay_auth(Some("voucher-3".into()));
+        sup.core.set_relay_auth(Some(third.clone()));
         assert!(matches!(
             sup.relay_ops_rx.try_recv(),
             Ok(RelayOp::Remove(_))
@@ -9643,18 +9810,6 @@ mod tests {
         assert!(
             sup.relay_ops_rx.try_recv().is_err(),
             "a healthy daily refresh must never drop live connections"
-        );
-
-        // A FAILED rebind leaves the difference standing (retry material).
-        sup.core.on_event(Event::RelayRebound {
-            token: Some("voucher-3".into()),
-            relay_bound: true,
-            ok: false,
-        });
-        assert_eq!(
-            sup.core.relay_auth_bound.as_deref(),
-            Some("voucher-1"),
-            "failure must not pretend the fresh credential was presented"
         );
 
         // The other entry to the state: the gate OBSERVED while the fresh
@@ -9670,9 +9825,590 @@ mod tests {
         );
         match sup.relay_ops_rx.try_recv() {
             Ok(RelayOp::Rebind { token, .. }) => {
-                assert_eq!(token.as_deref(), Some("voucher-3"));
+                assert_eq!(token.as_ref(), Some(&third));
             }
             other => panic!("expected the fold-path Rebind, got {other:?}"),
+        }
+    }
+
+    const DAY: u64 = 24 * 3600;
+
+    /// A voucher as the service issues it at `now`, valid for seven days.
+    fn voucher(issuer: &proxenos_mesh_cert::VoucherIssuerKey, root: &MeshRoot, now: u64) -> String {
+        voucher_until(issuer, root, now, now + 7 * DAY)
+    }
+
+    fn voucher_until(
+        issuer: &proxenos_mesh_cert::VoucherIssuerKey,
+        root: &MeshRoot,
+        issued_at_unix: u64,
+        expires_at_unix: u64,
+    ) -> String {
+        let payload = proxenos_mesh_cert::RelayVoucherPayload {
+            format_version: 0, // stamped by mint
+            root_pub_sec1: root.root_public_sec1(),
+            tier: proxenos_mesh_cert::VOUCHER_TIER_PREMIUM,
+            issued_at_unix,
+            expires_at_unix,
+            issuer_key_id: vec![], // stamped by mint
+        };
+        proxenos_mesh_cert::encode_token(
+            &proxenos_mesh_cert::mint_voucher(issuer, payload).unwrap(),
+        )
+    }
+
+    /// A seat on these managed relays, whose first bind presented `bound`. The
+    /// receiver hears of each forced fetch.
+    async fn on_managed_relays(
+        root: &MeshRoot,
+        relays: &[&RelayUrl],
+        bound: Option<String>,
+    ) -> (tempfile::TempDir, MeshSupervisor, mpsc::Receiver<()>) {
+        let dir = custody_tempdir();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_urls = relays.iter().map(ToString::to_string).collect();
+        cfg.managed_relay_suffixes = vec!["relay.proxenos.test".to_string()];
+        cfg.relay_auth_token = bound;
+        let (forced_tx, forced_rx) = mpsc::channel(1);
+        cfg.entitlement_refresh = Some(forced_tx);
+        let (_tap, sup) = start_tapped(cfg).await;
+        (dir, sup, forced_rx)
+    }
+
+    fn managed_relay(name: &str) -> RelayUrl {
+        format!("https://{name}.relay.proxenos.test")
+            .parse()
+            .unwrap()
+    }
+
+    /// The sample in which the home relay refuses this seat.
+    fn refuses(relay: &RelayUrl) -> Vec<(RelayUrl, bool, Option<String>)> {
+        let why = "entitlement: invalid voucher (unknown_issuer)";
+        vec![(relay.clone(), false, Some(why.to_string()))]
+    }
+
+    /// The vouchers of the rebinds that are queued now.
+    fn queued_rebinds(sup: &mut MeshSupervisor) -> Vec<Option<String>> {
+        let ops = std::iter::from_fn(|| sup.relay_ops_rx.try_recv().ok());
+        let rebinds = ops.filter_map(|op| match op {
+            RelayOp::Rebind { token, .. } => Some(token),
+            _ => None,
+        });
+        rebinds.collect()
+    }
+
+    fn rebind_ended(sup: &mut MeshSupervisor, ok: bool) {
+        let relay_bound = true;
+        sup.core.on_event(Event::RelayRebound { relay_bound, ok });
+    }
+
+    /// The minutes in which a seat rebinds whose home relay refuses it at every look,
+    /// once a minute. Each forced fetch brings `fetched(second)`, `None` for a
+    /// decline, and `bound` is what the seat starts with.
+    async fn rebinds_while_the_relay_refuses(
+        root: &MeshRoot,
+        bound: Option<String>,
+        minutes: u64,
+        fetched: impl Fn(u64) -> Option<String>,
+    ) -> Vec<u64> {
+        let relay = managed_relay("fsn1");
+        let (_dir, mut sup, mut forced_rx) = on_managed_relays(root, &[&relay], bound).await;
+        // `set_relay_auth` reads the real clock, so the time begins now.
+        let start = now_unix();
+        let (mut fetches, mut rebinds) = (0, Vec::new());
+        for minute in 0..minutes {
+            sup.core
+                .sample_relay_health(refuses(&relay), start + minute * 60);
+            if forced_rx.try_recv().is_ok() {
+                fetches += 1;
+                sup.core.set_relay_auth(fetched(minute * 60));
+            }
+            for _ in queued_rebinds(&mut sup) {
+                rebinds.push(minute);
+                rebind_ended(&mut sup, true);
+            }
+        }
+        assert_eq!(fetches, minutes.div_ceil(10), "a fetch every ten minutes");
+        rebinds
+    }
+
+    /// The service goes on granting seven-day vouchers from one key, and the relay
+    /// refuses each. Every rebind drops every live connection.
+    #[tokio::test]
+    async fn a_relay_that_goes_on_refusing_costs_one_rebind_a_day() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let fetched = |second| Some(voucher(&issuer, &root, start + second));
+
+        let first_ever = rebinds_while_the_relay_refuses(&root, None, 3 * 24 * 60, fetched).await;
+        assert_eq!(first_ever.len(), 3, "in three days: {first_ever:?}");
+        assert_eq!(first_ever[0], 0);
+        // The day is between the vouchers. A rebind can come a look after its
+        // voucher, and the next one at once.
+        for pair in first_ever.windows(2) {
+            assert!(pair[1] - pair[0] >= 24 * 60 - 1, "{first_ever:?}");
+        }
+
+        let held = Some(voucher(&issuer, &root, start - 3_600));
+        let settled = rebinds_while_the_relay_refuses(&root, held, 120, fetched).await;
+        assert_eq!(settled, [0; 0], "a voucher of an hour ago is as good");
+    }
+
+    /// The service's clock ran two days ahead and is right again: a relay refuses
+    /// the bound voucher as one of the future, and the new ones end earlier.
+    #[tokio::test]
+    async fn a_voucher_from_a_clock_that_ran_ahead_is_replaced_by_one_rebind() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let ahead = Some(voucher(&issuer, &root, start + 2 * DAY));
+        let fetched = |second| Some(voucher(&issuer, &root, start + second));
+        let rebinds = rebinds_while_the_relay_refuses(&root, ahead, 120, fetched).await;
+        assert_eq!(rebinds, [0]);
+    }
+
+    /// This seat's clock was set back after the last forced fetch and the last rebind. By
+    /// a second, both limiters hold on. By a year, neither may wait for it to pass.
+    #[tokio::test]
+    async fn a_seat_clock_that_was_set_back_holds_up_no_fetch_and_no_rebind() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let relay = managed_relay("fsn1");
+        let held = Some(voucher(&issuer, &root, start - 2 * DAY));
+        let (_dir, mut sup, mut forced_rx) = on_managed_relays(&root, &[&relay], held).await;
+        let longer = voucher(&issuer, &root, start);
+        sup.core.set_relay_auth(Some(longer));
+        for (step, held_up) in [(1, true), (365 * DAY, false)] {
+            let stamp = start + step;
+            sup.core.forced_refresh_at.insert(relay.clone(), stamp);
+            sup.core.last_rebind_at = stamp;
+            sup.core.sample_relay_health(refuses(&relay), start);
+            assert_eq!(forced_rx.try_recv().is_err(), held_up, "fetch, {step} s");
+            let rebinds = queued_rebinds(&mut sup);
+            assert_eq!(rebinds.is_empty(), held_up, "rebind, {step} s");
+        }
+    }
+
+    /// A list brings a relay. A dial by a peer's hint may have reached it before the
+    /// relay map held it, and presented no voucher, on the old endpoint or on the one
+    /// that a running rebind makes. Only a managed relay is ever presented one.
+    #[tokio::test]
+    async fn a_new_managed_relay_that_refuses_is_worth_a_rebind() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let [first, managed] = ["fsn1", "hel1"].map(managed_relay);
+        let own: RelayUrl = "https://relay.example.test".parse().unwrap();
+        for (what, new, refusing, running, worth) in [
+            ("none runs", &managed, &managed, false, true),
+            ("one runs", &managed, &managed, true, true),
+            ("not a managed one", &own, &first, false, false),
+        ] {
+            let mut stored = voucher(&issuer, &root, start - 2 * DAY);
+            let bound = Some(stored.clone());
+            let (_dir, mut sup, _forced) = on_managed_relays(&root, &[&first], bound).await;
+            if running {
+                stored = voucher(&issuer, &root, start);
+                sup.core.sample_relay_health(refuses(&first), start);
+                sup.core.set_relay_auth(Some(stored.clone()));
+                assert_eq!(queued_rebinds(&mut sup).len(), 1);
+            }
+            let list = snapshot_bytes_with_relays(
+                &root,
+                1,
+                &[(sup.core.local_id, "00000000-0000-4000-8000-00000000d5e1")],
+                &[("fsn1", first.as_str()), ("new", new.as_str())],
+            );
+            let installed = sup.core.try_install(&list, SnapshotSource::File, start);
+            assert!(installed.installed(), "{what}");
+            assert!(sup.core.relay_map_belief.contains(new), "{what}");
+            rebind_ended(&mut sup, true);
+
+            sup.core.last_rebind_at = 0;
+            sup.core.sample_relay_health(refuses(refusing), start);
+            let expected = worth.then_some(Some(stored));
+            assert_eq!(queued_rebinds(&mut sup), Vec::from_iter(expected), "{what}");
+        }
+    }
+
+    /// The service declines the mesh while a rebind runs. The new endpoint was bound
+    /// with the voucher from before, but a relay actor made after the decline
+    /// presents none, so the next voucher counts as the first.
+    #[tokio::test]
+    async fn a_decline_during_a_rebind_is_not_forgotten() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let relay = managed_relay("fsn1");
+        let held = Some(voucher(&issuer, &root, start - 2 * DAY));
+        let (_dir, mut sup, _forced) = on_managed_relays(&root, &[&relay], held).await;
+
+        sup.core.sample_relay_health(refuses(&relay), start);
+        let longer = Some(voucher(&issuer, &root, start));
+        sup.core.set_relay_auth(longer.clone());
+        assert_eq!(queued_rebinds(&mut sup), std::slice::from_ref(&longer));
+        sup.core.set_relay_auth(None);
+        rebind_ended(&mut sup, true);
+
+        sup.core.sample_relay_health(refuses(&relay), start + 60);
+        sup.core.last_rebind_at = 0;
+        let again = Some(voucher(&issuer, &root, start + 3_600));
+        sup.core.set_relay_auth(again.clone());
+        assert_eq!(queued_rebinds(&mut sup), [again]);
+    }
+
+    /// iroh reports the home relay alone. One that refused this seat and is no longer
+    /// it is not looked at again, so its gate must end with the endpoint it refused.
+    #[tokio::test]
+    async fn a_relay_that_refused_and_was_left_costs_one_rebind() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let [left, home] = ["fsn1", "hel1"].map(managed_relay);
+        let held = Some(voucher(&issuer, &root, start - 2 * DAY));
+        let (_dir, mut sup, _forced) = on_managed_relays(&root, &[&left, &home], held).await;
+
+        sup.core.sample_relay_health(refuses(&left), start);
+        sup.core
+            .set_relay_auth(Some(voucher(&issuer, &root, start)));
+        let first = queued_rebinds(&mut sup);
+        assert_eq!(first.len(), 1);
+        rebind_ended(&mut sup, true);
+
+        for day in 1..=3 {
+            let healthy = vec![(home.clone(), true, None)];
+            sup.core.sample_relay_health(healthy, start + day * DAY);
+            sup.core.last_rebind_at = 0;
+            sup.core
+                .set_relay_auth(Some(voucher(&issuer, &root, start + day * DAY)));
+            assert!(queued_rebinds(&mut sup).is_empty(), "day {day}");
+        }
+    }
+
+    /// The case in which the rebind helps: what the endpoint presents expires while
+    /// the relay refuses, and only then does the service give a longer one.
+    #[tokio::test]
+    async fn a_voucher_that_expires_under_refusals_is_replaced_by_one_rebind() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let until = |second: u64, hours: u64| {
+            voucher_until(&issuer, &root, start + second, start + hours * 3_600)
+        };
+        // Less than a day longer, so that only the expiry can be the reason.
+        let fetched = |second| Some(until(second, if second < 3_600 { 1 } else { 7 }));
+        let rebinds = rebinds_while_the_relay_refuses(&root, Some(until(0, 1)), 180, fetched).await;
+        assert_eq!(rebinds.len(), 1, "{rebinds:?}");
+        assert!((60..=72).contains(&rebinds[0]), "{rebinds:?}");
+    }
+
+    /// The service declines the mesh and takes it back an hour later. A relay actor
+    /// created in between presents no voucher, and only a rebind gives it one.
+    #[tokio::test]
+    async fn a_voucher_that_comes_back_after_a_decline_is_worth_a_rebind() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let held = Some(voucher(&issuer, &root, start - 3_600));
+        let fetched = |second| (second >= 3_600).then(|| voucher(&issuer, &root, start + second));
+        let rebinds = rebinds_while_the_relay_refuses(&root, held, 180, fetched).await;
+        assert_eq!(rebinds.len(), 1, "{rebinds:?}");
+        assert!((60..=72).contains(&rebinds[0]), "{rebinds:?}");
+    }
+
+    /// The endpoint holds a voucher that every relay takes. Then its relay map gets
+    /// `bad`, and `good` after it, and only now a second relay becomes the home relay
+    /// whose actor was made in between: it presented `bad` and is refused.
+    async fn rebinds_after_a_home_relay_that_was_presented(
+        root: &MeshRoot,
+        [bound, bad, good]: [&String; 3],
+        start: u64,
+    ) -> Vec<Option<String>> {
+        let [before, home] = ["fsn1", "hel1"].map(managed_relay);
+        let relays = [&before, &home];
+        let (_dir, mut sup, _forced) = on_managed_relays(root, &relays, Some(bound.clone())).await;
+        for token in [bad, good] {
+            let healthy = vec![(before.clone(), true, None)];
+            sup.core.sample_relay_health(healthy, start);
+            sup.core.set_relay_auth(Some(token.clone()));
+        }
+        assert!(queued_rebinds(&mut sup).is_empty(), "nothing refuses yet");
+
+        sup.core.sample_relay_health(refuses(&home), start);
+        let rebinds = queued_rebinds(&mut sup);
+        // The new endpoint knows the good one alone, so a refusal of that ends it.
+        rebind_ended(&mut sup, true);
+        sup.core.last_rebind_at = 0;
+        sup.core.sample_relay_health(refuses(&home), start + 60);
+        assert!(queued_rebinds(&mut sup).is_empty(), "once");
+        rebinds
+    }
+
+    /// The service's clock ran half a day ahead for one voucher. That is less than
+    /// [`REBIND_MIN_GAIN_SECS`], and the voucher of the bind is as good as the last.
+    #[tokio::test]
+    async fn a_home_relay_that_saw_a_voucher_of_the_future_is_worth_a_rebind() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let [bound, ahead, right] =
+            [start - 3_600, start + DAY / 2, start].map(|at| voucher(&issuer, &root, at));
+        let tokens = [&bound, &ahead, &right];
+        let rebinds = rebinds_after_a_home_relay_that_was_presented(&root, tokens, start).await;
+        assert_eq!(rebinds, [Some(right)]);
+    }
+
+    /// The service issued one voucher from a new key and went back to the old one.
+    #[tokio::test]
+    async fn a_home_relay_that_saw_a_key_taken_back_is_worth_a_rebind() {
+        let root = MeshRoot::generate();
+        let [old, new] = [(); 2].map(|()| proxenos_mesh_cert::VoucherIssuerKey::generate());
+        let start = now_unix();
+        let bound = voucher(&old, &root, start - 7_200);
+        let taken_back = voucher(&new, &root, start - 3_600);
+        let again = voucher(&old, &root, start);
+        let tokens = [&bound, &taken_back, &again];
+        let rebinds = rebinds_after_a_home_relay_that_was_presented(&root, tokens, start).await;
+        assert_eq!(rebinds, [Some(again)]);
+    }
+
+    /// The service declines the mesh and takes it back while one rebind runs. A relay
+    /// actor of the new endpoint may have presented none in between.
+    #[tokio::test]
+    async fn a_decline_and_a_grant_during_a_rebind_are_not_forgotten() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let relay = managed_relay("fsn1");
+        let held = Some(voucher(&issuer, &root, start - 2 * DAY));
+        let (_dir, mut sup, _forced) = on_managed_relays(&root, &[&relay], held).await;
+
+        sup.core.sample_relay_health(refuses(&relay), start);
+        sup.core
+            .set_relay_auth(Some(voucher(&issuer, &root, start)));
+        assert_eq!(queued_rebinds(&mut sup).len(), 1);
+        let again = Some(voucher(&issuer, &root, start + 60));
+        sup.core.set_relay_auth(None);
+        sup.core.set_relay_auth(again.clone());
+        rebind_ended(&mut sup, true);
+        assert!(queued_rebinds(&mut sup).is_empty());
+
+        sup.core.last_rebind_at = 0;
+        sup.core.sample_relay_health(refuses(&relay), start + 120);
+        assert_eq!(queued_rebinds(&mut sup), [again]);
+    }
+
+    /// A rebind that fails leaves the old endpoint live, and its relay map got what was
+    /// stored meanwhile. One that is done begins with its own voucher and holds the
+    /// later ones too. While it runs, no second one is queued.
+    #[tokio::test]
+    async fn a_rebind_that_fails_forgets_no_voucher_and_can_be_tried_again() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let relay = managed_relay("fsn1");
+        let [held, longer, during] =
+            [start - 2 * DAY, start, start + DAY / 2].map(|at| voucher(&issuer, &root, at));
+        let all_of = |tokens: &[&String]| {
+            let mut all = MayHavePresented::of(Some(tokens[0]));
+            tokens[1..].iter().for_each(|token| all.add(Some(token)));
+            all
+        };
+        let bound = Some(held.clone());
+        let (_dir, mut sup, _forced) = on_managed_relays(&root, &[&relay], bound).await;
+
+        sup.core.sample_relay_health(refuses(&relay), start);
+        sup.core.set_relay_auth(Some(longer.clone()));
+        assert_eq!(queued_rebinds(&mut sup), [Some(longer.clone())]);
+        sup.core.last_rebind_at = 0;
+        sup.core.set_relay_auth(Some(during.clone()));
+        assert!(queued_rebinds(&mut sup).is_empty(), "one runs");
+
+        rebind_ended(&mut sup, false);
+        assert!(sup.core.may_have_presented == all_of(&[&held, &longer, &during]));
+        sup.core.sample_relay_health(refuses(&relay), start + 60);
+        assert_eq!(queued_rebinds(&mut sup), [Some(during.clone())]);
+
+        let last = voucher(&issuer, &root, start + DAY);
+        sup.core.set_relay_auth(Some(last.clone()));
+        rebind_ended(&mut sup, true);
+        assert!(sup.core.may_have_presented == all_of(&[&during, &last]));
+    }
+
+    /// Of several vouchers each counts, whatever their order: a relay may have refused
+    /// any of them. Two kinds make every stored voucher worth it, a third adds nothing.
+    #[test]
+    fn a_rebind_is_worth_it_against_any_voucher_that_may_have_been_presented() {
+        let root = MeshRoot::generate();
+        let issuers = [(); 3].map(|()| proxenos_mesh_cert::VoucherIssuerKey::generate());
+        let of = |issuer: usize, issued, expires| {
+            Some(voucher_until(&issuers[issuer], &root, issued, expires))
+        };
+        let version_2 = {
+            use prost::Message as _;
+            let mut token = proxenos_mesh_cert::decode_token(&of(0, 1, DAY).unwrap()).unwrap();
+            let mut payload =
+                proxenos_mesh_cert::RelayVoucherPayload::decode(token.payload.as_slice()).unwrap();
+            payload.format_version += 1;
+            token.payload = payload.encode_to_vec();
+            Some(proxenos_mesh_cert::encode_token(&token))
+        };
+        let stored = of(0, 5, DAY + 5);
+        for (what, may_have, now, worth) in [
+            ("as good", vec![of(0, 1, DAY), of(0, 3, DAY + 3)], 9, false),
+            ("another key", vec![of(0, 1, DAY), of(1, 3, DAY)], 9, true),
+            (
+                "three keys",
+                vec![of(0, 1, DAY), of(1, 3, DAY), of(2, 4, DAY)],
+                9,
+                true,
+            ),
+            ("another version", vec![of(0, 1, DAY), version_2], 9, true),
+            ("none", vec![of(0, 1, DAY), None], 9, true),
+            (
+                "no voucher",
+                vec![of(0, 1, DAY), Some("junk".to_string())],
+                9,
+                true,
+            ),
+            ("a later issue", vec![of(0, 1, DAY), of(0, 6, DAY)], 9, true),
+            ("a day shorter", vec![of(0, 1, DAY), of(0, 3, 5)], 1, true),
+            ("expired", vec![of(0, 1, DAY), of(0, 3, 8)], 9, true),
+        ] {
+            for order in [may_have.clone(), may_have.into_iter().rev().collect()] {
+                let mut all = MayHavePresented::of(order[0].as_deref());
+                order[1..]
+                    .iter()
+                    .for_each(|token| all.add(token.as_deref()));
+                // The stored one is in the relay map too, and that changes nothing.
+                for _ in 0..2 {
+                    assert_eq!(
+                        worth_a_rebind(&all, stored.as_deref(), now),
+                        worth,
+                        "{what}"
+                    );
+                    all.add(stored.as_deref());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_rebind_is_worth_it_only_if_a_relay_could_answer_differently() {
+        let [root, other_root] = [(); 2].map(|()| MeshRoot::generate());
+        let [issuer, other_issuer] =
+            [(); 2].map(|()| proxenos_mesh_cert::VoucherIssuerKey::generate());
+        let until = |expires| voucher_until(&issuer, &root, 0, expires);
+        let basic = {
+            let payload = proxenos_mesh_cert::RelayVoucherPayload {
+                tier: proxenos_mesh_cert::VOUCHER_TIER_BASIC,
+                ..crate::endpoint::decode_voucher_payload(&until(DAY)).unwrap()
+            };
+            let minted = proxenos_mesh_cert::mint_voucher(&issuer, payload).unwrap();
+            proxenos_mesh_cert::encode_token(&minted)
+        };
+        let bound = until(DAY);
+        let later = voucher_until(&issuer, &root, 1, 2 * DAY);
+        let junk = "junk".to_string();
+        for (what, bound, stored, now, worth) in [
+            ("nothing was bound", None, Some(until(DAY)), 0, true),
+            (
+                "the bound one is no voucher",
+                Some(&junk),
+                Some(until(DAY)),
+                0,
+                true,
+            ),
+            (
+                "another issuer",
+                Some(&bound),
+                Some(voucher_until(&other_issuer, &root, 0, DAY)),
+                0,
+                true,
+            ),
+            (
+                "another root",
+                Some(&bound),
+                Some(voucher_until(&issuer, &other_root, 0, DAY)),
+                0,
+                true,
+            ),
+            ("another tier", Some(&bound), Some(basic), 0, true),
+            ("a day longer", Some(&bound), Some(until(2 * DAY)), 0, true),
+            (
+                "a second less",
+                Some(&bound),
+                Some(until(2 * DAY - 1)),
+                0,
+                false,
+            ),
+            ("not longer", Some(&bound), Some(until(DAY - 1)), 0, false),
+            (
+                "issued before the bound one",
+                Some(&later),
+                Some(until(DAY)),
+                0,
+                true,
+            ),
+            (
+                "issued after it and not longer",
+                Some(&bound),
+                Some(voucher_until(&issuer, &root, 1, DAY)),
+                0,
+                false,
+            ),
+            (
+                "the bound one has expired",
+                Some(&bound),
+                Some(until(DAY + 1)),
+                DAY,
+                true,
+            ),
+            (
+                "it expires in a second",
+                Some(&bound),
+                Some(until(DAY + 1)),
+                DAY - 1,
+                false,
+            ),
+            (
+                "both have expired",
+                Some(&bound),
+                Some(until(DAY + 1)),
+                DAY + 1,
+                false,
+            ),
+            (
+                "the same one",
+                Some(&bound),
+                Some(bound.clone()),
+                2 * DAY,
+                false,
+            ),
+            ("the service gives none", Some(&bound), None, 0, false),
+            (
+                "the new one is no voucher",
+                Some(&bound),
+                Some(junk.clone()),
+                0,
+                false,
+            ),
+            ("nothing at all", None, None, 0, false),
+        ] {
+            let bound = MayHavePresented::of(bound.map(String::as_str));
+            assert_eq!(
+                worth_a_rebind(&bound, stored.as_deref(), now),
+                worth,
+                "{what}"
+            );
         }
     }
 
@@ -9710,6 +10446,8 @@ mod tests {
         let (forced_tx, mut forced_rx) = mpsc::channel(1);
         cfg.entitlement_refresh = Some(forced_tx);
         let (_tap, mut sup) = start_tapped(cfg).await;
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let [first, second] = [1, 2].map(|day| voucher(&issuer, &root, day * DAY));
         assert!(sup.core.relay_transport_bound);
         assert_eq!(sup.core.relay_map_belief, vec![a.clone(), b.clone()]);
 
@@ -9777,14 +10515,14 @@ mod tests {
 
         // ARM 1 — the daily rotation. Two ops, never a third.
         sup.core.last_rebind_at = 0;
-        sup.core.set_relay_auth(Some("voucher-1".into()));
+        sup.core.set_relay_auth(Some(first.clone()));
         assert!(matches!(
             sup.relay_ops_rx.try_recv(),
             Ok(RelayOp::Remove(url)) if url == a
         ));
         assert!(matches!(
             sup.relay_ops_rx.try_recv(),
-            Ok(RelayOp::Insert { url, auth_token: Some(t), .. }) if url == a && t == "voucher-1"
+            Ok(RelayOp::Insert { url, auth_token: Some(t), .. }) if url == a && t == first
         ));
         assert!(
             sup.relay_ops_rx.try_recv().is_err(),
@@ -9807,7 +10545,7 @@ mod tests {
             sup.relay_ops_rx.try_recv().is_err(),
             "a resurrected row for a departed relay is still not posture"
         );
-        sup.core.set_relay_auth(Some("voucher-2".into()));
+        sup.core.set_relay_auth(Some(second));
         assert!(matches!(
             sup.relay_ops_rx.try_recv(),
             Ok(RelayOp::Remove(_))
@@ -10027,7 +10765,7 @@ mod tests {
     /// R4b (`docs/future/0215`): `start` keeps the cached voucher only when it
     /// names the pinned root. Another root's — the cache a root switch leaves
     /// behind — and one that does not decode seed neither the live credential
-    /// nor `relay_auth_bound`, the record of what the first bind presented
+    /// nor `may_have_presented`, the record that begins with the first bind
     /// (the same value feeds the bind; the agora twin pins the wire).
     #[tokio::test]
     async fn start_seeds_a_cached_voucher_only_for_the_pinned_root() {
@@ -10090,7 +10828,8 @@ mod tests {
             cfg.relay_auth_token = cached.clone();
             let sup = MeshSupervisor::start(cfg).await.unwrap();
             assert_eq!(sup.core.relay_auth, kept, "{what}");
-            assert_eq!(sup.core.relay_auth_bound, kept, "{what} (bound)");
+            let bound = MayHavePresented::of(kept.as_deref());
+            assert!(sup.core.may_have_presented == bound, "{what} (bound)");
             // The verdict the daemon acts on IS the decision that seeded the
             // bind: one judgment, read back.
             let judgment = sup.voucher_judgment();
@@ -10421,7 +11160,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
-            relay_auth_bound: None,
+            may_have_presented: MayHavePresented::Mixed,
+            rebinding: None,
             last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
@@ -10584,7 +11324,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
-            relay_auth_bound: None,
+            may_have_presented: MayHavePresented::Mixed,
+            rebinding: None,
             last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
@@ -10852,7 +11593,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
-            relay_auth_bound: None,
+            may_have_presented: MayHavePresented::Mixed,
+            rebinding: None,
             last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
@@ -12437,7 +13179,8 @@ mod tests {
             relay_transport_bound: false,
             relay_map_belief: vec![],
             relay_auth: None,
-            relay_auth_bound: None,
+            may_have_presented: MayHavePresented::Mixed,
+            rebinding: None,
             last_rebind_at: 0,
             managed_suffixes: vec![],
             relay_health: HashMap::new(),
@@ -21953,7 +22696,8 @@ mod tests {
                 relay_transport_bound: false,
                 relay_map_belief: vec![],
                 relay_auth: None,
-                relay_auth_bound: None,
+                may_have_presented: MayHavePresented::Mixed,
+                rebinding: None,
                 last_rebind_at: 0,
                 managed_suffixes: vec![],
                 relay_health: HashMap::new(),

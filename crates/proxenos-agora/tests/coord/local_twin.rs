@@ -731,8 +731,8 @@ const SWAP_OBSERVATION: Duration = Duration::from_secs(10);
 /// Consequence for this product: the map cycle alone cannot complete a paid
 /// activation on a running daemon, and an endpoint older than the voucher
 /// validity re-presents its expired birth token on every reconnect. The
-/// seat-side CURE is the supervisor's gated-and-differing endpoint rebind
-/// (byzantion/10.5a as-built, `maybe_enqueue_rebind`), proven live by
+/// seat-side CURE is the supervisor's endpoint rebind, for a gated relay that
+/// could take the new voucher (`maybe_enqueue_rebind`), proven live by
 /// `voucher_refresh_rebinds_and_admits_live` below; the raw next-bind
 /// mechanism it rides is `voucher_refresh_ratchet_takes_effect_on_rebind`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -871,7 +871,7 @@ async fn a_relay_side_disconnect_reconnects_with_the_original_token() {
 /// arm that turns the two tripwires' measured limitation into a working
 /// activation, live: denied at connect → H7 nudges the daemon → the fresh
 /// voucher lands (`RelayAuthClient::set`, the daemon's exact call) → the
-/// supervisor's gated-and-differing trigger enqueues an endpoint rebind
+/// supervisor, whose relay is gated and could take it, enqueues an endpoint rebind
 /// through the ordered executor → the FRESH endpoint presents the voucher at
 /// connect → the relay ADMITS. No process restarted anywhere.
 ///
@@ -972,7 +972,7 @@ async fn voucher_refresh_rebinds_and_admits_live() {
     .await
     .expect(
         "the fresh voucher must be presented WITHOUT a restart — the \
-         gated-and-differing rebind is the mechanism under test",
+         endpoint rebind is the mechanism under test",
     );
 
     token.cancel();

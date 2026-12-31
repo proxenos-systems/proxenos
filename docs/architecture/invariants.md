@@ -6266,11 +6266,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   signed-provenance invariant by construction: every effective row derives
   from a ceremony artifact, every bootstrap row from operator config.
   **With that append the reply is no longer purely seat-observed.**
-  `gate_reason` is the RELAY's own refusal text — the second remote-authored
+  `gate_reason` is the RELAY's own refusal text, or the seat's own error when
+  nothing was refused — the second remote-authored
   string on tag 98, structurally identical to `gone_reason`'s peer-authored
   close text and handled the same way. The phase-10 PRD's hardening **H8**
-  governs it (NOT ADR 0015's H8, which is presence/keepalive and is what the
-  `proxenos-mesh` crate's own H8 references mean). It is UNTRUSTED display
+  governs it (NOT ADR 0015's H8, which is presence/keepalive; the
+  `proxenos-mesh` crate names the PRD where it means this one). It is UNTRUSTED display
   data, bounded where it ENTERS the seat rather than only where it is drawn:
   every `classify_deny` arm truncates at `GATE_REASON_MAX = 512` bytes on a
   char boundary (pinned by
@@ -6282,12 +6283,32 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   is the seat's classification of the relay's OWN prefix, so a ceiling relay
   does choose its deny class. An `entitlement:` refusal (1) raises the pane's
   banner on missing access, (2) fires the seat's forced voucher refetch — rate-limited
-  to one per relay per 10 min — and (3) satisfies one of the three clauses of
-  the endpoint-rebind trigger, which when the other two also hold DROPS every
-  live QUIC connection on this seat. The third is the consequential one and is
-  bounded by the other two clauses: the stored credential must differ from the
-  bound one AND `REBIND_MIN_INTERVAL_SECS` must have elapsed, so a relay
-  asserting the prefix on a seat whose credential is settled changes nothing.
+  to one per relay per 10 min — and (3) satisfies one of the clauses of the
+  endpoint-rebind trigger, which when the others also hold DROPS every live QUIC
+  connection on this seat. The third is the consequential one and is bounded by
+  the other clauses. The seat keeps a record of what its live endpoint may have
+  presented to a relay since it was bound: the voucher of the bind, each later one
+  that went into the relay map, and no voucher once the service has declined the
+  mesh or a member list has brought a new managed relay. The record holds only
+  what a relay judges, never a voucher, and is not logged. First, the stored
+  voucher must be one that a relay could answer differently than something in that
+  record: there was none, or its issuer key, tier, root or format version is
+  another, or one in the record has expired and the stored one has not, or one in
+  the record was issued later than the stored one, or it is valid at least 24 h
+  longer than one of them (`REBIND_MIN_GAIN_SECS`). Second, no rebind may be
+  running, and `REBIND_MIN_INTERVAL_SECS` must lie between two rebinds, measured
+  as a distance: a seat clock set back by more than that stops nothing, and by
+  less frees nothing. So a managed relay that refuses every voucher costs one
+  rebind a day while the service grants seven-day vouchers from one key, this
+  seat's clock leaves them at least a day, and no member list brings a new managed
+  relay. Otherwise only the interval bounds it. A finished rebind forgets the
+  refusals that the old endpoint met; a failed one keeps the record. Pinned by
+  `a_rebind_is_worth_it_only_if_a_relay_could_answer_differently`,
+  `a_rebind_is_worth_it_against_any_voucher_that_may_have_been_presented`,
+  `a_relay_that_goes_on_refusing_costs_one_rebind_a_day`,
+  `a_new_managed_relay_that_refuses_is_worth_a_rebind`,
+  `a_rebind_that_fails_forgets_no_voucher_and_can_be_tried_again` and
+  `a_seat_clock_that_was_set_back_holds_up_no_fetch_and_no_rebind`.
   The residual is inherent and accepted — a relay in the ceiling is already
   phone-authorized, the banner leads only to project-authored copy,
   and no admission, routing, or authorization input reads

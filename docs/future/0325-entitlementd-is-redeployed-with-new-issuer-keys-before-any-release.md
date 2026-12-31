@@ -71,7 +71,10 @@ ring that is stood up or carried forward (beta and production):
    that had fetched nothing since it last bound came back within seconds, and one that still
    reached the old service after about 10 minutes. A seat that has fetched since then, as
    each does at its start, first binds again with its saved old-key voucher, and can need
-   about 10 minutes more; that is read from the code. A seat that already fetched a new-key
+   about 10 minutes more; that is read from the code. *2026-12-31: such a seat now binds
+   again with its saved old-key voucher only if a relay could answer that one differently
+   (`worth_a_rebind`); else it waits for the forced refresh and binds with the new-key
+   voucher. Read from the code, not run.* A seat that already fetched a new-key
    voucher in the gap needs only the rebind. That holds only because step 3 came first: a seat
    whose URL still reaches the old service is refused again at every refresh. A seat presents
    its voucher only to a

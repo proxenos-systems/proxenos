@@ -193,8 +193,8 @@ pub fn relay_url_is_managed(raw: &str, suffixes: &[String]) -> bool {
 
 /// A relay voucher's payload, decoded WITHOUT verification (byzantion/10.5a).
 /// The seat pins no issuer key, so it cannot verify one and does not pretend
-/// to: nothing read from this is authority. Its readers are the tier badge and
-/// [`CachedVoucher::of`].
+/// to: nothing read from this is authority. Its readers are the tier badge,
+/// [`CachedVoucher::of`] and the supervisor's rule for an endpoint rebind.
 pub(crate) fn decode_voucher_payload(
     token: &str,
 ) -> Option<proxenos_mesh_cert::RelayVoucherPayload> {
