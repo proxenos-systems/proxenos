@@ -115,6 +115,10 @@ coordinator's keys was removed from the composing Mac on 2026-11-11.
    (rr-operator-3544). So no request file has to reach the phone, and that point falls away. The
    other points stand.*
 
+   *2026-12-31: what takes the place of the request file has not been seen on devices either: that a
+   machine's identity reaches the phone from a Mac and from Linux, and that `proxd join` takes the
+   join file that a real phone made. Both belong to the list above.*
+
 ## Related
 
 - `owed/release-readiness/t13/83`: adding a member needs its private keys on the composing machine.

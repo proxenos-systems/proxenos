@@ -465,7 +465,7 @@
 
 <!-- owed/release-readiness/t13/231: unfiled -->
 
-<!-- owed/release-readiness/t13/232: unfiled -->
+**[232](./232-llm-root-cannot-make-a-first-set-of-permissions-for-a-mesh.md)** LLM Root cannot make a first set of permissions for a mesh — Owed · deferred-feature · later-phase.
 
 <!-- owed/release-readiness/t13/233: unfiled -->
 
@@ -482,6 +482,26 @@
 <!-- owed/release-readiness/t13/239: unfiled -->
 
 <!-- owed/release-readiness/t13/240: unfiled -->
+
+<!-- owed/release-readiness/t13/241: unfiled -->
+
+<!-- owed/release-readiness/t13/242: unfiled -->
+
+<!-- owed/release-readiness/t13/243: unfiled -->
+
+<!-- owed/release-readiness/t13/244: unfiled -->
+
+<!-- owed/release-readiness/t13/245: unfiled -->
+
+<!-- owed/release-readiness/t13/246: unfiled -->
+
+<!-- owed/release-readiness/t13/247: unfiled -->
+
+<!-- owed/release-readiness/t13/248: unfiled -->
+
+<!-- owed/release-readiness/t13/249: unfiled -->
+
+<!-- owed/release-readiness/t13/250: unfiled -->
 
 <!-- tracker:index:end -->
 
