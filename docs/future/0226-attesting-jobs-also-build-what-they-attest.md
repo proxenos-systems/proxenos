@@ -13,8 +13,9 @@ an `id-token` job). This item covers what that ruling does not.
 ## The residual
 
 **`release.yml` is done (2026-12-23, with owed release-readiness t9/161):**
-`appimage-linux` builds with no `id-token`, and `attest-proxd` attests the bundle
-and runs nothing else. No tag has run it yet. What follows holds for `ci.yml`;
+`appimage-linux` builds with no `id-token`, and the job `attest` (`attest-proxd` until
+2026-12-28) attests the bundle, the AppImage and the DMG, and runs nothing else. No tag
+has run it yet. What follows holds for `ci.yml`;
 where it names `appimage-linux` it describes the time before.
 
 Every job that runs `actions/attest-build-provenance` also builds what it
@@ -30,8 +31,7 @@ attests, so code runs there while an OIDC token can be minted:
   install` (linux producer and `appimage-linux`), `brew install` (macOS),
   `choco install zstd` when absent (Windows). They also run `rustup toolchain
   install`. The two Linux jobs also run `assets/firecracker-vmm/fetch.sh`
-  (sha256-pinned downloads) and the base-image build that `build.rs` drives
-  through podman/docker.
+  (sha256-pinned downloads).
 - `appimage-linux` also runs `scripts/build-app-appimage-linux.sh`. That means
   a bare `bun install` (not `--frozen-lockfile`, unlike ci.yml's `app` job),
   the npm/vite tree, the prebuilt `@tauri-apps/cli`, and the linuxdeploy /

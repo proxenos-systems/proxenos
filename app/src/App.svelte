@@ -6,11 +6,12 @@
      (src/lib/daemon.svelte.ts); stubs land with their phase-8
      milestones. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import Symbolon from "./lib/Symbolon.svelte";
   import Icon, { type IconName } from "./lib/icons/Icon.svelte";
   import { initAttachEvents } from "./lib/attach.svelte";
-  import { daemon, initDaemonEvents, refresh } from "./lib/daemon.svelte";
-  import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
+  import { connectAtOpen, daemon, initDaemonEvents } from "./lib/daemon.svelte";
+  import { initJobEvents, jobsForSession } from "./lib/jobs.svelte";
   import CredentialsPane from "./lib/panes/CredentialsPane.svelte";
   import FleetPane from "./lib/panes/FleetPane.svelte";
   import GrantsPane from "./lib/panes/GrantsPane.svelte";
@@ -25,6 +26,8 @@
   import RelayCloseDialog from "./lib/RelayCloseDialog.svelte";
   import { initRelays } from "./lib/relays.svelte";
   import { initProxdRefresh } from "./lib/proxdRefresh.svelte";
+  import { initReleaseAge } from "./lib/releaseAge.svelte";
+  import { settings } from "./lib/settings.svelte";
 
   // Each nav entry's icon (D2). The Critic is dev-only and has none.
   const NAV_ICONS: Partial<Record<PaneName, IconName>> = {
@@ -41,7 +44,9 @@
 
   // First paint reflects reality, not an assumed "disconnected".
   $effect(() => {
-    void refresh();
+    // Untracked: it reads the state-dir override, and an edit of that in
+    // Settings must not connect again as if the app had just opened.
+    untrack(() => void connectAtOpen());
     void initJobEvents();
     void initAttachEvents();
     void initDaemonEvents();
@@ -50,13 +55,18 @@
     initRelays();
     // The offer to refresh an older daemon, and its dot on Settings.
     initProxdRefresh();
+    // The age of this release, and its dot on Settings.
+    initReleaseAge();
   });
 
-  // Jobs are session-scoped daemon-side: when the session ends, every
-  // job died with it — mirror that here. (Terminal sessions ride their
+  // Jobs are session-scoped daemon-side: with another session, every job
+  // of the last one died — mirror that here. (Terminal sessions ride their
   // own connections; their pumps report their own deaths.)
   $effect(() => {
-    if (!daemon.status.connected) clearJobs();
+    jobsForSession(
+      daemon.status.connected ? daemon.status.session_id : null,
+      settings.stateDir,
+    );
   });
 
   // The Critic pane is dev-only: loaded lazily and ONLY in a dev build,

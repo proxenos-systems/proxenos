@@ -44,6 +44,8 @@ and records:
   guest. Provider *subscriptions* can't be brokered
   that way (their terms restrict it), so the common alternative is to mount your own
   credential into the sandbox — a deliberate, interactive choice, not ambient access.
+  A real key that you add to a recipe does enter the sandbox, and every program there
+  can read it.
 - **It exposes every backend through one unified endpoint** speaking both API flavors —
   native Anthropic (`/v1/messages`) and OpenAI-compatible (`/v1/chat/completions`) — and
   routes each request by policy across local engines (oMLX on Apple Silicon, LM Studio
@@ -63,11 +65,12 @@ and records:
   tamper-evident log. Audit-write failure behavior is operation-specific; see
   [audit guarantees and limits](#audit-guarantees-and-limits).
 
-On macOS and Linux, a desktop control-plane app makes a node turnkey: install it and the
-daemon comes up as a per-user login item, with panes for onboarding, status, pools,
-routing, credentials, recipes, an attached terminal, the fleet, and settings. On Windows
-the daemon runs natively — per-user, never elevated, with the same sandbox, credential,
-and mesh story — driven from the CLI; there is no Windows desktop app yet.
+On macOS and Linux, a desktop control-plane app makes a node turnkey: install it, and
+one button in Setup starts the daemon and keeps it as a per-user login item, with panes
+for onboarding, status, pools, routing, credentials, recipes, an attached terminal, the
+fleet, and settings. On Windows the daemon runs natively — per-user, never elevated,
+with the same sandbox, credential, and mesh story — driven from the CLI; there is no
+Windows desktop app yet.
 
 Proxenos is a **harness broker / control plane** — first for a single machine
 (generation Α, "Argos", the v1.0 track), then across a fleet of your own machines
@@ -265,8 +268,9 @@ There are no published builds yet (no Homebrew Cask, AppImage download or signed
 so a clone and a source build is the way in. Roughly:
 
 1. **Install the build prerequisites** for your platform
-   ([Building from source](#building-from-source), below), including a container engine:
-   the sandbox guest images are built with one.
+   ([Building from source](#building-from-source), below). On macOS they include a container
+   engine, which builds the sandbox guest image. On Linux you need one only to build the
+   guest image yourself.
 2. **Build:** `cargo build --workspace`. On macOS, sign `proxd` with the virtualization
    entitlement before you run it ([`scripts/codesign-proxd-macos.sh`](scripts/codesign-proxd-macos.sh);
    an ad-hoc signature is enough). On Linux, every sandbox also needs the
@@ -336,10 +340,10 @@ be free for testers); a signed, notarized app or published bundles; and the
   Ubuntu 22.04's `protobuf-compiler` (3.12) — there, install a release binary
   from [protobuf releases](https://github.com/protocolbuffers/protobuf/releases)
   instead (CI's 22.04 app-build lane does the same).
-- **A container engine** — Podman or Docker on Linux; Docker, Podman or Colima on
-  macOS — for the sandbox guest images the `proxenos-sandbox` build script builds
-  ([Sandbox images](#sandbox-images)). The musl targets those builds need come with the
-  pinned toolchain.
+- **A container engine** (macOS only: Docker, Podman or Colima) — for the sandbox guest
+  image the `proxenos-sandbox` build script builds there
+  ([Sandbox images](#sandbox-images)). On Linux you need one only to build a guest image
+  by hand. The musl targets those builds need come with the pinned toolchain.
 - **`libdbus-1` + `pkg-config`** — for the `proxenos-credentials` keyring backend
   (Linux only; macOS uses the `Security` framework and Windows the Credential Manager
   directly).
@@ -406,8 +410,6 @@ on Fedora); without it the ask proceeds with no banner.
 Each sandbox tier runs a Linux guest image that ships inside `proxd`:
 
 - **macOS** (the AVF guest): built by `cargo build` itself, through the container engine.
-  On Linux `cargo build` still builds the former container's base image the same way;
-  nothing uses it any more.
 - **Firecracker** (Linux): never built by cargo, because it compiles a kernel. Build it
   with [`assets/firecracker-guest/build.sh`](assets/firecracker-guest/build.sh) on a
   Linux machine with Podman and point `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` at the
@@ -470,9 +472,9 @@ Distribution is, by design, a signed + notarized **DMG** (macOS) and a self-cont
 **AppImage** (Linux — the sole Linux vehicle; Flatpak is a structural non-goal because
 `proxd` would need the host's folders, `/dev/kvm` and the session bus, so little of its
 sandbox would be left), both with in-app
-updates (`tauri-plugin-updater`) over one signed endpoint — wired up in `release.yml`
-but not yet published; until the first packaged release, build locally with the scripts
-below.
+updates (`tauri-plugin-updater`) over one endpoint, each update file signed — wired up
+in `release.yml` but not yet published; until the first packaged release, build locally
+with the scripts below.
 
 - Dev loop + frontend conventions: [`app/README.md`](app/README.md).
 - Architecture: [`docs/architecture/app.md`](docs/architecture/app.md); Linux packaging:
@@ -497,8 +499,8 @@ served by another seat's local engine, in both directions, Windows included.
 The `mesh` cargo feature is **ON by default** (since 2026-08-07 — the ADR 0015
 addendum; `cargo build -p proxenos-daemon --no-default-features` builds an iroh-free
 proxd for those who want the opt-out), and a mesh-capable daemon starts its mesh half
-only when a `[mesh]` table is present in its config file. Standing a fleet up today has two
-operational prerequisites: an iPhone with a Secure Enclave running the **LLM Root** app
+only when a `[mesh]` table is present in its config file or `proxd join` has written its
+settings. Standing a fleet up today has two operational prerequisites: an iPhone with a Secure Enclave running the **LLM Root** app
 (built from [`ios/`](ios/) with Xcode; not in the App Store yet), and, for fleets that
 cross networks, a relay — your own `iroh-relay`, or the relays Proxenos runs, which are
 being tested now and will be free for testers. Adding a machine is
@@ -803,8 +805,8 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
 
 ## How it's built
 
-- **Rust 2024**, MSRV `1.92` (raised from the edition-2024 floor of 1.85 by
-  `time` ≥0.3.47 / RUSTSEC-2026-0009, by iroh, and by Tauri 2.13); the toolchain itself
+- **Rust 2024**, MSRV `1.98` (on macOS 27, a library linked by an older compiler can
+  fail to load, rust-lang/rust#157750); the toolchain itself
   is pinned in `rust-toolchain.toml`; async on `tokio`; SQLite via `sqlx` (runtime API, no
   compile-time query macros); `time` (never `chrono`). No workspace crate is published
   to crates.io — the product ships as the app bundles.
@@ -892,7 +894,13 @@ core in a proprietary product, or running a closed modified service) can obtain 
 commercial license — see [`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md).
 
 **Trademarks.** The Proxenos name and logos are not covered by the code's licenses. See
-[`TRADEMARKS.md`](./TRADEMARKS.md).
+[`TRADEMARKS.md`](./TRADEMARKS.md). The agents, model servers and services named in this
+README and in the app, such as Claude Code, Pi and LM Studio, belong to their respective
+owners. Proxenos is not affiliated with them or endorsed by them.
+
+<!-- The sentence on other owners covers every agent, model server and service that we name,
+     so a new one needs no change here. If one of the three examples goes, take another that
+     we still name. -->
 
 **Contributing** requires signing the project CLA — see
 [`CONTRIBUTING.md`](./CONTRIBUTING.md) (outside pull requests are not accepted

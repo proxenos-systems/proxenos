@@ -8,12 +8,12 @@
 
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 use proxenos_ssh_agent_broker::generators::{KeyAlgorithm, TestKey};
-use proxenos_ssh_agent_broker::hostkey::{HostKeyAlgorithm, HostKeyError};
+use proxenos_ssh_agent_broker::hostkey::{HostKey, HostKeyAlgorithm, HostKeyError};
 use proxenos_ssh_agent_broker::tbs::{
     FLAG_RSA_SHA2_256, FLAG_RSA_SHA2_512, MAX_SESSION_ID_LEN, SignRequest, SshsigHash, Tbs,
     TbsError, UserauthMethod, parse_sign_request, parse_tbs,
 };
-use proxenos_ssh_agent_broker::wire::{WireError, Writer};
+use proxenos_ssh_agent_broker::wire::{Reader, WireError, Writer};
 
 fn string(bytes: &[u8]) -> Vec<u8> {
     let mut w = Writer::new();
@@ -546,7 +546,6 @@ fn ec_blob_parts(alg: KeyAlgorithm) -> (Vec<u8>, Vec<u8>) {
 
 #[test]
 fn ecdsa_host_key_points_are_validated_at_parse_for_every_curve() {
-    use proxenos_ssh_agent_broker::hostkey::HostKey;
     let key = key_blob(b"ssh-ed25519");
     for alg in [
         KeyAlgorithm::EcdsaP256,
@@ -591,6 +590,36 @@ fn ecdsa_host_key_points_are_validated_at_parse_for_every_curve() {
         }
         // And the real key still parses.
         assert!(HostKey::parse(&rebuild(&point)).is_ok(), "{alg:?}");
+    }
+}
+
+/// `ssh-key` 0.7 skips redundant leading zeros in an RSA key, so the broker's
+/// own re-encoding check is what refuses them: the padded copy of a real key
+/// would verify under a fingerprint no grant carries.
+#[test]
+fn an_rsa_host_key_with_a_padded_integer_is_invalid() {
+    let key = key_blob(b"ssh-ed25519");
+    let real = crate::hostkey_rsa_size_table::rsa_2048_blob();
+    let mut fields = Reader::new(&real);
+    let name = fields.read_string().unwrap();
+    let e = fields.read_string().unwrap();
+    let n = fields.read_string().unwrap();
+    let encode = |e: &[u8], n: &[u8]| [string(name), string(e), string(n)].concat();
+    let pad = |integer: &[u8]| [&[0u8][..], integer].concat();
+    assert_eq!(encode(e, n), real);
+    assert!(HostKey::parse(&real).is_ok());
+    for (what, blob) in [("e", encode(&pad(e), n)), ("n", encode(e, &pad(n)))] {
+        assert_eq!(
+            HostKey::parse(&blob),
+            Err(HostKeyError::InvalidKey),
+            "{what}"
+        );
+        let data = Userauth::hostbound(&key, &blob).encode();
+        assert_eq!(
+            judge(&key, &data, 0),
+            Err(TbsError::HostKey(HostKeyError::InvalidKey)),
+            "{what} via the hostbound blob"
+        );
     }
 }
 

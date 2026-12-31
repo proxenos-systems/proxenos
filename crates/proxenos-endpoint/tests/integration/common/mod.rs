@@ -345,7 +345,7 @@ impl Harness {
     ) -> EndpointState {
         // The PRODUCTION constructor — so every dispatch test runs against the
         // daemon's real redirect policy rather than a rig-local client.
-        let http = proxenos_endpoint::dispatch_client().unwrap();
+        let http = proxenos_endpoint::dispatch_clients().unwrap();
         EndpointState::new(
             self.pools.clone() as Arc<dyn PoolRegistry>,
             self.aliases.clone() as Arc<dyn RouteAliasRegistry>,
@@ -374,7 +374,7 @@ impl Harness {
             self.resolver.clone(),
             self.audit.clone(),
             default_preset,
-            proxenos_endpoint::dispatch_client().unwrap(),
+            proxenos_endpoint::dispatch_clients().unwrap(),
             Arc::from(Vec::new()),
             Some(fleet),
         )

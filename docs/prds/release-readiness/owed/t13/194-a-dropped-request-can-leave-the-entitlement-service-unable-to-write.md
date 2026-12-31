@@ -33,4 +33,6 @@ Shipped as proposed. When a connection comes back to the pool, the service reads
 
 Three tests pin it, each broken on purpose at the merged head; PR #1007 lists the runs. In a rare run the router test drops the request one wait too early and passes without the fix; the pin above has no such gap.
 
+*Dated note (2026-12-28):* since the move to sqlx 0.9 the router test, `a_request_dropped_as_its_write_begins_leaves_the_service_writable`, no longer tests the check: sqlx rolls back a dropped `begin_with` by itself, so that test passes with or without the check. The check, which stays, is pinned by the test named in the Fixed line.
+
 Not a fix: a longer busy timeout, or a retry. Both hide it.

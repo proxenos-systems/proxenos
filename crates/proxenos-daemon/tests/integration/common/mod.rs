@@ -2124,7 +2124,14 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     let caps = list_capabilities(&mut d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
 
-    let recipe_proto = no_internet_launch_recipe_proto("claude-code-live");
+    let mut recipe_proto = no_internet_launch_recipe_proto("claude-code-live");
+    // future/0214: the note's text crosses the control channel as a variable of
+    // its one exec. This one holds what a kernel command line could not carry.
+    let note_text = "one \"two\" 'three' $HOME `id` %s \\n a=b\n\n  line three";
+    recipe_proto.agent_note = Some(recipes_proto::AgentNoteProto {
+        command: "printf '%s' \"$PROXENOS_NOTE\" > /harness/note.txt".into(),
+        text: Some(note_text.into()),
+    });
     let expected_policy = recipe_proto.network_policy.clone();
     let recipe_id = recipe_register(&mut d, &cap, recipe_proto).await?;
 
@@ -2190,6 +2197,30 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
             "unexpected `node --version` output: {node_version}"
         );
         eprintln!("{test_name}: in-guest node {node_version}");
+
+        // ---- the note to the agent ran, and its text arrived whole ----
+        let note = launched
+            .agent_note_report
+            .clone()
+            .context("the launch reports the recipe's note")?;
+        anyhow::ensure!(
+            note.result == "ran" && note.exit_code == Some(0),
+            "the note was not placed: {note:?}"
+        );
+        let read = sandbox_exec_when_ready(
+            d,
+            &launched.sandbox_id,
+            &recipe_sh(
+                "cat /harness/note.txt && test -z \"${PROXENOS_NOTE+set}\"",
+                15_000,
+            ),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            read.exit_code == 0 && read.stdout == note_text.as_bytes(),
+            "the text changed on its way, or reached another exec: {read:?}"
+        );
 
         // ---- in-guest: resolved mounts + injected env, via the RETURNED exec cap ----
         // Assert against the SAME recipe the test launches: the DIRECT (non-broker)
@@ -2308,6 +2339,11 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
                 == launched.network_policy_capability_id
             && launched_payload.exec_capability_id == launched.exec_capability_id,
         "recipe.launched must link recipe → sandbox → the issued capability ids"
+    );
+    anyhow::ensure!(
+        launched_payload.agent_note_result == "ran"
+            && launched_payload.agent_note_exit_code == Some(0),
+        "recipe.launched must say how the note ended: {launched_payload:?}"
     );
     store.close().await;
     Ok(())
@@ -3796,7 +3832,8 @@ async fn drive_live_harness_broker_local_engine(
 /// The v1.0/phase-11 **Pi** brokered in-sandbox flagship against a local oMLX.
 /// Launches the daemon-SEEDED `pi` recipe; the setup heredoc writes
 /// `~/.pi/agent/models.json` from `$OPENAI_BASE_URL` and installs Pi; `pi -p`
-/// reads a planted magic word via a tool and replies through the broker.
+/// reads a planted magic word via a tool and replies through the broker. No
+/// provider or model flag: Pi must choose ours by itself, as in a terminal.
 pub async fn drive_live_pi_broker_flagship(expected_kind: &str, test_name: &str) -> Result<()> {
     drive_live_harness_broker_local_engine(
         expected_kind,
@@ -3813,9 +3850,9 @@ pub async fn drive_live_pi_broker_flagship(expected_kind: &str, test_name: &str)
         HarnessBrokerLive {
             name: "pi",
             config_guest_path: "/harness/.pi/agent/models.json",
-            tool_task_script: "cd /workspace && pi --provider proxenos --model proxenos/default \
-                 -p 'Read the file README.md in the current directory and reply with ONLY the \
-                 single magic word it contains, nothing else.'",
+            tool_task_script: "cd /workspace && pi -p 'Read the file README.md in the \
+                 current directory and reply with ONLY the single magic word it contains, \
+                 nothing else.'",
         },
     )
     .await
@@ -3853,9 +3890,9 @@ pub async fn drive_live_pi_broker_vllm(expected_kind: &str, test_name: &str) -> 
 /// The v1.0/phase-11 **OpenCode** brokered in-sandbox flagship against a local
 /// oMLX. Launches the daemon-SEEDED `opencode` recipe; the setup heredoc writes
 /// `~/.config/opencode/opencode.json` from `$OPENAI_BASE_URL` and installs the
-/// `opencode-ai` native binary; `opencode run` reads a planted magic word via a
-/// tool and replies through the broker (the load-bearing AI-SDK tool-calling
-/// gate, in-sandbox).
+/// `@opencode/cli` native binary; `opencode run` reads a planted magic word via
+/// a tool and replies through the broker (the load-bearing AI-SDK tool-calling
+/// gate, in-sandbox). No model flag: OpenCode must choose ours by itself.
 pub async fn drive_live_opencode_broker_flagship(
     expected_kind: &str,
     test_name: &str,
@@ -3875,9 +3912,8 @@ pub async fn drive_live_opencode_broker_flagship(
         HarnessBrokerLive {
             name: "opencode",
             config_guest_path: "/harness/.config/opencode/opencode.json",
-            tool_task_script: "cd /workspace && opencode run --dangerously-skip-permissions \
-                 -m proxenos/proxenos/default 'Read README.md in this directory and reply with \
-                 ONLY the single magic word it contains, nothing else.'",
+            tool_task_script: "cd /workspace && opencode run 'Read README.md in this directory \
+                 and reply with ONLY the single magic word it contains, nothing else.'",
         },
     )
     .await
@@ -4549,6 +4585,9 @@ struct TtyHardening {
     pts_options: String,
     /// `TIOCSTI`, `TIOCCONS`, `TIOCLINUX`: 0 or the errno.
     tty_ioctls: String,
+    /// `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch`,
+    /// `inotify_init`: 0 or the errno.
+    inotify: String,
 }
 
 /// The PTY hardening drive (#459's review fixes), backend-neutral like
@@ -4559,7 +4598,9 @@ struct TtyHardening {
 ///   memory (`minimal_limits`: 256 MiB, so 128 MiB);
 /// - the devpts instance is `nosuid,noexec`;
 /// - `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` return EPERM (the Firecracker
-///   in-guest seccomp filter).
+///   in-guest seccomp filter);
+/// - the four inotify calls work under that same filter: a coding tool
+///   watches its files with them.
 ///
 /// A host without the tier skips with the reason ([`defer_firecracker_tier`]).
 pub async fn drive_live_pty_tty_hardening(expected_kind: &str, test_name: &str) -> Result<()> {
@@ -4604,8 +4645,9 @@ pub async fn drive_live_pty_tty_hardening(expected_kind: &str, test_name: &str) 
     let seen = outcome?;
     destroyed?;
     eprintln!(
-        "{test_name}: /dev/tty {:?}; /tmp {:?}; /dev/pts {:?}; TIOCSTI,TIOCCONS,TIOCLINUX errno {:?}",
-        seen.dev_tty, seen.tmp_options, seen.pts_options, seen.tty_ioctls
+        "{test_name}: /dev/tty {:?}; /tmp {:?}; /dev/pts {:?}; TIOCSTI,TIOCCONS,TIOCLINUX errno {:?}; \
+         inotify errno {:?}",
+        seen.dev_tty, seen.tmp_options, seen.pts_options, seen.tty_ioctls, seen.inotify
     );
     anyhow::ensure!(
         seen.dev_tty == "ok",
@@ -4632,6 +4674,12 @@ pub async fn drive_live_pty_tty_hardening(expected_kind: &str, test_name: &str) 
         seen.tty_ioctls == "1,1,1",
         "TIOCSTI, TIOCCONS and TIOCLINUX must each return EPERM (1): {:?}",
         seen.tty_ioctls
+    );
+    anyhow::ensure!(
+        seen.inotify == "0,0,0,0",
+        "inotify_init1, inotify_add_watch, inotify_rm_watch and inotify_init must each \
+         work (0): {:?}",
+        seen.inotify
     );
     eprintln!("{test_name}: PASS on {expected_kind}");
     Ok(())
@@ -4678,6 +4726,18 @@ async fn tty_hardening_steps(
     )
     .await?;
     let tty_ioctls = attach_read_field(&mut a, "IOCTLS").await?;
+    // By number (x86_64, the tier's only architecture), since perl-base has
+    // no module for them: 294, 254 with IN_CREATE, 255, 253.
+    attach_stdin(
+        &mut a,
+        b"perl -e '$f = syscall(294, 0); @e = ($f < 0 ? $!+0 : 0); $p = \"/tmp\"; \
+          $w = syscall(254, $f+0, $p, 0x100); push @e, ($w < 0 ? $!+0 : 0); \
+          $r = syscall(255, $f+0, $w+0); push @e, ($r < 0 ? $!+0 : 0); \
+          $o = syscall(253); push @e, ($o < 0 ? $!+0 : 0); \
+          print \"INO\", \"TIFY=\", join(\",\", @e), \";\\n\"'\n",
+    )
+    .await?;
+    let inotify = attach_read_field(&mut a, "INOTIFY").await?;
     attach_stdin(&mut a, b"exit 0\n").await?;
     let _ = attach_read_exit(&mut a, Duration::from_secs(30)).await;
     Ok(TtyHardening {
@@ -4685,6 +4745,7 @@ async fn tty_hardening_steps(
         tmp_options,
         pts_options,
         tty_ioctls,
+        inotify,
     })
 }
 

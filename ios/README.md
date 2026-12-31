@@ -19,7 +19,7 @@ Three pieces, one build order:
   it on the real tree against the change's base. Its output belongs in the
   commit body.
 - `tools/test-assert-bounded-egress.sh` — the mutation harness proving that
-  tripwire's checks 3 to 6 still fire; CI's `agent-hooks` job runs it.
+  tripwire's checks 3 to 7 still fire; CI's `agent-hooks` job runs it.
 - `tools/test-archive-licences.sh` — the table over the licence page and the
   archive check, against fakes; macOS only, not in CI.
 - `tools/simulator-tests.sh` — the app's unit tests on an iOS simulator with
@@ -211,16 +211,18 @@ transitions) and stay regular files in the base's mode, in the commit,
 the index and the work tree, that the entitlement origin is one
 immutable constant per ring (check 4), that the product ids are pinned
 per ring and agree with the compose files and `Proxenos.storekit` (check 5),
-and that the app hands a URL to the system only through the two pinned
-policy links in `SubscriptionView.swift` (check 6). Paste its output into
-the commit body.
+that the app hands a URL to the system only through the two pinned
+policy links in `SubscriptionView.swift` (check 6), and that only
+`AgeCheck.swift` asks Apple for an age range (check 7, which does not see an
+import that names one type of the framework alone). Paste its output into the
+commit body.
 
 The base ref is the script's **first argument**. A branch that lands in an
 integration branch passes that branch (`ios/tools/assert-bounded-egress.sh
 origin/release-readiness/beta-2`); an environment variable named `BASE_REF` is
 ignored, and the run silently compares against `main`.
 
-Any edit to checks 3 to 6 runs the harness too:
+Any edit to checks 3 to 7 runs the harness too:
 
 ```
 ios/tools/test-assert-bounded-egress.sh
@@ -230,6 +232,6 @@ It copies the files those checks read into throwaway git repositories and
 runs the full script there: the clean copy must pass, and each injected
 violation (a third origin, a `static var`, the flag on Release, a beta
 product id in the production arm, a missing `compose.beta.yaml`, …) must
-fail with its own reason. It then disables checks 3, 4, 5 and 6 in turn, in
+fail with its own reason. It then disables checks 3 to 7 in turn, in
 a copy of the script, and requires its own run to fail each time, which
 proves the harness can catch a check that no longer fires.

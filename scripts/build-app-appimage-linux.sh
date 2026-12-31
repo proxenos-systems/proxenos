@@ -31,8 +31,14 @@
 # Env:
 #   UPDATER_ENDPOINT             override the committed updater endpoint (a local
 #                                test manifest; sets dangerousInsecureTransportProtocol)
-#   PROXENOS_PREBUILT_BASE_IMAGE passed through to proxd's build.rs (skip the
-#                                podman rootfs rebuild; must be an ABSOLUTE path)
+#   PROXENOS_RELEASE_TIME        the time of the commit it is built from, in seconds
+#                                since 1970 (git log -1 --format=%ct). The app says
+#                                when that is more than 90 days ago. Set it for every
+#                                build that leaves this machine: without it, the app
+#                                never says that it is old
+#   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE  the guest's archive, which
+#                                proxd's build.rs embeds; its licence texts and
+#                                package list lie beside it (an ABSOLUTE path)
 #   APPIMAGE_OUT                 also copy the final .AppImage into this dir (one
 #                                host-visible path wherever CARGO_TARGET_DIR
 #                                points); nothing in CI sets it now
@@ -80,6 +86,21 @@ TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 
 echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
+
+# PROXENOS_REQUIRE_RELEASE_TIME=1 (release.yml sets it): an app without its
+# release's date could never say that it is old (owed release-readiness t13/61).
+# Ten digits: seconds since 1970, from 2001 to 2286.
+if [[ "${PROXENOS_REQUIRE_RELEASE_TIME:-}" == "1" && ! "${PROXENOS_RELEASE_TIME:-}" =~ ^[0-9]{10}$ ]]; then
+    echo "build-app-appimage-linux.sh: PROXENOS_REQUIRE_RELEASE_TIME=1 needs PROXENOS_RELEASE_TIME, the release commit's time in seconds since 1970 (git log -1 --format=%ct); it is '${PROXENOS_RELEASE_TIME:-}'" >&2
+    exit 1
+fi
+# An AppImage built by hand is warned about, not refused. The warning is printed
+# again at the end, where it is seen.
+RELEASE_TIME_WARNING=""
+if [[ ! "${PROXENOS_RELEASE_TIME:-}" =~ ^[0-9]{10}$ ]]; then
+    RELEASE_TIME_WARNING="build-app-appimage-linux.sh: WARNING: this app gets no release date and can never say that it is old: set PROXENOS_RELEASE_TIME to its commit's time (git log -1 --format=%ct); it is '${PROXENOS_RELEASE_TIME:-}'"
+    echo "${RELEASE_TIME_WARNING}" >&2
+fi
 
 # PROXENOS_PREBUILT_APP_DIST: a frontend built elsewhere (release.yml's
 # app-frontend job, owed release-readiness t13/78). It needs licence texts made
@@ -143,9 +164,7 @@ if [[ "${PROXENOS_APPIMAGE_UNOPTIMIZED:-0}" == "1" ]]; then
          "A check build, NOT a release build."
 fi
 
-# 1. Build proxd (release). build.rs still builds the former container's base
-#    image, which proxd does not hold, or copies PROXENOS_PREBUILT_BASE_IMAGE
-#    when set (skipping the podman rootfs rebuild).
+# 1. Build proxd (release).
 #    Then proxenos-factor, the YubiKey approval helper (gortyn/phase-7), which
 #    links pcsc-lite (libpcsclite-dev); the repack below adds it beside proxd.
 #    Its own invocation: cargo unifies dependency features across the
@@ -352,17 +371,17 @@ else
     exit 1
 fi
 
-# The guest images' licence texts and package lists (owed release-readiness
-# t13/72), from beside the two archives embedded in proxd. The same opt-out as
+# The guest image's licence texts and package list (owed release-readiness
+# t13/72), from beside the archive embedded in proxd. The same opt-out as
 # above.
 if [[ "${PROXENOS_ALLOW_NO_LICENCES:-}" == "1" && "${PROXENOS_REQUIRE_LICENCES:-}" != "1" ]]; then
-    echo "build-app-appimage-linux.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no guest images' licence texts; this AppImage must not leave the PBC (t13/72)" >&2
-elif [[ -n "${PROXENOS_PREBUILT_BASE_IMAGE:-}" && -n "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:-}" ]]; then
-    echo "==> adding the guest images' licence texts"
+    echo "build-app-appimage-linux.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no guest image's licence texts; this AppImage must not leave the PBC (t13/72)" >&2
+elif [[ -n "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:-}" ]]; then
+    echo "==> adding the guest image's licence texts"
     "${REPO_ROOT}/tools/licences/stage-guest-licences.sh" "${APPDIR}/usr/share/licenses/proxenos" \
-        "${PROXENOS_PREBUILT_BASE_IMAGE}" "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE}"
+        "${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE}"
 else
-    echo "build-app-appimage-linux.sh: an AppImage ships its guest images' licence texts: build both guests first (assets/base-image/build.sh, assets/firecracker-guest/build.sh) and set PROXENOS_PREBUILT_BASE_IMAGE and PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE to their archives (PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
+    echo "build-app-appimage-linux.sh: an AppImage ships its guest image's licence texts: build the guest first (assets/firecracker-guest/build.sh) and set PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE to its archive (PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
     exit 1
 fi
 
@@ -396,3 +415,4 @@ if [[ -n "${APPIMAGE_OUT:-}" ]]; then
 fi
 
 echo "build-app-appimage-linux.sh: done -> ${APPIMAGE}"
+if [[ -n "${RELEASE_TIME_WARNING}" ]]; then echo "${RELEASE_TIME_WARNING}" >&2; fi

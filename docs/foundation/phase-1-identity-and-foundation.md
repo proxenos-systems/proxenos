@@ -377,6 +377,16 @@ message Event {
 > `architecture/invariants.md`; `docs/future/0081` carries the closed-phase
 > edit-in-place history this block is following.
 
+> **Errata (release-readiness).** An audit answer may now end before the
+> caller's limit, when the next entry does not fit the frame.
+> `QueryAuditLogResponse` carries `optional bool more = 2` for that: true when
+> matching entries follow, absent from an older daemon. A client that wants
+> the whole log goes on until `more` is false or, with an older daemon, until
+> an answer is empty; a short answer alone is not the end. `AuditEntry`
+> carries `optional uint64 payload_bytes_left_out = 10`, the size of a payload
+> that alone is too large for one answer; `payload` is empty then. The trait
+> `AuditLog` also has `query_page`, which returns such a page. No tag moved.
+
 ### Rust traits (`proxenos-identity`)
 
 ```rust

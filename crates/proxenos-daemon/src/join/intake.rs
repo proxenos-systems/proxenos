@@ -31,6 +31,8 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 
+use super::terminal::read_error;
+
 /// The block's first line.
 pub const BLOCK_HEADER: &str = "proxenos-join v1";
 
@@ -130,7 +132,7 @@ fn read_bounded(reader: impl Read, name: &str) -> Result<Vec<u8>> {
     reader
         .take(MAX_INPUT_BYTES + 1)
         .read_to_end(&mut bytes)
-        .with_context(|| format!("read {name}"))?;
+        .map_err(|e| read_error(e, format!("read {name}")))?;
     if bytes.len() as u64 > MAX_INPUT_BYTES {
         bail!("{name} is larger than any join input ({MAX_INPUT_BYTES} bytes)");
     }
@@ -257,6 +259,26 @@ mod tests {
             })
         );
         assert_eq!(from_stdin(&block("")).unwrap().coordinator, None);
+    }
+
+    /// The block that the phone writes, which LLM Root's tests hold to the same
+    /// committed text, and the same block with a coordinator.
+    #[test]
+    fn the_phones_block_is_taken_whole() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/vectors/join-phone-v1.json")).unwrap();
+        for (name, with_coordinator) in [("block", false), ("block_with_coordinator", true)] {
+            let block = &file[name];
+            let value = |key: &str| block[key].as_str().unwrap().to_owned();
+            let got = from_stdin(&value("text")).unwrap();
+            assert_eq!(proxenos_types::hex(&got.root_pub), value("root_pub_hex"));
+            assert_eq!(proxenos_types::hex(&got.snapshot), value("snapshot_hex"));
+            let hint = with_coordinator.then(|| CoordinatorHint {
+                endpoint_id: value("coordinator_id_hex"),
+                relay_url: value("coordinator_relay_url"),
+            });
+            assert_eq!(got.coordinator, hint, "{name}");
+        }
     }
 
     /// Every malformed block refuses, each for its own reason.

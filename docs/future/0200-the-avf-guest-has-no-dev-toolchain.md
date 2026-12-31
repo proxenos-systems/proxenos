@@ -33,7 +33,7 @@ hermes-daily S2–S4, 2026-10-02/04, AVF on mac-dev:
 ## Options, none chosen
 
 1. **A toolchain in the guest image** (`build-essential` or a smaller set). Simplest for the agent;
-   an image change in a digest-pinned image kept in lockstep with `assets/base-image/`, and every
+   an image change in a digest-pinned image kept in lockstep with the other two guests, and every
    recipe pays its size.
 2. **A toolchain layer per recipe** (future/0015, future/0103): only dev recipes carry it.
 3. **The runbook workaround**, as today: no platform change; each harness folder installs it once.

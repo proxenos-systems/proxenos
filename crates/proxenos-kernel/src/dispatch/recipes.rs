@@ -541,7 +541,10 @@ pub(crate) async fn handle_list_recipes(
             conn.send(&proto::ServerFrame {
                 request_id,
                 body: Some(proto::server_frame::Body::ListRecipes(
-                    proto::ListRecipesResponse { recipes },
+                    proto::ListRecipesResponse {
+                        recipes,
+                        agent_note_defaults: Some(agent_note_defaults()),
+                    },
                 )),
             })
             .await?;
@@ -549,6 +552,20 @@ pub(crate) async fn handle_list_recipes(
         Err(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
     }
     Ok(())
+}
+
+/// What this proxd puts in a note to the agent by default (`future/0214`).
+fn agent_note_defaults() -> proto::AgentNoteDefaultsProto {
+    proto::AgentNoteDefaultsProto {
+        text: proxenos_recipes::DEFAULT_AGENT_NOTE_TEXT.to_string(),
+        presets: proxenos_recipes::AGENT_NOTE_PRESETS
+            .iter()
+            .map(|p| proto::AgentNotePresetProto {
+                agent: p.agent.to_string(),
+                command: p.command.to_string(),
+            })
+            .collect(),
+    }
 }
 
 /// Handles `GetRecipe`: a `RecipeManage`-gated read of a single recipe by id.
@@ -840,15 +857,44 @@ mod tests {
         }
         // The setup-failure arm carries the whole Display (sandbox id, exit,
         // stderr tail) so an operator can act on the still-running sandbox.
-        let (code, msg) = recipe_launch_error_wire_code(&E::SetupCommandFailed {
-            sandbox_id: proxenos_types::SandboxId(Uuid::nil()),
-            exit_code: Some(2),
-            termination: None,
-            stderr_tail: "npm ERR!".into(),
-        });
-        assert_eq!(code, error_codes::INTERNAL);
-        assert!(msg.contains("exit"), "{msg}");
-        assert!(msg.contains("npm ERR!"), "{msg}");
+        // Without error output there is no sentence about it.
+        let npm = " Last error output: npm ERR!";
+        for (exit_code, termination, stderr_tail, end, last) in [
+            (Some(2), None, "npm ERR!", "failed (exit code 2)", npm),
+            (
+                None,
+                Some("wall_clock_exceeded"),
+                "npm ERR!",
+                "was stopped (it took longer than 10 minutes)",
+                npm,
+            ),
+            (
+                None,
+                Some("killed:9"),
+                "npm ERR!",
+                "was stopped (killed:9)",
+                npm,
+            ),
+            (None, None, "npm ERR!", "failed", npm),
+            (Some(2), None, "", "failed (exit code 2)", ""),
+            (Some(2), None, " \n", "failed (exit code 2)", ""),
+        ] {
+            let (code, msg) = recipe_launch_error_wire_code(&E::SetupCommandFailed {
+                sandbox_id: proxenos_types::SandboxId(Uuid::nil()),
+                exit_code,
+                termination: termination.map(str::to_owned),
+                stderr_tail: stderr_tail.into(),
+            });
+            assert_eq!(code, error_codes::INTERNAL);
+            assert_eq!(
+                msg,
+                format!(
+                    "the setup step {end}. If it was downloading, check your internet \
+                     connection. Sandbox 00000000-0000-0000-0000-000000000000 is still \
+                     running: destroy it before you launch this recipe again.{last}"
+                )
+            );
+        }
 
         // The managed harness folder's refusals (0141 B-lite): client-correctable
         // ones are bad_request; the host's own state is unavailable/internal.

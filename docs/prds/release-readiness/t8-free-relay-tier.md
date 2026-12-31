@@ -15,8 +15,8 @@
 > decision 21).
 > **Not in scope:** a device gate (decision 10 is the recorded fallback,
 > D3); the Android Root app; any change to paid relays beyond binding rule
-> 1 and RT2-03 (D4's paid-box cap waits for T8.2's measurement, and nothing
-> is ruled for paid boxes now); `future/0190` §14 item 2's delete cooldown
+> 1 and RT2-03 (D4's connection ceilings are built; its budget in bytes
+> waits for T8.2's measurement); `future/0190` §14 item 2's delete cooldown
 > (device-gate only) and item 4's StoreKit config (owned by the beta
 > track's W1/R-items).
 > **Read with:** [ADR 0028](../../decisions/0028-relay-entitlement-and-subscription-tiering.md)
@@ -842,6 +842,11 @@ Warrant.
 Read as per box. Does a per-root connection cap apply on paid boxes too?
 **Ruled 2026-10-15:** wait for T8.2's measurement. Until then, paid boxes
 are unchanged.
+
+**Ruled again 2026-12-25 (rr-operator-2834):** a cap may come before that
+measurement, set well above real use. Built as fixed ceilings for one mesh
+on a hosted relay: 512 connections, and 8 for one machine. A budget in
+bytes still waits for T8.2.
 
 ### D5. The numbers (Q4)
 

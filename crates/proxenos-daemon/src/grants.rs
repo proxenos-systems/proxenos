@@ -30,9 +30,11 @@ mod install;
 #[cfg(feature = "mesh")]
 mod kept;
 #[cfg(feature = "mesh")]
-pub(crate) use install::{grant_set_file_task, refuse_grant_set_out_of_custody};
+pub(crate) use install::{PeerSets, grant_set_file_task, refuse_grant_set_out_of_custody};
 #[cfg(feature = "mesh")]
-pub(crate) use kept::{KEPT_SET_FILE, KEPT_SET_TEMP, keep_grant_set, read_kept_grant_set};
+pub(crate) use kept::{
+    KEPT_SET_FILE, KEPT_SET_TEMP, SetRecord, keep_grant_set, read_kept_grant_set,
+};
 
 // The gortyn/1.1 increment-0 spike's live leg (Chunk D): the G3 teardown
 // instrument — test-only, and mesh-gated like the installer it drives.
@@ -72,20 +74,20 @@ pub(crate) struct Settings {
 impl Settings {
     /// Resolve the table, refusing an operator intent this seat cannot honour.
     ///
-    /// `mesh_present` is the `[mesh]` table's presence. Arming without it is a
-    /// **startup refusal**, not a warning, on the `refuse_mesh_config_if_unbuilt`
-    /// precedent: ADR 0029 decision 3 makes current fleet enrollment a
-    /// precondition for EVERY class, the purely local `inference-egress`
-    /// included, because a seat absent from the installed snapshot resolves no
-    /// `device_uuid` and therefore authorizes nothing. `enforce = "on"` there
-    /// could only ever deny, and `"audit"` could only ever log
-    /// `subject_seat_not_member` on every request forever, which is noise
-    /// rather than information. Honour the intent or refuse it loudly; never
-    /// accept it and do nothing.
+    /// `mesh_present`: a `[mesh]` table or the join's file is there. Arming
+    /// without either is a **startup refusal**, not a warning, on the
+    /// `refuse_mesh_config_if_unbuilt` precedent: ADR 0029 decision 3 makes
+    /// current fleet enrollment a precondition for EVERY class, the purely
+    /// local `inference-egress` included, because a seat absent from the
+    /// installed snapshot resolves no `device_uuid` and therefore authorizes
+    /// nothing. `enforce = "on"` there could only ever deny, and `"audit"`
+    /// could only ever log `subject_seat_not_member` on every request forever,
+    /// which is noise rather than information. Honour the intent or refuse it
+    /// loudly; never accept it and do nothing.
     ///
-    /// A mesh-less BUILD needs no separate arm: `[mesh]` cannot be present
-    /// there (`refuse_mesh_config_if_unbuilt` has already failed startup), so
-    /// `mesh_present` is false and this same guard fires.
+    /// A mesh-less BUILD needs no separate arm: neither can be present there
+    /// (startup has already refused both), so `mesh_present` is false and this
+    /// same guard fires.
     ///
     /// `enforce = "off"` is always legal, with or without mesh — it is the
     /// default and it asks for nothing.
@@ -105,8 +107,8 @@ impl Settings {
 
         if posture.evaluates() && !mesh_present {
             anyhow::bail!(
-                "[grants] enforce = {:?} requires a [mesh] table on a mesh-enabled build: \
-                 every grant class requires current fleet enrollment (ADR 0029 decision 3), \
+                "[grants] enforce = {:?} requires the mesh to be on (`proxd join`, or a [mesh] table) \
+                 on a mesh-enabled build: every grant class requires current fleet enrollment (ADR 0029 decision 3), \
                  and a seat with no membership snapshot resolves no device_uuid and so \
                  authorizes nothing. Use enforce = \"off\" (the default) or enroll this seat.",
                 posture.as_str()
@@ -188,7 +190,7 @@ pub(crate) const GRANT_PRUNE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
 /// Wall-clock unix seconds. The `stoa`/`inference` helper, restated rather than
 /// shared because both of those modules are mesh-gated and this one is not.
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -371,7 +373,9 @@ mod tests {
                 Settings::resolve(Some(&table(Some(text), None, None)), Path::new("/x"), false)
                     .unwrap_err()
                     .to_string();
-            assert!(err.contains("requires a [mesh] table"), "{text}: {err}");
+            for way in ["[mesh] table", "`proxd join`"] {
+                assert!(err.contains(way), "{text}, both ways on: {err}");
+            }
             assert!(err.contains("decision 3"), "the refusal cites why: {err}");
         }
         assert!(

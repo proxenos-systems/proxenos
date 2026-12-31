@@ -18,7 +18,7 @@
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { check, type Update } from "@tauri-apps/plugin-updater";
   import { relaunch } from "@tauri-apps/plugin-process";
-  import { connect, daemon, disconnect } from "../daemon.svelte";
+  import { connect, daemon, disconnect, forgetAttempt } from "../daemon.svelte";
   import {
     appVersion,
     defaultStateDir,
@@ -34,6 +34,7 @@
     refreshDaemon,
     setLoginItem,
   } from "../proxdRefresh.svelte";
+  import { releaseAge } from "../releaseAge.svelte";
   import {
     REFRESH_OPTIONS,
     settings,
@@ -52,6 +53,11 @@
   // Launch-at-login (LaunchAgent) state — local to this machine, no
   // daemon connection needed. Shared, since a refresh changes it too.
   const launchAgent = $derived(proxdRefresh.loginItem);
+
+  // Read once, when the pane opens: a date that arrives while it is open shows
+  // at the next opening, or its line would push the sections below it (no-CLS).
+  // No test pins this.
+  const releaseDate = releaseAge.date;
 
   // Loopback inference-endpoint launch default — read from the CONNECTED
   // daemon's config.toml (v1.0/8r, Finding A; connection-scoped since the
@@ -205,6 +211,7 @@
   function useDefault() {
     dirDraft = "";
     setStateDir("");
+    forgetAttempt();
   }
 
   // The currently-effective state dir for display: the override, else
@@ -401,6 +408,13 @@
   <p class="version-line">
     Proxenos <span class="mono">{appVer ?? "…"}</span>
   </p>
+  {#if releaseDate}
+    <p class="release-age">
+      This version is from {releaseDate}, more than 90 days ago. A newer one
+      should exist by now. If the check finds none, here is how to update by hand:
+      https://github.com/proxenos-systems/proxenos/blob/main/docs/user/updating.md
+    </p>
+  {/if}
   <div class="row">
     <button
       class="btn"
@@ -422,7 +436,7 @@
     {/if}
   </div>
   {#if updateState === "uptodate"}
-    <span class="sub">You're on the latest version.</span>
+    <span class="sub">The check found no newer version.</span>
   {:else if updateState === "available"}
     <span class="sub">
       Version {pendingUpdate?.version} is available.
@@ -436,7 +450,7 @@
 <section>
   <h2 aria-labelledby="{uid}-h4">
     <span id="{uid}-h4">Auto-refresh</span><Info
-      text="How often the live-data views (pools, credentials, recipes) re-read from the daemon in the background, and how often relative times tick. The routing-decision feed always streams live. Set to Off to refresh only with each pane's Refresh button."
+      text="How often Pools and Setup read their data again, and how often ages, such as 5m ago, are updated in Sandboxes and Credentials. With Off, Pools and Setup read their data again only when you open them, change something there or press their button. Fleet and the routing-decision feed always update by themselves."
     />
   </h2>
   <div class="field">
@@ -527,6 +541,14 @@
 
   .version-line {
     margin: 0 0 4px;
+  }
+
+  .release-age {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: var(--warn);
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 
   .sub {

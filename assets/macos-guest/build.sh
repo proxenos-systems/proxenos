@@ -49,8 +49,8 @@
 #   - The entrypoint is built with -Ccodegen-units=1 +
 #     --remap-path-prefix under `env -u CARGO_ENCODED_RUSTFLAGS ...`
 #     so its bytes don't depend on codegen scheduling, build paths,
-#     or whether build.sh ran under cargo build/test/clippy (mirrors
-#     assets/base-image/build.sh).
+#     or whether build.sh ran under cargo build/test/clippy (the
+#     reasons: assets/firecracker-guest/build.sh).
 #   - The Containerfile's apt install runs with SOURCE_DATE_EPOCH=1,
 #     so the initrd it generates does not carry the build's inode
 #     numbers.
@@ -141,7 +141,7 @@ T_STEP=$(date +%s)
 log "[1/7] compiling proxenos-agent-entrypoint (aarch64-musl, release)"
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
 mkdir -p "$ENTRYPOINT_TARGET_DIR"
-# Deterministic entrypoint build (mirrors assets/base-image/build.sh).
+# Deterministic entrypoint build (as in assets/firecracker-guest/build.sh).
 # Without this the musl binary varies build-to-build (parallel codegen,
 # leaked absolute build paths, a fresh GNU build-id), which alone makes
 # the embedded guest image non-reproducible. Three requirements:
@@ -272,7 +272,7 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
         cat > /tmp/guest-apt-snapshot.sh
         sh /tmp/guest-apt-snapshot.sh finish /proxenos-build/rootfs sbin/proxenos-init
 
-        # Reproducibility (mirrors assets/base-image/build.sh):
+        # Reproducibility:
         #   (B) scrub/normalize non-deterministic artifacts the
         #       Containerfile cleanup misses.
         #
@@ -282,8 +282,8 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
         #   those get baked into the image and vary every build. Replace
         #   them with deterministic placeholders -- the guest sets its
         #   real hostname/network at boot via the entrypoint + kernel
-        #   cmdline, so these are only sane defaults. (The Linux base
-        #   image sidesteps this by exporting a *created*, never-run
+        #   cmdline, so these are only sane defaults. (The Firecracker and
+        #   Windows guests sidestep this by exporting a *created*, never-run
         #   container; we trade that for build speed inside the volume.)
         printf "proxenos-guest\n" > /proxenos-build/rootfs/etc/hostname
         printf "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n" \
@@ -291,8 +291,7 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
         : > /proxenos-build/rootfs/etc/resolv.conf
         rm -f /proxenos-build/rootfs/.dockerenv
         #
-        #   apt/dpkg logs carry install timestamps (the /var/log/*.log
-        #   glob does not recurse into var/log/apt/); ldconfig aux-cache
+        #   apt/dpkg logs carry install timestamps; ldconfig aux-cache
         #   encodes mtimes + scan order. Files only; the dirs stay so the
         #   tools recreate logs at runtime.
         find /proxenos-build/rootfs/var/log -type f -delete 2>/dev/null || true
@@ -302,8 +301,7 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
         #   systemd. Removed, not emptied: a program that looks for it then
         #   finds no file, as in the Firecracker guest, not an empty ID.
         rm -f /proxenos-build/rootfs/etc/machine-id
-        #   (C) normalize every rootfs mtime to SOURCE_DATE_EPOCH. Unlike
-        #       the base image (which re-tars with --mtime), here
+        #   (C) normalize every rootfs mtime to SOURCE_DATE_EPOCH:
         #       mkfs.ext4 -d copies source mtimes straight into the ext4
         #       inodes, so the disk image would otherwise embed wall-clock
         #       times. -h also covers symlinks.
@@ -406,11 +404,9 @@ log "  done ($(elapsed "$T_STEP")s)"
 # single-threaded — measured locally as a no-op for -T0 at level
 # 22. Level 19 with -T0 parallelizes to ~3 cores on Apple Silicon
 # and runs ~3x faster, while producing an artifact only ~1MB
-# larger (well under PRD line 858's ~80MB budget). The Linux
-# base-image build can afford `-22` because its build host is
-# typically a Linux box with a dedicated build worker; the macOS
-# build runs on dev machines as part of every workspace cargo
-# build, so iteration speed matters more here.
+# larger (well under PRD line 858's ~80MB budget). This build runs
+# on dev machines as part of every workspace cargo build, so
+# iteration speed matters more here.
 T_STEP=$(date +%s)
 if [[ -n "$GUEST_RELEASE" ]]; then
     # A fixed thread count: it changes the bytes.

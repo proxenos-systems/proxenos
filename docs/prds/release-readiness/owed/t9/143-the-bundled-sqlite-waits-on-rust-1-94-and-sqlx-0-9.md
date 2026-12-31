@@ -1,12 +1,18 @@
 # owed/release-readiness/t9/143 — The bundled SQLite waits on Rust 1.94 and sqlx 0.9
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** later-phase
-> **Blocking:** None: the flaw needs a database file that a less trusted party wrote, and proxd and
-> entitlementd open only their own. The advisory is an accepted risk.
+> **Blocking:** **Gate RELEASE**: before the first public release (operator, 2026-12-27): the SQLite
+> that we bundle, 3.46.0, is older than its makers recommend. The advisory below stays an accepted
+> risk until the upgrade.
 > **Filed:** 2026-12-16 — the dependency-advisories lane, on the operator's ruling
 > (rr-advisories-dispositions-1)
+> **Fixed:** PR #1147 (2026-12-28) — shipped deny.toml::libsqlite3-sys; deviation no test reads the
+> version of the bundled SQLite, cargo-deny refuses an older one instead, and the pin covers the
+> port, that the checksums of existing migrations still match; pin
+> proxenos-store::the_checksum_does_not_depend_on_line_endings; run
+> 20261228-190336Z-66122-000000 MET 0/1; applies when always
 
 ## The gap
 
@@ -25,11 +31,13 @@ stops below 0.38; 0.9.1 is the first to admit 0.39, and it declares Rust 1.94, a
 
 ## Candidate fix
 
-Not tried yet. It waits on a decision to raise the MSRV to 1.94 or later. Raise `rust-version` in
-both workspaces, move `sqlx` to 0.9.1 or later and port `proxenos-store`, the crates over it and
-entitlementd's store. `sqlx` 0.9.1 still admits `libsqlite3-sys` from 0.30.1 up, so check that the
-locks hold 0.39.0 or later. The port re-proves that existing migration checksums still match. Then
-remove both ignores and the table row.
+**Shipped in PR #1147.** `sqlx` 0.9.1 in both workspaces, with `libsqlite3-sys` 0.40.0, which bundles
+SQLite 3.54.1. The oldest supported Rust is 1.98 (operator, 2026-12-27). `sqlx` 0.9.1 still admits
+`libsqlite3-sys` from 0.30.1 up, so an entry in each `deny.toml` refuses one below 0.39.0. Both
+ignores and the row in `docs/security-posture.md` are gone.
 
-`sqlx` 0.9 also makes a cancelled `begin_with` roll back by itself (read in 0.9.0, not run). After the port,
-check whether the pool check of `owed/release-readiness/t13/181` is still needed.
+Five databases written by older builds open in the new one, with no row lost, and the older builds
+read the result. The pool check of `owed/release-readiness/t13/181` stays: `sqlx` 0.9 rolls back a
+dropped `begin_with` by itself, but not a transaction that a caller leaves open.
+
+`remove_recipe` now reads its `DELETE` to the end, so a commit that fails is an error.

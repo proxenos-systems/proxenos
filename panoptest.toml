@@ -175,6 +175,20 @@ expect = "pass"
 timeout = "1m"
 description = "package-proxd-bundle.sh refuses a bundle missing its helper"
 
+[suite.release-time-table]
+cmd = ["scripts/test-release-time.sh"]
+parser = "declared"
+expect = "pass"
+timeout = "1m"
+description = "the app build scripts refuse a release build without its date"
+
+[suite.discriminate-release-time]
+cmd = ["scripts/test-release-time.sh"]
+parser = "declared"
+expect = "fail"
+timeout = "1m"
+description = "discriminate for a release-time-table pin"
+
 [suite.appimage-tooling-table]
 cmd = ["scripts/test-appimage-tooling.sh"]
 parser = "declared"
@@ -208,7 +222,7 @@ cmd = ["scripts/test-source-archive.sh"]
 parser = "declared"
 expect = "pass"
 timeout = "2m"
-description = "source-archive.py refuses an archive that lacks a source"
+description = "source-archive.py refuses an archive that lacks a source; source-archive.sh, a missing or a wrongly empty file"
 
 [suite.discriminate-source-archive]
 cmd = ["scripts/test-source-archive.sh"]
@@ -581,7 +595,7 @@ cmd = ["ios/tools/test-assert-bounded-egress.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "10m"
-description = "mutation harness for assert-bounded-egress.sh checks 3-6"
+description = "mutation harness for assert-bounded-egress.sh checks 3-7"
 
 # {work} must be a path that does NOT exist yet (an existing directory, even
 # an empty one, is refused). A relative path resolves from the tree root, so

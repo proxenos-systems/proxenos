@@ -92,6 +92,8 @@ mod notice;
 mod probes;
 #[cfg(feature = "mesh")]
 mod rig;
+#[cfg(feature = "mesh")]
+mod seat_states;
 
 /// gortyn/2.2 C7: two REAL `proxd` (a serving target and a dialing seat)
 /// over real loopback iroh, driven by the REAL `proxenos-ssh` client as

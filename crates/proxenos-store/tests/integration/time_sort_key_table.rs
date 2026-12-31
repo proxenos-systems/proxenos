@@ -43,10 +43,10 @@ async fn stored_times_sort_and_compare_as_instants_table() {
             .await
             .unwrap();
     }
-    let sorted: Vec<String> = sqlx::query_scalar(&format!(
+    let sorted: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT at FROM t ORDER BY {}",
         time_sort_key("at")
-    ))
+    )))
     .fetch_all(&pool)
     .await
     .unwrap();
@@ -55,15 +55,16 @@ async fn stored_times_sort_and_compare_as_instants_table() {
     let key = time_sort_key("?");
     for (i, a) in ASCENDING.iter().enumerate() {
         for (j, b) in ASCENDING.iter().enumerate() {
-            let (less, equal): (bool, bool) =
-                sqlx::query_as(&format!("SELECT {key} < {key}, {key} = {key}"))
-                    .bind(a)
-                    .bind(b)
-                    .bind(a)
-                    .bind(b)
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
+            let (less, equal): (bool, bool) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT {key} < {key}, {key} = {key}"
+            )))
+            .bind(a)
+            .bind(b)
+            .bind(a)
+            .bind(b)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
             assert_eq!((less, equal), (i < j, i == j), "{a} and {b}");
         }
     }

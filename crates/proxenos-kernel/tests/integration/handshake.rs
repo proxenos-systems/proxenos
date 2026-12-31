@@ -1270,6 +1270,93 @@ async fn query_audit_applies_since_limit_and_kind_filters() {
     h.shutdown().await;
 }
 
+/// Read the log to its end by `more`, as a client does. Returns every entry, and how
+/// many answers it took. Any answer that says that rows follow holds one to go on from.
+async fn read_to_the_end(conn: &mut Connection, kind: &str) -> (Vec<proto::AuditEntry>, usize) {
+    let (mut entries, mut since) = (Vec::new(), None);
+    for answers in 1..=20 {
+        let req_id = 100 + answers as u64;
+        conn.send(&query_audit_filtered_frame(req_id, since, 0, kind))
+            .await
+            .unwrap();
+        let answer = expect_query_audit(conn, req_id).await;
+        since = answer.entries.last().map(|last| last.sequence);
+        entries.extend(answer.entries);
+        match answer.more.expect("this daemon always says") {
+            true => assert!(since.is_some(), "an empty answer leads nowhere"),
+            false => return (entries, answers),
+        }
+    }
+    panic!("the read does not end");
+}
+
+/// More entries than one frame holds come in several answers, each once and in order,
+/// with a kind filter and without. An entry that no frame holds comes without its
+/// payload and with its size, and the read goes on behind it.
+#[tokio::test]
+async fn an_audit_log_larger_than_a_frame_is_read_in_parts() {
+    const MIB: usize = 1024 * 1024;
+    let h = Harness::start().await;
+    let mut written = Vec::new();
+    for size in [6 * MIB, 6 * MIB, 6 * MIB, 17 * MIB, 10] {
+        let event = proxenos_audit::AuditEvent {
+            kind: "a.test".into(),
+            actor_user: None,
+            actor_session: None,
+            actor_task: None,
+            actor_sandbox: None,
+            payload: vec![7; size],
+        };
+        let entry = h.kernel.audit.append(event).await.unwrap();
+        written.push((entry.sequence, size));
+    }
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+
+    for kind in ["a.test", ""] {
+        let (entries, answers) = read_to_the_end(&mut conn, kind).await;
+        assert!(answers > 1, "{kind:?}: one frame does not hold them");
+        assert!(
+            entries.is_sorted_by(|a, b| a.sequence < b.sequence),
+            "{kind:?}: each entry once, in order"
+        );
+        let read: Vec<_> = entries
+            .iter()
+            .filter(|e| e.event_kind == "a.test")
+            .map(|e| match e.payload_bytes_left_out {
+                None => (e.sequence, e.payload.len()),
+                Some(size) => {
+                    assert!(e.payload.is_empty(), "{kind:?}");
+                    assert_eq!(size as usize, 17 * MIB, "{kind:?}: only the largest");
+                    (e.sequence, size as usize)
+                }
+            })
+            .collect();
+        assert_eq!(read, written, "{kind:?}");
+    }
+
+    // The caller's own limit ends an answer the same way.
+    for (limit, more) in [(4, true), (5, false)] {
+        conn.send(&query_audit_filtered_frame(50, None, limit, "a.test"))
+            .await
+            .unwrap();
+        let first = expect_query_audit(&mut conn, 50).await;
+        let since = first.entries.last().map(|last| last.sequence);
+        let left = limit - first.entries.len() as u32;
+        conn.send(&query_audit_filtered_frame(51, since, left, "a.test"))
+            .await
+            .unwrap();
+        let second = expect_query_audit(&mut conn, 51).await;
+        assert_eq!(first.more, Some(true));
+        assert_eq!(second.more, Some(more), "limit {limit}");
+        assert_eq!(first.entries.len() + second.entries.len(), limit as usize);
+    }
+
+    drop(conn);
+    h.shutdown().await;
+}
+
 #[test]
 fn legacy_query_without_optional_cursor_decodes_as_chain_start() {
     let request = proto::QueryAuditLogRequest::decode(&[][..]).unwrap();
@@ -1478,6 +1565,11 @@ async fn a_future_expiry_session_grant_authorizes() {
 // (the mesh side is a stub PeerAuditDialer behind the kernel seam).
 // =============================================================================
 
+/// The devices of [`StubDialer`]: one that answers, one that refuses, one it does not know.
+const DEV_REMOTE: &str = "00000000-0000-4000-8000-00000000000a";
+const DEV_REFUSES: &str = "00000000-0000-4000-8000-00000000000b";
+const DEV_UNKNOWN: &str = "00000000-0000-4000-8000-00000000000c";
+
 fn query_peer_audit_frame(req_id: u64, device: &str) -> proto::ClientFrame {
     proto::ClientFrame {
         request_id: req_id,
@@ -1526,10 +1618,10 @@ impl proxenos_kernel::stoa::PeerAuditDialer for StubDialer {
             .unwrap()
             .push((peer_device_uuid.clone(), grant_payload, on_behalf_of));
         match peer_device_uuid.as_str() {
-            "dev-refuses" => Err(proxenos_kernel::stoa::PeerAuditError::Refused(
+            DEV_REFUSES => Err(proxenos_kernel::stoa::PeerAuditError::Refused(
                 "insufficient_grant".to_string(),
             )),
-            "dev-unknown" => Err(proxenos_kernel::stoa::PeerAuditError::UnknownPeer(
+            DEV_UNKNOWN => Err(proxenos_kernel::stoa::PeerAuditError::UnknownPeer(
                 peer_device_uuid,
             )),
             _ => Ok(proxenos_kernel::stoa::PeerAuditReply {
@@ -1539,6 +1631,7 @@ impl proxenos_kernel::stoa::PeerAuditDialer for StubDialer {
                     sequence: 1,
                     ..Default::default()
                 }],
+                more: Some(true),
             }),
         }
     }
@@ -1640,6 +1733,65 @@ async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
     h.shutdown().await;
 }
 
+/// The caller's text for the device goes into a permanent row, so only a device's id
+/// gets there. Anything else is refused without a dial and without a row, and the
+/// refusal does not repeat it.
+#[tokio::test]
+async fn query_peer_audit_refuses_a_text_that_is_no_device_id_and_leaves_no_row() {
+    let h = Harness::start().await;
+    let stub = Arc::new(StubDialer {
+        ready: Ok(()),
+        calls: std::sync::Mutex::new(vec![]),
+    });
+    h.kernel.peer_audit.set(stub.clone()).ok().unwrap();
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+
+    let refused = [
+        "x".repeat(100_000),
+        "dev-remote".to_string(),
+        DEV_REMOTE.to_uppercase(),
+        DEV_REMOTE.replace('-', ""),
+        format!("{DEV_REMOTE}\n"),
+    ];
+    for (req_id, text) in (2..).zip(&refused) {
+        conn.send(&query_peer_audit_frame(req_id, text))
+            .await
+            .unwrap();
+        let msg = expect_error(&mut conn, req_id, error_codes::BAD_REQUEST).await;
+        assert!(!msg.contains(text.as_str()), "the text is repeated: {msg}");
+    }
+    assert!(stub.calls.lock().unwrap().is_empty(), "no dial happened");
+
+    conn.send(&query_audit_frame(9)).await.unwrap();
+    let frame: proto::ServerFrame =
+        tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
+            .await
+            .expect("no response within 5s — a dispatch handler likely dropped the frame")
+            .unwrap()
+            .unwrap();
+    match frame.body {
+        Some(proto::server_frame::Body::QueryAudit(q)) => {
+            assert!(!q.entries.is_empty(), "the log itself was read");
+            assert!(
+                q.entries
+                    .iter()
+                    .all(|e| e.event_kind != "mesh.stoa_requested"),
+                "a refused text must not leave a row"
+            );
+        }
+        other => panic!("expected QueryAudit, got {other:?}"),
+    }
+    drop(conn);
+    h.shutdown().await;
+}
+
 #[tokio::test]
 async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
     use prost::Message as _;
@@ -1668,7 +1820,7 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
     expect_error(&mut conn, 2, error_codes::BAD_REQUEST).await;
 
     // The happy path: origin-tagged entries straight through.
-    conn.send(&query_peer_audit_frame(3, "dev-remote"))
+    conn.send(&query_peer_audit_frame(3, DEV_REMOTE))
         .await
         .unwrap();
     let frame: proto::ServerFrame =
@@ -1680,21 +1832,22 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
     assert_eq!(frame.request_id, 3);
     match frame.body {
         Some(proto::server_frame::Body::QueryPeerAudit(r)) => {
-            assert_eq!(r.origin_device_uuid, "dev-remote");
+            assert_eq!(r.origin_device_uuid, DEV_REMOTE);
             assert_eq!(r.entries.len(), 1);
             assert_eq!(r.entries[0].id, "remote-1");
+            assert_eq!(r.more, Some(true), "as the serving seat gave it");
         }
         other => panic!("expected QueryPeerAudit, got {other:?}"),
     }
 
     // The serving seat's refusal maps to permission_denied with the
     // append-only reason in the message; an unknown peer maps to not_found.
-    conn.send(&query_peer_audit_frame(4, "dev-refuses"))
+    conn.send(&query_peer_audit_frame(4, DEV_REFUSES))
         .await
         .unwrap();
     let msg = expect_error(&mut conn, 4, error_codes::PERMISSION_DENIED).await;
     assert!(msg.contains("insufficient_grant"), "reason surfaced: {msg}");
-    conn.send(&query_peer_audit_frame(5, "dev-unknown"))
+    conn.send(&query_peer_audit_frame(5, DEV_UNKNOWN))
         .await
         .unwrap();
     expect_error(&mut conn, 5, error_codes::NOT_FOUND).await;
@@ -2315,6 +2468,109 @@ async fn installed_grants_answers_a_state_when_nothing_is_installed() {
         "no snapshot binds this endpoint, so the seat names itself nothing"
     );
     assert!(resp.evaluated_at_unix > 0);
+    h.shutdown().await;
+}
+
+/// `future/0102`: what the other members have comes with the read, one entry for each. A
+/// kernel without the table, as on a seat without mesh, names none.
+#[tokio::test]
+async fn installed_grants_names_what_the_other_members_have() {
+    use proxenos_kernel::EnforcePosture;
+    use proxenos_kernel::seat_states::{Answer, Held, Outcome, SeatStates, Standing};
+    const ANSWERS: &str = "00000000-0000-4000-8000-0000000000f1";
+    const SILENT: &str = "00000000-0000-4000-8000-0000000000f2";
+    let h = Harness::start_with_grant_plane().await;
+    let now = grant_now();
+    let root = proxenos_mesh_cert::MeshRoot::generate();
+    let members = [
+        (GRANT_LOCAL_ENDPOINT, GRANT_LOCAL_SEAT),
+        ([0xf1; 32], ANSWERS),
+        ([0xf2; 32], SILENT),
+    ];
+    let certs = members.map(|(endpoint_id, device_uuid)| {
+        let payload = proxenos_mesh_cert::CertPayload {
+            format_version: 0,
+            endpoint_id: endpoint_id.to_vec(),
+            device_uuid: device_uuid.to_owned(),
+            role: String::new(),
+            allowed_routes: vec![],
+            chain_depth: 1,
+            not_after_unix: now + 86_400,
+            capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                .public_bytes()
+                .to_vec(),
+            transport_key_kind: 0,
+            not_before_unix: now - 86_400,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+            user_id: String::new(),
+        };
+        root.mint(payload).expect("mint cert")
+    });
+    let list = proxenos_mesh_cert::AuthorizedSet::from_snapshot(
+        &root.sign_snapshot(3, &certs, &[]).expect("sign snapshot"),
+        &root.root_public_sec1(),
+        now,
+        proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+    )
+    .expect("snapshot");
+    *h.grant_membership.as_ref().unwrap().write().unwrap() = list.clone();
+    assert_eq!(read_installed_grants(&h).await.members, []);
+
+    let states = Arc::new(SeatStates::default());
+    let hashes = list.hashes().unwrap();
+    let answer = Answer {
+        root_sha256: hashes.root,
+        list: Some(Held {
+            standing: Standing::InForce,
+            seq: 3,
+            payload_sha256: hashes.payload,
+        }),
+        set: Some(Held {
+            standing: Standing::Refused(Some("bad_signature")),
+            seq: 0,
+            payload_sha256: [9; 32],
+        }),
+        posture: Some(EnforcePosture::Audit),
+        serves_ssh: Some(false),
+        serves_ssh_agent: Some(true),
+        serves_signed_state: Some(false),
+    };
+    states.look(&list, &[[0xf1; 32]].into(), None, [false; 2]);
+    let key = list.capability_pubkey_of(&[0xf1; 32]).unwrap();
+    states.record([0xf1; 32], key, Outcome::Answered(answer), now);
+    let _ = h.kernel.seat_states.set(states);
+    let state = |state: &str, seq, reason: &str| {
+        Some(proto::SignedArtifactStateProto {
+            state: state.into(),
+            seq,
+            reason: reason.into(),
+        })
+    };
+    // A 0 and a false that were said are not the same as nothing said.
+    assert_eq!(
+        read_installed_grants(&h).await.members,
+        [
+            proto::MemberSignedStateProto {
+                device_uuid: ANSWERS.into(),
+                connected: true,
+                last_exchange_at_unix: Some(now),
+                serves_signed_state: Some(false),
+                older_build_suspected: false,
+                posture: "audit".into(),
+                serves_ssh: Some(false),
+                serves_ssh_agent: Some(true),
+                list: state("in_force", Some(3), ""),
+                set: state("refused", Some(0), "bad_signature"),
+            },
+            proto::MemberSignedStateProto {
+                device_uuid: SILENT.into(),
+                list: state("not_confirmed", None, ""),
+                set: state("not_confirmed", None, ""),
+                ..Default::default()
+            },
+        ]
+    );
     h.shutdown().await;
 }
 

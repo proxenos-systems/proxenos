@@ -6,7 +6,7 @@
 
 **[01](./01-the-subscription-store-binds-a-renewal-only-while-the-subscription-page-is-open.md)** the subscription store binds a renewal only while the subscription page is open — Owed · hardening · later-phase.
 
-**[02](./02-the-phones-request-building-steps-do-not-use-the-approval-screens-icons.md)** The phone's request-building steps do not use the approval screen's icons — Owed · deferred-feature · later-phase.
+**[02](./02-the-phones-request-building-steps-do-not-use-the-approval-screens-icons.md)** The phone's request-building steps do not use the approval screen's icons — Fixed · deferred-feature · later-phase. Fixed: 9d0732655 (2026-12-28) — shipped ios/ProxenosRoot/ProxenosRoot/ApprovalGlyph.swift::renew; deviation Renew is one button and not a screen of steps, so it shows one icon, and a later request-building screen brings its own check; pin ios/ProxenosRoot/ProxenosRootTests/RenewalTests.swift::theButtonSaysWhatItSignsWithTheListsIcon; run 20261228-191851Z-30306-000000 MET 0/1; applies when LLM Root offers to prepare a renewal
 
 **[03](./03-the-approval-screens-source-check-does-not-see-a-navigation-links-or-a-screen-titles-literal.md)** The approval screen's source check does not see a navigation link's or a screen title's literal — Owed · hardening · cost.
 
@@ -22,9 +22,9 @@
 
 **[09](./09-the-desktop-app-must-name-the-way-to-subscribe-again-when-a-sale-starts.md)** the desktop app must name the way to subscribe again when a sale starts — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t14/10: unfiled -->
+**[10](./10-tester-builds-of-llm-root-still-sign-a-request-file-that-adds-a-machine-or-changes-a-machine-s-keys.md)** Tester builds of LLM Root still sign a request file that adds a machine or changes a machine's keys — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t14/11: unfiled -->
+**[11](./11-llm-root-cuts-labels-outside-the-review-at-the-large-text-sizes.md)** LLM Root cuts labels outside the review at the large text sizes — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t14/12: unfiled -->
 
@@ -43,5 +43,25 @@
 <!-- owed/release-readiness/t14/19: unfiled -->
 
 <!-- owed/release-readiness/t14/20: unfiled -->
+
+<!-- owed/release-readiness/t14/21: unfiled -->
+
+<!-- owed/release-readiness/t14/22: unfiled -->
+
+<!-- owed/release-readiness/t14/23: unfiled -->
+
+<!-- owed/release-readiness/t14/24: unfiled -->
+
+<!-- owed/release-readiness/t14/25: unfiled -->
+
+<!-- owed/release-readiness/t14/26: unfiled -->
+
+<!-- owed/release-readiness/t14/27: unfiled -->
+
+<!-- owed/release-readiness/t14/28: unfiled -->
+
+<!-- owed/release-readiness/t14/29: unfiled -->
+
+<!-- owed/release-readiness/t14/30: unfiled -->
 
 <!-- tracker:index:end -->

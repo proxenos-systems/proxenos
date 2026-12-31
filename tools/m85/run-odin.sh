@@ -20,8 +20,6 @@
 #                                              to a fetch.sh output or the seat's
 #                                              bundled VMM)
 #   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE  (~/fc-guest-out/proxenos-firecracker-guest.tar.zst)
-#   PROXENOS_PREBUILT_BASE_IMAGE               (unset => proxd's build makes one
-#                                              with the container engine)
 #   M85_ENGINE=vllm|lmstudio                   (default vllm — the executor's call)
 #   PROXENOS_LIVE_VLLM_MODEL / PROXENOS_LIVE_LMSTUDIO_MODEL
 #                                              (unset => auto-detected from /v1/models)
@@ -60,9 +58,6 @@ esac
 [[ -f "$GUEST_IMG" ]] || { echo "error: FC guest image missing: $GUEST_IMG" >&2; exit 1; }
 export PROXENOS_FIRECRACKER_BINARY="$FC_BIN"
 export PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE="$GUEST_IMG"
-if [[ -z "${PROXENOS_PREBUILT_BASE_IMAGE:-}" && -f "$HOME/.cache/proxenos-base-image-real.tar.zst" ]]; then
-  export PROXENOS_PREBUILT_BASE_IMAGE="$HOME/.cache/proxenos-base-image-real.tar.zst"
-fi
 
 engine="${M85_ENGINE:-vllm}"
 case "$engine" in

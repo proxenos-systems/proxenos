@@ -51,8 +51,8 @@ const DEFAULT_FILTER: &str = "info";
 /// The only fields the journal prints (the message aside), on any line. Every
 /// name is identity-free in every line that uses it today:
 /// - counts and epochs: `count`, `members`, `pruned`, `forgotten`, `epoch`,
-///   `candidate`, `current`, `installed`, `floor`, and the handshakes in
-///   flight by where they came from: `unproven`, `proven`, `relayed`;
+///   `candidate`, `current`, `installed`, `floor`, and the handshakes that
+///   hold a slot by where they came from: `unproven`, `proven`, `relayed`;
 /// - outcomes and reasons: `event`, `detail` (an access decision's reason),
 ///   `reason`, `error`, `res`, `source` (`boot`, `publish` or
 ///   `reevaluate`), `policy`;

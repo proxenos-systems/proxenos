@@ -12,8 +12,7 @@ name: nightly-cache-refresh
 #      days; TTL-based sweeping structurally lags churn — a workspace-wide
 #      rebuild like an MSRV bump refreshes every mtime and resets the clock).
 #   2. Cold-path proof: the container image rebuild-if-stale, the rustup
-#      install, the real base-image build via rootless podman, and the
-#      network fetches stay continuously exercised instead of being
+#      install and the network fetches stay continuously exercised instead of being
 #      discovered broken during an incident revert.
 #   3. Measurement + a warm morning: step names mirror the CI lanes where
 #      possible, giving a standing cold-build time series — and the first PR
@@ -177,7 +176,7 @@ jobs:
       matrix:
         member: ${{ fromJSON(vars.LINUX_POOL_MEMBERS) }}
     runs-on: ${{ fromJSON(format('["self-hosted","{0}"]', matrix.member)) }}
-    # Cold gate ~25 min + mesh lanes + the real base-image build; ~2x headroom.
+    # Cold gate ~25 min + mesh lanes; ~2x headroom.
     timeout-minutes: 90
     steps:
       - name: Mask this machine's addresses in the log (self-hosted)
@@ -197,19 +196,10 @@ jobs:
         # node_modules. TTL-based sweeping cannot bound this dir (see the
         # header); a nightly reset can.
         run: git clean -ffdx && git reset --hard HEAD
-      - name: Share one base-image unpack across the daemon tests
-        # The gate's test daemons link one base-image unpack under this
-        # directory, on the runner's disk; unset, the fixture would put that
-        # ~0.9 GB copy in the guest's /tmp tmpfs, against the runner user's
-        # quota, and leave it there for the next PR run
-        # (owed/release-readiness/t13/144).
-        # KEEP IN LOCKSTEP with ci.yml's linux-job copy (the variable's path).
-        run: echo "PROXENOS_TEST_BASE_IMAGE_DIR=${RUNNER_TOOL_CACHE}/proxenos-base-image-unpacked" >>"$GITHUB_ENV"
       - name: Full gate (canonical runner, cold)
         # scripts/gate.sh is the repo's canonical gate (fmt, clippy, nextest,
         # doctests, doc) — reusing it here means zero command drift with the
-        # gate itself. This also rebuilds the REAL base image via rootless
-        # podman (no prebuilt hatch on this lane), re-proving that cold path.
+        # gate itself.
         # PROXENOS_GATE_NO_PCSC: the pool carries no pcsc-lite, so the gate
         # skips proxenos-factor and proxenos-piv-card by name, as the linux
         # lane excludes them (CI's hosted factor-helper job builds them;

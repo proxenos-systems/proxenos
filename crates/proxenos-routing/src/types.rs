@@ -264,11 +264,21 @@ pub fn flavor_admits_kind(flavor: ApiFlavor, kind: BackendKind) -> bool {
     }
 }
 
+/// The longest [`RouteRequest::target`], in bytes. Whoever asks chooses that text, and
+/// `route.decided` keeps it for good, so each door that routes refuses a longer one
+/// before [`decide`](crate::decide). The number is the longest path on Linux: a server
+/// may have a model's path as its id.
+pub const TARGET_MAX_BYTES: usize = 4096;
+
+/// What each door answers to a longer target. It does not repeat the name.
+pub const TARGET_TOO_LONG: &str = "the model name is longer than 4096 bytes";
+
 /// A routing request: a model string or alias, requirements, requestor
 /// attribution, and the fail-closed hosted flag.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteRequest {
-    /// The `model` field: an alias name or an exact `model_variant_id`.
+    /// The `model` field: an alias name or an exact `model_variant_id`. At most
+    /// [`TARGET_MAX_BYTES`].
     pub target: String,
     /// Opt-in to hosted pools (decision 1). Default `false`; absent the flag
     /// (here or on the resolved alias), hosted pools are filter-excluded.

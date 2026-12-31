@@ -26,7 +26,10 @@ pub mod types;
 
 pub use error::PoolError;
 pub use fleet::{DownEntry, FleetMergeRefusals, FleetView, IngestOutcome, PeerFleetSlice};
-pub use registry::{BackendConfig, PoolFilter, PoolRegistry, ProbedPool};
+pub use registry::{
+    BackendConfig, PoolFilter, PoolRegistry, ProbedPool, is_anthropic_api, is_local_backend,
+    is_loopback_url,
+};
 pub use registry_impl::SqlitePoolRegistry;
 pub use types::{
     Acceleration, BackendInstance, BackendKind, BackendManagement, BatchBehavior, CapabilityClass,

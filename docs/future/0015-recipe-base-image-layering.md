@@ -13,11 +13,13 @@
 > recorded so the v1 choice stays a conscious one.
 > **First flagged:** 2026-06-08, during v1.0/phase-4 (harness recipes) design.
 > **Owner:** founder
-> **Related:** [`prds/v1.0/phase-4-harness-recipes.md`](../prds/v1.0/phase-4-harness-recipes.md), [`prds/v1.0/phase-4-design-notes.md`](../prds/v1.0/phase-4-design-notes.md), `assets/base-image/Containerfile`, `assets/macos-guest/Containerfile`.
+> **Related:** [`prds/v1.0/phase-4-harness-recipes.md`](../prds/v1.0/phase-4-harness-recipes.md), [`prds/v1.0/phase-4-design-notes.md`](../prds/v1.0/phase-4-design-notes.md), `assets/firecracker-guest/Containerfile`, `assets/macos-guest/Containerfile`.
 
 Phase-4 puts Node.js in the base image (option A) because all v1.0 first-class harnesses are Node, so harness-sandboxes dominate and per-recipe scoping would save little while adding composition machinery. Two refinements remain on the table for when that calculus changes; they share a root (Node — and harness binaries generally — are large, and baking them into every sandbox is wasteful once non-harness sandboxes matter or operator-supplied userland is wanted).
 
 The decision rule for revisiting: **A holds while harness-sandboxes dominate.** When a meaningful population of non-harness sandboxes emerges (or the base image strains its 200 MB ceiling), B's scoping starts to pay. C is a larger, v2+ capability orthogonal to that.
+
+**2026-12-28.** The Linux container's base image is gone, and every sandbox boots a guest image (ADR 0039). Node lies in the macOS, the Firecracker and the Windows guest. Where this note says "base image", read those three; there is no overlayfs rootfs on Linux any more, so option C means building a disk image on every platform.
 
 ---
 

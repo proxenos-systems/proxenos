@@ -879,7 +879,9 @@ micro-VM (+ `native_linux` → container, `native_windows_vm` → HCS VM)
 beside the existing AVF fold; the launching placeholder copy is
 platform-generic ("a VM boot"). The `TierUnavailable` arm needs no pane
 work — launch failures already surface the daemon's typed message
-verbatim through the job-failure banner.
+verbatim through the job-failure banner. (Correction, 2026-12-28: they
+did not. The app cleared that banner before it was drawn, until #1149, so
+the arm did need pane work.)
 
 **The recorded drive (Odin, 2026-07-17):** the working tree's app (the
 distrobox-built release `proxenos-app`) against a fresh-state proxd (the

@@ -68,7 +68,7 @@ struct SigningRefusalCopy {
                 == "The request carries existing members but this phone has no baseline to validate them against. There is no trust-the-composer recovery: only an identity reset can sign (every member new — new identities, every grant re-issued). Do not restore this phone from a backup: the root key may not survive that.")
         #expect(
             presentableDescription(CeremonyError.recordsChangedSinceReview)
-                == "Nothing was signed. This phone's records have changed since you opened this request, for example by a signing in another window. Import the request again and review it as it is now.")
+                == "Nothing was signed. This phone's records have changed since you opened this request, for example by a signing in another window. Import or prepare the request again, and review it as it is now.")
         #expect(
             presentableDescription(CeremonyError.enteredEpochTooLow(epoch: 4))
                 == "Nothing was signed. This phone already holds signed files for epoch 4, so the last-signed epoch you entered is too low. Enter the last epoch that this root signed: 4 or higher.")

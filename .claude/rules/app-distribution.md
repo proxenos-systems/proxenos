@@ -28,7 +28,8 @@ into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   codecs.
 - Updater: pinned pubkey, https-only endpoint, download+verify in the Rust
   core; the daemon helper ships with the app (one bundle, one version); no
-  Mac App Store.
+  Mac App Store; a release build carries its tag's commit date, and the app
+  says when that is more than 90 days ago, but never blocks.
 - macOS signing is inside-out (`proxd` signed first with its entitlements);
   the release embeds the REAL guest image; the codesign self-probe is
   startup-logging only.
@@ -52,9 +53,6 @@ into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   per guest hash) and carry the sha256-pinned `firecracker`
   VMM beside `proxd`, never the jailer; the VMM resolves env ▸ config ▸
   beside-the-executable ▸ PATH in the daemon and the doctor alike.
-- The former container's image, which a release still builds, is built in the Firecracker guest's
-  job, not in the AppImage's job, so its package manifest reaches the source
-  archives.
 - The shipped AppImage is REPACKED to exclude bundled
   `libwayland-*`/`libepoxy` (a HARD build step); updater artifacts are signed
   AFTER the repack.

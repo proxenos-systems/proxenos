@@ -152,7 +152,8 @@ Per request (`dispatch.rs`):
    kept, never a tree of it (`body.rs`), and each sandbox, the host listener
    and each mesh member has one body read at a time. One key is refused
    wherever it stands, `$serde_json::private::RawValue`: serde_json keeps it
-   for itself (RUSTSEC-2026-0650).
+   for itself (RUSTSEC-2026-0650). A `model` over 4,096 bytes is a 400
+   here: it is not routed, and leaves no audit row.
 3. **Route** — `RouteRequest` with the path's flavor as a hard filter;
    `allow_hosted` comes **from the alias only** (no request-level widening
    surface exists over HTTP in v1, deliberately). A fresh registry snapshot

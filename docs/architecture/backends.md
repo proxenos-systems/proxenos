@@ -423,6 +423,19 @@ genuine zero cost vectors — the first probe-derived cost-aware routing input
 (phase-6's consumer). An **empty** `data[]` is an `Err`, not zero pools
 (repo-correctness hardening, N2 — the same destructive-empty rule).
 
+The adapter follows no pages, so `has_more: true` is an `Err`: a cut list would
+make the reconcile remove every pool it does not name. Absent or `null` reads as
+`false`; most providers don't send the field. Any other value fails the parse,
+which is an `Err` too. No other sign of more pages is read, so a list that is cut
+under another sign still counts as whole.
+
+**Anthropic's address gets two more things.** Where the endpoint's host is
+exactly `api.anthropic.com` (`https`, default port), the probe also sends
+`anthropic-version: 2023-06-01` and `limit=1000`, and an inference request sends
+the version if the client sent none. Every other provider gets the same requests
+as before. Register it as `https://api.anthropic.com/v1`, since the adapter asks
+for `/models` under the address it is given.
+
 ### Hosted pool semantics
 
 - **`PagingPolicy::Hosted`** (proto tag 4, discriminant `"hosted"`,

@@ -59,7 +59,7 @@ most of what it needs:
    trait (Linux returns `None` today) — it simply starts returning a
    sandbox on Linux.
 2. **Guest image — reuse the pipeline.** The guest-image
-   build (`base_image.rs`, `macos_guest_image.rs`; Debian-trixie base) is
+   build (`macos_guest_image.rs`; Debian-trixie base) is
    the model. A micro-VM needs a minimal rootfs (reuses the pipeline) plus
    a micro-VM-tuned **guest kernel** (the one genuinely new artifact),
    pinned by digest and unpacked again when the archive's SHA-256 changes — the

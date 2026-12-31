@@ -26,7 +26,9 @@ two programs that ship have not done this together yet: the helper as `install-s
 
 1. One run with the build that is to ship, or with one of the same code: the helper installed with `install-service`, `proxd`
    started as a user starts it, without admin rights, and one sandbox with a writable and a read-only shared folder. It uses
-   the user's own files in both and is refused in a place that is closed to this user. After its end no VM is left.
+   the user's own files in both and is refused in a place that is closed to this user. After its end no VM is left. In the
+   same run, each of the three built-in recipes (`claude-code`, `opencode`, `pi`) is launched through that `proxd` with its
+   shared folders and answers one question from a local model (`owed/release-readiness/t4/21`).
 2. `tools/m98/run-mjolnir.sh`, line 102, still gives the VMs' own accounts (`S-1-5-83-0`) the right to change the folder that
    its first arm shares (`M98_WORKSPACE_DIR`). #1092 took such grants out of the live tests, because the user's rights have to
    be enough. With this one left, the arm would also pass if a folder were served with the VMs' rights. The line goes, and so

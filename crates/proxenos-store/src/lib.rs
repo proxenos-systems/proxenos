@@ -19,8 +19,7 @@ use sqlx::migrate::{Migration, MigrationSource, Migrator};
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
 };
-use sqlx::{Connection, SqlitePool};
-use std::borrow::Cow;
+use sqlx::{AssertSqlSafe, Connection, SqlSafeStr, SqlitePool};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -55,9 +54,9 @@ pub enum StoreError {
     Migration(#[from] sqlx::migrate::MigrateError),
     /// Windows (gortyn/phase-8 review W44): the state directory, or a file
     /// in it the daemon trusts on open (`state.db`, its `-wal` / `-shm` /
-    /// `-journal`, `config.toml`), is not owner + SYSTEM only — the twin of
-    /// the Unix `0700`/`0600`. Startup refuses rather than trust a store
-    /// another account could have written.
+    /// `-journal`, `config.toml`, `join.toml`), is not owner + SYSTEM only —
+    /// the twin of the Unix `0700`/`0600`. Startup refuses rather than trust a
+    /// store another account could have written.
     #[error(
         "{} is not in this daemon's custody: {found}. A Windows state directory must be \
          owned by this daemon's account ({account}) and grant exactly that account and \
@@ -68,9 +67,9 @@ pub enum StoreError {
          inherited by files and subfolders (icacls \"<dir>\" /setowner *{account}, then \
          icacls \"<dir>\" /inheritance:r /grant:r \"*{account}:(OI)(CI)F\" \
          \"*S-1-5-18:(OI)(CI)F\"), \
-         then check that the directory, state.db, its -wal, -shm and -journal files and \
-         config.toml carry no other entry. Refusing to start on a store another account \
-         could have written.",
+         then check that the directory, state.db, its -wal, -shm and -journal files, \
+         config.toml and join.toml carry no other entry. Refusing to start on a store \
+         another account could have written.",
         path.display()
     )]
     Custody {
@@ -460,8 +459,8 @@ impl Store {
     /// existing directory only that account and the OS could have touched is
     /// given the same; any other existing directory must already be so (its
     /// two entries inherited by files and subfolders), and `state.db`, its
-    /// `-wal` / `-shm` / `-journal` and `config.toml`, where present, must
-    /// grant exactly those two, or the open refuses with
+    /// `-wal` / `-shm` / `-journal`, `config.toml` and `join.toml`, where
+    /// present, must grant exactly those two, or the open refuses with
     /// [`StoreError::Custody`] naming the entry it found (the operator's
     /// threshold, 2026-10-16: `BUILTIN\Administrators` refuses too). A second
     /// proxd adopting the same empty directory at the same moment gets
@@ -475,7 +474,7 @@ impl Store {
     ///
     /// A migration's checksum is computed over its SQL with every carriage
     /// return dropped, so it never depends on the checkout's line endings
-    /// (sqlx 0.9's `ignored-chars = ["\r"]`, built here on 0.8). Before the
+    /// (what sqlx's `ignored-chars = ["\r"]` does, built here). Before the
     /// migrations run, a recorded checksum that a CRLF checkout's raw hash
     /// produced (any Windows bundle built before this) is healed to that value,
     /// with one WARN naming the versions. The heal is all or nothing, and an
@@ -576,17 +575,18 @@ impl Store {
 /// fails every other connection's writes until this one is closed: without this
 /// check, when sqlx retires the connection or proxd restarts.
 ///
-/// How one stays open in sqlx 0.8: `begin_with` is dropped after its BEGIN was
-/// acknowledged and before it returns the `Transaction` whose drop would roll
-/// back. sqlx counts the depth before it acknowledges, so the first read here
-/// always sees it. An ordinary dropped `Transaction` can still read as open,
-/// because its rollback is only queued; the ping waits for that to run.
+/// How one stays open: its `Transaction` is never dropped, so no rollback is
+/// queued, or the rollback fails. Before sqlx 0.9 a `begin_with` dropped at the
+/// wrong moment did it too. sqlx counts the depth before it acknowledges a
+/// BEGIN, so the first read here always sees it. An ordinary dropped
+/// `Transaction` can still read as open, because its rollback is only queued;
+/// the ping waits for that to run.
 ///
-/// The count can also outlive the transaction: when SQLite itself rolls back
-/// on an error (a full disk), sqlx's ROLLBACK then fails and the count stays.
-/// Closing is right there too, since sqlx refuses every later `begin_with` on
-/// that connection. A BEGIN run as a plain query is never counted, so this
-/// does not see it.
+/// When SQLite itself rolls back on an error (a full disk), the count stays
+/// until sqlx next handles a BEGIN, COMMIT or ROLLBACK there: since 0.9 it then
+/// sees that no transaction is open and sets the count to zero. So a dropped
+/// `Transaction` costs no connection there either. A BEGIN run as a plain query
+/// is never counted, so this does not see it.
 async fn leaves_no_transaction(conn: &mut SqliteConnection) -> Result<bool, sqlx::Error> {
     if !conn.is_in_transaction() {
         return Ok(true);
@@ -640,14 +640,15 @@ mod windows_custody {
     /// like `state.db` when present (review #667 #5): the store, SQLite's
     /// files beside it (a `-wal` or `-journal` left by a crash is replayed
     /// into the store on open; `-shm` indexes the `-wal`), and the launch
-    /// defaults. Not every child: the directory also holds sandbox state,
-    /// whose own custody is not this check's.
-    pub(super) const CHECKED_FILES: [&str; 5] = [
+    /// defaults, the person's and the join's. Not every child: the directory
+    /// also holds sandbox state, whose own custody is not this check's.
+    pub(super) const CHECKED_FILES: [&str; 6] = [
         "state.db",
         "state.db-wal",
         "state.db-shm",
         "state.db-journal",
         "config.toml",
+        "join.toml",
     ];
 
     /// The two of [`CHECKED_FILES`] that SQLite removes when the last
@@ -834,11 +835,11 @@ mod windows_custody {
 /// The embedded migrations, each with its checksum recomputed over its SQL with
 /// every `\r` dropped; the SQL that runs is unchanged.
 ///
-/// sqlx 0.8 checksums the embedded bytes, so a CRLF checkout (an autocrlf
-/// Windows clone) and an LF one stamp different checksums for the same SQL and
-/// refuse each other's stores. This is the semantics of sqlx 0.9's
-/// `[migrate] ignored-chars = ["\r"]`, so adopting that on an upgrade changes
-/// no recorded checksum. For LF SQL, every store this repo has ever stamped
+/// sqlx checksums the embedded bytes unless told to leave some out, so a CRLF
+/// checkout (an autocrlf Windows clone) and an LF one stamp different checksums
+/// for the same SQL and refuse each other's stores. This is the semantics of
+/// sqlx's `[migrate] ignored-chars = ["\r"]`, so adopting that changes no
+/// recorded checksum. For LF SQL, every store this repo has ever stamped
 /// outside a CRLF checkout, the value is unchanged. The digest is sqlx's own
 /// `Migration::new`, so it cannot drift from the algorithm sqlx compares.
 fn checksummed_without_cr<'m>(embedded: impl IntoIterator<Item = &'m Migration>) -> Vec<Migration> {
@@ -849,7 +850,7 @@ fn checksummed_without_cr<'m>(embedded: impl IntoIterator<Item = &'m Migration>)
                 m.version,
                 m.description.clone(),
                 m.migration_type,
-                Cow::Owned(m.sql.replace('\r', "")),
+                AssertSqlSafe(m.sql.as_str().replace('\r', "")).into_sql_str(),
                 m.no_tx,
             )
             .checksum,
@@ -947,17 +948,17 @@ async fn heal_crlf_checksums(
     Ok(to_heal.iter().map(|m| m.version).collect())
 }
 
-/// The checksum sqlx 0.8 stamped for `m` from a CRLF checkout: `Sha384` of its
+/// The checksum sqlx stamped for `m` from a CRLF checkout: `Sha384` of its
 /// SQL with every line ending CRLF. The migrations hold no bare CR (they are LF
 /// in the index under `*.sql text eol=lf`), so this is exactly the autocrlf
 /// smudge of the committed bytes, whichever form this build embedded.
 fn crlf_checksum(m: &Migration) -> Vec<u8> {
-    let crlf = m.sql.replace('\r', "").replace('\n', "\r\n");
+    let crlf = m.sql.as_str().replace('\r', "").replace('\n', "\r\n");
     Migration::new(
         m.version,
         m.description.clone(),
         m.migration_type,
-        Cow::Owned(crlf),
+        AssertSqlSafe(crlf).into_sql_str(),
         m.no_tx,
     )
     .checksum
@@ -1489,8 +1490,8 @@ mod tests {
 
     /// Review #667 #5: each file beside `state.db` that the daemon trusts on
     /// open — SQLite's `-wal`, `-shm` and `-journal` (replayed into the store)
-    /// and `config.toml` (the launch defaults) — refuses the same way when it
-    /// grants another principal, even under a directory in custody. A row per
+    /// and the launch defaults, `config.toml` and `join.toml` — refuses the same
+    /// way when it grants another principal, even under a directory in custody. A row per
     /// file, each in a fresh directory; the refusal comes before SQLite reads
     /// any of them, so their bytes are irrelevant. No store is opened before
     /// the refusal: a closed store can still hold `state.db-shm` mapped for a
@@ -1509,6 +1510,7 @@ mod tests {
             "state.db-shm",
             "state.db-journal",
             "config.toml",
+            "join.toml",
         ] {
             let tmp = tempfile::TempDir::new().unwrap();
             let dir = tmp.path().join("state");
@@ -1528,7 +1530,8 @@ mod tests {
                 "state.db-wal",
                 "state.db-shm",
                 "state.db-journal",
-                "config.toml"
+                "config.toml",
+                "join.toml"
             ]
         );
     }
@@ -1548,6 +1551,7 @@ mod tests {
             ("state.db-shm", true),
             ("state.db-journal", false),
             ("config.toml", false),
+            ("join.toml", false),
         ] {
             let tmp = tempfile::TempDir::new().unwrap();
             let dir = tmp.path().join("state");
@@ -1797,12 +1801,12 @@ mod tests {
         embedded()
             .into_iter()
             .map(|m| {
-                let sql = m.sql.replace('\r', "").replace('\n', eol);
+                let sql = m.sql.as_str().replace('\r', "").replace('\n', eol);
                 Migration::new(
                     m.version,
                     m.description,
                     m.migration_type,
-                    Cow::Owned(sql),
+                    AssertSqlSafe(sql).into_sql_str(),
                     m.no_tx,
                 )
             })
@@ -1948,7 +1952,7 @@ mod tests {
     fn no_migration_breaks_a_line_inside_a_string_literal() {
         for m in embedded() {
             assert_eq!(
-                literal_line_breaks(&m.sql),
+                literal_line_breaks(m.sql.as_str()),
                 Vec::<usize>::new(),
                 "migration {} breaks a line inside a string literal",
                 m.version
@@ -1968,9 +1972,9 @@ mod tests {
         let later = checksummed_without_cr(
             [Migration::new(
                 ours.last().unwrap().version + 1,
-                Cow::Borrowed("added after the change"),
+                "added after the change".into(),
                 sqlx::migrate::MigrationType::Simple,
-                Cow::Borrowed("SELECT 1;\nSELECT 2;\n"),
+                "SELECT 1;\nSELECT 2;\n".into_sql_str(),
                 false,
             )]
             .iter(),

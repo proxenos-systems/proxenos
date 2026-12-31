@@ -995,8 +995,9 @@ rule does not change.
    snapshot.
 7. **Order and bounds.** Before any handshake, the box's door and coordinator endpoints
    refuse a new connection from a validated source address that already holds its share
-   of live connections; the cap counts live connections only, keeps nothing after they
-   close, and does not count a relayed connection. A share turned on by a re-read counts
+   of live connections; the cap counts live connections, and a handshake for 3 seconds
+   after its end unless it finished under a member's key; it keeps nothing after that,
+   and does not count a relayed connection. A share turned on by a re-read counts
    only the connections accepted after it; a source's connections accepted while it was
    off are never counted, so until they close that source can hold them in addition to
    its share. The share is a relay configuration
@@ -1038,10 +1039,12 @@ rule does not change.
    instead, on the screen only (rr-door-watch-port-1, 2026-12-22).
    This is not a claim about transport state: per-endpoint
    state remains in RAM for a time after a refusal, further state per handshake
-   accumulates beyond it, and a live-connection bound bounds neither. The door's is to
-   be bounded by a rebuild of its endpoint, which will drain the submissions in flight,
-   each getting the one refusal; the rebuild is not built. [OPEN, rule 8: the rebuild,
-   its trigger and its size; owed/release-readiness/t9/66.] Installs also
+   accumulates beyond it, and a live-connection bound bounds neither. The coordinator's
+   is bounded by replacing its endpoint after a count of arrivals (invariants.md). The
+   door's is to be bounded by a rebuild of its endpoint, which will drain the
+   submissions in flight, each getting the one refusal; that rebuild is not built and is
+   owed before a door is switched on. [OPEN, rule 8: the door's rebuild, its trigger and
+   its size; owed/release-readiness/t9/182.] Installs also
    advance the existing root-keyed epoch floor, which survives pruning until restart or
    SIGHUP. No new durable state is introduced, except debug lines while debug is on,
    and the door's events in the JSONL file while that sink is on.

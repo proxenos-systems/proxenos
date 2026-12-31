@@ -290,6 +290,7 @@ impl LiveLeg {
             root_pub_path,
             snapshot_path,
             kept_list: None,
+            root_sha256: None,
             transport_key_path: key_path.clone(),
             capability_key_path: key_path.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -324,6 +325,7 @@ impl LiveLeg {
             ))),
             // This spike exercises the ssh tenant only.
             ssh_agent_handler: None,
+            keryx_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(authorized.clone()),
@@ -833,6 +835,7 @@ impl TwoSeatRig {
             root_pub_path: root_pub_path.clone(),
             snapshot_path: snapshot_path.clone(),
             kept_list: None,
+            root_sha256: None,
             transport_key_path: seat_key_path.clone(),
             capability_key_path: seat_key_path.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -865,6 +868,7 @@ impl TwoSeatRig {
             ))),
             // This spike exercises the ssh tenant only.
             ssh_agent_handler: None,
+            keryx_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(authorized.clone()),
@@ -885,6 +889,7 @@ impl TwoSeatRig {
             root_pub_path,
             snapshot_path,
             kept_list: None,
+            root_sha256: None,
             transport_key_path: dialer_key_path.clone(),
             capability_key_path: dialer_key_path.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -913,6 +918,7 @@ impl TwoSeatRig {
             ssh_handler: None,
             // This spike exercises the ssh tenant only.
             ssh_agent_handler: None,
+            keryx_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,

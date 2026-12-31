@@ -101,7 +101,7 @@ jobs:
               summary "A conservative \`cargo update\` clears the advisory failure. Run it locally, review the lockfile diff, and land it through a normal PR."
             else
               summary "### Root workspace: no mechanical fix"
-              summary "A conservative \`cargo update\` does NOT clear the failure — it needs a version-req bump (watch the MSRV 1.92 ceiling) or a \`deny.toml\` ignore with a written reason + revisit trigger."
+              summary "A conservative \`cargo update\` does NOT clear the failure — it needs a version-req bump (watch the MSRV 1.98 ceiling) or a \`deny.toml\` ignore with a written reason + revisit trigger."
             fi
             summary "If the step's log shows \`index-failure\`, or no finding at all, the check was not complete: read that log first, the lock may need no change."
           fi

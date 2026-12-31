@@ -67,6 +67,9 @@ proptest! {
                     seq,
                     revoked_grant_ids: vec![],
                 }
+            } else if held == Some(seq) {
+                // `set` signs the same content for a number each time.
+                GrantSetDisposition::Same { seq }
             } else {
                 GrantSetDisposition::RollbackRefused {
                     current: held.unwrap_or(floor),

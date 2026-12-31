@@ -14,8 +14,7 @@
 # Same shipped-target scoping as the root file (see the rationale there);
 # entitlementd deploys on Linux with a macOS dev loop, but the identical list
 # keeps the two files diffable and costs nothing. all-features matches the
-# root too: the scanned graph includes every feature-gated route, so the
-# [bans] RUSTSEC-2026-0387 guard below sees a 0.13 route behind any feature.
+# root too: the scanned graph includes every feature-gated route.
 all-features = true
 targets = [
     "x86_64-unknown-linux-gnu",
@@ -55,20 +54,16 @@ confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "warn"   # informational, not a gate
-# The RUSTSEC-2026-0387 guard for entitlementd, the one tree that does shipped
-# secret-key P-256 work (operator, 2026-11-04, owed/release-readiness/t9/30).
-# ee has no ssh-key, so nothing here may take the 0.13 curve stack or
-# crypto-bigint 0.5; CI's PR-blocking ee step runs `bans`. It goes with the
-# root deny.toml's route guard: both are removed at ssh-key 0.7.
 deny = [
-    { crate = "p256@0.13", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
-    { crate = "p384@0.13", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
-    { crate = "p521@0.13", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
-    { crate = "elliptic-curve@0.13", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
-    { crate = "crypto-bigint@0.5", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
-    # As in the root file: the RUSTSEC-2026-0620 ignore below accepts 4.1.3 and
-    # would also hide 5.0.0, whose affected code a stable rustc can compile.
+    # As in the root file: the RUSTSEC-2026-0620 ignore below accepts 4.1.4 and
+    # would also hide 5.0.0, whose affected code a stable rustc can compile,
+    # and 4.1.3, which lacks the fix.
     { name = "curve25519-dalek", version = ">=5.0.0-pre.0, <5.1.0", reason = "RUSTSEC-2026-0620 version guard (t9/142)" },
+    { name = "curve25519-dalek", version = "<4.1.4", reason = "RUSTSEC-2026-0620 version guard (t9/142)" },
+    # The RUSTSEC-2026-0459 version guard (operator, 2026-12-27): the SQLite that
+    # libsqlite3-sys bundles is fixed from 0.39.0 on, and sqlx 0.9 still accepts
+    # 0.30.1. CI's PR check reads `bans`, not `advisories`.
+    { name = "libsqlite3-sys", version = "<0.39.0", reason = "RUSTSEC-2026-0459 version guard (t9/143)" },
 ]
 
 [sources]
@@ -88,6 +83,5 @@ unmaintained = "all"
 # ruled, with a written reason and a revisit trigger. The evidence is in
 # docs/release-engineering-followups.md, advisory table.
 ignore = [
-    { id = "RUSTSEC-2026-0620", reason = "Accepted risk (operator, 2026-12-15). curve25519-dalek 4.1.3 AVX-512 miscomputation; via ed25519-dalek 2.2.0 <- proxenos-mesh-cert; that code is compiled only by a nightly rustc. Revisit: the move to ed25519-dalek 3 (owed/release-readiness/t9/142)." },
-    { id = "RUSTSEC-2026-0459", reason = "Accepted risk (operator, 2026-12-16). Bundled SQLite in libsqlite3-sys 0.30.1; via sqlx 0.8.6; needs a database and -wal pair written by a less trusted party, and entitlementd opens only its own store. Revisit: an MSRV of 1.94 and sqlx 0.9.1 or later (owed/release-readiness/t9/143)." },
+    { id = "RUSTSEC-2026-0620", reason = "Accepted risk (operator, 2026-12-15). curve25519-dalek AVX-512 miscomputation; 4.1.4, via ed25519-dalek 2.2.0 <- proxenos-mesh-cert, has the fix by reading its source, but the advisory names only 5.1.0 and later. Revisit: the advisory naming 4.1.4, or the move to ed25519-dalek 3 (owed/release-readiness/t9/142)." },
 ]

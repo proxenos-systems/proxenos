@@ -75,10 +75,10 @@ impl PoolStore {
 
     /// All backend instances.
     pub async fn list_backends(&self) -> Result<Vec<BackendInstance>, PoolError> {
-        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(&format!(
+        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT descriptor_blob FROM backend_instances ORDER BY {}",
             proxenos_store::time_sort_key("created_at")
-        ))
+        )))
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter()
@@ -94,7 +94,9 @@ impl PoolStore {
         } else {
             format!("SELECT descriptor_blob FROM pools WHERE enabled = 1 ORDER BY {by_time}")
         };
-        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(&sql).fetch_all(&self.pool).await?;
+        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .fetch_all(&self.pool)
+            .await?;
         rows.into_iter().map(|(b,)| decode_pool(&b)).collect()
     }
 

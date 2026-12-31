@@ -29,9 +29,12 @@ root's is ignored with a WARN, and the seat starts on the kit's grant set, which
   seat is stopped.
 - Read in the scripts, not run.
 - A switch to another root and back by hand is an accepted limit: the fix below covers the kits only.
+- Neither kit knows `join.toml` (2026-12-29, #1172). It names the root it was written for, and proxd refuses to start on
+  another one. A seat that `proxd join` set up needs no kit: `proxd leave`, then join the new mesh.
 
 ## Candidate fix
 
 Both kits name the file in the manifest as a role of its own, absent allowed. The switch moves the live one aside, the
-restore puts the captured one back, and the kits' tests cover a seat with one and a seat without. Then the runbook's
-sentence goes.
+restore puts the captured one back, and the kits' tests cover a seat with one and a seat without. Both kits stop before
+they change anything on a seat that has a `join.toml`, and name the way on: `proxd leave`, then a new join. Then the
+runbook's sentence goes.

@@ -43,7 +43,7 @@
 //! untouched and used verbatim when `entitlement` is absent. The hosted kinds
 //! add `entitlement_deny` here (plus the registry's `slot_created` /
 //! `slot_filled` / `warming_expired` / `entitlement_disconnect` /
-//! `slot_pruned`), and the `allow`/`deny`/
+//! `slot_pruned` / `ceiling_disconnect`), and the `allow`/`deny`/
 //! `disconnect`/`revocation_disconnect` lines gain a `slot` attribution field.
 
 use std::collections::{HashMap, HashSet};
@@ -56,6 +56,7 @@ use iroh_relay::server::{Access, AccessControl, ClientRequest, ConnectionId};
 use proxenos_mesh::coord_server::member_at;
 use proxenos_mesh_cert::{AuthorizedSet, VoucherError, decode_token, verify_voucher};
 
+use crate::arrivals::Arrivals;
 use crate::events::EventLog;
 use crate::slots::{SlotRegistry, WARMING_MAX_CONCURRENT};
 
@@ -82,6 +83,9 @@ pub struct MeshAccessControl {
     /// `on_connect` verifies a relay-voucher and gates on the per-slot registry;
     /// `None` ⇒ the single-mesh path above, byte-identical to pre-10.2.
     entitlement: Option<Entitlement>,
+    /// What this gate admitted and saw end, in either mode, and the open
+    /// connections of the relay's own coordinator (hosted mode only).
+    arrivals: Arrivals,
 }
 
 /// The hosted admission carrier — the pinned issuer keys + the slot registry.
@@ -112,6 +116,7 @@ impl MeshAccessControl {
             live: Mutex::new(HashMap::new()),
             events: Arc::new(EventLog::new(events_path)),
             entitlement: None,
+            arrivals: Arrivals::default(),
         }
     }
 
@@ -140,7 +145,13 @@ impl MeshAccessControl {
                 warming_secs,
                 own_coordinator_id,
             }),
+            arrivals: Arrivals::default(),
         }
+    }
+
+    /// What this gate admitted and saw end. See [`Arrivals`].
+    pub fn arrivals(&self) -> &Arrivals {
+        &self.arrivals
     }
 
     /// The snapshot epoch of the currently installed set.
@@ -214,7 +225,8 @@ impl MeshAccessControl {
     /// failure is `entitlement: …` + an `entitlement_deny` event; a valid
     /// voucher whose endpoint is not a member — or a warming window at its
     /// concurrency cap (hardening H4) — is `unauthorized: …` + a `deny` event
-    /// (the "AND membership" arm).
+    /// (the "AND membership" arm). So is a member whom its mesh's ceilings refuse
+    /// ([`SlotRegistry::record_live`]): `unauthorized: mesh at capacity`.
     fn admit_entitlement(
         &self,
         ent: &Entitlement,
@@ -304,6 +316,19 @@ impl MeshAccessControl {
 
             if slot.is_member_at(&id, now) {
                 if !ent.registry.record_live(&slot, id, cid) {
+                    if !slot.detached() {
+                        slot.log_ceiling(now);
+                        self.events.emit_slot(
+                            "deny",
+                            Some(id),
+                            Some(cid),
+                            Some(slot.root_pub_hash()),
+                            Some("mesh at capacity".to_string()),
+                        );
+                        return Access::Deny {
+                            reason: Some("unauthorized: mesh at capacity".into()),
+                        };
+                    }
                     if attempt < SEAT_ATTEMPTS {
                         continue; // detached: re-resolve
                     }
@@ -411,13 +436,12 @@ impl MeshAccessControl {
 impl AccessControl for MeshAccessControl {
     async fn on_connect(&self, request: &ClientRequest) -> Access {
         let id = *request.endpoint_id().as_bytes();
-        if let Some(ent) = &self.entitlement {
+        let access = if let Some(ent) = &self.entitlement {
             // Hosted multi-tenant mode — everything synchronous, no await.
-            return self.admit_entitlement(ent, id, request.connection_id(), request);
-        }
-        // Single-mesh (entitlement absent). Judged at the clock and fail
-        // closed on a poisoned lock, like the transport AdmissionHook.
-        if member_at(&self.authorized, &id, crate::boot::now_unix()) {
+            self.admit_entitlement(ent, id, request.connection_id(), request)
+        } else if member_at(&self.authorized, &id, crate::boot::now_unix()) {
+            // Single-mesh (entitlement absent). Judged at the clock and fail
+            // closed on a poisoned lock, like the transport AdmissionHook.
             self.live
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -433,10 +457,22 @@ impl AccessControl for MeshAccessControl {
             Access::Deny {
                 reason: Some("unauthorized: endpoint not in mesh membership".into()),
             }
+        };
+        // Every `Allow`, from whichever arm above, passes here once.
+        if matches!(access, Access::Allow) {
+            let own_coordinator = self
+                .entitlement
+                .as_ref()
+                .is_some_and(|ent| ent.own_coordinator_id == id);
+            self.arrivals
+                .admitted_one(request.connection_id(), own_coordinator);
         }
+        access
     }
 
     fn on_disconnect(&self, endpoint_id: EndpointId, connection_id: ConnectionId) {
+        // Before any lookup or early return: every end passes here once.
+        self.arrivals.ended_one(connection_id);
         let id = *endpoint_id.as_bytes();
         if let Some(ent) = &self.entitlement {
             // Hosted: the registry owns live state (conn → slot attribution).
@@ -1062,6 +1098,170 @@ mod tests {
         ));
     }
 
+    /// Hosted: each admitted connection is counted once, whichever arm
+    /// admitted it, and each end once. A refusal counts nothing.
+    #[tokio::test]
+    async fn hosted_arrivals_count_every_admission_and_every_end() {
+        let iss = issuer();
+        let (reg, gate) = hosted_gate(&[iss.public_sec1()]);
+        let idv = test_ids(2);
+        let (member, bootstrapping) = (idv[0], idv[1]);
+        let (filled, empty) = (MeshRoot::generate(), MeshRoot::generate());
+        let now = crate::boot::now_unix();
+        reg.seed_boot_slot(
+            &filled.root_public_sec1(),
+            &snapshot_bytes(
+                &filled,
+                1,
+                &[(member, "00000000-0000-4000-8000-0000000000d2")],
+            ),
+            now,
+        );
+
+        // The self-admission, a member of a filled slot, a warming admit.
+        let admitted = [
+            (own_coord_id(), request_with_token(own_coord_id(), None)),
+            (
+                member,
+                request_with_token(member, Some(&token_for(&iss, &filled, now, 3600))),
+            ),
+            (
+                bootstrapping,
+                request_with_token(bootstrapping, Some(&token_for(&iss, &empty, now, 3600))),
+            ),
+        ];
+        for (_, request) in &admitted {
+            assert!(matches!(gate.on_connect(request).await, Access::Allow));
+        }
+        assert_eq!(
+            deny_reason(
+                gate.on_connect(&request_with_token(bootstrapping, None))
+                    .await
+            ),
+            "entitlement: missing voucher"
+        );
+        let arrivals = gate.arrivals();
+        assert_eq!((arrivals.admitted(), arrivals.ended()), (3, 0));
+
+        for (id, request) in &admitted {
+            gate.on_disconnect(EndpointId::from_bytes(id).unwrap(), request.connection_id());
+        }
+        assert_eq!((arrivals.admitted(), arrivals.ended()), (3, 3));
+    }
+
+    /// Hosted: a connection that is admitted and ends before the relay registers it
+    /// gives its place back. iroh-relay 1.7.0 makes its guard as soon as a
+    /// connection is admitted, and the guard's drop is the end that the gate hears
+    /// of (read in its server.rs); here the guard is dropped at once.
+    #[tokio::test]
+    async fn a_connection_that_ends_before_it_is_registered_gives_its_place_back() {
+        let iss = issuer();
+        let (reg, gate) = hosted_gate(&[iss.public_sec1()]);
+        let gate = Arc::new(gate);
+        let member = test_ids(1)[0];
+        let root = MeshRoot::generate();
+        let now = crate::boot::now_unix();
+        let list = snapshot_bytes(
+            &root,
+            1,
+            &[(member, "00000000-0000-4000-8000-0000000000d2")],
+        );
+        reg.seed_boot_slot(&root.root_public_sec1(), &list, now);
+        let slot = reg.resolve_by_authority(&root.root_public_sec1()).unwrap();
+        let token = token_for(&iss, &root, now, 3600);
+        for n in 0..=crate::slots::ENDPOINT_HARD_CONNS {
+            let request = request_with_token(member, Some(&token));
+            let access = gate.on_connect(&request).await;
+            assert!(matches!(access, Access::Allow), "{n}: {access:?}");
+            assert_eq!(slot.live_conn_count(), 1);
+            drop(iroh_relay::server::OnDisconnectGuard::for_access_control(
+                gate.clone(),
+                &request,
+            ));
+            assert_eq!(slot.live_conn_count(), 0);
+        }
+    }
+
+    /// Hosted: a connection of the relay's own coordinator is open until that
+    /// connection has ended, and a member's is never among them.
+    #[tokio::test]
+    async fn hosted_own_coordinator_connections_are_open_until_each_ends() {
+        let iss = issuer();
+        let (_reg, gate) = hosted_gate(&[iss.public_sec1()]);
+        let member = test_ids(1)[0];
+        let token = token_for(&iss, &MeshRoot::generate(), crate::boot::now_unix(), 3600);
+        let own = EndpointId::from_bytes(&own_coord_id()).unwrap();
+        let arrivals = gate.arrivals();
+
+        let theirs = request_with_token(member, Some(&token));
+        assert!(matches!(gate.on_connect(&theirs).await, Access::Allow));
+        assert_eq!(arrivals.own_coordinator_open(), 0, "a member's connection");
+
+        let first = request_with_token(own_coord_id(), None);
+        let second = request_with_token(own_coord_id(), None);
+        assert!(matches!(gate.on_connect(&first).await, Access::Allow));
+        assert!(matches!(gate.on_connect(&second).await, Access::Allow));
+        assert_eq!(arrivals.own_coordinator_open(), 2);
+
+        let closed = arrivals.own_coordinator_closed();
+        tokio::pin!(closed);
+        let brief = std::time::Duration::from_millis(20);
+
+        gate.on_disconnect(
+            EndpointId::from_bytes(&member).unwrap(),
+            theirs.connection_id(),
+        );
+        assert_eq!(arrivals.own_coordinator_open(), 2, "a member's end");
+        gate.on_disconnect(own, first.connection_id());
+        assert_eq!(arrivals.own_coordinator_open(), 1);
+        assert!(
+            tokio::time::timeout(brief, &mut closed).await.is_err(),
+            "one is still open"
+        );
+
+        gate.on_disconnect(own, second.connection_id());
+        assert_eq!(arrivals.own_coordinator_open(), 0);
+        tokio::time::timeout(std::time::Duration::from_secs(5), closed)
+            .await
+            .expect("returns once the last has ended");
+        assert_eq!(
+            arrivals.own_coordinator_admitted(),
+            2,
+            "the coordinator's own, the member's left out, and no end taken off"
+        );
+    }
+
+    /// Single-mesh: an admission and its end are counted too; a refusal is
+    /// not, and no connection is the coordinator's own.
+    #[tokio::test]
+    async fn single_mesh_arrivals_count_an_admission_and_its_end() {
+        let idv = test_ids(2);
+        let (member, stranger) = (idv[0], idv[1]);
+        let root = MeshRoot::generate();
+        let gate = gate_for(set_for(
+            &root,
+            1,
+            &[(member, "00000000-0000-4000-8000-0000000000d2")],
+            &[],
+        ));
+        let arrivals = gate.arrivals();
+
+        let request = request_for(member);
+        assert!(matches!(gate.on_connect(&request).await, Access::Allow));
+        assert!(matches!(
+            gate.on_connect(&request_for(stranger)).await,
+            Access::Deny { .. }
+        ));
+        assert_eq!((arrivals.admitted(), arrivals.ended()), (1, 0));
+        assert_eq!(arrivals.own_coordinator_open(), 0);
+
+        gate.on_disconnect(
+            EndpointId::from_bytes(&member).unwrap(),
+            request.connection_id(),
+        );
+        assert_eq!((arrivals.admitted(), arrivals.ended()), (1, 1));
+    }
+
     #[tokio::test]
     async fn on_disconnect_attributes_to_the_owning_slot() {
         let iss = issuer();
@@ -1343,5 +1543,89 @@ mod tests {
             gate.on_connect(&request_for(a)).await,
             Access::Allow
         ));
+    }
+
+    /// A mesh at its ceiling refuses a member that has no connection there, in
+    /// words the seat does not read as a matter of its voucher, and does not count
+    /// it as an arrival. Another mesh is seated meanwhile, and the refused member
+    /// as soon as a place is free. The journal gets one line for many refusals,
+    /// without a name.
+    #[test]
+    fn a_member_without_a_connection_is_refused_by_a_full_mesh() {
+        #[derive(Clone, Default)]
+        struct Journal(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Journal {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let journal = Journal::default();
+        let sink = journal.clone();
+        let subscriber = crate::logging::subscriber(None, move || sink.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        runtime.block_on(async {
+            let iss = issuer();
+            let (reg, gate) = hosted_gate(&[iss.public_sec1()]);
+            let idv = test_ids(3);
+            let now = crate::boot::now_unix();
+            let mut meshes = Vec::new();
+            for _ in 0..2 {
+                let root = MeshRoot::generate();
+                let members = [
+                    (idv[0], "00000000-0000-4000-8000-0000000000d1"),
+                    (idv[1], "00000000-0000-4000-8000-0000000000d2"),
+                ];
+                let list = snapshot_bytes(&root, 1, &members);
+                reg.seed_boot_slot(&root.root_public_sec1(), &list, now);
+                meshes.push((token_for(&iss, &root, now, 3600), root));
+            }
+            let (token, root) = &meshes[0];
+            let slot = reg.resolve_by_authority(&root.root_public_sec1()).unwrap();
+            let there = request_with_token(idv[0], Some(token));
+            assert!(matches!(gate.on_connect(&there).await, Access::Allow));
+            let others: Vec<_> = (1..crate::slots::MESH_MAX_CONNS)
+                .map(|n| {
+                    let mut endpoint = [0; 32];
+                    endpoint[..8].copy_from_slice(&(n as u64).to_be_bytes());
+                    let cid = request_for(idv[2]).connection_id();
+                    assert!(reg.record_live(&slot, endpoint, cid));
+                    cid
+                })
+                .collect();
+
+            for _ in 0..3 {
+                let newcomer = request_with_token(idv[1], Some(token));
+                assert_eq!(
+                    deny_reason(gate.on_connect(&newcomer).await),
+                    "unauthorized: mesh at capacity"
+                );
+            }
+            assert_eq!(gate.arrivals().admitted(), 1, "a refused one is no arrival");
+            let elsewhere = request_with_token(idv[1], Some(&meshes[1].0));
+            assert!(matches!(gate.on_connect(&elsewhere).await, Access::Allow));
+            let again = request_with_token(idv[0], Some(token));
+            assert!(matches!(gate.on_connect(&again).await, Access::Allow));
+            assert_eq!(gate.arrivals().admitted(), 3);
+
+            for cid in &others[..2] {
+                reg.remove_live(*cid);
+            }
+            let newcomer = request_with_token(idv[1], Some(token));
+            assert!(matches!(gate.on_connect(&newcomer).await, Access::Allow));
+        });
+        let journal = String::from_utf8(journal.0.lock().unwrap().clone()).unwrap();
+        let lines: Vec<_> = journal
+            .lines()
+            .filter(|l| l.contains("mesh_at_capacity"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("count=1"), "{lines:?}");
     }
 }

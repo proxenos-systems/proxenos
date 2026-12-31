@@ -90,7 +90,8 @@ struct HolderLine: View {
 
 /// The head of a new member's row: the marker, whether it is a new machine
 /// or the re-enrollment of a removed member, the identity it will enroll
-/// as, and its endpoint and capability-key lines. The petname field and
+/// as, its endpoint and capability-key lines, and the eight words that the
+/// machine shows for the two keys. The petname field and
 /// the collision flag beneath it stay with the screen, which owns their
 /// state. Plain values in, so a test can render it without the model.
 struct NewMemberSummary: View {
@@ -160,6 +161,13 @@ struct NewMemberSummary: View {
                     }
                     .font(.footnote)
                     .foregroundStyle(.primary)
+                }
+                if let words = CeremonyModel.pairWords(
+                    endpointHex: endpointIDHex, capabilityHex: capabilityPubkeyHex)
+                {
+                    Text(verbatim: AddMachineCopy.words(words))
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
                 }
                 ForEach(holderLines, id: \.self) { HolderLine(text: $0) }
             }

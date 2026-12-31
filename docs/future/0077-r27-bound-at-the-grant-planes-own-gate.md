@@ -11,6 +11,10 @@
 > — R27's relay to the gortyn track, corrected in the integration pass.
 > **Owner:** founder
 
+*Since 2026-12-27 (future/0102):* `GrantSetSource::Peer` is wired and has a budget of its
+own at that gate: three rows in ten minutes for each member. The obligation below stays
+for `Coordinator` and `Publish`.
+
 ## The claim that was wrong
 
 M8/R27 bounded `mesh.snapshot_rejected` emission at the mesh install gate: a

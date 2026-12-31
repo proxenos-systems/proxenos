@@ -48,7 +48,8 @@ measured; a mapped public address and port would add to them. Other hosts and ne
 measured.
 
 The committed test failed once on 2026-12-26, on mac-dev, in a fast gate on the tree of 8831ea75: none
-of its ten dials counted a frame. Ten runs of it alone then passed. Cause open.
+of its ten dials counted a frame. Ten runs of it alone then passed. Cause open. The same happened once
+on 2026-12-28, on a Mac, in a run of several crates' tests; alone the test then passed.
 
 Candidate fixes, from a code read; none built:
 - Upstream in iroh: run the admission hook before the connection is registered, or hold the

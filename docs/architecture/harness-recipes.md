@@ -29,6 +29,7 @@ harness-specific bits:
 | `agent_brokering` (gortyn/3.2) | Explicit opt-in to the sandbox SSH-agent socket (recipe proto tag 25; old descriptors decode `false`). Existing recipes never opt in automatically. |
 | `agent_approval` (gortyn/phase-6) | The agent door's approval rung, `deny` or `prompt` (recipe proto field 27; absent = `deny`): whether the sandbox may ask the seat's operator (Touch ID on a Mac, posture `on`) for a signature only a human-in-loop allowance covers, each ask spending one use. `prompt` requires `agent_brokering` and is refused beside `agent_forward_target`; `recipe_launch` pre-issues tag 28 at exactly this rung. |
 | `setup_command` | Optional one-shot provisioning exec (the Claude Code default: `npm install -g @anthropic-ai/claude-code`). |
+| `agent_note` (`future/0214`) | The note to the agent (recipe proto field 28; absent = no note step): a `command` that puts a text where this agent reads standing notes, and an optional `text`. No `text` means the default text of the proxd that launches, `""` means none, anything else is the user's own. Command and text may have 16 KiB each. |
 | `entrypoint` | The harness invocation, returned to the caller for a follow-up interactive exec — not persisted state. |
 | `endpoint_config` | `(base_url, api_flavor, model_override)` — resolved into injected env per flavor (`ANTHROPIC_*` / `OPENAI_*`). |
 | `credential_handles` | `CredentialHandleRef` entries (`credential_id`, `operation`, `env_name`): credentials the launch issues fresh session-bound handles for (v1.0/5.4). A recipe row names a credential's UUID — never key material; a `recipe get` dump never holds plaintext. |
@@ -53,6 +54,18 @@ migration `0005` (`recipes` table) with denormalized `name`/`enabled` filter
 columns; `proxenos-recipes` mirrors `proxenos-pools` module-for-module
 (`types`/`codec`/`store`/`registry`/`registry_impl`). The codec rejects
 `*_UNSPECIFIED` enums and re-validates on decode.
+
+## A tool can work on a Mac and fail on Linux
+
+The Linux guest allows a fixed list of system calls; the guests on macOS and
+Windows have no such list. A call that is not on it fails, nearly always with
+"Operation not permitted", and a tool may then stop, or wait without end and say
+nothing. So try a new recipe on Linux too, not only on a Mac
+([future/0011](../future/0011-macos-security-probe-parity.md)).
+
+A watcher in the Linux guest sees the changes that the guest itself makes. When
+the host put a new file into a shared folder, the file appeared there, but the
+watcher got no event for it.
 
 ## `resolve_launch`: the pure half
 
@@ -80,7 +93,9 @@ is a pure function from a recipe + launch params + a caller-computed
   resolver emits an empty id; `recipe_launch` installs the pre-issued presence
   capability before create.
 - **Env** is the injected endpoint set (per `api_flavor`; the keyless local
-  placeholder for the key var) followed by non-colliding `extra_env`.
+  placeholder for the key var) followed by non-colliding `extra_env`, then
+  Claude Code's placeholder token where it applies (§"Interactive Claude Code
+  without a key").
 - **The credential slot** (v1.0/5.4): the flavor's API-key var is the
   *credential slot* — a `credential_handles` entry **frees** it during
   resolution (the keyless placeholder and any colliding `extra_env` literal
@@ -314,6 +329,41 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
   - for a failed setup, `sandbox.created` and whichever later capability
     and exec rows were appended before the failure.
 
+### The note to the agent
+
+After the setup, a launch runs the note's command as `/bin/sh -e -c <command>`,
+for at most 60 seconds, with the text in the variable `PROXENOS_NOTE` of that
+one exec. The text goes over the control channel and not over the kernel
+command line, so it may hold spaces, quotes and line breaks.
+
+- **A failed note does not fail the launch.** The launch goes on after a
+  non-zero exit code, a signal, the time limit, lost output, a fault of proxd's
+  own store, or, in a recipe without a setup, a sandbox that is not ready within
+  30 seconds. After the time limit or lost output the note may be in place all the
+  same. The launch ends, as in the setup, if the sandbox has ended, its control
+  channel is lost, the exec capability no longer holds, the caller is gone or
+  proxd stops. A sandbox that ends, or whose channel is lost, in the few seconds in
+  which a command is stopped at its time limit can still be reported as launched
+  (`future/0341`).
+  So can one whose end proxd does not see, such as a guest reset on macOS
+  and perhaps on Windows, at any time while the command runs.
+- **Where it is reported.** `recipe.launched` holds a word (`ran`, `failed`,
+  `wall_clock`) and the exit code. The launch's answer also has the last 1 KiB
+  of the command's output, and `recipe launch` prints one line. The log and the
+  audit row never hold the output, which can hold a secret.
+- **`ran` says that the command ended well.** It does not say that the agent
+  reads the place.
+- **The default text is not stored in a recipe.** A later proxd's text reaches
+  every recipe that uses the default, and the recipe's content hash stays the
+  same. The command is stored: a later one reaches a stored recipe only by an
+  edit.
+- **Windows.** A sandbox there has no `/run/proxenos`
+  (`owed/release-readiness/t13/52`), and the default text's first line tells the
+  agent to ignore the text then.
+- The default text and the shipped commands are in
+  `crates/proxenos-recipes/src/agent_note.rs`. `ListRecipes` sends both to
+  clients.
+
 ### Declaring a fleet seat (gortyn/phase-5)
 
 A recipe can reach another fleet seat's sshd from inside its sandbox. The
@@ -420,11 +470,14 @@ auto-discovers the session's `recipe_manage` capability).
 ### A terminal on a running sandbox: `sandbox attach`
 
 `proxenos-test-client sandbox attach <sandbox>` opens the same interactive PTY
-the app's terminal pane does (tag 91), in the terminal you run it from:
+the app's terminal pane does (tag 91), in the terminal you run it from. The app
+starts the program in the workspace. `sandbox attach` starts it in `/`, where an
+agent cannot create files, unless `--cwd` names a folder:
 
 ```
 proxenos-test-client sandbox attach hermes-fn          # a shell (/bin/sh)
 proxenos-test-client sandbox attach 3e40 --arg hermes  # a program, by id prefix
+proxenos-test-client sandbox attach hermes-fn --cwd /workspace --arg hermes  # the same, in the workspace
 proxenos-test-client sandbox attach hermes-fn --tmux   # start or rejoin tmux session "main"
 proxenos-test-client sandbox attach --tmux=work hermes-fn  # session "work"
 ```
@@ -552,13 +605,16 @@ its local tool-calling validated live (AVF, 2026-06-25).
   `github.com`, HTTPS:443 (brokered inference rides the per-sandbox channel,
   not egress, so no inference destination exists in the policy; no
   `*.github.com` glob — see "SSH over port 443" under Hermes).
-  This is the recorded-flagship recipe.
+  The launch also sets `ANTHROPIC_AUTH_TOKEN` to the keyless placeholder, so
+  that a bare interactive `claude` starts without Anthropic's hosts
+  (§"Interactive Claude Code without a key"). This is the recorded-flagship
+  recipe.
 - **`pi`** (v1.0/phase-11; stable id `5049c0de-…`) — the same brokered shape in
   the **OpenAI-compatible** flavor (Pi, `@earendil-works/pi-coding-agent`), the
   lower-risk additional harness. Its own seed generation
   (`default-recipes-pi.seeded`), so it lands once on existing installs too.
 - **`opencode`** (v1.0/phase-11; stable id `4f43c0de-…`) — the same brokered
-  OpenAI-compatible shape (OpenCode, `opencode-ai`), its own generation
+  OpenAI-compatible shape (OpenCode, `@opencode/cli`), its own generation
   (`default-recipes-opencode.seeded`). Seeded once its Vercel-AI-SDK local
   tool-calling validated live (AVF, 2026-06-25); tool-calling quality is
   model-dependent (the `proxenos/default` Any alias routes to the operator's best
@@ -609,14 +665,16 @@ survives. The route-alias seeds follow the same pattern
 
 **A seeded row never changes after it is written.** `seed_recipes` is
 insert-only, so a changed builder reaches fresh installs and new
-registrations, never a stored row. Three reseed generations once flipped stock
+registrations, never a stored row. So a recipe stored before `future/0214` has
+no note to its agent. Three reseed generations once flipped stock
 rows to the current builder (`default-recipes-vm-floor.seeded`, byzantion/8.3;
 `default-recipes-pi-enumerate.seeded`; `default-recipes-exact-github.seeded`,
 `future/0148`). They were removed on 2026-10-12 (release-readiness F3, operator
 ruling) because a reseed targets today's builder: any later widening of the
 default (an egress host group made default, say) would reach upgrading installs
 as hosts they never chose. An install
-that ran any build from 0.27.1 through 0.29.x already holds today's seeded rows.
+that ran any build from 0.27.1 through 0.29.x already holds the rows as 0.29.x
+seeded them.
 One that never did keeps its older rows: from before 0.20.0 the seeded
 `claude-code`, `pi` and `opencode` name a kind that does not exist, and do not
 launch; from before 0.23.0 Pi keeps its one pinned model instead of listing the
@@ -698,7 +756,7 @@ alias resolves to, whether an `allow_hosted` alias opens the gate):
 | ~~`claude-code-local`~~ | **RETIRED** (v1.0/0.10.5) — no longer a recipe; direct-to-local-plain-HTTP is non-functional in-sandbox (`future/0016`). Use brokered `claude-code` for local models | — |
 | `claude-code-api` | **documented + operator-registered** (`claude_code_variant` / `recipe register --base-url`); NOT seeded — a direct-to-HTTPS-backend recipe | brokered API key via a launch-issued handle |
 | `claude-code-interactive-broker` | **documented + operator-registered** (`claude_code_interactive_broker_variant` / `recipe register --interactive`); NOT seeded — a **brokered** recipe (local inference) carrying an API key for the interactive TUI's own startup gate (`future/0030`) | `sk-ant-api` key via a launch-issued handle — for claude's hardcoded preflight/auth gate, NOT the inference hop (still keyless-to-local) |
-| `claude-code-subscription` | **runbook mount pattern** (below): operator-registered from the Pi base, live-validated 2026-09-25; no recipe artifact ships | Claude Code's own OAuth, logged in inside the guest |
+| `claude-code-subscription` | **runbook mount pattern** (below): operator-registered from the `claude-code` base, with the API flavor changed; live-validated 2026-09-25 from the Pi base; no recipe artifact ships | Claude Code's own OAuth, logged in inside the guest |
 
 A broker-targeted `claude_code_variant` (e.g. an OpenAI-flavor brokered
 recipe via `recipe register --base-url proxenos://broker`) derives **no**
@@ -760,12 +818,76 @@ in-guest exact-value key → `claude -p` round-trip → sandbox-attributed
 (first validated live on AVF, 2026-06-11 UTC: the in-guest reply arrived
 through the CONNECT egress with the brokered key).
 
+### Interactive Claude Code without a key
+
+With the keyless placeholder in `ANTHROPIC_AUTH_TOKEN`, interactive `claude`
+gets past its first-run check of `api.anthropic.com` and does not ask for a
+login. The launch sets it, for a recipe of the Anthropic flavor that uses
+`proxenos://broker` and has no credential for `ANTHROPIC_API_KEY`; the endpoint
+strips it like every client sign-in. It is not the endpoint's own key
+(`http-listen.key`): that one is for programs on the host, and a launch never
+hands it to a sandbox. Seen with Claude Code 2.1.358 on macOS (2026-12-28): a bare
+`claude` read a file and answered from a local model, with Anthropic's hosts
+closed. No page of Claude Code's docs promises this, and the recipe installs
+npm's newest version, so a later one can change it.
+
+- **At the first start it asks four things:** text style, use of the API key
+  found in the environment ("No" is right), safety notes, and trust of the
+  folder. The trust question has "No, exit" preselected: choose "Yes".
+- **Never beside a real key.** Claude Code may use the token instead of the key,
+  so a recipe with a credential for `ANTHROPIC_API_KEY` does not get the
+  placeholder. A value of your own for `ANTHROPIC_AUTH_TOKEN` in `extra_env`
+  always wins.
+- **Recipes that are already stored get it too**, at their next launch: the
+  recipe itself does not hold it. It takes about 60 bytes of the guest's kernel
+  command line; a recipe of yours that was that close to the limit is refused
+  with a message that names `extra_env`.
+
+### Claude Code's context window
+
+Claude Code does not know the model name `proxenos/default` and assumes a window
+of 1,000,000 tokens for it. The recipe therefore sets
+`CLAUDE_CODE_MAX_CONTEXT_TOKENS` to `131072`, as an entry of `extra_env` that you
+can see and change in the recipe editor under "Extra environment". Claude Code's
+docs say that it then compacts the conversation to fit that number. Seen with
+Claude Code 2.1.358 on macOS (2026-12-29), with the variable set by hand and not
+by the recipe: it reports a window of 131,072 with it, and of 1,000,000 without
+it. A compaction at that number was not tested.
+
+- **The number is a claim, not a measurement.** It is right for a model with a
+  window of 131,072 tokens. For a smaller model it is too high: set the entry to
+  the model's own window, which the app's list of pools shows in short form
+  (`128k` is 131,072; enter the full number). For a larger one Claude Code
+  compacts earlier than it must. A brokered recipe that you register with `--model`
+  has the same number, whatever model that name reaches.
+- **LM Studio:** the list of pools shows the largest window that the model can have.
+  A loaded model can have a smaller one, so take the number from LM Studio itself.
+- **Recipes that are already stored do not get the entry**, nor does a new one that you
+  start from the editor's blank form. Add it in the editor. It takes about 54 bytes of
+  the guest's kernel command line.
+- **A recipe that goes straight to a provider** (`recipe register --base-url`) does
+  not have the entry. If Claude Code may not know the model there, for example on a
+  server of your own, add the entry with that model's window. If you change the base
+  URL in the editor instead, remove the entry yourself.
+- **oMLX can still refuse a prompt when the Mac is short of memory**, before the
+  window is full. Its message begins with "oMLX prefill memory guard rejected this
+  prompt". For a refusal in words it does not know, Claude Code's docs give this
+  way out: `/rewind` to before the refused prompt, then `/compact`. Not tested with
+  this message.
+
+[`future/0343`](../future/0343-claude-codes-context-window-is-one-fixed-number.md)
+tracks a better way than one fixed number.
+
 ### `claude-code-interactive-broker` (the operator runbook)
+
+For a sandbox that is to use a real `sk-ant-api` key for Claude Code's own
+startup check. A local model does not need it ("Interactive Claude Code without a
+key", above).
 
 `claude -p` (the M10.1 flagship) brokers cleanly from the seeded keyless
 `claude-code` recipe. **Interactive `claude`** (the TUI, e.g. launched from the
-app's terminal pane) does NOT: Claude Code v2.1.185 makes a hardcoded startup
-connectivity/region preflight to `api.anthropic.com` + `platform.claude.com`
+app's terminal pane) did NOT without the token: Claude Code v2.1.185 makes a
+hardcoded startup connectivity/region preflight to `api.anthropic.com` + `platform.claude.com`
 that **ignores `ANTHROPIC_BASE_URL`**, and its interactive auth gate validates
 `ANTHROPIC_API_KEY` against that same hardcoded `api.anthropic.com` — so the
 keyless brokered recipe fails closed ("Unable to connect to Anthropic services"
@@ -885,8 +1007,8 @@ recorded run below):
   refused `bad_request` with the byte count (`future/0144`). This recipe's line
   measured 1,364 bytes on macOS (AVF) with agent brokering on (2026-09-25,
   without a harness image). The lines have grown since, and Firecracker's are
-  longer: there the longest one of a built-in recipe has 239 bytes to spare
-  with an image (2026-12-24).
+  longer: there the longest one of a built-in recipe has 125 bytes to spare
+  with an image (2026-12-29).
 - **Egress** (per Claude Code's network-config documentation, read
   2026-09-24; re-check when registering): required `api.anthropic.com`,
   `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;
@@ -901,12 +1023,20 @@ recorded run below):
   `raw.githubusercontent.com` (changelog), `downloads.claude.ai` (plugins —
   one denied attempt per session). CONNECT passthrough means the egress proxy
   never sees the token.
-- **Registering it.** The CLI builds the OpenAI-flavor brokered shape
-  (`recipe register --name claude-code-subscription --harness pi`); the app then edits the entrypoint, setup, `extra_env` and
-  hosts. Do it in that order: a CLI re-register discards the app's edits
-  (`future/0142`), while an app save keeps the recipe's id. After any CLI
-  change, press **Refresh** in the app's Sandboxes pane before editing — the pane
-  does not reload on its own, and a save from a stale form is refused:
+- **Registering it.** The CLI builds the brokered Claude Code shape
+  (`recipe register --name claude-code-subscription --harness claude-code`); the
+  app then changes the API flavor to OpenAI-compatible and edits the setup,
+  `extra_env` and hosts. **Change the flavor before the first launch:** with the
+  Anthropic one the guest gets `ANTHROPIC_BASE_URL` and a placeholder
+  `ANTHROPIC_AUTH_TOKEN`, and Claude Code talks to the broker, not to Anthropic.
+  To check it, `env | grep ANTHROPIC` in the guest prints nothing. This base also
+  brings Claude Code's own note to the agent. The Pi base, which this runbook
+  named before, brings Pi's: its command fails here at every launch, because
+  Pi's setup makes the folder it writes to. Register first and edit then: a CLI
+  re-register discards the app's edits (`future/0142`), while an app save keeps
+  the recipe's id. After any CLI change, press **Refresh** in the app's Sandboxes
+  pane before editing — the pane does not reload on its own, and a save from a
+  stale form is refused:
   `not_found` if the recipe was removed and registered again (it has a new id),
   `bad_request` if it was changed in place.
 - **No agent brokering in the daily recipe.** Brokering (`--agent-brokering`
@@ -964,12 +1094,15 @@ in. The guest login is a separate grant; the host's stays as it is.
 - Toolchains install into the `harness` folder as userland — rustup (hosts
   `static.rust-lang.org`, `sh.rustup.rs`, `index.crates.io`,
   `static.crates.io`, `*.githubusercontent.com`) and pixi/conda-forge for the
-  C toolchain, `protoc`, z3, libseccomp, dbus, Python and rsync (tmux is in
+  C toolchain, `protoc`, z3, dbus, Python and rsync (tmux is in
   the macOS guest image). The pixi route is unverified.
 - Closing the terminal pane ends the running `claude` (no PTY reattach,
   `docs/future/0019`), but the conversation survives: attach again and
-  `/resume` reopens it. To keep an in-flight turn running across a closed
-  terminal, attach from the CLI with `--tmux` and run `claude` inside it
+  `/resume` reopens it. `/resume` lists the conversations of the folder
+  `claude` was started in. Those from before the app started it in the
+  workspace belong to `/`, where `sandbox attach <sandbox> --arg claude` still
+  starts it. To keep an in-flight turn running across a closed terminal,
+  attach from the CLI with `--tmux --cwd /workspace` and run `claude` inside it
   (§"A terminal on a running sandbox"); every Unix guest image ships tmux,
   and on the macOS guest the client puts its socket directly in `/run`, the
   guest's writable tmpfs (`future/0151`).
@@ -981,7 +1114,7 @@ in. The guest login is a separate grant; the host's stays as it is.
 **Recorded run (2026-09-25, mac-dev, AVF, proxd `928e69b` / 0.27.1, app
 `1755b2da`, enforcement `on`, Claude Code 2.1.282).** The recipe was registered
 from the Pi base with `--agent-brokering --ssh github.com` for the run, then
-edited in the app as above.
+its entrypoint, setup, `extra_env` and hosts were edited in the app.
 
 - *Before any token existed*, a CLI-launched sandbox of the same recipe on the
   same folders (`recipe launch --exec`) checked: no `ANTHROPIC_*` in the guest;
@@ -1098,17 +1231,62 @@ that resolves to "not yet":
   that triggered the review, so `setup_command` stays the mechanism. The second
   trigger, a config a `setup_command` genuinely can't express, has not fired.
 
+### A new agent needs a note, too
+
+Find the place where the agent reads standing notes, and add a command to
+`AGENT_NOTE_PRESETS` that writes a file or value of our own there. Never write
+over the user's text or into the workspace. Run it for real and look at a
+recorded request: the model must get the text. The test that goes through every
+`recipe register --harness` value and every seeded recipe fails until the new
+agent has its note.
+
+### Versions of Pi and OpenCode
+
+Our version is a **minimum**, checked at every launch with npm's own `semver`
+from the guest image:
+
+| Installed in the sandbox's home | What the setup does |
+|---|---|
+| nothing, a program whose `--version` fails, or an answer without a number | installs exactly our version |
+| an older one | installs ours over it |
+| the same or a newer one | keeps it |
+
+The launch's setup report prints the answer and our version. Proxenos does not
+notice when a newer version breaks. **The way back** is one command in the
+sandbox, with our package from the sections below, for example
+`npm install -g @earendil-works/pi-coding-agent@1.10.0`; the next launch keeps
+it. This holds for Pi and OpenCode only: the `claude-code` recipe looks up npm's
+newest version at every launch and installs it, so an older Claude Code lasts
+only until the next launch (or longer while npm cannot be reached).
+
+- **An update offered by the agent stays.** OpenCode 1.17.11 opened with "Update
+  Available" and "Confirm" preselected; 2.5.1 did not show it. A newer version
+  installed that way meets the minimum, so later launches keep it.
+- **`--before` fixes the sub-packages too.** Pi no longer fixes its own
+  dependencies' versions, so npm takes the newest ones up to that date. This
+  also keeps out later fixes of a sub-package until our version moves; the date
+  moves with it.
+- **Recipes that are already stored keep their text** (§"The seeded defaults"),
+  and with it the old versions, the old check for exactly one version and the
+  start on an OpenAI model. Pi's default can be chosen once with `/model` (in
+  that Pi, 0.80.2, Enter saves it). For the rest, register the recipe again
+  under a new name; it starts with an empty agent home, since the home belongs
+  to the recipe's id. **Do not update the agent by hand under such a recipe:**
+  the next launch puts Pi 0.80.2 back over data that the newer Pi wrote.
+
 ### Pi (`pi`) — seeded
 
 `pi_broker_recipe()` (stable id `5049c0de-0000-4000-8000-000000000001`), seeded
 as a default (`default-recipes-pi.seeded`, its own generation). The setup
-generates Pi's config, then installs Pi:
+generates Pi's config, then installs Pi unless 1.10.0 or a newer one is there
+(§"Versions of Pi and OpenCode"):
 
 ```sh
 set -e
 mkdir -p "$HOME/.pi/agent"
 node -e '<PI_MODELS_JS>'
-npm install -g --ignore-scripts @earendil-works/pi-coding-agent@0.80.2
+# only if the installed Pi is missing or older:
+npm install -g --ignore-scripts --before 2026-12-12 @earendil-works/pi-coding-agent@1.10.0
 ```
 
 `PI_MODELS_JS` (in `defaults.rs`) fetches `GET $OPENAI_BASE_URL/models` and
@@ -1120,12 +1298,29 @@ under provider `proxenos`.
 - **Enumerated, not pinned.** Pi's picker offers the operator's whole routable
   set, and `--model <id>` selects among them; route aliases work as ids, and the
   endpoint's alias rewrite is visible in Pi's `responseModel`. `model_override`
-  stays `proxenos/default`, so that alias remains the out-of-box default.
+  stays `proxenos/default`.
+- **`~/.pi/agent/settings.json` limits the start to our models.** A bare `pi`
+  takes a built-in provider's model before ours when that provider counts as
+  signed in, and the placeholder in `OPENAI_API_KEY` signs OpenAI in. So the
+  setup writes `enabledModels` with `proxenos/**` there, but only when the file
+  does not exist or is empty: Pi keeps the user's own settings in it, and the setup
+  never edits them. Pi then starts on the default that you saved, else on the
+  first model of `models.json`, the recipe's; a change of the recipe's model
+  works at the next launch. In `/model`, Ctrl+S saves a default, and Enter picks
+  a model for that session only. The picker opens on our models, and Tab shows
+  the other providers'. `pi -c` into a session whose model is gone goes to
+  another provider's model, so to OpenAI, unless a default is saved: pick one
+  with `/model`. An id with a path part that starts with a dot is left out of the
+  list. Seen with Pi 1.10.0 on a Mac, outside a sandbox (2026-12-28). In a home
+  that already has a settings file, save the default once with Ctrl+S.
 - **Fail-soft.** Any failure — endpoint unreachable, non-JSON body, empty list —
-  falls back to the single `$OPENAI_MODEL` entry, which is byte-identical to the
-  pre-enumeration config. A failed fetch degrades the model list; it never fails
-  the launch. A one-entry `models.json` is therefore the signature of the
-  fallback arm having fired.
+  falls back to the recipe's own model as the single entry, which is
+  byte-identical to the pre-enumeration config. A failed fetch degrades the model
+  list; it never fails the launch. The sign of it is the line `proxenos: model
+  enumeration failed` in the setup report, not the number of entries: an
+  endpoint can list a single model. A recipe whose model was cleared has no
+  `$OPENAI_MODEL`: its `models.json` holds only what the endpoint lists, and
+  after a failure no model at all, so relaunch once the endpoint answers.
 - **A launch-time snapshot, not a live view.** The list is whatever the broker
   routed at setup; the sandbox is `Lifetime::Session`, so it never refreshes.
   Two consequences seen live: a Pi launched within the fleet-view warmup window
@@ -1145,9 +1340,13 @@ under provider `proxenos`.
   redirection — the shell would create the file before node runs, so a crash
   could leave a truncated config.
 - `@earendil-works/pi-coding-agent` is the canonical package (the
-  `@mariozechner/*` scope is **deprecated**); pinned `@0.80.2` for
-  reproducibility (`future/0015` pre-bakes it eventually). `--ignore-scripts` is
-  safe — no npm lifecycle scripts, the one binary dep is prebuilt WASM.
+  `@mariozechner/*` scope is **deprecated**); `future/0015` pre-bakes it
+  eventually. `--ignore-scripts` is safe — no npm lifecycle scripts, the one
+  binary dep is prebuilt WASM.
+- **Two failed downloads at every start** (`fd`, `ripgrep`) are harmless: the
+  sandbox's network list lacks the host the files come from. Pi loses its `grep`
+  and `find` tools, which are off by default, and `fd` for completing file names
+  after `@`. Its read, bash, edit and write tools do not use them.
 - `api: "openai-completions"` is Pi's OpenAI chat-completions provider type;
   provider key `proxenos`.
 - Pi drives provider SDKs **directly** (not the Vercel AI SDK), which is why it
@@ -1223,7 +1422,7 @@ timestamps. The fallback arm was proved separately by pointing
 `OPENAI_BASE_URL` at a dead port: the config degraded to the single
 `proxenos/default` entry, `node` exited 0, and the launch was unaffected.
 
-### OpenCode (`opencode`) — seeded (validated 2026-06-25)
+### OpenCode (`opencode`) — seeded (validated 2026-06-25 with 1.17.11)
 
 `opencode_broker_recipe()` (stable id `4f43c0de-0000-4000-8000-000000000001`) is
 the same brokered OpenAI-compatible shape, with OpenCode's config written from
@@ -1233,12 +1432,19 @@ the injected env:
 set -e
 mkdir -p "$HOME/.config/opencode"
 cat > "$HOME/.config/opencode/opencode.json" <<EOF
-{"provider":{"proxenos":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"$OPENAI_BASE_URL","apiKey":"{env:OPENAI_API_KEY}"},"models":{"$OPENAI_MODEL":{}}}}}
+{"model":"proxenos/$OPENAI_MODEL","provider":{"proxenos":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"$OPENAI_BASE_URL","apiKey":"{env:OPENAI_API_KEY}"},"models":{"$OPENAI_MODEL":{}}}}}
 EOF
-npm install -g opencode-ai@1.17.11
+# only if the installed OpenCode is missing or older than 2.5.1:
+npm uninstall -g opencode-ai && npm install -g --before 2026-12-10 @opencode/cli@2.5.1
 ```
 
-- `opencode-ai` pinned `@1.17.11`. **Not `--ignore-scripts`** — unlike Pi,
+- `model` names our model as the default. Without it a bare `opencode` picks an
+  OpenAI model, for the same reason as Pi, and shows "Not Found": our endpoint
+  has no `/v1/responses`. The setup writes this file whole at every launch.
+- OpenCode 2 is the package `@opencode/cli`; `opencode-ai` is OpenCode 1. Both
+  own the command `opencode`, so the old one is removed first. A stop between
+  the two steps leaves no OpenCode, and the next launch installs it.
+- **Not `--ignore-scripts`** — unlike Pi,
   OpenCode's install pulls a platform-native prebuilt binary via optional-
   dependency packages + a `postinstall` that stages it into `bin/`; skipping
   scripts would leave the `opencode` binary unstaged. The install fetches from
@@ -1306,6 +1512,9 @@ Pi). OpenCode is therefore seeded as a default. The
 `opencode-linux-arm64` optional dep resolved in the Debian-trixie guest.
 
 Treat any swap of `{model, engine, OpenCode version}` as invalidating the result.
+The result above is for OpenCode 1.17.11. With 2.5.1 (2026-12-28, macOS, one
+local model) a launch read a file with a tool and answered; the multi-turn check
+has not been run again.
 Other operator open questions: the `models`-map key form (does OpenCode forward
 the bare model id the broker's alias router expects?); the native-binary variant
 on the guest base (Debian-trixie/glibc → the glibc `opencode-linux-{x64,arm64}`
@@ -1718,10 +1927,10 @@ model made only one of two requested tool calls in 3 of 13 two-tool prompts
 
 ## Guest images
 
-Both guest images carry **Node.js LTS** (v1.0/4.4): a digest-pinned
+Every guest image carries **Node.js LTS** (v1.0/4.4): a digest-pinned
 `node:24-trixie-slim` donor stage feeds `COPY --from` of the node binary + the
-npm/corepack tree into the Linux base image and the macOS AVF guest — one
-multi-arch index digest pins both; bump in lockstep
+npm/corepack tree into the macOS, Firecracker and Windows guests — one
+multi-arch index digest pins all three; bump in lockstep
 (`docs/build/base-image.md`). This reversed the pre-phase-4 "Node deliberately
 not here" stance (design-notes decision 4); the leaner-base/per-harness-layer
 refinement stays tracked in `docs/future/0015`.
@@ -1744,7 +1953,8 @@ Three `recipe.*` kinds (registered audit total: **40** since v1.0/5.2 added
   capability ids and, since gortyn/3.2, the launch recipe's
   `recipe_content_hash` (field 8; the agent presence capability id is not in
   this row — it rides the spec's `AgentSocket` directive and `agent.request`'s
-  `presence_capability`). Emitted only on full provision (see failure
+  `presence_capability`). Since `future/0214` also how the note to the agent
+  ended (fields 10 and 11). Emitted only on full provision (see failure
   semantics).
 
 All three are append-only (parity with `sandbox.*` / `network.*` /

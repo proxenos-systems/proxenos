@@ -645,6 +645,7 @@ async fn no_voucher_deny_reaches_the_seat_classifier() {
         // Deliberately absent — see the doc comment.
         snapshot_path: dir.path().join("sup/snapshot.bin"),
         kept_list: None,
+        root_sha256: None,
         transport_key_path: dir.path().join("sup/transport.key"),
         capability_key_path: dir.path().join("sup/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -673,6 +674,7 @@ async fn no_voucher_deny_reaches_the_seat_classifier() {
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -903,6 +905,7 @@ async fn voucher_refresh_rebinds_and_admits_live() {
         // Absent on purpose: the bootstrap window (see the module doc).
         snapshot_path: dir.path().join("sup/snapshot.bin"),
         kept_list: None,
+        root_sha256: None,
         transport_key_path: dir.path().join("sup/transport.key"),
         capability_key_path: dir.path().join("sup/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -928,6 +931,7 @@ async fn voucher_refresh_rebinds_and_admits_live() {
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -1006,6 +1010,7 @@ async fn bootstrap_gate_reaches_the_wire_live() {
         root_pub_path,
         snapshot_path: dir.path().join("wire/snapshot.bin"),
         kept_list: None,
+        root_sha256: None,
         transport_key_path: dir.path().join("wire/transport.key"),
         capability_key_path: dir.path().join("wire/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -1031,6 +1036,7 @@ async fn bootstrap_gate_reaches_the_wire_live() {
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -1206,6 +1212,7 @@ fn switch_seat_config(
         root_pub_path,
         snapshot_path: dir.join(name).join("snapshot.bin"),
         kept_list: None,
+        root_sha256: None,
         transport_key_path: dir.join(name).join("transport.key"),
         capability_key_path: dir.join(name).join("capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -1236,6 +1243,7 @@ fn switch_seat_config(
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,

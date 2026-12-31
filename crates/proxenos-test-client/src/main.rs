@@ -67,11 +67,17 @@ async fn run() -> anyhow::Result<std::process::ExitCode> {
     };
 
     let open_resp = open_session(&mut conn).await?;
+    let mut cut_short = false;
     let result: Value = match &args.command {
         cli::Command::OpenSession => open_session_to_json(&open_resp),
         cli::Command::GetIdentity => get_identity(&mut conn).await?,
         cli::Command::QueryAudit { since, limit, kind } => {
-            query_audit(&mut conn, *since, *limit, kind).await?
+            let answer = query_audit(&mut conn, *since, *limit, kind).await?;
+            if let Some(hint) = more_hint(&answer) {
+                eprintln!("{hint}");
+            }
+            cut_short = ended_before_the_limit(&answer, *limit);
+            Value::Array(answer.entries.iter().map(audit_entry_to_json).collect())
         }
         cli::Command::Cap(cmd) => cap_dispatch(&mut conn, cmd).await?,
         cli::Command::Cred(cmd) => cred_dispatch(&mut conn, cmd).await?,
@@ -112,6 +118,9 @@ async fn run() -> anyhow::Result<std::process::ExitCode> {
         eprintln!("{record}");
     } else {
         println!("{record}");
+    }
+    if cut_short {
+        return Ok(std::process::ExitCode::from(CUT_SHORT_STATUS));
     }
     // The commands that report a run rather than a value: the exec
     // driver's verdict, and an attach's program status, ride the exit
@@ -196,12 +205,30 @@ async fn get_identity(conn: &mut Connection) -> anyhow::Result<Value> {
     }
 }
 
+/// `query-audit`'s exit status when the daemon ended the answer before `--limit`
+/// rows: the rows on stdout are not all that match, and a script must not take
+/// them for all.
+const CUT_SHORT_STATUS: u8 = 3;
+
+/// The line for stderr when rows may follow the answer. An older daemon does not
+/// say, so it gets the line too.
+fn more_hint(answer: &proto::QueryAuditLogResponse) -> Option<String> {
+    let last = answer.entries.last()?.sequence;
+    (answer.more != Some(false)).then(|| format!("there may be more: go on with --since {last}"))
+}
+
+/// Whether the daemon says that rows follow although `limit` was not reached. `0` is
+/// the server's own cap, never the caller's wish.
+fn ended_before_the_limit(answer: &proto::QueryAuditLogResponse, limit: u32) -> bool {
+    answer.more == Some(true) && (limit == 0 || answer.entries.len() < limit as usize)
+}
+
 async fn query_audit(
     conn: &mut Connection,
     since: Option<u64>,
     limit: u32,
     kind: &str,
-) -> anyhow::Result<Value> {
+) -> anyhow::Result<proto::QueryAuditLogResponse> {
     let frame = proto::ClientFrame {
         request_id: 3,
         body: Some(proto::client_frame::Body::QueryAudit(
@@ -215,9 +242,7 @@ async fn query_audit(
     conn.send(&frame).await.context("send QueryAudit")?;
     let resp: proto::ServerFrame = recv_or_eof(conn, "QueryAudit").await?;
     match resp.body {
-        Some(proto::server_frame::Body::QueryAudit(q)) => Ok(Value::Array(
-            q.entries.iter().map(audit_entry_to_json).collect(),
-        )),
+        Some(proto::server_frame::Body::QueryAudit(q)) => Ok(q),
         Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
         other => Err(anyhow!("unexpected response to QueryAudit: {other:?}")),
     }
@@ -249,31 +274,35 @@ async fn peer_dispatch(conn: &mut Connection, cmd: &cli::PeerCommand) -> anyhow:
             conn.send(&frame).await.context("send QueryPeerAudit")?;
             let resp: proto::ServerFrame = recv_or_eof(conn, "QueryPeerAudit").await?;
             match resp.body {
-                Some(proto::server_frame::Body::QueryPeerAudit(q)) => {
-                    let entries: Vec<Value> = q
-                        .entries
-                        .iter()
-                        .map(|e| {
-                            let mut v = audit_entry_to_json(e);
-                            if let Value::Object(map) = &mut v {
-                                map.insert(
-                                    "origin_device_uuid".to_string(),
-                                    Value::String(q.origin_device_uuid.clone()),
-                                );
-                            }
-                            v
-                        })
-                        .collect();
-                    Ok(json!({
-                        "origin_device_uuid": q.origin_device_uuid,
-                        "entries": entries,
-                    }))
-                }
+                Some(proto::server_frame::Body::QueryPeerAudit(q)) => Ok(peer_audit_to_json(&q)),
                 Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
                 other => Err(anyhow!("unexpected response to QueryPeerAudit: {other:?}")),
             }
         }
     }
+}
+
+/// `more` is `null` when the serving seat does not say.
+fn peer_audit_to_json(q: &proto::QueryPeerAuditLogResponse) -> Value {
+    let entries: Vec<Value> = q
+        .entries
+        .iter()
+        .map(|e| {
+            let mut v = audit_entry_to_json(e);
+            if let Value::Object(map) = &mut v {
+                map.insert(
+                    "origin_device_uuid".to_string(),
+                    Value::String(q.origin_device_uuid.clone()),
+                );
+            }
+            v
+        })
+        .collect();
+    json!({
+        "origin_device_uuid": q.origin_device_uuid,
+        "entries": entries,
+        "more": q.more,
+    })
 }
 
 /// The fleet-view read (byzantion/4.2, tag 97): THIS seat's RAM view,
@@ -542,7 +571,10 @@ fn open_session_to_json(r: &proto::OpenSessionResponse) -> Value {
 }
 
 fn audit_entry_to_json(e: &proto::AuditEntry) -> Value {
-    let payload = decode_payload(&e.event_kind, &e.payload);
+    let payload = match e.payload_bytes_left_out {
+        None => decode_payload(&e.event_kind, &e.payload),
+        Some(size) => json!({ "payload_bytes_left_out": size }),
+    };
     json!({
         "id": e.id,
         "sequence": e.sequence,
@@ -605,6 +637,7 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                     "members": p.members,
                     "authority_key_hex": p.authority_key_hex,
                     "source": p.source,
+                    "peer_device_uuid": p.peer_device_uuid,
                 }),
                 Err(_) => unknown_payload(bytes),
             }
@@ -622,6 +655,7 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "authority_key_hex": p.authority_key_hex,
                 "revoked_grant_ids": p.revoked_grant_ids,
                 "source": p.source,
+                "peer_device_uuid": p.peer_device_uuid,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -631,6 +665,8 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "source": p.source,
                 "current_seq": p.current_seq,
                 "candidate_seq": p.candidate_seq,
+                "peer_device_uuid": p.peer_device_uuid,
+                "suppressed": p.suppressed,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -924,6 +960,8 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "recipe_content_hash": p.recipe_content_hash,
                 "kind_requested": p.kind_requested,
                 "mounts": mount_records_to_json(&p.mounts),
+                "agent_note_result": p.agent_note_result,
+                "agent_note_exit_code": p.agent_note_exit_code,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -3808,8 +3846,8 @@ fn build_registered_recipe(
             "warning: the interactive-broker recipe is NOT air-gapped — it opens egress to \
              api.anthropic.com + platform.claude.com and uses a real ANTHROPIC_API_KEY for \
              interactive claude's startup preflight/auth. Only the main inference brokers to a \
-             local pool; the terminal pane is not sealed. Use the keyless `claude -p` recipe for \
-             a fully-sealed flagship."
+             local pool; the terminal pane is not sealed. The built-in `claude-code` recipe needs \
+             neither the key nor these hosts."
         );
         let r =
             proxenos_recipes::claude_code_interactive_broker_variant(name, model, credential_id)
@@ -4174,6 +4212,10 @@ async fn recipe_launch(
         proto::server_frame::Body::LaunchRecipe,
         r => Ok(r)
     )?;
+    // The launch succeeded all the same, so this changes no exit status.
+    if let Some(line) = note_failure_line(&launched) {
+        eprintln!("{line}");
+    }
     if driver.steps.is_empty() {
         return launch_response_to_json(&launched);
     }
@@ -4306,6 +4348,34 @@ fn unix_nanos() -> u64 {
         .unwrap_or(0)
 }
 
+/// Why the launch's note to the agent was not placed, in one line, or `None`
+/// when it ran or the recipe has none (`future/0214`). The end of the command's
+/// own output goes along, without characters that could steer a terminal.
+fn note_failure_line(r: &proto::LaunchRecipeResponse) -> Option<String> {
+    let note = r.agent_note_report.as_ref().filter(|n| n.result != "ran")?;
+    let printed = [&note.stderr, &note.stdout]
+        .into_iter()
+        .find_map(|out| {
+            let out = String::from_utf8_lossy(out);
+            let last = out.lines().rev().find(|l| !l.trim().is_empty())?;
+            Some(last.replace(char::is_control, " "))
+        })
+        .unwrap_or_default();
+    let why: Vec<String> = [
+        note.exit_code.map(|code| format!("exit code {code}")),
+        Some(note.detail.clone()),
+        Some(printed),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|s| !s.is_empty())
+    .collect();
+    Some(format!(
+        "The note to the agent was not placed: {}",
+        why.join(": ")
+    ))
+}
+
 /// The LaunchRecipeResponse JSON shape, shared by the sync door and a
 /// completed `recipe_launch` job's decoded result.
 fn launch_response_to_json(r: &proto::LaunchRecipeResponse) -> anyhow::Result<Value> {
@@ -4325,6 +4395,14 @@ fn launch_response_to_json(r: &proto::LaunchRecipeResponse) -> anyhow::Result<Va
         "exec_capability_id": r.exec_capability_id,
         "entrypoint": r.entrypoint,
         "setup_report": setup_report,
+        // null = the recipe has no note to the agent.
+        "agent_note_report": r.agent_note_report.as_ref().map(|n| json!({
+            "result": n.result,
+            "exit_code": n.exit_code,
+            "detail": n.detail,
+            "stdout_base64": B64.encode(&n.stdout),
+            "stderr_base64": B64.encode(&n.stderr),
+        })),
     }))
 }
 
@@ -4472,6 +4550,12 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             Ok(cap_proto::AgentApprovalProto::AgentApprovalPrompt) => "prompt",
             Err(_) => "<unknown rung>",
         },
+        // future/0214: null = no note to the agent; a null text in it = the
+        // default text of the proxd that launches, "" = none.
+        "agent_note": r.agent_note.as_ref().map(|n| json!({
+            "command": n.command,
+            "text": n.text,
+        })),
         // Handle REFS only — a credential id + target env var; a recipe row
         // (and so this dump) never holds key material.
         "credential_handles": r
@@ -5158,6 +5242,73 @@ mod register_kind_tests {
 }
 
 #[cfg(test)]
+mod register_note_tests {
+    //! No agent is forgotten (future/0214): every recipe that `recipe register`
+    //! builds and every seeded one tells its agent where refusals are written.
+
+    use super::*;
+    use cli::HarnessArg;
+    use proxenos_recipes::{AGENT_NOTE_PRESETS, AgentNote, HarnessRecipe};
+
+    /// The shipped command for `agent`, with proxd's default text.
+    fn note_for(agent: &str) -> Option<AgentNote> {
+        let preset = AGENT_NOTE_PRESETS.iter().find(|p| p.agent == agent)?;
+        Some(AgentNote {
+            command: preset.command.into(),
+            text: None,
+        })
+    }
+
+    fn register(harness: HarnessArg, base_url: Option<&str>, interactive: bool) -> HarnessRecipe {
+        build_registered_recipe(
+            "t",
+            harness,
+            base_url,
+            None,
+            interactive.then_some("00000000-0000-4000-8000-000000000001"),
+            interactive,
+            false,
+            None,
+            cli::AgentApprovalArg::Deny,
+            &[],
+            &[],
+        )
+        .unwrap_or_else(|e| panic!("{harness:?} {base_url:?} interactive={interactive}: {e}"))
+    }
+
+    #[test]
+    fn every_built_in_recipe_carries_the_note_of_its_agent() {
+        for &harness in <HarnessArg as clap::ValueEnum>::value_variants() {
+            // A new harness does not compile here until its agent has a command.
+            let agent = match harness {
+                HarnessArg::ClaudeCode => "Claude Code",
+                HarnessArg::Pi => "Pi",
+                HarnessArg::Opencode => "OpenCode",
+                HarnessArg::Hermes => "Hermes",
+            };
+            let note = note_for(agent);
+            assert!(note.is_some(), "{agent} has a command");
+            assert_eq!(register(harness, None, false).agent_note, note, "{agent}");
+            if matches!(harness, HarnessArg::ClaudeCode) {
+                let direct = register(harness, Some("https://api.anthropic.com"), false);
+                assert_eq!(direct.agent_note, note, "--base-url");
+                let interactive = register(harness, None, true);
+                assert_eq!(interactive.agent_note, note, "--interactive");
+            }
+        }
+        for seed in proxenos_recipes::seeded_recipes() {
+            let agent = match &*seed.recipe.name {
+                "claude-code" => "Claude Code",
+                "pi" => "Pi",
+                "opencode" => "OpenCode",
+                other => panic!("name the agent of the seeded recipe {other}"),
+            };
+            assert_eq!(seed.recipe.agent_note, note_for(agent), "{}", seed.sentinel);
+        }
+    }
+}
+
+#[cfg(test)]
 mod register_approval_tests {
     //! `recipe register --agent-approval` (gortyn/phase-6): the rung lands
     //! on the built descriptor as declared, the recipe rule refuses `prompt`
@@ -5254,9 +5405,18 @@ mod register_approval_tests {
                     value: "C.UTF-8".into(),
                 },
             ],
+            agent_note: Some(recipesproto::AgentNoteProto {
+                command: "place it".into(),
+                text: None,
+            }),
             ..Default::default()
         };
         let j = recipe_summary_json(&r);
+        assert_eq!(
+            j["agent_note"],
+            json!({ "command": "place it", "text": null }),
+            "a null text is the default one"
+        );
         assert_eq!(
             j["limits"],
             json!({
@@ -5278,6 +5438,7 @@ mod register_approval_tests {
         let bare = recipe_summary_json(&recipesproto::HarnessRecipeProto::default());
         assert_eq!(bare["limits"], Value::Null);
         assert_eq!(bare["extra_env"], json!([]));
+        assert_eq!(bare["agent_note"], Value::Null);
     }
 
     #[test]
@@ -5853,6 +6014,61 @@ mod audit_payload_tests {
 
     use super::*;
 
+    fn answer(rows: u64, more: Option<bool>) -> proto::QueryAuditLogResponse {
+        proto::QueryAuditLogResponse {
+            entries: (1..=rows)
+                .map(|sequence| proto::AuditEntry {
+                    sequence,
+                    ..Default::default()
+                })
+                .collect(),
+            more,
+        }
+    }
+
+    /// `query-audit` prints an array, so it says on stderr that entries may follow, and
+    /// has its own exit status when the daemon, not `--limit`, ended the answer.
+    #[test]
+    fn query_audit_says_when_entries_may_follow() {
+        let hint = Some("there may be more: go on with --since 2".to_string());
+        for (rows, more, limit, says, cut) in [
+            (2, Some(true), 2, &hint, false),
+            (2, Some(true), 3, &hint, true),
+            (2, Some(true), 0, &hint, true),
+            (2, Some(false), 2, &None, false),
+            (2, None, 3, &hint, false),
+            (0, None, 3, &None, false),
+        ] {
+            let answer = answer(rows, more);
+            assert_eq!(&more_hint(&answer), says, "{rows} {more:?}");
+            let ended = ended_before_the_limit(&answer, limit);
+            assert_eq!(ended, cut, "{rows} {more:?} {limit}");
+        }
+    }
+
+    /// `peer audit` prints `more` as it came, `null` when the serving seat did not say,
+    /// and the size of a payload that was left out in the payload's place.
+    #[test]
+    fn peer_audit_prints_more_and_the_size_of_a_payload_left_out() {
+        for (more, printed) in [
+            (Some(true), json!(true)),
+            (Some(false), json!(false)),
+            (None, Value::Null),
+        ] {
+            let mut entries = answer(1, None).entries;
+            entries[0].payload_bytes_left_out = Some(9_000_000);
+            let v = peer_audit_to_json(&proto::QueryPeerAuditLogResponse {
+                origin_device_uuid: "a-device".into(),
+                entries,
+                more,
+            });
+            assert_eq!(v["more"], printed);
+            assert_eq!(v["entries"][0]["origin_device_uuid"], "a-device");
+            let payload = json!({ "payload_bytes_left_out": 9_000_000 });
+            assert_eq!(v["entries"][0]["payload"], payload);
+        }
+    }
+
     #[test]
     fn decode_payload_renders_the_fleet_evidence_kinds_field_by_field() {
         let closed = audit_proto::SshStreamClosedPayload {
@@ -5892,7 +6108,8 @@ mod audit_payload_tests {
             seat_device_uuid: "47a22b92-ecae-4dfc-8e0b-028ea98c47c9".into(),
             authority_key_hex: "04ab".into(),
             revoked_grant_ids: vec!["offload-hosted-fallback-mac-dev".into()],
-            source: "file".into(),
+            source: "peer".into(),
+            peer_device_uuid: "seat-b".into(),
         };
         let v = decode_payload("grant.set_installed", &installed.encode_to_vec());
         assert_eq!(v["seq"], 2);
@@ -5917,32 +6134,39 @@ mod audit_payload_tests {
             v["revoked_grant_ids"],
             json!(["offload-hosted-fallback-mac-dev"])
         );
-        assert_eq!(v["source"], "file");
+        assert_eq!(v["source"], "peer");
+        assert_eq!(v["peer_device_uuid"], "seat-b");
         assert!(v.get("raw_payload_bytes").is_none(), "{v}");
 
         let rejected = audit_proto::GrantSetRejectedPayload {
             reason: "rollback_refused".into(),
-            source: "file".into(),
+            source: "peer".into(),
             current_seq: 2,
             candidate_seq: 1,
+            peer_device_uuid: "seat-b".into(),
+            suppressed: 3,
         };
         let v = decode_payload("grant.set_rejected", &rejected.encode_to_vec());
         assert_eq!(v["reason"], "rollback_refused");
-        assert_eq!(v["source"], "file");
+        assert_eq!(v["source"], "peer");
         assert_eq!(v["current_seq"], 2);
         assert_eq!(v["candidate_seq"], 1);
+        assert_eq!(v["peer_device_uuid"], "seat-b");
+        assert_eq!(v["suppressed"], 3);
 
         let snapshot = audit_proto::MeshSnapshotInstalledPayload {
             epoch: 20,
             members: 9,
             authority_key_hex: "04ab".into(),
-            source: "coordinator".into(),
+            source: "peer".into(),
+            peer_device_uuid: "seat-b".into(),
         };
         let v = decode_payload("mesh.snapshot_installed", &snapshot.encode_to_vec());
         assert_eq!(v["epoch"], 20);
         assert_eq!(v["members"], 9);
         assert_eq!(v["authority_key_hex"], "04ab");
-        assert_eq!(v["source"], "coordinator");
+        assert_eq!(v["source"], "peer");
+        assert_eq!(v["peer_device_uuid"], "seat-b");
     }
 
     /// The stub is still the answer for a kind this binary does not know
@@ -6437,6 +6661,8 @@ mod audit_payload_tests {
             }],
             recipe_content_hash: "abc".into(),
             kind_requested: "native_vm".into(),
+            agent_note_result: "failed".into(),
+            agent_note_exit_code: Some(0),
         };
         let v = decode_payload("recipe.launched", &launched.encode_to_vec());
         no_stub(&v);
@@ -6447,6 +6673,52 @@ mod audit_payload_tests {
         assert_eq!(v["mounts"][0]["realization"], "tmpfs");
         assert_eq!(v["mounts"][0]["host_path"], "");
         assert_eq!(v["kind_requested"], "native_vm");
+        assert_eq!(v["agent_note_result"], "failed");
+        assert_eq!(v["agent_note_exit_code"], 0, "0 is a value, not an absence");
+    }
+
+    /// future/0214: `recipe launch` says on stderr why a note was not placed, and
+    /// nothing when it ran or there is none. What the command printed cannot
+    /// steer the terminal.
+    #[test]
+    fn a_note_that_was_not_placed_is_one_plain_line() {
+        let report =
+            |result: &str, exit_code, detail: &str, stderr: &[u8]| proto::LaunchRecipeResponse {
+                agent_note_report: Some(proto::AgentNoteReportProto {
+                    result: result.into(),
+                    exit_code,
+                    detail: detail.into(),
+                    stdout: Vec::new(),
+                    stderr: stderr.to_vec(),
+                }),
+                ..Default::default()
+            };
+        assert_eq!(
+            note_failure_line(&proto::LaunchRecipeResponse::default()),
+            None
+        );
+        assert_eq!(
+            note_failure_line(&report("ran", Some(0), "", b"hello")),
+            None
+        );
+        assert_eq!(
+            note_failure_line(&report(
+                "failed",
+                Some(1),
+                "",
+                b"first\nln: \x1b[2Jx: File exists\n\n"
+            ))
+            .as_deref(),
+            Some("The note to the agent was not placed: exit code 1: ln:  [2Jx: File exists")
+        );
+        assert_eq!(
+            note_failure_line(&report("wall_clock", None, "it took too long", b"")).as_deref(),
+            Some("The note to the agent was not placed: it took too long")
+        );
+        let json = launch_response_to_json(&report("failed", Some(1), "", b"no")).unwrap();
+        assert_eq!(json["agent_note_report"]["result"], "failed");
+        assert_eq!(json["agent_note_report"]["exit_code"], 1);
+        assert_eq!(json["agent_note_report"]["stderr_base64"], B64.encode("no"));
     }
 
     #[test]

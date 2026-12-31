@@ -490,7 +490,7 @@ mod tests {
     // The permissive verifier, for the arms that assert what it would have
     // accepted — production clause 3 uses `verify_strict`.
     use ed25519_dalek::Verifier;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
 
     const NOW: u64 = 1_800_000_000;
 
@@ -638,7 +638,10 @@ mod tests {
         let audience_endpoint = [2u8; 32];
         World {
             set: AuthorizedSet {
-                ids: HashSet::from([issuer_endpoint, audience_endpoint]),
+                ids: HashMap::from([
+                    (issuer_endpoint, NOW + 3600),
+                    (audience_endpoint, NOW + 3600),
+                ]),
                 members: HashMap::from([
                     (
                         "00000000-0000-4000-8000-0000000000da".to_string(),
@@ -660,6 +663,7 @@ mod tests {
                 epoch: 1,
                 relay_entries: vec![],
                 ceiling_dropped_not_after: vec![],
+                hashes: None,
             },
             issuer_key: CapabilityKey::generate(),
             issuer_endpoint,

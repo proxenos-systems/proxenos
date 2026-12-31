@@ -638,9 +638,8 @@ pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
     let pool = SqlitePoolOptions::new()
         // A connection still inside a transaction must not go back into the
         // pool: it holds the write lock, so every other connection's writes
-        // fail until it closes. sqlx 0.8 leaves one there when a `begin_with`
-        // is dropped after its BEGIN was acknowledged and before it returns the
-        // `Transaction` that would roll back, as a dropped request can do.
+        // fail until it closes. Before sqlx 0.9 a request dropped inside its
+        // `begin_with` could leave one there.
         .after_release(|conn, _| {
             Box::pin(async move {
                 // This reads sqlx's own count, so it does not see a BEGIN run
@@ -733,10 +732,10 @@ impl SqliteSubscriptionRepo {
         &self,
         root_pub_hash: &str,
     ) -> Result<Vec<Subscription>, StoreError> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions \
              WHERE root_pub_hash = ? ORDER BY id"
-        ))
+        )))
         .bind(root_pub_hash)
         .fetch_all(&self.pool)
         .await?;
@@ -745,9 +744,9 @@ impl SqliteSubscriptionRepo {
 
     /// Every row in the store, for operator eyes (`comp list`).
     pub async fn list_all(&self) -> Result<Vec<Subscription>, StoreError> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions ORDER BY root_pub_hash, id"
-        ))
+        )))
         .fetch_all(&self.pool)
         .await?;
         rows.iter().map(row_to_subscription).collect()
@@ -1065,10 +1064,10 @@ impl SqliteSubscriptionRepo {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
 
         let existing = match event.original_transaction_id() {
-            Some(id) => sqlx::query(&format!(
+            Some(id) => sqlx::query(sqlx::AssertSqlSafe(format!(
                 "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions \
                  WHERE rail = 'app_store' AND rail_subscription_id = ?"
-            ))
+            )))
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?
@@ -1173,10 +1172,10 @@ impl SqliteSubscriptionRepo {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         // The NULL filter is not the rule (a row with no period end is `Keep`
         // there too); it only spares reading rows that can never be due.
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions \
              WHERE current_period_end IS NOT NULL"
-        ))
+        )))
         .fetch_all(&mut *tx)
         .await?;
 
@@ -1313,7 +1312,7 @@ async fn request_rows(
     conn: &mut SqliteConnection,
     root_pub_hash: &str,
 ) -> Result<Vec<Subscription>, StoreError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "WITH held(apple_id) AS ( \
            SELECT rail_subscription_id FROM subscriptions \
             WHERE root_pub_hash = ?1 AND rail_subscription_id IS NOT NULL \
@@ -1326,7 +1325,7 @@ async fn request_rows(
                  AND (rail_subscription_id IN (SELECT apple_id FROM held) \
                       OR superseded_rail_subscription_id IN (SELECT apple_id FROM held))) \
           ORDER BY root_pub_hash <> ?1, id"
-    ))
+    )))
     .bind(root_pub_hash)
     .fetch_all(conn)
     .await?;
@@ -1342,9 +1341,9 @@ pub(crate) async fn paid_at(
     now_unix: i64,
     policy: RedemptionPolicy,
 ) -> Result<bool, StoreError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions WHERE root_pub_hash = ?"
-    ))
+    )))
     .bind(root_pub_hash)
     .fetch_all(conn)
     .await?;

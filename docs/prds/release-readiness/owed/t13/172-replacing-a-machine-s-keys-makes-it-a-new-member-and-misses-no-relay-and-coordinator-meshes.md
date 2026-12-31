@@ -20,6 +20,9 @@ keys may have leaked") remove the machine on the phone and add it again. Three t
 - **The coordinator.** If the machine serves the mesh's coordinator, the other machines' `[[mesh.coordinators]]`
   entry names its old `endpoint_id`, so they stop getting membership updates from it, the revoking one included.
 
+Since future/0102 (2026-12-27) the new list has to be put on one machine only: the others take it from there when they can reach it
+and run a version that hands it over. That holds for the mesh with no relay and for the coordinator's case alike.
+
 ## Bounds
 
 - Docs and procedure only: how keys are stored, and what `proxd leave`, `identity` and `join` do, are unchanged.

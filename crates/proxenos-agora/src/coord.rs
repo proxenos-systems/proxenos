@@ -65,6 +65,10 @@ impl MembershipView for SingleMeshAdmission {
         self.0.admits(id)
     }
 
+    fn is_member(&self, id: &MeshId) -> bool {
+        self.0.is_member(id)
+    }
+
     /// One mesh: there is nothing to share out between meshes.
     fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
         Vec::new()

@@ -63,7 +63,9 @@ impl RecipeStore {
         } else {
             format!("SELECT descriptor_blob FROM recipes WHERE enabled = 1 ORDER BY {by_time}")
         };
-        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(&sql).fetch_all(&self.pool).await?;
+        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .fetch_all(&self.pool)
+            .await?;
         rows.into_iter().map(|(b,)| decode_recipe(&b)).collect()
     }
 
@@ -176,14 +178,17 @@ impl RecipeStore {
         id: &RecipeId,
         expected: &[u8],
     ) -> Result<(String, String), RecipeError> {
-        let row: Option<(String,)> = sqlx::query_as(
+        // Read to the end, not with `fetch_optional`: that stops at the first
+        // row, before SQLite commits, and a commit that fails after it is
+        // lost. `id` is the primary key, so there is at most one row.
+        let mut removed: Vec<(String,)> = sqlx::query_as(
             "DELETE FROM recipes WHERE id = ? AND descriptor_blob = ? RETURNING name",
         )
         .bind(id.0.to_string())
         .bind(expected)
-        .fetch_optional(&self.pool)
+        .fetch_all(&self.pool)
         .await?;
-        match row {
+        match removed.pop() {
             Some((name,)) => Ok((name, crate::hash_of_encoded(expected))),
             None => Err(self.lost_race(id, STALE_REMOVE).await?),
         }
@@ -210,8 +215,8 @@ pub(crate) const STALE: &str = "the recipe changed since it was loaded, or this 
 
 /// A remove's lost compare-and-swap: the caller loaded nothing, so the way
 /// out is to send the remove again. The delete stays a compare-and-swap on
-/// the bytes it read (design R-8): it is what makes PR 2's check of those
-/// bytes atomic with the delete.
+/// the bytes it read (design R-8), so the hash that `recipe.removed` records
+/// is that of the bytes it deleted.
 pub(crate) const STALE_REMOVE: &str =
     "the recipe changed while it was being removed; send the remove again";
 

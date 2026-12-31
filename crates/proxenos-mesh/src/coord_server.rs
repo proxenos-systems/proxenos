@@ -44,7 +44,7 @@ use crate::carrier::{CarrierGate, SendAdmission};
 use crate::coord::{
     CoordRequest, CoordResponse, DirectoryAck, DirectoryListing, DirectoryRefused, FetchNewer,
     FetchNotNewer, FetchRefused, FetchSendMeYours, NodeAddr, Notify, PublishInstalled,
-    PublishRefused, coord_request, coord_response, read_frame, write_frame,
+    PublishRefused, coord_request, coord_response, read_request, write_frame,
 };
 use crate::supervisor::{hex, now_unix};
 use crate::{CLOSE_PROTOCOL_ERROR, CLOSE_REVOKED, CLOSE_SHUTDOWN};
@@ -73,17 +73,29 @@ const PHASE1_BIND_DEADLINE: Duration = Duration::from_secs(30);
 /// [`serve_conn`] and Phase 2 of [`serve_conn_routed`] use it.
 ///
 /// Not a policy bound — a liveness one. A `select!` arm's body is not polled by
-/// the select, so an unbounded `read_frame`/`write_frame`/`open_stream` inside
+/// the select, so an unbounded `read_request`/`write_frame`/`open_stream` inside
 /// an arm parks the loop's other arms for as long as the peer chooses: the epoch
 /// arm and shutdown, and in the hosted loop [`PHASE2_ADMISSION_RECHECK`] too.
 /// Without this, a loop never tears down a session that stalls mid-frame (only
 /// never serves it), and in the hosted loop the entitlement bound
 /// `PHASE2_ADMISSION_RECHECK` claims does not hold for it.
 ///
+/// It does not cover the request's own work between the two: a hosted publish
+/// that waits for its turn parks the other arms meanwhile (see [`PUBLISH_LIMIT`]).
+///
 /// The limit covers the whole frame, not progress on it: a frame at
 /// `MAX_FRAME_LEN` needs about 1.1 Mbit/s to arrive in time. A slower peer is
 /// dropped, redials, and starts that frame again.
 pub(crate) const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
+
+/// How long a [`CoordInstallSink`] may take over one publish, its waiting
+/// included. The publishing seat gives the exchange up after its own limit, which
+/// leaves this much beside one `REQUEST_EXCHANGE_DEADLINE` to read the request
+/// and one to write the answer. Nothing here cuts a sink off. A hosted slot's
+/// waits at most 10 s for its turn, which leaves 3 s for the pass: the figure for
+/// a list of the largest size that was measured, on one machine. The sinks of a
+/// seat and of a relay for one mesh have no limit of their own.
+pub const PUBLISH_LIMIT: Duration = Duration::from_secs(13);
 
 /// How often a BOUND hosted coord session re-evaluates its admission
 /// ([`serve_conn_routed`] Phase 2).
@@ -94,7 +106,9 @@ pub(crate) const REQUEST_EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
 /// into a teardown, and it makes the coord plane's entitlement bound
 /// `sweep_slack_secs + PHASE2_ADMISSION_RECHECK` (the relay plane's bound is
 /// `sweep_slack_secs` alone, since the registry sweep can reach a relay
-/// connection directly).
+/// connection directly). The tick stands still while a request is served, a
+/// publish that waits for its turn included, so a lapse in that time ends the
+/// session only after it.
 ///
 /// A module const rather than config: a configurable value would cost a field
 /// on `ResolvedSlot` and let a tenant-facing knob move a payment bound.
@@ -107,6 +121,8 @@ const PHASE2_ADMISSION_RECHECK: Duration = Duration::from_secs(30);
 /// it takes under 350. No rule limits a relay address's path, so a long one can
 /// still take a seat's entry over.
 const MAX_DIRECTORY_ENTRY_BYTES: usize = 1024;
+// An entry over the limit must still be read, so that its member hears why it is refused.
+const _: () = assert!(crate::coord::MAX_REQUEST_BESIDE_SNAPSHOT >= 2 * MAX_DIRECTORY_ENTRY_BYTES);
 
 /// The most service names one directory entry may carry. A count beside the
 /// byte limit, because a short name takes more memory than bytes. A seat
@@ -437,9 +453,9 @@ impl CarrierPolicy {
 /// byzantion/4.3 structural invariant, kept).
 ///
 /// Streams are request/response pairs (`handle_request`); a protocol
-/// violation (unreadable frame, absent body) closes the connection. The
-/// epoch watch drives the per-conn epoch-advance arm: membership recheck →
-/// a server-opened [`Notify`] stream for a survivor, or
+/// violation (unreadable frame, a request over its bound, absent body) closes
+/// the connection. The epoch watch drives the per-conn epoch-advance arm:
+/// membership recheck → a server-opened [`Notify`] stream for a survivor, or
 /// `(CLOSE_REVOKED, b"revoked")` for a departed peer. The
 /// subscribe-then-recheck at entry closes the admit-vs-subscribe race (an
 /// install landing between admission and this task's start is observed by
@@ -526,8 +542,8 @@ pub async fn serve_conn(
                     Err(_) => break, // connection closed
                 };
                 let framed =
-                    tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, read_frame(&mut stream)).await;
-                let request: CoordRequest = match framed {
+                    tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, read_request(&mut stream)).await;
+                let request = match framed {
                     Ok(Ok(r)) => r,
                     Ok(Err(e)) => {
                         tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
@@ -639,7 +655,7 @@ pub async fn serve_conn_routed(
     // The WHOLE phase runs under ONE absolute deadline rather than a select
     // arm, because a select arm does not bound its own body: once
     // `accept_stream` wins, `select!` drops the other branch futures and runs
-    // the handler, so an `await` inside it — `read_frame`, a `write_frame`
+    // the handler, so an `await` inside it — `read_request`, a `write_frame`
     // against a peer that will not read, `dispatch` — parks the deadline and
     // the shutdown arm along with it. A peer that opens one stream and sends
     // three bytes of a length prefix would otherwise sit here for the process
@@ -655,7 +671,7 @@ pub async fn serve_conn_routed(
                 }
                 res = conn.accept_stream() => {
                     let mut stream = match res { Ok(s) => s, Err(_) => return None };
-                    let request: CoordRequest = match read_frame(&mut stream).await {
+                    let request = match read_request(&mut stream).await {
                         Ok(r) => r,
                         Err(e) => {
                             tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
@@ -790,8 +806,8 @@ pub async fn serve_conn_routed(
                 // never served. A real client opens the stream and writes the
                 // frame in the same breath.
                 let framed =
-                    tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, read_frame(&mut stream)).await;
-                let request: CoordRequest = match framed {
+                    tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, read_request(&mut stream)).await;
+                let request = match framed {
                     Ok(Ok(r)) => r,
                     Ok(Err(e)) => {
                         tracing::debug!(target: "agora", peer = %hex(&peer), error = %e, "coord frame error");
@@ -948,6 +964,7 @@ mod tests {
     use proxenos_mesh_cert::{CapabilityKey, CertPayload, MeshRoot, VerifierPolicy};
 
     use super::*;
+    use crate::coord::read_frame;
 
     /// A connection that accepts nothing, ever — the shape of a peer that
     /// dialled, was admitted by the coarse transport relaxation, and then went
@@ -1150,12 +1167,12 @@ mod tests {
         );
     }
 
-    /// A connection that hands out at most one accepted stream and at most one
-    /// opened one. With none left, either call waits for ever, as `open_bi`
-    /// does for a peer that grants no stream credit.
+    /// A connection that hands out the accepted streams it holds, the last one
+    /// first, and at most one opened one. With none left, either call waits for
+    /// ever, as `open_bi` does for a peer that grants no stream credit.
     struct OneStreamConn {
         closes: Mutex<Vec<(u32, Vec<u8>)>>,
-        accepts: Mutex<Option<tokio::io::DuplexStream>>,
+        accepts: Mutex<Vec<tokio::io::DuplexStream>>,
         opens: Mutex<Option<tokio::io::DuplexStream>>,
     }
 
@@ -1166,7 +1183,7 @@ mod tests {
         ) -> Arc<Self> {
             Arc::new(Self {
                 closes: Mutex::new(Vec::new()),
-                accepts: Mutex::new(accepts),
+                accepts: Mutex::new(accepts.into_iter().collect()),
                 opens: Mutex::new(opens),
             })
         }
@@ -1198,7 +1215,7 @@ mod tests {
             }
         }
         async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
-            let stream = self.accepts.lock().unwrap().take();
+            let stream = self.accepts.lock().unwrap().pop();
             match stream {
                 Some(s) => Ok(Box::new(PlainMeshStream::new(s))),
                 None => std::future::pending().await,
@@ -1246,6 +1263,18 @@ mod tests {
             .await
             .unwrap();
         frame
+    }
+
+    /// Every authority resolves to this one state, and every peer is admitted.
+    struct OneSlot(Arc<CoordServerState>);
+    impl CoordSlotResolver for OneSlot {
+        fn resolve(&self, _authority_claim: &[u8]) -> Option<ResolvedSlot> {
+            Some(ResolvedSlot {
+                state: self.0.clone(),
+                sink: Arc::new(NoInstalls),
+                admits: Arc::new(|_| true),
+            })
+        }
     }
 
     /// Run one loop to its end and say how long that took. The outer limit is
@@ -1366,6 +1395,152 @@ mod tests {
                     "{policy:?}, {reason}"
                 );
             }
+        }
+    }
+
+    /// A whole frame that publishes `entry`.
+    async fn entry_frame(entry: NodeAddr) -> Vec<u8> {
+        let entry = Some(entry);
+        let body = coord_request::Body::DirPublish(crate::coord::DirectoryPublish { entry });
+        let mut frame = Vec::new();
+        write_frame(&mut frame, &CoordRequest { body: Some(body) })
+            .await
+            .unwrap();
+        frame
+    }
+
+    /// A directory entry with a relay address of 2,400 bytes.
+    async fn request_over_the_bound() -> Vec<u8> {
+        entry_frame(NodeAddr {
+            relay_url: Some("a".repeat(2400)),
+            ..NodeAddr::default()
+        })
+        .await
+    }
+
+    /// A stream that holds the bytes of `request`, and the peer's end of it.
+    async fn stream_with(request: &[u8]) -> (tokio::io::DuplexStream, tokio::io::DuplexStream) {
+        let (mut theirs, ours) = tokio::io::duplex(4096);
+        tokio::io::AsyncWriteExt::write_all(&mut theirs, request)
+            .await
+            .unwrap();
+        (theirs, ours)
+    }
+
+    async fn answer_on(mut theirs: tokio::io::DuplexStream) -> Vec<u8> {
+        let mut answer = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut theirs, &mut answer)
+            .await
+            .unwrap();
+        answer
+    }
+
+    /// Like any frame that cannot be read: no answer, and the session ends.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_over_the_bound_ends_a_single_mesh_session() {
+        for policy in POLICIES {
+            let (theirs, ours) = stream_with(&request_over_the_bound().await).await;
+            let conn = OneStreamConn::new(Some(ours), None);
+
+            let took = serve_single(&conn, &one_member(), &CancellationToken::new(), policy).await;
+
+            assert_eq!(took, Duration::ZERO, "{policy:?}: it waited");
+            assert_eq!(
+                conn.closes(),
+                [(CLOSE_PROTOCOL_ERROR, b"bad-frame".to_vec())],
+                "{policy:?}"
+            );
+            assert_eq!(answer_on(theirs).await, b"", "{policy:?}");
+        }
+    }
+
+    /// The hosted twin, before the first fetch and after it. This loop ends and
+    /// drops its connection.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_over_the_bound_ends_a_hosted_session() {
+        for bound in [false, true] {
+            let (theirs, ours) = stream_with(&request_over_the_bound().await).await;
+            let conn = OneStreamConn::new(Some(ours), None);
+            let (fetched, fetch) = stream_with(&fetch_frame().await).await;
+            if bound {
+                conn.accepts.lock().unwrap().push(fetch);
+            } else {
+                drop(fetch);
+            }
+
+            let took = ends(serve_conn_routed(
+                Arc::new(OneSlot(one_member())),
+                conn.clone(),
+                CancellationToken::new(),
+            ))
+            .await;
+
+            assert_eq!(took, Duration::ZERO, "bound: {bound}: it waited");
+            assert_eq!(conn.closes(), [], "bound: {bound}");
+            assert_eq!(answer_on(theirs).await, b"", "bound: {bound}");
+            assert_eq!(!answer_on(fetched).await.is_empty(), bound);
+        }
+    }
+
+    /// An entry over its own limit and under the request's bound: its member hears
+    /// why it is refused, and the session goes on. The hosted loop takes an entry
+    /// only after a fetch, so each session starts with one.
+    #[tokio::test(start_paused = true)]
+    async fn an_entry_a_little_too_large_hears_why_and_its_session_goes_on() {
+        // `None` is the hosted loop.
+        for policy in POLICIES.map(Some).into_iter().chain([None]) {
+            let conn = OneStreamConn::new(None, None);
+            let entry = entry_of(MAX_DIRECTORY_ENTRY_BYTES + 1, 1);
+            let requests = [
+                fetch_frame().await,
+                entry_frame(entry).await,
+                fetch_frame().await,
+            ];
+            let mut theirs = Vec::new();
+            for request in &requests {
+                let (end, ours) = stream_with(request).await;
+                theirs.push(end);
+                // The connection hands out its last stream first.
+                conn.accepts.lock().unwrap().insert(0, ours);
+            }
+            let (state, done) = (one_member(), CancellationToken::new());
+
+            let serving = async {
+                if let Some(policy) = policy {
+                    serve_single(&conn, &state, &done, policy).await
+                } else {
+                    let slot = Arc::new(OneSlot(state.clone()));
+                    ends(serve_conn_routed(slot, conn.clone(), done.clone())).await
+                }
+            };
+            let client = async {
+                let mut answers = Vec::new();
+                for end in &mut theirs {
+                    // A limit, because a session that ended leaves the streams it
+                    // never took open.
+                    let answer = read_frame::<_, CoordResponse>(end);
+                    let answer = tokio::time::timeout(REQUEST_EXCHANGE_DEADLINE, answer).await;
+                    answers.push(answer.ok().and_then(Result::ok).and_then(|a| a.body));
+                }
+                done.cancel();
+                answers
+            };
+            let (_, answers) = tokio::join!(serving, client);
+
+            use coord_response::Body::{DirRefused, NotNewer};
+            assert!(
+                matches!(
+                    &answers[..],
+                    [Some(NotNewer(_)), Some(DirRefused(refused)), Some(NotNewer(_))]
+                        if refused.reason == "entry over 1024 bytes"
+                ),
+                "{policy:?}: {answers:?}"
+            );
+            assert_eq!(
+                conn.closes(),
+                [(CLOSE_SHUTDOWN, b"shutdown".to_vec())],
+                "{policy:?}: only the test's own shutdown closes it"
+            );
         }
     }
 
@@ -1545,17 +1720,6 @@ mod tests {
     /// Phase 2's other limits, so there is no close of its own to see.
     #[tokio::test(start_paused = true)]
     async fn a_hosted_notify_nobody_takes_ends_the_session_at_the_deadline() {
-        struct OneSlot(Arc<CoordServerState>);
-        impl CoordSlotResolver for OneSlot {
-            fn resolve(&self, _authority_claim: &[u8]) -> Option<ResolvedSlot> {
-                Some(ResolvedSlot {
-                    state: self.0.clone(),
-                    sink: Arc::new(NoInstalls),
-                    admits: Arc::new(|_| true),
-                })
-            }
-        }
-
         for opens in [false, true] {
             let (mut theirs, ours) = tokio::io::duplex(1024);
             let (_theirs, notify) = tokio::io::duplex(1);

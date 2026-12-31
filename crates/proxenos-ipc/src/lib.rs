@@ -36,6 +36,9 @@ mod clock_sync;
 mod codec;
 #[cfg(any(unix, windows))]
 mod connection;
+// Windows-only: what waits in a console's input, dropped before a question.
+#[cfg(windows)]
+mod console_input;
 // gortyn/phase-8 review W44: the Windows state directory's custody rule, the
 // platform-neutral decision (its tables run on every lane); the reads and
 // writes are `file_acl`'s.
@@ -112,6 +115,8 @@ pub use clock_sync::{ClockSync, clock_sync};
 pub use codec::MAX_FRAME_BYTES;
 #[cfg(any(unix, windows))]
 pub use connection::{Connection, ConnectionReadHalf, ConnectionWriteHalf};
+#[cfg(windows)]
+pub use console_input::drop_waiting_console_input;
 pub use dir_custody::{
     BOOT_READ_ATTEMPTS, BOOT_READ_RETRY_PAUSE, BUILTIN_ADMINISTRATORS_SID, CONTAINER_INHERIT_ACE,
     CustodyRefusal, CustodyViolation, DaclEntry, ERROR_SHARING_VIOLATION, FileStamp,

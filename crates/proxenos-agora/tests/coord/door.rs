@@ -163,6 +163,8 @@ pub(crate) fn bounds() -> DoorBounds {
 pub(crate) struct Rig {
     pub(crate) server: Server,
     pub(crate) registry: Arc<SlotRegistry>,
+    /// The relay's gate.
+    pub(crate) gate: Arc<MeshAccessControl>,
     pub(crate) root: MeshRoot,
     pub(crate) url: String,
     pub(crate) token: String,
@@ -206,19 +208,19 @@ impl Rig {
             ),
             InstallOutcome::Installed { members: 2, .. }
         ));
-        let gate = MeshAccessControl::with_entitlement(
+        let gate = Arc::new(MeshAccessControl::with_entitlement(
             events,
             registry.clone(),
             vec![issuer().public_sec1()],
             WARMING_SECS,
             id(COORD_SEED),
-        );
+        ));
         let section = RelaySection {
             http_bind: "127.0.0.1:0".parse().unwrap(),
             tls: None,
             entitlement: None,
         };
-        let server = proxenos_agora::relay::spawn(&section, Arc::new(gate))
+        let server = proxenos_agora::relay::spawn(&section, gate.clone())
             .await
             .expect("relay spawns");
         let url = format!("http://{}", server.http_addr().expect("http listener"));
@@ -226,6 +228,7 @@ impl Rig {
         Self {
             server,
             registry,
+            gate,
             root,
             url,
             token,
@@ -409,6 +412,10 @@ struct SetAnd {
 impl proxenos_ipc::MembershipView for SetAnd {
     fn admits(&self, id: &proxenos_ipc::MeshId) -> bool {
         *id == self.extra || self.set.contains(id)
+    }
+
+    fn is_member(&self, id: &proxenos_ipc::MeshId) -> bool {
+        self.admits(id)
     }
 
     fn relayed_meshes(&self, _: &proxenos_ipc::MeshId) -> Vec<[u8; 32]> {
@@ -907,6 +914,61 @@ async fn a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is() {
     assert!(
         cap.retried() >= 1,
         "a direct dial was not gated by the cap (the control)"
+    );
+    drop(held);
+    rig.stop().await;
+}
+
+/// The transport's count of handshakes leaves a seat's own by relay out: a
+/// seat that reaches the coordinator through the relay (by id and relay URL,
+/// no direct hint) is not counted, and a direct dial to the same endpoint is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relayed_coordinator_handshake_is_not_counted_as_a_direct_one() {
+    let mut rig = Rig::start().await;
+    let relayed = Posture {
+        relay: true,
+        discovery: false,
+    };
+    let coord = rig.coordinator(relayed).await;
+    let member = rig.seat(MEMBER_SEED, SeatHook::Any, relayed).await;
+    let held = tokio::time::timeout(
+        PATIENCE,
+        member.dial_with_relay(id(COORD_SEED), &rig.url, &[], proxenos_mesh::COORD_ALPN),
+    )
+    .await
+    .expect("the relayed dial finished")
+    .expect("the member reaches the coordinator through the relay");
+    // Held, as in the test above: a direct path that iroh adds later is a
+    // path inside the connection, not a new handshake.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(
+        coord.handshakes_counted(),
+        0,
+        "a relayed handshake was counted as a direct one (path now {:?})",
+        held.path().path_kind
+    );
+    // The direct control: the same coordinator, dialed by address.
+    let direct = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let _ = tokio::time::timeout(
+        PATIENCE,
+        direct.dial_for_test(
+            id(COORD_SEED),
+            &coord.bound_sockets(),
+            proxenos_mesh::COORD_ALPN,
+        ),
+    )
+    .await;
+    let counted = tokio::time::timeout(PATIENCE, async {
+        while coord.handshakes_counted() == 0 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await;
+    assert!(
+        counted.is_ok(),
+        "the direct dial's handshake was not counted (the control)"
     );
     drop(held);
     rig.stop().await;

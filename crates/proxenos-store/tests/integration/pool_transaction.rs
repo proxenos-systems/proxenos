@@ -76,51 +76,35 @@ async fn can_write(probe: &mut SqliteConnection) -> bool {
     free
 }
 
-/// Start `begin_with` on `pool` and drop it after its BEGIN has run and been
-/// acknowledged, before it returns its `Transaction`.
+/// Start `begin_with` on `pool` and drop it once its BEGIN has run, before the
+/// begin is polled again and so before it returns its `Transaction`.
 ///
-/// sqlx 0.8 waits twice in there: for the BEGIN, then for a look at the
-/// connection. Its own rollback covers only the first wait. The poll that takes
-/// the acknowledgement always goes on to the second and stops there: it queues
-/// for the connection before it asks the worker to let go of it.
-///
-/// So the drop must follow that poll. `probe` tries for the write lock before
-/// each poll and keeps it until the poll is over. While it has the lock the
-/// BEGIN cannot run, so no such poll can take the acknowledgement. When it
-/// cannot get the lock, the BEGIN has run, and the last poll waits for a wake
-/// that came after the lock was given back: the acknowledgement's.
-///
-/// One gap stays. An older wake, for the answer that let the BEGIN be sent, can
-/// come late enough to be taken for that one. If the acknowledgement is not in
-/// by then, the drop falls in the first wait and sqlx rolls back by itself. So
-/// a rare trial can pass on a pool that keeps the transaction. The gap never
-/// makes one fail on a pool that does not.
-async fn drop_begin_in_its_second_wait(pool: &SqlitePool, probe: &mut SqliteConnection) {
+/// `probe` tries for the write lock before each poll and keeps it until the
+/// poll is over. While it has the lock the BEGIN cannot run, so no poll can
+/// take its answer. When it cannot get the lock, the BEGIN has run, and the
+/// begin is dropped there.
+async fn drop_begin_once_it_has_run(pool: &SqlitePool, probe: &mut SqliteConnection) {
     let wakes = Arc::new(Wakes::default());
     let waker = Waker::from(Arc::clone(&wakes));
     let mut cx = Context::from_waker(&waker);
     let mut begin = pin!(pool.begin_with("BEGIN IMMEDIATE"));
-    let (mut seen, mut given_back) = (0, 0);
-    loop {
-        let begun = !take_write_lock(probe).await;
-        if begun {
-            wakes.past(given_back).await;
-        }
+    let mut seen = 0;
+    while take_write_lock(probe).await {
         let pending = begin.as_mut().poll(&mut cx).is_pending();
-        if !begun {
-            given_back = wakes.count();
-            give_write_lock_back(probe).await;
-        }
+        give_write_lock_back(probe).await;
         assert!(pending, "the begin finished before it could be dropped");
-        if begun {
-            return;
-        }
         seen = wakes.past(seen).await;
     }
 }
 
 /// A write dropped just after its BEGIN gives the write lock back: another
 /// connection can write, and so can the pool.
+///
+/// This pins the outcome, not what brings it about: sqlx 0.9 rolls back a
+/// dropped `begin_with` by itself, and the pool's check would close a connection
+/// that came back with its transaction still open. With one of the two broken,
+/// this stays green. The check's own test is
+/// `a_connection_given_back_inside_a_transaction_is_closed`.
 #[tokio::test]
 async fn a_begin_dropped_before_it_returns_gives_the_write_lock_back() {
     let dir = TempDir::new().unwrap();
@@ -128,7 +112,7 @@ async fn a_begin_dropped_before_it_returns_gives_the_write_lock_back() {
     let mut probe = probe(&dir).await;
     assert!(can_write(&mut probe).await, "the fixture: nothing writes");
 
-    drop_begin_in_its_second_wait(store.pool(), &mut probe).await;
+    drop_begin_once_it_has_run(store.pool(), &mut probe).await;
 
     let since = Instant::now();
     while !can_write(&mut probe).await {
@@ -159,9 +143,50 @@ async fn a_dropped_transaction_keeps_its_connection() {
     }
 }
 
+/// A transaction that SQLite itself rolled back, as it can on a full disk,
+/// keeps its connection too: when the dropped `Transaction`'s rollback runs,
+/// sqlx sees that nothing is open and sets its count to zero. Here a failed
+/// `INSERT OR ROLLBACK` stands for the full disk.
+#[tokio::test]
+async fn a_transaction_that_sqlite_rolled_back_keeps_its_connection() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path()).await.unwrap();
+    let pool = store.pool();
+    let mut probe = probe(&dir).await;
+    sqlx::query("CREATE TABLE only_one (id INTEGER PRIMARY KEY)")
+        .execute(&mut probe)
+        .await
+        .unwrap();
+    settle(pool).await;
+    let size = pool.size();
+    for round in 0..50 {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        sqlx::query("INSERT INTO only_one VALUES (1)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("INSERT OR ROLLBACK INTO only_one VALUES (1)")
+            .execute(&mut *tx)
+            .await
+            .unwrap_err();
+        assert!(
+            can_write(&mut probe).await,
+            "round {round}: the fixture: SQLite did not roll back"
+        );
+        assert!(
+            tx.is_in_transaction(),
+            "round {round}: the fixture: sqlx no longer counts the transaction"
+        );
+        drop(tx);
+        settle(pool).await;
+        assert_eq!(pool.size(), size, "round {round}: a connection was closed");
+    }
+    let tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// A connection given back inside a transaction is closed, and a write can
-/// start. The transaction is forgotten, not dropped, so no rollback is queued:
-/// the state a begin dropped in its second wait leaves, with no timing in it.
+/// start. The transaction is forgotten, not dropped, so no rollback is queued.
 #[tokio::test]
 async fn a_connection_given_back_inside_a_transaction_is_closed() {
     let dir = TempDir::new().unwrap();

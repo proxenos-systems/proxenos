@@ -8,7 +8,7 @@
 > mirror arm, which blocked Gate RELEASE (REL-5), shipped in PR #1060: a release draft lists the
 > hashes of the guests it ships (no Windows guest). Since #1136 it says how to rebuild the macOS and
 > the Firecracker guest with Docker, and in a release build these causes are gone. What is left shows
-> only to someone who compares ordinary builds, or rebuilds the Linux base image on another host.
+> only to someone who compares ordinary builds.
 > Function is unaffected.
 > **Filed:** 2026-10-18 — release-readiness/T9 (step 0, the cross-host pair)
 
@@ -80,7 +80,8 @@ byte-honesty control may ask for at a tag. T9 claims same-host only.
 
 **2026-12-27, t9/163's second change.** A release now builds the macOS and the Firecracker guest in the release mode,
 and there these causes are gone. The rebuild names Docker, no longer podman. This item stays open for what is still
-built the old way: ordinary builds of every guest, and the Linux base image.
+built the old way: ordinary builds of every guest, and the Linux base image. (2026-12-28: that image is
+no longer built.)
 
 Tried that day, before any tag, with the guest sources of commit `72c6e2c3` (run 52206888840: the release's guest jobs
 and the weekly run's Windows pair, with the uploads taken out). Two hosted runners each built every guest, and both gave

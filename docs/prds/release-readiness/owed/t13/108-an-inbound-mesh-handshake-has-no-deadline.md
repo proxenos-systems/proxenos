@@ -53,3 +53,6 @@ proved to discriminate by a splice that removes the deadline.
 Not in this item: a per-source cap on handshake slots (PR #867's change) and a rate limit. The
 deadline bounds how long one handshake holds a slot, not how many a source opens; that limit is
 owed t13/109.
+
+*(2026-12-29: at a seat a handshake whose first message came by relay is now given up after 10
+seconds, `SEAT_RELAYED_HANDSHAKE_DEADLINE`; every other one keeps the 30.)*

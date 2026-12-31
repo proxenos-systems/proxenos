@@ -737,8 +737,9 @@ async fn dispatch_never_follows_a_backend_redirect_and_relays_it_verbatim() {
 
     // The test client must not follow the hop either — we are asserting what
     // proxd RETURNS, not what a browser would do with it.
-    let resp = proxenos_endpoint::dispatch_client()
+    let resp = proxenos_endpoint::dispatch_clients()
         .unwrap()
+        .direct
         .post(format!("{base}/v1/messages"))
         .json(&serde_json::json!({"model": "test-alias", "messages": []}))
         .send()
@@ -904,6 +905,54 @@ async fn a_raw_value_nesting_body_is_a_400_not_a_stack_overflow() {
         .await
         .unwrap();
     assert_eq!(again.status().as_u16(), 400);
+
+    stop(shutdown, handle).await;
+}
+
+/// A model name of 4,096 bytes is routed and logged. One byte more is refused in either
+/// API's shape: the answer does not repeat the name, and the audit log gets no row. The
+/// limit is on bytes, so a shorter name of wide characters is refused too.
+#[tokio::test]
+async fn a_model_name_over_the_limit_is_refused_and_leaves_no_row() {
+    let h = Harness::new().await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+    let ask = async |route: &str, model: &str| {
+        let resp = reqwest::Client::new()
+            .post(format!("{base}{route}"))
+            .json(&serde_json::json!({"model": model, "messages": []}))
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status().as_u16();
+        (status, resp.json::<serde_json::Value>().await.unwrap())
+    };
+
+    let longest = "m".repeat(4096);
+    for route in ["/v1/messages", "/v1/chat/completions"] {
+        assert_eq!(
+            ask(route, &longest).await.0,
+            404,
+            "{route}: unknown, routed"
+        );
+    }
+    let rows = route_decided_payloads(&h).await;
+    let targets: Vec<_> = rows.iter().map(|r| r.target.as_str()).collect();
+    assert_eq!(targets, [&longest, &longest]);
+
+    let error = serde_json::json!({
+        "type": "invalid_request_error",
+        "message": "the model name is longer than 4096 bytes",
+    });
+    let mut openai = serde_json::json!({ "error": error });
+    openai["error"]["code"] = serde_json::Value::Null;
+    let anthropic = serde_json::json!({ "type": "error", "error": error });
+    for name in ["m".repeat(4097), "\u{e9}".repeat(2049)] {
+        let refused = ask("/v1/messages", &name).await;
+        assert_eq!(refused, (400, anthropic.clone()));
+        let refused = ask("/v1/chat/completions", &name).await;
+        assert_eq!(refused, (400, openai.clone()));
+    }
+    assert_eq!(route_decided_payloads(&h).await.len(), 2);
 
     stop(shutdown, handle).await;
 }

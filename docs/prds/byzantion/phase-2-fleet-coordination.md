@@ -168,6 +168,10 @@ agora) + the `[mesh]` config naming agora; structurally required (symmetric
 admission means a deny-all fresh node refuses even agora), and it is exactly
 today's file mechanism used once.
 
+**Update (2026-12-29, #1172):** `proxd join` now writes a settings file of its
+own, `join.toml`, which stands under `config.toml` and turns the mesh on as a
+`[mesh]` table does.
+
 **3 — Phone ceremony: the phone owns epoch monotonicity; QR-display in; the
 revocation ceremony deferred.** The ceremony request stays a versioned JSON of
 the FULL desired membership ({name, endpoint_id} pairs, composed Mac-side) —
@@ -380,6 +384,10 @@ against the tree first):*
   ride the CLIENT side of existing supervised connections; if inbound coord
   streams ever land on the daemon endpoint, that assert is the tripwire that
   routing must grow deliberately.
+
+  **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of
+  its own, `join.toml`, which stands under `config.toml` and turns the mesh on
+  as a `[mesh]` table does.
 - **The three audit kinds** (`proxenos-audit`; count 43 → 46; the CI-checked
   doc counts move IN THE SAME COMMIT as the code — `docs_cite_current_*` is
   lockstep-enforced, unlike the narrative annotations staged at close):

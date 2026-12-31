@@ -29,7 +29,7 @@ use sha2::Digest as _;
 use crate::isolated::{isolated_daemon, isolated_proxd, state_tempdir};
 
 /// Kills the daemon when the test ends, however it ends.
-struct Daemon(std::process::Child);
+pub struct Daemon(pub std::process::Child);
 
 impl Drop for Daemon {
     fn drop(&mut self) {
@@ -72,8 +72,13 @@ fn now_unix() -> u64 {
         .as_secs()
 }
 
-/// A snapshot under `root` naming this machine and one other.
-fn snapshot(root: &MeshRoot, endpoint_id: [u8; 32], capability_pubkey: [u8; 32]) -> Vec<u8> {
+/// A snapshot under `root` naming this machine and `others` more.
+fn snapshot(
+    root: &MeshRoot,
+    endpoint_id: [u8; 32],
+    capability_pubkey: [u8; 32],
+    others: u8,
+) -> Vec<u8> {
     let cert = |uuid: &str, endpoint: [u8; 32], cap: [u8; 32]| {
         root.mint(CertPayload {
             endpoint_id: endpoint.to_vec(),
@@ -93,14 +98,15 @@ fn snapshot(root: &MeshRoot, endpoint_id: [u8; 32], capability_pubkey: [u8; 32])
         .unwrap()
     };
     let other = |seed: u8| proxenos_mesh_cert::CapabilityKey::from_seed(&[seed; 32]).public_bytes();
-    let certs = [
-        cert(
-            "00000000-0000-4000-8000-00000000aaaa",
-            endpoint_id,
-            capability_pubkey,
-        ),
-        cert("00000000-0000-4000-8000-000000000001", other(1), other(2)),
-    ];
+    let mut certs = vec![cert(
+        "00000000-0000-4000-8000-00000000aaaa",
+        endpoint_id,
+        capability_pubkey,
+    )];
+    certs.extend((1..=others).map(|n| {
+        let uuid = format!("00000000-0000-4000-8000-0000000000{n:02x}");
+        cert(&uuid, other(n), other(n + 100))
+    }));
     root.sign_snapshot(1, &certs, &[]).unwrap().encode_to_vec()
 }
 
@@ -189,7 +195,7 @@ fn a_joined_machine_starts_on_what_the_join_installed() -> Result<()> {
     // 2. The phone's side: a root and a snapshot naming this machine.
     let root = MeshRoot::generate();
     let root_pub = root.root_public_sec1();
-    let snapshot = snapshot(&root, endpoint_id, capability);
+    let snapshot = snapshot(&root, endpoint_id, capability, 1);
     let fingerprint = proxenos_types::hex(&sha2::Sha256::digest(&root_pub)[..8]);
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     let block = format!(
@@ -330,5 +336,99 @@ fn a_joined_machine_starts_on_what_the_join_installed() -> Result<()> {
         !status.success(),
         "a daemon with [mesh] and no root started"
     );
+    Ok(())
+}
+
+/// The real binary with a terminal as standard input: a block with a line longer
+/// than a line mode keeps goes in, and the interrupt key ends a join with an error.
+/// The terminal is put back both times.
+#[cfg(unix)]
+#[test]
+fn a_long_block_is_pasted_into_the_real_binary() -> Result<()> {
+    use rustix::termios::{LocalModes, tcgetattr};
+    use rustix::{fs, pty};
+    use std::io::Read as _;
+
+    let (_state_parent, state) = state_tempdir()?;
+    let state_dir = state.path();
+    let scratch = tempfile::TempDir::new()?;
+    let out = step(state_dir, scratch.path(), &["identity"], "")?;
+    let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+    let entry = shown.lines().find(|l| l.starts_with('{'));
+    let entry: serde_json::Value = serde_json::from_str(entry.context("the identity line")?)?;
+    let key = |name: &str| hex32(entry[name].as_str().context("a key")?);
+    let root = MeshRoot::generate();
+    let root_pub = root.root_public_sec1();
+    let snapshot = snapshot(&root, key("endpoint_id")?, key("capability_pubkey")?, 19);
+    let fingerprint = proxenos_types::hex(&sha2::Sha256::digest(&root_pub)[..8]);
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let block = format!(
+        "proxenos-join v1\nroot-pub {}\nsnapshot {}\n",
+        b64(&root_pub),
+        b64(&snapshot)
+    );
+    std::fs::write(
+        state_dir.join("config.toml"),
+        "[mesh]\nverifier_policy = \"allow-dev-software\"\n",
+    )?;
+
+    let person = pty::openpt(pty::OpenptFlags::RDWR | pty::OpenptFlags::NOCTTY)?;
+    pty::grantpt(&person)?;
+    pty::unlockpt(&person)?;
+    let name = pty::ptsname(&person, Vec::new())?;
+    let flags = fs::OFlags::RDWR | fs::OFlags::NOCTTY;
+    let tty = fs::open(name.as_c_str(), flags, fs::Mode::empty())?;
+    let mut person = std::fs::File::from(person);
+    // What the terminal echoes is taken away, as a screen does.
+    let mut screen = person.try_clone()?;
+    std::thread::spawn(move || {
+        let mut piece = [0; 4096];
+        while let Ok(1..) = screen.read(&mut piece) {}
+    });
+    let keys = LocalModes::ICANON | LocalModes::ISIG;
+    let modes = || tcgetattr(&tty).map(|set| set.local_modes & keys);
+
+    for (typed, code, says) in [
+        (
+            format!("{block}\x04"),
+            0,
+            "Paste the join block, then press Ctrl-D.",
+        ),
+        (
+            "\x03".to_string(),
+            1,
+            "Cancelled. Nothing was installed or removed.",
+        ),
+    ] {
+        let mut cmd = isolated_proxd(state_dir, scratch.path());
+        cmd.args(["join", "-", "--root-fingerprint", &fingerprint])
+            .stdin(Stdio::from(tty.try_clone()?))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = Daemon(cmd.spawn().context("spawn proxd")?);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while modes()? == keys && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ensure!(modes()?.is_empty(), "proxd never left the line mode");
+        for piece in typed.as_bytes().chunks(256) {
+            person.write_all(piece)?;
+        }
+        let status = loop {
+            if let Some(status) = child.0.try_wait()? {
+                break status;
+            }
+            ensure!(Instant::now() < deadline, "proxd join did not end");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let mut said = String::new();
+        let (out, err) = (child.0.stdout.take(), child.0.stderr.take());
+        out.context("stdout")?.read_to_string(&mut said)?;
+        err.context("stderr")?.read_to_string(&mut said)?;
+        ensure!(status.code() == Some(code), "{status}: {said}");
+        ensure!(said.contains(says), "{said}");
+        ensure!(modes()? == keys, "the terminal is not put back");
+    }
+    ensure!(std::fs::read(state_dir.join("mesh/snapshot.bin"))? == snapshot);
     Ok(())
 }

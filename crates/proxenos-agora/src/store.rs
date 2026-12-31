@@ -49,9 +49,10 @@ use proxenos_mesh::coord::NodeAddr;
 use proxenos_mesh::coord_server::{
     CoordInstallSink, CoordServerState, InstallDisposition, InstalledSnapshot,
 };
-use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, VerifierPolicy};
+use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, SnapshotPayload, VerifierPolicy};
 
 use crate::door::DoorRefusal;
+use crate::slots::{MAX_LIST_BYTES, too_large};
 
 pub use proxenos_mesh::coord_server::FetchOutcome;
 
@@ -192,7 +193,7 @@ impl SlotFence<'_> {
             .unwrap_or(&0)
     }
 
-    fn advance(&self, epoch: u64) {
+    pub(crate) fn advance(&self, epoch: u64) {
         let mut floors = self.floors.lock().unwrap_or_else(PoisonError::into_inner);
         let max = floors.entry(self.key).or_insert(0);
         *max = (*max).max(epoch);
@@ -203,6 +204,21 @@ impl SlotFence<'_> {
 /// for the early check and the serialized one.
 pub(crate) const SLOT_DETACHED_REASON: &str = "slot no longer registered (pruned); reconnect";
 
+/// The refusal of a list that would fill an empty slot and does not name its
+/// publisher. One string for the look before the wait and the decision's.
+pub(crate) const NOT_INCLUDED_REASON: &str =
+    "publisher not included in the snapshot filling an empty set";
+
+/// [`NOT_INCLUDED_REASON`] with its one log line.
+pub(crate) fn not_included(source: IngestSource, epoch: u64) -> InstallOutcome {
+    // No `peer`: an endpoint id at `warn` reaches the journal under
+    // the default filter (future/0188).
+    tracing::warn!(target: "agora", source = %source, epoch, "snapshot_rejected");
+    InstallOutcome::Invalid {
+        reason: NOT_INCLUDED_REASON.to_string(),
+    }
+}
+
 /// The decision's refusal of a door intake on a slot emptied since its early
 /// check. Internal only: the door's wire carries the one refusal.
 pub(crate) const DOOR_EMPTY_REASON: &str = "door: slot empty at the decision";
@@ -210,6 +226,39 @@ pub(crate) const DOOR_EMPTY_REASON: &str = "door: slot empty at the decision";
 /// The decision's refusal of a door intake whose bytes are current but whose
 /// current set does not name the submitter. Internal only.
 pub(crate) const DOOR_CURRENT_NOT_NAMED_REASON: &str = "door: current bytes, submitter not named";
+
+/// A list refused as it came (it does not decode or verify, or there is no room
+/// for it now), with its one log line.
+pub(crate) fn rejected(source: IngestSource, reason: String) -> InstallOutcome {
+    tracing::warn!(target: "agora", source = %source, reason = %reason, "snapshot_rejected");
+    InstallOutcome::Invalid { reason }
+}
+
+/// An offer whose epoch is not above the installed one, or is below the floor,
+/// with its one log line.
+///
+/// Honest in the refusal: it reports the effective bar the candidate failed, so
+/// a recreated slot names the remembered floor rather than its own 0.
+/// `installed`/`floor` ride the tracing line so the operator can tell the two
+/// rules apart.
+fn rollback_refused(
+    source: IngestSource,
+    installed: u64,
+    floor: u64,
+    candidate: u64,
+) -> InstallOutcome {
+    let current = installed.max(floor);
+    tracing::warn!(
+        target: "agora",
+        source = %source,
+        current,
+        candidate,
+        installed,
+        floor,
+        "snapshot_rollback_refused"
+    );
+    InstallOutcome::RollbackRefused { current, candidate }
+}
 
 /// What the door's staged intake (`AgoraState::door_gate`) decided. The
 /// two answers are the only outcomes a submitter can tell apart; every
@@ -241,6 +290,8 @@ pub(crate) enum Stage {
     /// The door's early "already current" check is done and its lock
     /// released; its signature and epoch checks are next.
     DoorEarlyChecked,
+    /// A certificate pass begins.
+    Pass,
     BeforeDecision,
     InDecision,
     /// A commit's tail, still inside the decision.
@@ -352,6 +403,74 @@ impl AgoraState {
         }
     }
 
+    /// Whether [`reevaluate`](Self::reevaluate) at `now` would verify anything:
+    /// a certificate dropped for the ceiling that `now` admits, in a list whose
+    /// heal has not been refused.
+    pub(crate) fn heal_due(&self, now: u64) -> bool {
+        let epoch = {
+            let set = self.shared.read().unwrap_or_else(PoisonError::into_inner);
+            if !set.ceiling_heal_due(now) {
+                return false;
+            }
+            set.epoch()
+        };
+        *self
+            .reevaluate_refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            != Some(epoch)
+    }
+
+    /// The cheap questions about a list that a member publishes, in the door's
+    /// order, asked before the certificate pass and never in its place. A slot
+    /// with members answers "already current" for the bytes it holds; then the size
+    /// is asked, before the list is decoded; then the root's signature alone is
+    /// checked; then the epoch. `Ok`: only the pass can say; it holds what the root
+    /// signed, and its hash. An EMPTY slot asks for the size and the signature only,
+    /// so a stranger in a warming window learns nothing about the floor.
+    ///
+    /// Nothing is installed on this answer's word: [`gate_fenced`](Self::gate_fenced)
+    /// checks the signature again in its pass, and asks what can change (the bytes,
+    /// the epoch, the floor) again under the decision lock.
+    pub(crate) fn offer_early(
+        &self,
+        bytes: &[u8],
+        source: IngestSource,
+        fence: &SlotFence<'_>,
+    ) -> Result<(SnapshotPayload, [u8; 32]), InstallOutcome> {
+        // The installed bytes and their epoch are one pair, read in one hold.
+        let held = |bytes: &[u8]| {
+            let installed = self
+                .installed
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            let same = installed.bytes.as_deref() == Some(bytes);
+            (same, installed.epoch)
+        };
+        let filled = !self.membership_is_empty();
+        if filled && let (true, epoch) = held(bytes) {
+            return Err(InstallOutcome::AlreadyCurrent { epoch });
+        }
+        if bytes.len() > MAX_LIST_BYTES {
+            return Err(too_large());
+        }
+        let signed = crate::boot::root_signed_payload(self.coord.authority(), bytes)
+            .map_err(|e| rejected(source, e.to_string()))?;
+        if !filled {
+            return Ok(signed);
+        }
+        // Another member's copy of the same list may have been installed since.
+        let (same, epoch) = held(bytes);
+        if same {
+            return Err(InstallOutcome::AlreadyCurrent { epoch });
+        }
+        let (floor, offered) = (fence.floor(), signed.0.epoch);
+        if offered < floor || offered <= epoch {
+            return Err(rollback_refused(source, epoch, floor, offered));
+        }
+        Ok(signed)
+    }
+
     /// The composed serving state — the accept loop hands it to the shared
     /// `serve_conn` (byzantion/5.4).
     pub fn coord_state(&self) -> Arc<CoordServerState> {
@@ -439,9 +558,18 @@ impl AgoraState {
     /// stranding every member the stale snapshot omits.
     ///
     /// Scoped to the empty case on purpose: once membership is non-empty the
-    /// slot no longer warms, so the router's own `is_member` bind check has
-    /// already established the publisher is a member, and a member publishing
-    /// a snapshot that removes THEMSELVES is legitimate (a seat retiring).
+    /// slot no longer warms, so the router's own `is_member` check before the
+    /// request has established the publisher is a member, and a member
+    /// publishing a snapshot that removes THEMSELVES is legitimate (a seat
+    /// retiring).
+    ///
+    /// A hosted slot asks who may publish (membership, the warming window, the
+    /// entitlement) before a publish waits for its turn, and not again after it.
+    /// So until its turn comes, also after its publisher heard "busy", a list may
+    /// come from a publisher who was removed meanwhile, fill an empty slot whose
+    /// window has ended, or be checked for a mesh that has lapsed. It still needs the
+    /// root's signature and a newer epoch, and holds one of its publishers where it
+    /// fills.
     ///
     /// The refusal reuses `Invalid` rather than adding a variant:
     /// [`InstallDisposition`]
@@ -458,7 +586,7 @@ impl AgoraState {
         self.gate(
             Intake::Offer { bytes, source },
             floor,
-            require_self_included,
+            require_self_included.as_ref().map(std::slice::from_ref),
             crate::boot::now_unix(),
         )
     }
@@ -492,7 +620,7 @@ impl AgoraState {
         &self,
         intake: Intake<'_>,
         floor: u64,
-        require_self_included: Option<[u8; 32]>,
+        require_self_included: Option<&[[u8; 32]]>,
         now: u64,
     ) -> InstallOutcome {
         self.gate_fenced(intake, floor, None, require_self_included, now)
@@ -502,12 +630,15 @@ impl AgoraState {
     /// (under the `install` mutex) refuses a slot prune has detached, reads
     /// the root's floor in place of `floor`, and the commit advances that
     /// floor, all inside the same hold. See [`SlotFence`].
+    ///
+    /// `require_self_included` holds everybody who published this very list: to
+    /// fill an empty slot, one of them in the verified set is enough.
     pub(crate) fn gate_fenced(
         &self,
         intake: Intake<'_>,
         floor: u64,
         fence: Option<&SlotFence<'_>>,
-        require_self_included: Option<[u8; 32]>,
+        require_self_included: Option<&[[u8; 32]]>,
         now: u64,
     ) -> InstallOutcome {
         // `heal_epoch` is the epoch a re-evaluate found heal-due; its bytes are
@@ -566,6 +697,8 @@ impl AgoraState {
             // committed, never a second verification.
             Some((candidate, _)) => Ok(candidate.clone()),
             None => {
+                #[cfg(test)]
+                self.stage(Stage::Pass);
                 crate::boot::verify_snapshot_bytes(self.coord.authority(), &bytes, self.policy, now)
             }
         };
@@ -576,8 +709,7 @@ impl AgoraState {
                 let Some(source) = source else {
                     return refuse_reevaluate(reason);
                 };
-                tracing::warn!(target: "agora", source = %source, reason = %reason, "snapshot_rejected");
-                return InstallOutcome::Invalid { reason };
+                return rejected(source, reason);
             }
         };
 
@@ -644,24 +776,14 @@ impl AgoraState {
 
         // H3's self-inclusion clause (byzantion/10.5.0) — only while the slot
         // is empty; see the method docs.
-        if let Some(peer) = require_self_included {
+        if let Some(peers) = require_self_included {
             let empty = self
                 .shared
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .is_empty();
-            if empty && !candidate.contains(&peer) {
-                let reason =
-                    "publisher not included in the snapshot filling an empty set".to_string();
-                // No `peer`: an endpoint id at `warn` reaches the journal under
-                // the default filter (future/0188).
-                tracing::warn!(
-                    target: "agora",
-                    source = %source,
-                    epoch = candidate.epoch(),
-                    "snapshot_rejected"
-                );
-                return InstallOutcome::Invalid { reason };
+            if empty && !peers.iter().any(|peer| candidate.contains(peer)) {
+                return not_included(source, candidate.epoch());
             }
         }
 
@@ -706,26 +828,8 @@ impl AgoraState {
         // revoked them — `<` defeats it, and the `<=` bought only the
         // honest refill's permanent denial.
         if candidate.epoch() < floor || candidate.epoch() <= installed {
-            let cand = candidate.epoch();
-            // Honest in the refusal: report the effective bar the
-            // candidate failed, so a recreated slot names the remembered
-            // floor rather than its own 0. `installed`/`floor` ride the
-            // tracing line so the operator can tell the two rules apart.
-            let current = installed.max(floor);
             drop(cur);
-            tracing::warn!(
-                target: "agora",
-                source = %source,
-                current,
-                candidate = cand,
-                installed,
-                floor,
-                "snapshot_rollback_refused"
-            );
-            return InstallOutcome::RollbackRefused {
-                current,
-                candidate: cand,
-            };
+            return rollback_refused(source, installed, floor, candidate.epoch());
         }
         self.commit(cur, candidate, &bytes, source.as_str(), fence)
     }
@@ -852,45 +956,13 @@ impl AgoraState {
         now: u64,
     ) -> DoorDecision {
         use DoorRefusal as R;
-        use prost::Message as _;
-        // Step 5.
-        if let Some(decided) = self.door_current(bytes, submitter, fence) {
-            return decided;
-        }
-        #[cfg(test)]
-        self.stage(Stage::DoorEarlyChecked);
-        // Step 6.
-        let Ok(snapshot) = SignedSnapshot::decode(bytes) else {
-            return DoorDecision::Refused(R::Decode);
+        let snapshot = match self.door_early(bytes, submitter, fence) {
+            Ok(snapshot) => snapshot,
+            Err(decided) => return decided,
         };
-        // The payload is decoded before any signature is checked, so bytes
-        // no key signed that do not decode are a decode refusal, not a
-        // signature one.
-        let payload = match proxenos_mesh_cert::verify_snapshot_root_signature(
-            &snapshot,
-            self.coord.authority(),
-        ) {
-            Ok(payload) => payload,
-            Err(proxenos_mesh_cert::CertError::BadPayload) => {
-                return DoorDecision::Refused(R::Decode);
-            }
-            Err(_) => return DoorDecision::Refused(R::Signature),
-        };
-        // Step 7. An epoch equal to the installed one is not yet early: the
-        // same bytes may have been installed since step 5 (another member's
-        // offer of the same snapshot), so step 5 is repeated on one coherent
-        // read under the decision lock. Anything but its answer is the
-        // refusal. No equal epoch goes on to step 8's certificate pass.
-        let current = self.epoch();
-        if payload.epoch < fence.floor() || payload.epoch < current {
-            return DoorDecision::Refused(R::EarlyEpoch);
-        }
-        if payload.epoch == current {
-            return self
-                .door_current(bytes, submitter, fence)
-                .unwrap_or(DoorDecision::Refused(R::EarlyEpoch));
-        }
         // Step 8.
+        #[cfg(test)]
+        self.stage(Stage::Pass);
         let Ok(candidate) =
             AuthorizedSet::from_snapshot(&snapshot, self.coord.authority(), now, self.policy)
         else {
@@ -920,6 +992,59 @@ impl AgoraState {
                 _ => R::FinalEpoch,
             }),
         }
+    }
+
+    /// Steps 5 to 7 of [`door_gate`](Self::door_gate), the ones before the
+    /// certificate pass: the decoded, root-signed snapshot, or the decision. The
+    /// door's handler asks them once more on their own, before it waits for its
+    /// turn.
+    pub(crate) fn door_early(
+        &self,
+        bytes: &[u8],
+        submitter: [u8; 32],
+        fence: &SlotFence<'_>,
+    ) -> Result<SignedSnapshot, DoorDecision> {
+        use DoorRefusal as R;
+        use prost::Message as _;
+        // Step 5.
+        if let Some(decided) = self.door_current(bytes, submitter, fence) {
+            return Err(decided);
+        }
+        #[cfg(test)]
+        self.stage(Stage::DoorEarlyChecked);
+        // Step 6.
+        let Ok(snapshot) = SignedSnapshot::decode(bytes) else {
+            return Err(DoorDecision::Refused(R::Decode));
+        };
+        // The payload's version and authority are read before the signature is
+        // checked, the rest after it. So bytes no key signed are a decode
+        // refusal only if the payload's own fields cannot be told apart or
+        // one of those two is of another type, else a signature one.
+        let payload = match proxenos_mesh_cert::verify_snapshot_root_signature(
+            &snapshot,
+            self.coord.authority(),
+        ) {
+            Ok(payload) => payload,
+            Err(proxenos_mesh_cert::CertError::BadPayload) => {
+                return Err(DoorDecision::Refused(R::Decode));
+            }
+            Err(_) => return Err(DoorDecision::Refused(R::Signature)),
+        };
+        // Step 7. An epoch equal to the installed one is not yet early: the
+        // same bytes may have been installed since step 5 (another member's
+        // offer of the same snapshot), so step 5 is repeated on one coherent
+        // read under the decision lock. Anything but its answer is the
+        // refusal. No equal epoch goes on to step 8's certificate pass.
+        let current = self.epoch();
+        if payload.epoch < fence.floor() || payload.epoch < current {
+            return Err(DoorDecision::Refused(R::EarlyEpoch));
+        }
+        if payload.epoch == current {
+            return Err(self
+                .door_current(bytes, submitter, fence)
+                .unwrap_or(DoorDecision::Refused(R::EarlyEpoch)));
+        }
+        Ok(snapshot)
     }
 
     /// Serve a fetch claim (delegates to the shared serving state).

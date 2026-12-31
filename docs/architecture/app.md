@@ -59,10 +59,12 @@ daemon never reads them.
 
 ## The launch surfaces (decision 5)
 
-- **Onboarding** — detects a running oMLX and offers to register it
-  (never starts/configures the engine), configure-or-skip a hosted
-  provider, the seeded `claude-code` recipe ready, the coexistence
-  framing. The under-10-minutes goal is acceptance #8.
+- **Onboarding** (the Setup page) — starts the daemon at a press, looks
+  for model servers at the usual addresses or a typed one and offers to
+  add them (never starts/configures one), configure-or-skip a hosted
+  provider with a box that lets the built-in recipes' route use it, the
+  hand-off to the built-in recipes, the coexistence framing. The
+  under-10-minutes goal is acceptance #8.
 - **Pools / backends** — reachability/version/residency/class/throughput/
   last-probed; calibrate as an async job (the consequence dialog); the
   recent-`route.decided` feed (the audit-browser down-payment);
@@ -153,7 +155,8 @@ without the (gitignored, build-only) sidecar.
   ▸ env ▸ file ▸ default** — so the dev loop (flags + `PROXENOS_*` env) is
   byte-for-byte unchanged, and the signed plist needs no hardcoded flags.
   Enabling launch-at-login writes a default `config.toml` (endpoint on) when
-  none exists. This is the one sanctioned daemon-behaviour addition outside
+  none exists. Under the file stands the join's own `join.toml`, for the mesh
+  alone; the two are the only sanctioned daemon-behaviour additions outside
   8.1/8.2 (design-notes decision 6); kinds stay 43.
 - **Codesign self-probe.** The daemon's startup advisory is now gated on a
   real `codesign --verify -R="anchor apple generic"` self-check — a
@@ -165,7 +168,7 @@ without the (gitignored, build-only) sidecar.
   then relaunch. The running daemon stays the old one until it is started
   again, which Settings offers as a refresh. Endpoint
   is GitHub Releases `latest.json` (zero-infra); the public key is pinned
-  in the app. Keygen, the `plugins.updater` config block, the signed
+  in the app. Keygen, the `plugins.updater` config block, the
   manifest, and the end-to-end are in
   [`docs/build/updater.md`](../build/updater.md).
 - **CI + acceptance.** [`release.yml`](../../.github/workflows/release.yml)
@@ -199,5 +202,6 @@ analysis and the revisit rule are in [`landscape.md`](landscape.md).
   lockfile is committed, `bun audit` runs in the scheduled advisories lane.
 - The daemon helper ships with the app — one version, one bundle — and
   the app never restarts a running one unasked.
-- `config.toml` is the only sanctioned daemon-behaviour addition outside
-  8.1/8.2; the codesign self-probe is startup-logging only.
+- `config.toml`, and under it the join's own `join.toml`, are the only
+  sanctioned daemon-behaviour additions outside 8.1/8.2; the codesign self-probe
+  is startup-logging only.

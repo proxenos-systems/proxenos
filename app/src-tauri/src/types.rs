@@ -223,7 +223,8 @@ pub struct RouteDecision {
     pub target: String,
     /// `"alias"` | `"model"` | `"unresolved"`.
     pub resolution: String,
-    /// `"decided"` | `"no_eligible"` | `"unresolved"`.
+    /// `"decided"` | `"no_eligible"` | `"unresolved"`; `"—"` when the payload
+    /// was left out.
     pub outcome: String,
     /// The selected pool; `None` unless decided.
     pub selected_pool_id: Option<String>,
@@ -232,7 +233,7 @@ pub struct RouteDecision {
     /// Chain length (decided) / near-miss count (no_eligible) / 0.
     pub candidate_count: u32,
     /// Structural attribution: `"host-loopback"` / `"sandbox:<id>"`;
-    /// `None` for a dry-run.
+    /// `None` for a dry-run; `"—"` when the payload was left out.
     pub requestor_context: Option<String>,
 }
 
@@ -576,6 +577,19 @@ fn default_agent_approval() -> String {
     "deny".to_owned()
 }
 
+/// A recipe's note to the agent (`future/0214`): the command that puts it in
+/// place, and its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AgentNoteView {
+    /// Run in the sandbox at every launch, after the setup command.
+    pub command: String,
+    /// `None` = the default text of the proxd that launches; `""` = no text;
+    /// anything else is the user's own.
+    #[ts(type = "string | null")]
+    pub text: Option<String>,
+}
+
 /// One harness recipe, projected for the recipes pane (v1.0/8.5) —
 /// the FULL descriptor, both a command result and a command input
 /// (the editor round-trips it through the canonical domain
@@ -631,6 +645,10 @@ pub struct RecipeView {
     /// rides verbatim, never narrowed.
     #[serde(default = "default_agent_approval")]
     pub agent_approval: String,
+    /// The note to the agent; `None` = the recipe has no note step. Carried
+    /// through a save unchanged: the editor has no control for it yet.
+    #[serde(default)]
+    pub agent_note: Option<AgentNoteView>,
     pub credential_handles: Vec<CredentialHandleRefView>,
     pub endpoint_config: EndpointConfigView,
     /// `"session"` | `"one_shot"` (canonical `lifetime_str` set).
@@ -833,28 +851,17 @@ pub struct AttachExitEvent {
     pub signal: Option<i32>,
 }
 
-/// The result of onboarding's pre-registration local-engine probe
-/// (v1.0/8.6; generalized to any local engine at v1.0/phase-9): "is an
-/// OpenAI-compatible engine serving at this endpoint?" A normal answer
-/// either way — `serving: false` with `error: None` is the ordinary
-/// nothing-there-yet case, not a failure.
-#[derive(Debug, Clone, Serialize, TS)]
+/// What Setup found at one address before anything is registered there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
-pub struct LocalEngineProbe {
-    /// Whether the endpoint answered `/v1/models` with a model list.
-    pub serving: bool,
-    /// The endpoint probed (normalized: trimmed, no trailing slash) —
-    /// echoed so the UI shows exactly what was checked.
-    pub endpoint: String,
-    /// How many models the engine listed (the full count, even when
-    /// `models` is sampled).
-    pub model_count: u32,
-    /// A sample of served model ids (capped — enough to show it's real).
-    pub models: Vec<String>,
-    /// A human-readable reason when `serving` is false for a noteworthy
-    /// reason (wrong shape on the port, an HTTP error). `None` for the
-    /// ordinary unreachable/timeout case.
-    pub error: Option<String>,
+pub struct ModelServerLook {
+    /// The address looked at: trimmed, no trailing slash.
+    pub address: String,
+    /// Whether anything answers there.
+    pub answers: bool,
+    /// The kind of model server (`"mlx"` | `"lm_studio"`), by the answer of
+    /// its own model list; `None` for anything this page cannot add.
+    pub engine: Option<String>,
 }
 
 /// Launch-at-login state for the Settings toggle (v1.0/8.6) — the
@@ -868,6 +875,10 @@ pub struct LaunchAgentStatus {
     /// Whether launch-at-login can be managed here (running from a
     /// bundle with a sibling `proxd`).
     pub available: bool,
+    /// Whether the app, without an override in Settings, looks for its daemon
+    /// in the default state dir, the one the login item's daemon uses. False
+    /// when `PROXENOS_STATE_DIR` names another.
+    pub default_dir: bool,
     /// Whether the daemon is registered to start at login (the toggle is
     /// on): on macOS the LaunchAgent plist is installed; on Linux systemd
     /// reports the user unit ENABLED — not merely that the unit file
@@ -974,8 +985,8 @@ pub struct FleetSelectionStatus {
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes
-/// (`"disconnected"`, `"io"`, `"missing_capability"`) when it didn't
-/// reach the daemon.
+/// (`"disconnected"`, `"io"`, `"missing_capability"`, `"not_running"`:
+/// no daemon listens) when it didn't reach the daemon.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct AppError {
@@ -1023,7 +1034,7 @@ pub struct FleetMergeRefusalsView {
 
 /// The seat's own mesh report (byzantion/6.2) — the tag-98 read
 /// projected for the Fleet pane. `enabled = false` means no mesh on
-/// this daemon (no `[mesh]` config, a mesh-less build, or the pre-wire
+/// this daemon (not set up for one, a mesh-less build, or the pre-wire
 /// startup window) — a state, never an error; every other field is
 /// then its empty default and the pane renders the mesh-off state
 /// without touching them. RAM-only advisory throughout (presence/path/
@@ -1256,9 +1267,9 @@ pub enum RelayGateClass {
     /// none, it has expired, or the relay does not accept it. The ONE class
     /// that raises the pane's banner on missing access.
     Entitlement,
-    /// `unauthorized:` — membership or warming contention. A real problem, but
-    /// telling this operator that the mesh has no access would be a WRONG
-    /// answer, not merely an unhelpful one: it may well have it.
+    /// `unauthorized:` — membership, warming contention or a full mesh. A real
+    /// problem, but telling this operator that the mesh has no access would be a
+    /// WRONG answer, not merely an unhelpful one: it may well have it.
     Unauthorized,
     /// Anything else — a transport failure, a rate limit, an unrecognized
     /// string. Rendered causally and neutrally: the seat saw a failure, it did
@@ -1864,4 +1875,42 @@ pub struct InstalledGrantsView {
     /// error; the fields above stay meaningful because they describe the
     /// PLANE, which exists on every seat including a mesh-less one.
     pub installed_set: Option<InstalledGrantSetView>,
+    /// The other machines of the installed member list, by device UUID; empty without
+    /// one.
+    pub members: Vec<MemberSignedStateView>,
+}
+
+/// What another machine of the mesh has, by its own last answer, against what decides on
+/// this seat (`future/0102`). `None` in a field = not known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MemberSignedStateView {
+    pub device_uuid: String,
+    /// Its four confirmation words (see [`SeatWordsView`]).
+    pub words: Option<SeatWordsView>,
+    pub connected: bool,
+    /// When it last answered, a decimal string; `None` = never since proxd started.
+    pub last_exchange_at_unix: Option<String>,
+    /// Whether it gives its member list and its grant set to others.
+    pub serves_signed_state: Option<bool>,
+    /// A guess: somebody on the way can forge what it goes by.
+    pub older_build_suspected: bool,
+    /// `off` | `audit` | `on` (append-only).
+    pub posture: Option<String>,
+    /// `None` = neither it nor this seat has one. The same for `set`.
+    pub list: Option<SignedArtifactStateView>,
+    pub set: Option<SignedArtifactStateView>,
+}
+
+/// A member list or a grant set of another machine, against this seat's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct SignedArtifactStateView {
+    /// Append-only (ipc.proto, `SignedArtifactStateProto`). One that this app does not
+    /// know is shown as such.
+    pub state: String,
+    /// The number of the one it has, a decimal string: the other machine chose it.
+    pub seq: Option<String>,
+    /// A word of proxd's; `None` = none, or one that proxd does not know.
+    pub reason: Option<String>,
 }

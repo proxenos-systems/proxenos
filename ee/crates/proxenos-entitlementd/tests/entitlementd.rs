@@ -1724,9 +1724,11 @@ async fn subscribed(h: &Harness, seed: u8, transaction_id: &str) -> (SigningKey,
 /// must not keep the database's write lock: the next write would fail, and so
 /// would every one after it until that connection closed.
 ///
-/// sqlx's `begin_with` waits twice, for the BEGIN and then for a look at the
-/// connection, and only after both is there a `Transaction` that rolls back on
-/// drop. This drops the request in the second wait.
+/// This drops the request once its BEGIN has run, before `begin_with` returns.
+/// It pins the outcome, not what brings it about: with either sqlx's own
+/// rollback or the check of the store's pool broken, it stays green. The check's
+/// own test is the store's
+/// `a_connection_given_back_inside_a_transaction_is_closed`.
 #[tokio::test]
 async fn a_request_dropped_as_its_write_begins_leaves_the_service_writable() {
     use std::task::{Context, Wake, Waker};
@@ -1769,29 +1771,17 @@ async fn a_request_dropped_as_its_write_begins_leaves_the_service_writable() {
         let waker = Waker::from(wakes.clone());
         let mut cx = Context::from_waker(&waker);
         let mut request = std::pin::pin!(post_notification(&h.router, &renewal));
-        let mut given_back = 0;
         loop {
             // The write lock is taken before the poll and given back after it,
             // so the request's BEGIN never runs during one. Once the lock
-            // cannot be taken, that BEGIN has run, and the first wake since the
-            // lock was given back is its acknowledgement: the poll after it
-            // goes on to the second wait, which never ends in the same poll.
-            // Rarely that wake is instead a late one from the pool's ping, whose
-            // answer the poll before had already read: the drop can then fall in
-            // the first wait, which sqlx cleans up, and that run passes even
-            // without the fix.
-            let taken = sqlx::query("BEGIN IMMEDIATE").execute(&mut other).await;
-            if let Err(error) = &taken {
+            // cannot be taken, that BEGIN has run: the request is dropped there.
+            if let Err(error) = sqlx::query("BEGIN IMMEDIATE").execute(&mut other).await {
                 assert!(error.to_string().contains("database is locked"), "{error}");
-                woken_since(given_back).await;
+                break;
             }
             let before = wakes.0.load(Ordering::SeqCst);
             let poll = request.as_mut().poll(&mut cx);
             assert!(poll.is_pending(), "the request finished: {poll:?}");
-            if taken.is_err() {
-                break;
-            }
-            given_back = wakes.0.load(Ordering::SeqCst);
             sqlx::query("ROLLBACK")
                 .execute(&mut other)
                 .await

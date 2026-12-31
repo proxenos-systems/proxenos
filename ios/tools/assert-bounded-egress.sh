@@ -46,9 +46,12 @@
 #      EVERY .swift file under the target for the idioms that give a URL to
 #      Safari, a web view or another app: a hand-off opens no app-level
 #      socket, so check 1 cannot see one, yet it is still the app sending the
-#      user somewhere.
+#      user somewhere;
+#   7. exactly one file asks Apple for the person's age range, and it is
+#      AgeCheck.swift: a system query of its own, asked only before the first
+#      root.
 #
-# Checks 3, 4, 5 and 6 are proven to still FAIL on injected violations by
+# Checks 3 to 7 are proven to still FAIL on injected violations by
 # ios/tools/test-assert-bounded-egress.sh (the P23 rule: an edit to a check is
 # not trusted until it is shown to fire).
 #
@@ -196,6 +199,9 @@ APPROVED_CHANGES=(
   # (approved by name, rr-operator-readd-later-4).
   "$APP_DIR/CeremonyEngine.swift 78f97506339b224697e7716698cebad39eed76d7 1a925d189cc21bfddb1aef9bef2f282045d0dd8e 5858e2716efaab089527f8169f4a1de074126dc0"
   "$APP_DIR/MembershipDiff.swift b4eb4a197db6fa9c21e9539ef5ddf5614be73ed1 079db37c1625260bb34d4d3c5d0bf8a070dffeb3 5858e2716efaab089527f8169f4a1de074126dc0"
+  # One message also fits a request prepared on the phone (approved by name,
+  # rr-operator-3316-2).
+  "$APP_DIR/CeremonyEngine.swift 1a925d189cc21bfddb1aef9bef2f282045d0dd8e cbb017b6b9abcaa556f864847223d44f20764a76 b76f30deac4e1063eb904603f57beb99879278ab"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
@@ -298,8 +304,8 @@ fi
 
 # --- 2. no ATS exception ----------------------------------------------------
 # The app generates its Info.plist from build settings
-# (GENERATE_INFOPLIST_FILE = YES), so the pbxproj is where an exception would
-# actually live; any committed plist is checked too, for the day that changes.
+# (GENERATE_INFOPLIST_FILE = YES) and adds the keys of the committed one, so an
+# exception could live in the pbxproj or in a plist: both are checked.
 #
 # The premise first. A check that scans the wrong bytes prints the same PASS as
 # one that scans the right ones, and that PASS is quoted in commit bodies as
@@ -325,10 +331,10 @@ ats_hits="$(
       --exclude-dir=build --exclude-dir=xcuserdata 2>/dev/null || true
   } | sort -u
 )"
-# Reported, not hidden: how many plists git tracks, beside the pbxproj. It is 1
-# today, the Settings bundle's Root.plist. Counted from git and not from disk,
-# because build-ios.sh generates one more there, which is not committed. The
-# grep above reads that one too.
+# Reported, not hidden: how many plists git tracks, beside the pbxproj. It is 2
+# today: the app's Info.plist and the Settings bundle's Root.plist. Counted from
+# git and not from disk, because build-ios.sh generates one more there, which is
+# not committed. The grep above reads that one too.
 plists_committed="$(git ls-files 'ios/ProxenosRoot/*.plist' | grep -c . || true)"
 
 if [ -z "$ats_hits" ]; then
@@ -967,6 +973,24 @@ if [ -z "$why6" ]; then
 else
   bad "system URL hand-offs are not confined to the two pinned policy URLs"
   printf '%s' "$why6" | while read -r m; do [ -n "$m" ] && note "$m"; done
+fi
+
+# --- 7. Apple's age range is asked for from one file ------------------------
+# One fixed text, wherever it stands in a line, so an attribute or an access
+# level before it changes nothing. As in check 6, a comment that holds it is
+# reworded.
+AGE_CHECK="$APP_DIR/AgeCheck.swift"
+AGE_IMPORT='import DeclaredAgeRange'
+age_files=""
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  if grep -qF "$AGE_IMPORT" "$f" 2>/dev/null; then age_files="${age_files:+$age_files }$f"; fi
+done <<<"$swift_files"
+if [ "$age_files" = "$AGE_CHECK" ]; then
+  pass "Apple's age range is asked for from $(basename "$AGE_CHECK") alone"
+else
+  bad "Apple's age range is not asked for from one file"
+  note "'$AGE_IMPORT' is in: ${age_files:-no file}; expected $AGE_CHECK alone"
 fi
 
 # Informational: the ONE origin each build may reach, echoed so a reviewer

@@ -36,7 +36,7 @@ exclude = [
 # version at first seed.
 version = "0.31.1"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.98"
 license = "AGPL-3.0-only"
 repository = "https://github.com/proxenos-systems/proxenos"
 # Guardrail: no workspace crate is published to crates.io (the core ships as the
@@ -81,7 +81,7 @@ toml = "0.9"
 # daemon keeps its strict serde parse and never gains this dep. MIT/Apache-2.0
 # (already in the lock transitively via proc-macro-crate).
 toml_edit = "0.25"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "sqlite-unlock-notify", "migrate", "macros"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "signal", "time"] }
 tokio-util = { version = "0.7", features = ["codec", "rt"] }
 bytes = "1"
@@ -102,7 +102,7 @@ sha2 = "0.10"
 # gortyn/3.2 (ADR 0037 D3): HMAC-SHA1 over declared hostnames to match the
 # operator's hashed (`|1|salt|hmac`) known_hosts lines — OpenSSH's own
 # construction. Both were already in the lock (hmac via rfc6979/hkdf; sha1
-# 0.10 via sqlx-mysql/zbus), so the direct edges add no package; `sha1 0.10`
+# 0.10 via zbus), so the direct edges add no package; `sha1 0.10`
 # is the digest-0.10 pair hmac 0.12 requires (0.11 is iroh-relay's).
 hmac = "0.12"
 sha1 = "0.10"
@@ -113,32 +113,29 @@ async-trait = "0.1"
 # match the spike that validated the format. p256's `getrandom` feature
 # provides `Generate::generate()` for software-root key generation (the phone
 # Secure Enclave replaces it on iOS — H6, deferred). 0.14 (RustCrypto
-# elliptic-curve 0.14 on crypto-bigint 0.7.10) clears RUSTSEC-2026-0387 on
-# every secret-key path; ssh-key 0.6.7 still pulls the 0.13 stack for its
-# verify-only use (owed/release-readiness/t9/30).
+# elliptic-curve 0.14 on crypto-bigint 0.7) clears RUSTSEC-2026-0387.
 p256 = { version = "0.14", features = ["getrandom"] }
 # gortyn/3.1 (review C09): the ssh-agent broker validates an ECDSA host key's
 # point at parse — on the curve, uncompressed — through each curve crate's
-# `VerifyingKey`, built from the key's SEC1 bytes. These direct edges are the
-# 0.14 line (RUSTSEC-2026-0387) while ssh-key 0.6.7 keeps its own 0.13 copies,
-# so both lines sit in the lock until the move to ssh-key 0.7
-# (owed/release-readiness/t9/30); the feature set stays `ecdsa`, no `ecdh`.
+# `VerifyingKey`, built from the key's SEC1 bytes. ssh-key 0.7 is on the same
+# 0.14 line; the feature set stays `ecdsa`, no `ecdh`.
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 p521 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 # byzantion/3.1 (the phase-3 PRD's named dep rider): Ed25519 for the signed
 # capability envelope in proxenos-mesh-cert — the crate is always-built and
-# iroh-free, so it cannot lean on iroh's vendored dalek RCs (mesh-feature-only,
-# and pre-1.0 RCs are the wrong pin for an always-built trust crate). Stable
-# 2.x; default features (fast+std+zeroize — SigningKey zeroizes on drop);
-# BSD-3-Clause, deny-vetted. Adds a second dalek stack beside iroh's 3.0-rc in
-# the lock — warn-only under [bans] multiple-versions, same as iroh's own dupes.
+# iroh-free, so it cannot lean on iroh's dalek, which only the mesh feature
+# builds. Stable 2.x; default features (fast+std+zeroize — SigningKey zeroizes
+# on drop); BSD-3-Clause, deny-vetted. A second dalek stack beside the 3.0 of iroh and of
+# the ssh-agent broker (ssh-key 0.7 takes it) — warn-only under [bans]
+# multiple-versions; the move to 3 here is owed/release-readiness/t9/142.
 ed25519-dalek = "2"
 # The ssh-agent broker's ONLY cryptography: parsing a host key, verifying its
 # signature over a session id. The wire framing and every grammar are the
 # crate's own (the fuzz surface is the codec). No default features: the five
-# algorithms a fleet sshd or a git front end presents, nothing else.
-ssh-key = { version = "0.6.7", default-features = false, features = ["alloc", "std", "ed25519", "p256", "p384", "p521", "rsa"] }
+# algorithms a fleet sshd or a git front end presents, nothing else. Its `rsa`
+# verifies 1024- to 8192-bit keys: the broker's own window is in `hostkey.rs`.
+ssh-key = { version = "0.7.1", default-features = false, features = ["alloc", "std", "ed25519", "p256", "p384", "p521", "rsa"] }
 base64 = "0.22"
 # v1.0/1.5: parse + normalize operator-supplied backend endpoint URLs at
 # register time (the `(node, endpoint_url)` registry natural key).
@@ -189,10 +186,9 @@ arbitrary = { version = "1.4", features = ["derive"] }
 static_assertions = "1.1"
 # gortyn/3.1 (P3-8): a seedable CSPRNG for deterministic fixture keys in the
 # ssh-agent broker's `generators` feature (test/fuzz only, never a runtime
-# dep). The 0.3 line is the rand_core 0.6 one that ssh-key/ed25519-dalek (and
-# ssh-key's own p256 0.13) take an `impl CryptoRngCore` from; 0.9 is a
-# different rand_core. Already transitive in the lock (via rand 0.8); MIT/Apache-2.0.
-rand_chacha = "0.3"
+# dep). On rand_core 0.10, as ssh-key 0.7's key generation is. Already
+# transitive in the lock (via rand 0.10); MIT/Apache-2.0.
+chacha20 = { version = "0.10", default-features = false, features = ["rng"] }
 # v1.0/phase-2 (2.5, dev-only): an in-process HTTP mock server. The oMLX adapter
 # integration test stands up a wiremock instance serving the committed 0.4.2
 # fixtures and drives the real `MlxAdapter` + `reconcile_pools` against it over the
@@ -362,7 +358,7 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 # before that the default-feature graph skipped everything feature-gated).
 # Known-accepted consequences of adoption: iroh ships
 # its own QUIC stack (`noq`, a quinn fork — does not dedup with the root's
-# quinn) and pre-1.0 dalek RCs; both warn-only under [bans] multiple-versions.
+# quinn) and a second dalek stack; both warn-only under [bans] multiple-versions.
 #
 # Floor 1.4.1 (future/0121 part A): from 1.4.0 upstream queues a blocked
 # path-open once per remote (n0-computer/iroh#4551, closing #4390) — the

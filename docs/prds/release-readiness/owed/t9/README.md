@@ -62,7 +62,7 @@
 
 **[29](./29-a-re-verified-splice-trailers-run-has-no-durable-verdict.md)** a `Re-verified:` splice trailer's run has no durable verdict — Owed · hardening · later-phase.
 
-**[30](./30-rustsec-2026-0387-is-ignored-until-ssh-key-0-7.md)** RUSTSEC-2026-0387 is an accepted ignore until the move to ssh-key 0.7 — Owed · limitation · later-phase.
+**[30](./30-rustsec-2026-0387-is-ignored-until-ssh-key-0-7.md)** RUSTSEC-2026-0387 is an accepted ignore until the move to ssh-key 0.7 — Fixed · limitation · later-phase. Fixed: 3c00fd47 (2026-12-28) — `ssh-key` 0.7.1 is on the 0.14 curve crates, so `crypto-bigint` 0.5.5 has left the root lock and the broker's fuzz lock. The ignore, the route guard in the root `deny.toml` and the five bans in `ee/deny.toml` went in the same pull request, and the row in the advisory table says so. No test pins it: the scheduled check reports the advisory again if the old release comes back. RUSTSEC-2023-0071 (`rsa`) went with it. The text below is as it was filed.
 
 **[31](./31-the-artifact-actions-still-target-node-20.md)** the artifact actions still target Node 20 — Fixed · hardening · later-phase. Fixed: PR #945 (2026-12-15) — shipped .github/workflows/ci.yml::upload-artifact; deviation `release.yml` has not run with these pins, and the first release tag will be its first run of them, and `fuzz-explore.yml`'s upload step has run with them but has had nothing to upload; pin none a version pin in a workflow file, which no test in the repository can run; run none; applies when always
 
@@ -134,7 +134,7 @@
 
 **[65](./65-a-relay-row-missing-a-key-is-refused-without-its-position.md)** a relay row missing a key is refused without its position — Owed · hardening · cost.
 
-**[66](./66-a-hosted-relay-s-coordinator-holds-state-for-every-stranger-it-refuses.md)** a hosted relay's coordinator holds state for every stranger it refuses — Owed · hardening · later-phase.
+**[66](./66-a-hosted-relay-s-coordinator-holds-state-for-every-stranger-it-refuses.md)** a hosted relay's coordinator holds state for every stranger it refuses — Fixed · hardening · later-phase. Fixed: PR #1148 (2026-12-28) — shipped crates/proxenos-agora/src/replace.rs::serve_hosted; deviation the bound is the coordinator's part only, a replacement of its endpoint after a count of arrivals, which frees what that endpoint kept for past arrivals (measured in live bytes on macOS and Linux, the records kept outside the repository), the size that the system shows for the process need not fall with it and on Linux still grew over many replacements, its cause is not established and nothing was measured at the shipped count, so that size stays open in owed t9/182 and is decided again before the public launch, the relay's key cache is bounded by its fixed size and no replacement frees it, the box-level memory ceiling with restart is the operator's setting on the box (docs/beta/operator-runbook.md) and nothing here sets it, and the door's rebuild, a seat's endpoint and a long idle are owed t9/182 too; pin proxenos-agora::the_coordinator_is_replaced_at_the_count_and_serves_its_member_again; run 20261228-192902Z-44412-000000 MET 0/1; applies when agora runs as a hosted relay
 
 **[67](./67-the-local-appimage-build-does-not-check-bun-or-freeze-the-lockfile.md)** the local AppImage build does not check bun against the pin or freeze the lockfile — Owed · defect · low · cost.
 
@@ -288,7 +288,7 @@
 
 **[142](./142-ed25519-dalek-2-keeps-a-curve25519-dalek-with-an-open-advisory.md)** ed25519-dalek 2 keeps a curve25519-dalek with an open advisory — Owed · limitation · later-phase.
 
-**[143](./143-the-bundled-sqlite-waits-on-rust-1-94-and-sqlx-0-9.md)** The bundled SQLite waits on Rust 1.94 and sqlx 0.9 — Owed · limitation · later-phase.
+**[143](./143-the-bundled-sqlite-waits-on-rust-1-94-and-sqlx-0-9.md)** The bundled SQLite waits on Rust 1.94 and sqlx 0.9 — Fixed · limitation · later-phase. Fixed: PR #1147 (2026-12-28) — shipped deny.toml::libsqlite3-sys; deviation no test reads the version of the bundled SQLite, cargo-deny refuses an older one instead, and the pin covers the port, that the checksums of existing migrations still match; pin proxenos-store::the_checksum_does_not_depend_on_line_endings; run 20261228-190336Z-66122-000000 MET 0/1; applies when always
 
 **[144](./144-daemon-tests-on-a-mac-sometimes-time-out-waiting-for-proxd-to-start.md)** Daemon tests on a Mac sometimes time out waiting for proxd to start — Owed · defect · low · later-phase.
 
@@ -366,21 +366,21 @@
 
 **[181](./181-the-release-workflow-does-not-check-the-locks-for-advisories.md)** The release workflow does not check the locks for advisories — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/182: unfiled -->
+**[182](./182-the-snapshot-door-s-endpoint-is-not-rebuilt-and-t9-66-leaves-three-points-open.md)** the snapshot door's endpoint is not rebuilt, and t9/66 leaves three points open — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/183: unfiled -->
 
-**[184](./184-the-windows-guest-has-not-run-since-its-start-program-lost-the-container-s-way-in.md)** The Windows guest has not run since its start program lost the container's way in — Owed · hardening · cost.
+**[184](./184-the-windows-guest-has-not-run-since-its-start-program-lost-the-container-s-way-in.md)** The Windows guest has not run since its start program lost the container's way in — Fixed · hardening · cost. Fixed: PR #1173 (2026-12-29) — shipped crates/proxenos-sandbox/tests/integration/native_windows_vm.rs::vm_create_exec_destroy_round_trip; deviation the run was made on 2026-12-28 with a guest built from main at f5fc10b7 and tests from an earlier state of this PR's branch, and the live tests cover the sandbox crate and not a recipe launch by proxd; pin none the item is one owed run and no fix, the tests that ran exist, and no CI lane has a Windows host with HCS to run them; run none; applies when the Windows guest is built from a tree without the container's code
 
 **[185](./185-proxd-s-warning-about-a-shared-daemon-folder-says-more-than-can-happen-on-linux-and-macos.md)** proxd's warning about a shared daemon folder says more than can happen on Linux and macOS — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/186: unfiled -->
 
-<!-- owed/release-readiness/t9/187: unfiled -->
+**[187](./187-the-linux-guest-refuses-timer-create.md)** The Linux guest refuses `timer_create` — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/188: unfiled -->
+**[188](./188-the-provenance-records-of-the-dmg-and-the-appimage-have-not-been-made-by-a-release-run.md)** The provenance records of the DMG and the AppImage have not been made by a release run — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/189: unfiled -->
+**[189](./189-a-seat-sends-a-refused-member-list-again-at-every-poll.md)** A seat sends a refused member list again at every poll — Owed · hardening · low · later-phase.
 
 <!-- owed/release-readiness/t9/190: unfiled -->
 

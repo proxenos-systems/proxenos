@@ -77,7 +77,6 @@ printf '%s\n' \
   'FLEET_LINUX_HOST=fake' \
   "FLEET_LINUX_DIR='stable'" \
   'FLEET_TOOLCHAIN_ENV=' \
-  'FLEET_BASE_IMAGE=' \
   'FLEET_LOCK=1' \
   'FLEET_LOCK_ETA=1' \
   "export FLEET_LOCK_DIR='$lock_dir'" > "$repo/tools/fleet/fleet.env"

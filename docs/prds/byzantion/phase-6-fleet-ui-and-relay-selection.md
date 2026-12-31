@@ -178,6 +178,10 @@ tag 98.
   table presence); the pane's mesh-off empty state points at the docs,
   it does not write the table. Trigger: onboarding feedback, or the org
   tier.
+
+  **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of its
+  own, `join.toml`, which stands under `config.toml` and turns the mesh on as a
+  `[mesh]` table does.
 - **A Windows app** — standing non-goal (`linux-packaging.md`); the
   Windows seat story is the daemon's (`future/0036`), not the app's.
 
@@ -275,6 +279,10 @@ this daemon" empty state (the standing "Not connected" degrade
 pattern). No topology graph (non-goals). Alternatives recorded:
 mesh-gated nav (rejected — CLS + hides the feature); multiple panes
 (rejected — nav weight for one subsystem).
+
+**Update (2026-12-29, #1172):** `proxd join` now writes a settings file of its
+own, `join.toml`, which stands under `config.toml` and turns the mesh on as a
+`[mesh]` table does.
 
 **5 — Freshness is a FAST FIXED POLL for the Fleet pane (2.5 s, the
 route-decided-feed precedent), not the `refreshMs` ladder; no daemon
@@ -730,6 +738,12 @@ daemon change, NO new wire surface.
   `relay_selection` key under `[mesh]`; a missing `[mesh]` table is
   the mesh-off case — the editor is not rendered (the pane's empty
   state governs).
+
+  **Update (2026-12-29, #1172):** `proxd join` now writes a settings file of
+  its own, `join.toml`, which stands under `config.toml` and turns the mesh on
+  as a `[mesh]` table does. On a machine that has `join.toml` and no `[mesh]`
+  table, the pane is shown, and its relay section says that relays can't be
+  chosen there until a person adds the table (owed release-readiness/t13/97).
 - **Restart honesty**: the editor states "applies at daemon restart"
   in place (reserved slot); after a write, the Relays section renders
   the configured-vs-effective diff as a staged badge until a restart
@@ -810,6 +824,13 @@ gets a surface).**
 > own relay set rule (`proxenos_mesh_cert::relay_set_input_errors`) and
 > shows every refusal, each named by its position; see the phase-5
 > rider's amendment. "Mirrors mint" above now holds by construction.
+
+> **Amended (phone-ux, 2026-12-29, rr-operator-3272):** the third
+> composer exists: LLM Root prepares its own renewals, and the request for
+> a machine that is added on the phone. It shares no crate
+> and no fixtures with the other two, because its request never leaves
+> the phone. "No shared crate until a third composer exists" below is no
+> longer a plan for one.
 
 *What lands where:* `app/src-tauri/src/ceremony.rs` — the composer
 (pure v3 JSON emission + mint-rule validation) + a

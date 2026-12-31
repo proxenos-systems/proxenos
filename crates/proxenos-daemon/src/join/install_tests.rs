@@ -77,11 +77,12 @@ fn names_in(dir: &Path) -> Vec<String> {
     names
 }
 
-/// After a stop at each point: a new join refuses before any change, and
-/// leave removes everything the join placed, record last; from the point the
-/// record exists on. A stop before the record exists (its temp written, not
-/// yet placed) leaves only that temp, holding the join's own first record:
-/// join refuses naming it and sends the person to leave, which removes it. A stop
+/// After a stop at each point but the last: a new join refuses before any change
+/// and sends the person to leave, which removes everything the join placed, record
+/// last; from the point the record exists on. A stop before the record exists (its
+/// temp written, not yet placed) leaves only that temp, holding the join's own first
+/// record: leave removes it too. After the last point the join is done, and a new
+/// one goes on. A stop
 /// between a destination's link and its mark leaves a file the record does
 /// not show as the join's: leave refuses, removes nothing, names the by-hand
 /// removal (never an operator's file deleted).
@@ -98,7 +99,20 @@ fn a_join_stopped_at_any_point_is_refused_again_and_cleaned_by_leave() {
 
         let paths = Paths::new(&rig.state_dir);
         let before = tree(&rig.state_dir);
-        let again = check_destinations(&paths, &rig.root_pub()).expect_err("a second join");
+        // In the join's own order.
+        let again = match own_install(&paths, &rig.root_pub(), &rig.me.endpoint_id) {
+            Ok(false) => check_destinations(&paths, &rig.root_pub()),
+            answer => answer.map(|_| ()),
+        };
+        if point == Point::SnapshotTempRemoved {
+            again.expect("a join over a finished one");
+        } else {
+            let again = format!("{:#}", again.expect_err("a second join"));
+            assert!(
+                again.contains("run `proxd leave` first"),
+                "{point:?}: {again}"
+            );
+        }
         assert_eq!(
             tree(&rig.state_dir),
             before,
@@ -126,13 +140,6 @@ fn a_join_stopped_at_any_point_is_refused_again_and_cleaned_by_leave() {
                 "{point:?}: leave removed something"
             );
             continue;
-        }
-        if point == Point::RecordTempWritten {
-            // #6: the lone temp holds the join's own first record.
-            assert!(
-                format!("{again:#}").contains("run `proxd leave` first"),
-                "{again:#}"
-            );
         }
         left.unwrap_or_else(|e| panic!("{point:?}: leave failed: {e:#}"));
         assert_eq!(
@@ -464,7 +471,7 @@ fn leave_never_follows_a_record_it_did_not_write() {
     let good = std::fs::read_to_string(&paths.record).unwrap();
     for bad in [
         good.replace("mesh/snapshot.bin\"", "../elsewhere/snapshot.bin\""),
-        good.replace("\"version\":1", "\"version\":2"),
+        good.replace("\"version\":2", "\"version\":3"),
         good.replace("\"state\"", "\"extra\":0,\"state\""),
         "not json".to_string(),
     ] {
@@ -601,10 +608,9 @@ fn leave_keeps_a_destination_the_join_did_not_link() {
     }
 }
 
-/// A record without the per-destination marks (an earlier shape of version
-/// 1, "installed" with nothing marked) claims no destination: it is not one
-/// of the three records this build writes, and leave refuses, removing
-/// nothing.
+/// A record without the per-destination marks ("installed" with nothing
+/// marked) claims no destination: it is not one of the records this build
+/// writes, and leave refuses, removing nothing.
 #[test]
 fn a_record_without_marks_claims_no_destination() {
     let rig = Rig::new();
@@ -730,7 +736,7 @@ fn leave_here(paths: &Paths) -> Result<Removed> {
 fn a_record_without_a_whole_root_and_endpoint_is_not_the_joins() {
     let rig = Rig::new();
     let paths = Paths::new(&rig.state_dir);
-    let hollow = r#"{"version":1,"state":"installing","root_pub_hex":"","endpoint_id_hex":"","record_temp":"mesh/join-install.json.tmp","files":[{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp"},{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp"}]}"#;
+    let hollow = r#"{"version":2,"state":"installing","root_pub_hex":"","endpoint_id_hex":"","record_temp":"mesh/join-install.json.tmp","files":[{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp"},{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp"}]}"#;
     std::fs::write(&paths.record_temp, hollow).unwrap();
     let err = format!("{:#}", leave_here(&paths).unwrap_err());
     assert!(err.contains("has no join record"), "{err}");
@@ -749,7 +755,7 @@ fn a_record_without_a_whole_root_and_endpoint_is_not_the_joins() {
     // Each half of the shape check on its own (rr-856-sr2a-1).
     let shaped = |root: &str, endpoint: &str| {
         format!(
-            r#"{{"version":1,"state":"installing","root_pub_hex":"{root}","endpoint_id_hex":"{endpoint}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp"}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp"}}]}}"#
+            r#"{{"version":2,"state":"installing","root_pub_hex":"{root}","endpoint_id_hex":"{endpoint}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp"}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp"}}]}}"#
         )
     };
     let mine = proxenos_types::hex(&rig.me.endpoint_id);
@@ -990,7 +996,7 @@ fn a_records_own_text_is_never_printed() {
     let mine = proxenos_types::hex(&rig.me.endpoint_id);
     let root = proxenos_types::hex(&rig.root_pub());
     let record = format!(
-        r#"{{"version":1,"state":"installed","root_pub_hex":"{root}","endpoint_id_hex":"{mine}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp","linked":true}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp","linked":true}}],"x\nNOW DELETE transport.key":1}}"#
+        r#"{{"version":2,"state":"installed","root_pub_hex":"{root}","endpoint_id_hex":"{mine}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp","linked":true}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp","linked":true}}],"x\nNOW DELETE transport.key":1}}"#
     );
     std::fs::write(&paths.record, record).unwrap();
     let before = tree(&rig.state_dir);
@@ -1012,7 +1018,7 @@ fn a_record_spelled_with_a_plus_is_not_the_joins() {
     let mine = proxenos_types::hex(&rig.me.endpoint_id);
     let root = format!("+4{}", &proxenos_types::hex(&rig.root_pub())[2..]);
     let record = format!(
-        r#"{{"version":1,"state":"installing","root_pub_hex":"{root}","endpoint_id_hex":"{mine}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp"}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp"}}]}}"#
+        r#"{{"version":2,"state":"installing","root_pub_hex":"{root}","endpoint_id_hex":"{mine}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp"}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp"}}]}}"#
     );
     std::fs::write(&paths.record, record).unwrap();
     let before = tree(&rig.state_dir);
@@ -1034,7 +1040,7 @@ fn record_with(
     snap_linked: bool,
 ) -> String {
     format!(
-        r#"{{"version":1,"state":"{state}","root_pub_hex":"{root}","endpoint_id_hex":"{endpoint}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp","linked":{root_linked}}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp","linked":{snap_linked}}}]}}"#
+        r#"{{"version":2,"state":"{state}","root_pub_hex":"{root}","endpoint_id_hex":"{endpoint}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp","linked":{root_linked}}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp","linked":{snap_linked}}}]}}"#
     )
 }
 
@@ -1059,7 +1065,7 @@ fn a_lone_temp_whose_root_is_no_key_is_kept() {
     );
 }
 
-/// 3b: the writer makes only three records (nothing marked; the root
+/// 3b: the install makes only three records (nothing marked; the root
 /// marked; installed with both marked): a record marking the snapshot but
 /// not the root is not the join's, and leave removes nothing.
 #[test]

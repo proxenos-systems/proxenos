@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# The mutation harness for ios/tools/assert-bounded-egress.sh checks 3, 4, 5
-# and 6 (release-readiness R1; check 3's approved transitions,
-# owed/release-readiness/t9/23; check 6, the policy links' system hand-offs).
+# The mutation harness for ios/tools/assert-bounded-egress.sh checks 3 to 7
+# (release-readiness R1; check 3's approved transitions,
+# owed/release-readiness/t9/23; check 6, the policy links' system hand-offs;
+# check 7, the one file that asks for the age range).
 #
 # Check 4 was widened from "exactly one origin literal" to "one literal per
 # ring, chosen at compile time", which is the change class behind audit
@@ -48,7 +49,7 @@
 # repository, never in the real tree.
 #
 # Then M0, the instrument's own proof: against a copy of the script whose
-# check 3 (then 4, 5 and 6) can only PASS, EVERY case targeting that check must
+# check 3 (then 4, 5, 6 and 7) can only PASS, EVERY case targeting that check must
 # be reported missed.
 #
 # Usage: ios/tools/test-assert-bounded-egress.sh [--script PATH [--only LINE]]
@@ -96,6 +97,7 @@ FAIL5='FAIL  the product ids are not pinned per ring'
 FAIL3='FAIL  ceremony/signing files changed outside the approved transitions'
 FAIL6='FAIL  system URL hand-offs are not confined to the two pinned policy URLs'
 PASS6='PASS  system URL hand-offs are exactly the two pinned policy links'
+FAIL7="FAIL  Apple's age range is not asked for from one file"
 CE="$APP/CeremonyEngine.swift"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/egress-harness.XXXXXX")"
@@ -403,6 +405,8 @@ m60() { odd_name_link 'Links&Help.swift'; }
 m61() { after_import "$APP/RingBanner.swift" 'func go(_ u: URL) { UIApplication.shared.open (u) }'; }
 m62() { after_import "$APP/GrantCardView.swift" 'func preview(_ u: URL) -> LPLinkView { LPLinkView(url: u) }'; }
 m63() { after_import "$APP/ApprovalCopy.swift" 'func detect(_ t: UITextView) { t.dataDetectorTypes = .all }'; }
+m83() { after_import "$APP/ContentView.swift" '@preconcurrency import DeclaredAgeRange'; }
+m84() { edit "$APP/AgeCheck.swift" '!/^import DeclaredAgeRange$/ { print }'; }
 # Check 6's other direction: spellings next to a hand-off that are not one.
 p5() { after_import "$APP/ContentView.swift" 'private func handle(_ v: some View) -> some View { v.onOpenURL { _ in } }'; }
 p6() { after_import "$APP/RingBanner.swift" 'func probe(_ u: URL) -> Bool { UIApplication.shared.canOpenURL(u) }'; }
@@ -513,6 +517,8 @@ CASES=(
   "M61|m61|$FAIL6|hand-off outside SubscriptionView.swift: RingBanner.swift:|.open (u), whitespace before the paren, in RingBanner.swift"
   "M62|m62|$FAIL6|hand-off outside SubscriptionView.swift: GrantCardView.swift:|LPLinkView(url: u) in GrantCardView.swift"
   "M63|m63|$FAIL6|hand-off outside SubscriptionView.swift: ApprovalCopy.swift:|dataDetectorTypes = .all in ApprovalCopy.swift"
+  "M83|m83|$FAIL7|$APP/ContentView.swift|a second file that asks for the age range"
+  "M84|m84|$FAIL7|is in: no file; expected|no file that asks for the age range"
 )
 
 misses=0
@@ -578,7 +584,8 @@ if [ "$RUN_M0" = true ]; then
   for m0 in "3|ceremony/signing files changed outside the approved transitions" \
             "4|the entitlement origin is not one immutable constant per ring" \
             "5|the product ids are not pinned per ring" \
-            "6|system URL hand-offs are not confined to the two pinned policy URLs"; do
+            "6|system URL hand-offs are not confined to the two pinned policy URLs" \
+            "7|Apple's age range is not asked for from one file"; do
     IFS='|' read -r check text <<<"$m0"
     neutered="$WORK/neutered-$check.sh"
     if ! awk -v from="bad \"$text\"" -v to="pass \"$text\"" '
@@ -606,7 +613,7 @@ if [ "$RUN_M0" = true ]; then
 fi
 
 if [ "$misses" -eq 0 ]; then
-  echo "PASS  assert-bounded-egress.sh checks 3-6: clean tree passes, every mutation is caught for its own reason"
+  echo "PASS  assert-bounded-egress.sh checks 3-7: clean tree passes, every mutation is caught for its own reason"
   exit 0
 fi
 echo "FAIL  $misses harness case(s) missed"

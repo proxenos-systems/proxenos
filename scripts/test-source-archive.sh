@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# Hermetic table for tools/licences/source-archive.py (owed release-readiness
-# t13/72), which otherwise first runs when a release or a dispatched bundle is
-# built. It packs and checks a made-up archive with fakes in place of the
-# network: `debsnap`, `pull-lp-source`, `curl` and `dpkg-query` first on PATH,
-# and a `debian` module that reads a .dsc written as JSON. Then it damages the
-# archive, a manifest or a source and expects the refusal by name.
+# Hermetic table for tools/licences/source-archive.py and source-archive.sh (owed
+# release-readiness t13/72), which otherwise first run when a release or a
+# dispatched bundle is built. It packs and checks a made-up archive with fakes in
+# place of the network: `debsnap`, `pull-lp-source`, `curl` and `dpkg-query` first
+# on PATH, and a `debian` module that reads a .dsc written as JSON. Then it damages
+# the archive, a manifest or a source and expects the refusal by name. The last rows
+# run source-archive.sh, with a `docker` that packs here instead of in a container.
 #
-# It does not run git, the container or a real server: only a real fetch does.
+# It does not run git, the container, the run.sh that source-archive.sh writes for
+# it (its check and its mv) or a real server: only a real packing does.
 #
 # Run by ci.yml's agent-hooks job; panoptest's source-archive-table suite (expect
 # pass) and its discriminate-source-archive twin (expect fail) read the counts
@@ -21,7 +23,8 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/source-archive-test.XXXXXX")" || exit 3
 trap 'rm -rf "$tmp"' EXIT
 instrument() { echo "INSTRUMENT: $*" >&2; exit 3; }
 mkdir -p "$tmp/bin" "$tmp/lib/debian" "$tmp/t" || instrument "no temp dirs"
-cp "$here/../tools/licences/source-archive.py" "$tmp/" || instrument "nothing to test"
+cp "$here/../tools/licences/source-archive.py" "$here/../tools/licences/source-archive.sh" "$tmp/" \
+    || instrument "nothing to test"
 
 touch "$tmp/lib/debian/__init__.py"
 cat >"$tmp/lib/debian/deb822.py" <<'EOF'
@@ -107,6 +110,13 @@ cat >"$tmp/bin/dpkg-query" <<'EOF'
 #!/usr/bin/env bash
 cat "${1#--admindir=}/status"
 EOF
+cat >"$tmp/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+# run --rm -v FOLDER:/work:z IMAGE bash /work/in/run.sh ARCHIVE
+work="${4%%:*}"
+echo "container: $8"
+python3 "$work/in/source-archive.py" pack "$8" "$work/in" "$work/out"
+EOF
 chmod 0755 "$tmp/bin"/* || instrument "no fakes"
 export PATH="$tmp/bin:$PATH" PYTHONPATH="$tmp/lib" PYTHONDONTWRITEBYTECODE=1 SOURCE_ARCHIVE_NO_WAIT=1
 
@@ -132,9 +142,10 @@ archive() { python3 "$tmp/source-archive.py" "$1" "${A:-source-linux-guests}" "$
 packed() { fresh; archive pack "$out" >"$tmp/log" 2>&1 || instrument "could not pack: $(tail -3 "$tmp/log")"; }
 # Change the packed archive: unpack, run the command inside, pack again.
 damage() {
+    local name="${A:-source-linux-guests}"
     rm -rf "$tmp/d"; mkdir "$tmp/d"
-    tar -C "$tmp/d" -xf "$out/source-linux-guests.tar" && (cd "$tmp/d/source-linux-guests" && eval "$1") \
-        && tar -C "$tmp/d" -cf "$out/source-linux-guests.tar" source-linux-guests || instrument "could not damage"
+    tar -C "$tmp/d" -xf "$out/$name.tar" && (cd "$tmp/d/$name" && eval "$1") \
+        && tar -C "$tmp/d" -cf "$out/$name.tar" "$name" || instrument "could not damage"
 }
 resum() { find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 >SHA256SUMS; }
 
@@ -233,6 +244,29 @@ export LP_NAME=jbigkit LP_DIR="$tmp/lp" A=source-appimage; make-source "$tmp/lp"
 row ubuntu 0 'packed source-appimage (1 packages, 0 crates)' archive pack "$out"
 ALTERED=1 row ubuntu-another-file 1 'jbigkit.tar is not the file Launchpad has' archive pack "$out"
 UNKNOWN=1 row ubuntu-unknown-version 1 'jbigkit 2.1: Launchpad names no such source' archive pack "$out"
+
+# The runtimes' archive takes no packages: its one list names crates, or none.
+runtimes() { fresh; rm -r "$in/images" "$in/manifests/guest-packages.jsonl"; }
+export A=source-runtimes
+crates="$in/manifests/proxd-crates.jsonl"
+runtimes; archive pack "$out" >"$tmp/log" 2>&1 || instrument "could not pack"
+row runtimes-with-a-crate 0 'ok source-runtimes (0 packages, 1 crates, 0 images compared)' archive check "$out/$A.tar"
+damage 'rm crates/*; resum'
+row runtimes-without-their-crate 1 'mplcrate 1.0.0: no crate file' archive check "$out/$A.tar"
+runtimes; : >"$crates"
+row runtimes-with-no-crate 0 'packed source-runtimes (0 packages, 0 crates)' archive pack "$out"
+row runtimes-with-no-crate-checked 0 'ok source-runtimes (0 packages, 0 crates, 0 images compared)' archive check "$out/$A.tar"
+
+# source-archive.sh, up to the container: which empty file it lets through.
+script() { cp "$in/components.json" "$tmp/"; bash "$tmp/source-archive.sh" "$A" "$out" "$@"; }
+runtimes; : >"$crates"; : >"$tmp/empty.sh"
+row script-no-crate 0 'packed source-runtimes (0 packages, 0 crates)' script --manifest "$crates"
+row script-no-crate-list 1 'gone-crates.jsonl: missing or empty' script --manifest "$in/manifests/gone-crates.jsonl"
+row script-an-empty-file-of-ours 1 'empty.sh: missing or empty' script --manifest "$crates" --build "$tmp/empty.sh"
+fresh; packages="$in/manifests/guest-packages.jsonl"; : >"$packages"
+A=source-linux-guests row script-an-empty-guest-list 1 'guest-packages.jsonl: missing or empty' script --manifest "$packages"
+A=source-appimage row script-an-empty-appimage-list 1 'guest-packages.jsonl: missing or empty' script --manifest "$packages"
+A=source-appimage row an-empty-appimage-manifest 1 'guest-packages.jsonl: names nothing' archive pack "$out"
 
 if [ -n "${PANOPTEST_COUNTS_FILE:-}" ]; then
     printf '{"run": %d, "failed": %d}\n' "$run" "$failed" >"$PANOPTEST_COUNTS_FILE" || instrument "counts not written"

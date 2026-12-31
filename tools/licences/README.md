@@ -27,7 +27,7 @@ alloc-stdlib, block2, dlopen2, dlopen2_derive, objc2, objc2-encode, objc2-founda
 pcsc-sys, ts-rs and ts-rs-macros. ring 0.17.14's `third_party/fiat/LICENSE`
 and `src/polyfill/once_cell/LICENSE-MIT` do not ship: a clarification would drop the notices
 cargo-about extracts from ring's source headers, so ring has none (its own `LICENSE-BoringSSL`
-ships). curve25519-dalek 4.1.3 ships its LICENSE without the Go Authors section at its end: its
+ships). curve25519-dalek 4.1.4 ships its LICENSE without the Go Authors section at its end: its
 clarification pins the part before it. 5.1.0, which also ships, does not match that pin and ships
 its whole LICENSE unaided, so its lapse is expected (`about.toml`). A gap someone reports is fixed
 when reported.
@@ -90,7 +90,8 @@ script stops when a `version` that is a number is missing from the first source'
 does not see a git commit left behind. A commit's git submodules are not fetched.
 linuxdeploy and AppImageKit have some, and none is part of what we ship from them: `AppRun`
 is a script that linuxdeploy's own code writes, and `AppRun.wrapped` is AppImageKit's `src/AppRun.c`.
-`licences.mjs generate --crates` lists the crates whose source goes along.
+`licences.mjs generate --crates` lists the crates whose source goes along. That list may be empty, when a
+build links no crate under the MPL-2.0; a package list may not.
 The runtime's build used Alpine 3.21's packages, so its zstd, zlib, musl and mimalloc come with Alpine's
 recipe and patches. Each entry holds the newest recipe on Alpine's `3.21-stable` branch on the day the
 runtime was built; the runtime itself names zstd 1.5.6 and zlib 1.3.1, and its debug file musl 1.2.5.

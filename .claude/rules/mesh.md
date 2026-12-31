@@ -38,19 +38,28 @@ only cross-cutting rules.
   authoritative ONLY via a phone-rooted-chain signature — the coordinator
   publishes, never signs.
 - Transport is iroh behind the `MeshTransport` seam — the `mesh` feature ON by
-  default, runtime `[mesh]`-table-gated; the membership gate applies
-  symmetrically (dial-side too); a dial a relay attributes to a non-member goes
-  unanswered before the handshake; relays are self-hosted only.
+  default, on at runtime by the `[mesh]` table or the join file; the membership
+  gate applies symmetrically (dial-side too); a dial a relay attributes to a
+  non-member goes unanswered before the handshake; relays are self-hosted only.
 - A seat's 64 handshake slots are shared out before the handshake: at most 32 to
   unproven direct addresses, then QUIC Retry; at most 8 per proven source (an
-  IPv4 address, an IPv6 /48); at most 32 relayed ones per endpoint id, then
-  unanswered. A relay's coordinator gives relayed dials 4 per endpoint id and,
-  hosted, 16 per mesh, the last 16 only to a mesh that holds none.
+  IPv4 address, an IPv6 /48); at most 48 direct ones together, here and at a
+  relay's coordinator, then unanswered; at most 32 relayed ones per endpoint id,
+  then unanswered. A relay's coordinator gives relayed dials 4 per endpoint id
+  and, hosted, 16 per mesh, the last 16 only to a mesh that holds none. A seat
+  gives up an unfinished relayed handshake after 10 s; every other unfinished
+  one is given up after 30.
+- An ended handshake keeps its slot 3 s at every mesh endpoint, unless it
+  finished under a member's key or, by relay, under the key that the relay
+  named; at the snapshot door every one does.
+- A hosted relay replaces its coordinator's endpoint after 450,000 arrivals, at
+  most every 2 minutes, the old one out of the relay first (two 5 s waits, then
+  anyway, logged if still held); slots, revocations and relay connections stay.
 - A mesh endpoint limits each connection, at every bind and rebind: 32 MiB sent
   and not yet read, 100 streams both ways, no one-way stream, no datagram.
 - One member's connections that a seat keeps at a time: 16 stoa, 288 inference
-  (256 served), 4 each for SSH, SSH agent, presence and coordinator; one more is
-  closed before it is registered, `<protocol>-connection-limit`.
+  (256 served), 4 each for SSH, SSH agent, presence, coordinator and keryx; one
+  more is closed before it is registered, `<protocol>-connection-limit`.
 - iroh resolves from crates.io at a floor of `1.7.0` (upstream's path-open
   dedup from 1.4.0, n0-computer/iroh#4551, `docs/future/0121` A; 1.5.0's
   relay and noq fixes; 1.7.0's post-quantum key exchange by default); no
@@ -66,8 +75,9 @@ only cross-cutting rules.
   strictness-only.
 - The supervisor sweeps revoked live connections every tick; the ALPN registry
   is append-only (`proxenos/ssh/1`'s sweep clause is guarded at the
-  admitted-services WRITE site, not by conn-kind scoping); `[mesh]` config is
-  file-only, `verifier_policy` absent = Production.
+  admitted-services WRITE site, not by conn-kind scoping); mesh config is
+  file-only (`[mesh]`, and under it the join file), `verifier_policy` absent =
+  Production.
 - A member with no capability key (an empty slot in the installed snapshot) is
   refused at every door a seat serves, `proxenos/coord/1` included, and dialled
   for `proxenos/coord/1` only; a keyless seat itself dials for that only, and
@@ -84,11 +94,19 @@ only cross-cutting rules.
 - The member-cert ceiling is remaining-life (90 d + 1 d at `verify_cert`,
   the last check) and DROPS a cert, never refuses a snapshot; seats and
   relays heal a ceiling drop (a clock that was behind) inside the install
-  gate, on the SAME installed bytes at the same epoch (`source=reevaluate`),
-  never re-verifying otherwise; an expired drop stays sticky.
+  gate, on the SAME installed bytes at the same epoch (`source=reevaluate`; a
+  hosted slot at most once in 60 s), never re-verifying otherwise; an expired
+  drop stays sticky.
 - `proxenos-agora` is distribution + naming, never enforcement/signing —
   RAM-only ZDR state, verify-on-ingest, install-iff-greater, the directory
   advisory-only.
+- Seats hand each other the member list and the grant set over
+  `proxenos/keryx/1`: distribution only, each file through the seat's one install
+  gate; no coordinator carries a grant set. Both prove their capability key first
+  (grant 30; the issuer must be the connection's own peer) and say nothing of what
+  they have before. The list goes first, and a seat takes no set from one that says
+  it has a newer list, unless its own gate refused that list. On unless `[mesh]
+  serve_signed_state = false`, which still takes and still answers.
 - fsn1 is GRADUATED: the durable SE root under `Production`, permanently.
 - External-signer minting keeps the ⑥ stamping discipline; the iOS shim is
   marshaling-only; the committed mesh-cert vectors are the cross-language
@@ -115,7 +133,8 @@ only cross-cutting rules.
 - The coordinator serving half is EMBEDDED in proxd (ADR 0020),
   `serve_coordinator` default-false; served traffic never audited; the RELAY
   half never enters proxd. `mesh.snapshot_rejected` emission is bounded
-  per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up;
+  per source (from another seat: per handing seat) AT THE GATE (memo +
+  tick-refilled budget, `suppressed` rolled up;
   a refused re-evaluate's row is bounded by its per-epoch latch instead). A
   live listing counts before a kept one, a coordinator's own word first; a
   member that the seat had a session with is dropped only on a live word, and
@@ -130,6 +149,13 @@ only cross-cutting rules.
   handshake-proven submitter, signature before epoch; one refusal; no per-root
   charge; a per-source cap before the handshake, its own relay setting;
   RAM-only bar debug lines, off by default.
+- A filled hosted slot is bounded: 512 connections for a mesh, 8 for an
+  endpoint (its oldest is closed), 640 and 16 with those marked for closing. A
+  certificate pass, except the boot file's, runs off the workers, one at a time
+  for a mesh; the checks ahead of it can only refuse or answer "already
+  current". A published list (at most 2,048 certificates, 1 MiB) keeps the
+  mesh's one place in the queue after its publisher heard "busy"; only a higher
+  epoch that finds room takes it over.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
   `FleetPeer` attribution); the host listener gained nothing.
 - A FIRST bind on the Apple rail confirms liveness with the App Store Server
@@ -139,6 +165,9 @@ only cross-cutting rules.
   project-authored copy.
 - The app's ceremony composer is ceiling-only over unchanged membership; the
   phone's diff + replay ledger remain the gate — the app never signs.
+- LLM Root composes a renewal or one added machine (its eight words entered
+  first), with grants `none`; its `installed_epoch` is no rollback check (the
+  restore witness, the anchor and the list of signed files are).
 - The fleet inference data plane is envelope-gated and sweep-covered
   (`proxenos/inference/1`, grant 25); hosted never offered cross-node; one
   member has 256 connections and 256 MiB of request bodies, then `saturated`.
@@ -171,7 +200,7 @@ only cross-cutting rules.
   needing no private key.
 
 ### Factor-signed grant plane (gortyn/phase-1, ADR 0029)
-- Enforcement is `off`/`audit`/`on`, default off; arming without `[mesh]`
+- Enforcement is `off`/`audit`/`on`, default off; arming with the mesh off
   refuses startup.
 - An unreadable mesh snapshot, kept member list, grant set or kept grant set
   refuses start on every OS (only NotFound is absent), and so does a kept grant

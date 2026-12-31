@@ -243,7 +243,8 @@ being exact about, because both are easy to overstate:
   build first; use `rollback` to select the existing `lkg`. An unreferenced
   stamp can still be rebuilt, removing any helpers the new build lacks.
 
-**Prerequisites:** `gh`, authenticated. It is needed for `latest` and tag
+**Prerequisites:** `gh`, authenticated. It should be 2.102.0 or newer: older ones
+compare the tag and the workflow less strictly. It is needed for `latest` and tag
 fetches *and* to verify provenance on a local file, so a local path is not
 credential-free. No `jq` is required: the commit binding is enforced by `gh
 attestation verify --source-digest`, not by parsing JSON here.
@@ -414,7 +415,7 @@ take that line out of `state/config.toml`.
 ## Sandbox-capable mode (launching agents)
 
 By default the dogfood daemon is **routing-only**: `build()` uses the empty-guest-image
-hatch (both `PROXENOS_PREBUILT_*_IMAGE` → an empty placeholder), so `proxd` embeds no
+hatch (`PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` → an empty placeholder), so `proxd` embeds no
 rootfs and `sandbox create` fails. That's right for the offload tooling — which only
 needs inference routing — and it keeps the build a fast plain Rust compile.
 
@@ -433,8 +434,7 @@ PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=/abs/path/to/proxenos-firecracker-gues
   `config.toml`, or `PATH`) and `/dev/kvm`. The guest comes from
   `assets/firecracker-guest/build.sh`.
 - **`SELFHOST_MACOS_GUEST_IMAGE`** (macOS/AVF) is optional: leave it unset and the daemon
-  stays routing-only. **`SELFHOST_BASE_IMAGE`** (Linux) names the former container's image;
-  `proxd` no longer holds or needs it, so leave it unset.
+  stays routing-only.
 - **Where to get the macOS guest without a rebuild:** any prior `cargo build -p proxenos-sandbox`
   on that Mac already produced one at
   `target/<profile>/build/proxenos-sandbox-*/out/proxenos-macos-guest.tar.zst` — copy it
@@ -584,6 +584,5 @@ The endpoint asks for a key. To see it, for an app that uses the endpoint:
 | `SELFHOST_GH_REPO` | `proxenos-systems/proxenos` | Repo to fetch bundles + verify provenance against |
 | `SELFHOST_ALLOW_UNATTESTED` | `0` | `1` accepts a bundle **you built yourself** with no attestation. Does NOT cover branch bundles — their ack is `--accept-unattested`, flag-only by design (no env twin). |
 | `SELFHOST_ALLOW_DOWNGRADE` | `0` | `1` accepts an attested bundle whose commit is OLDER than the running build. A `behind` compare result is refused otherwise, including for a path or tag. A `diverged` result warns and installs; a failed comparison also warns and installs. `selfhost rollback` is the usual way back. |
-| `SELFHOST_BASE_IMAGE` | _(unset)_ | The former Linux container's image. `proxd` no longer holds or needs it; leave it unset. |
 | `SELFHOST_MACOS_GUEST_IMAGE` | _(unset)_ | Real macOS/AVF guest image → sandbox-capable on macOS (unset = routing-only). |
 | `SELFHOST_BACKENDS` | _(unset)_ | Newline-separated `backend register` arg-strings, one backend/line, kind-agnostic (unset = none registered). |

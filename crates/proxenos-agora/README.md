@@ -74,9 +74,11 @@ every member at the boot install for the ceiling. Like a seat, agora heals
 that on its own for certs minted with `not_before = 0`, as Root mints them:
 each sweep tick re-verifies the installed bytes once the clock would admit a
 dropped cert, so the members return within one `sweep_secs` (agora's
-top-level config key, default 2 s, clamped ≥ 1) of the clock syncing. A cert
-with a later `not_before` is dropped as not yet valid at such a clock, and
-that does not heal.
+top-level config key, default 2 s, clamped ≥ 1) of the clock syncing. A hosted
+relay does this at most once in 60 s for a mesh, and the check waits for its
+turn among the meshes, so there it can take longer. A cert with a later
+`not_before` is dropped as not yet valid at such a clock, and that does not
+heal.
 
 A clock far ahead drops every member as expired instead, and that does not
 heal. The same holds for a forward step while a ceiling heal is pending: the
@@ -184,9 +186,10 @@ door_per_source_live_conns = 4   # the door's; absent means 4
 - **`door_per_source_live_conns`**: absent means 4, a quarter of the door's
   box-wide bound of 16 live connections (a join holds one for about 17 s of
   the door's own deadlines: the 10 s read and 5 s answer deadlines, then up
-  to 2 s waiting for the submitter to close; plus its handshake and the
-  door's decision, which the door's deadlines do not cover). A cap turned on
-  by a re-read counts only the connections accepted after it.
+  to 2 s waiting for the submitter to close; plus its handshake, up to 10 s
+  waiting for a turn to have its list checked, and the door's decision, none
+  of which the door's deadlines cover). A cap turned on by a re-read counts
+  only the connections accepted after it.
 - **`coordinator_per_source_live_conns`**: absent, the coordinator is
   uncapped (`COORDINATOR_CAP_WHEN_ABSENT` in `src/config.rs`), as ADR 0028's
   door amendment records: the box's firewall keeps its port closed. In the
@@ -204,7 +207,9 @@ door_per_source_live_conns = 4   # the door's; absent means 4
   not counted; a dial of the coordinator's address directly is counted, per
   source. Read, not run: a seat with `direct_hints`, or whose relay hint its
   relay ceiling strips, dials directly and so is counted. A source's count
-  falls when its connection closes; nothing is kept after.
+  falls when its connection closes, but no sooner than 3 seconds after its
+  handshake ended, unless that finished under a member's key (the door knows no
+  members); nothing is kept after.
 - **What a refused client sees:** its connection attempt is refused before
   any handshake. The dial fails; nothing on the wire names the cap. A first
   direct attempt from an address not yet proved is answered with QUIC's retry
@@ -233,6 +238,83 @@ door_per_source_live_conns = 4   # the door's; absent means 4
   drops every connection. Do not use either to change these keys.
 - Wiring `systemctl reload` to SIGUSR1 is the box's own unit file's choice;
   agora does not set it.
+
+## The hosted relay's ceilings for one mesh
+
+One mesh may hold 512 connections on a hosted relay and one machine 8, or 640
+and 16 with those already marked for closing. These ceilings are fixed: no
+setting changes them. The journal line `mesh_at_capacity` says that a member's
+connection was refused at one of them; it comes at most once a minute for each
+mesh, with the number refused since the last such line and no name.
+
+One list that a member publishes may hold 2,048 certificates and 1 MiB. A larger
+one is refused, and the relay goes on with the list it has: it relays no machine
+that only the new list names, and still relays one that the new list has removed.
+After a restart the relay has no list. It then relays no machine of such a mesh,
+but for the short time in which it waits for a list, until the list is smaller, or
+until a machine brings an older list that fits: the relay then goes on with that one.
+The list of the boot file has no such bound. The journal has a `snapshot_rejected`
+line whose reason starts with `too large`, at most once a minute for each mesh, with
+the number refused since the last such line. A line whose reason starts with `busy`
+means that a list had to wait, found no place to wait in, lost its place to a newer
+one, or that its check broke off, as when the relay stops. A mesh can have one list
+waiting, and it keeps its place in the queue unless a newer one takes it.
+
+## The hosted coordinator's endpoint is replaced
+
+A hosted relay closes its coordinator's endpoint and binds a new one under the
+same key after 450,000 arrivals, and at most once in 2 minutes. An arrival is a
+relay connection that the gate lets in, a direct dial to the coordinator whose
+handshake finishes, is refused or fails, or a dial by relay whose handshake is
+refused, fails or finishes under another key than its relay connection's; one
+that the handshake deadline cuts off does not count. The relay connections that
+are open at a replacement count again for the next one. A single-mesh relay does
+not do this.
+
+**What machines see.** Their relay connections, the slots and the revocations
+stay. A machine's connection to the coordinator ends, and its next dial reaches
+the new endpoint. Until the new endpoint is on the relay, a dial by relay goes
+unanswered and the machine tries again.
+
+**The old endpoint leaves the relay first.** agora waits up to 5 s for the
+relay to let go of the old endpoint's connection, asks the relay to drop it,
+and waits up to 5 s more, until the relay has held none for one second. Then it
+binds the new endpoint in any case.
+
+**The lines it writes,** all under `agora` but the last:
+- `warn` "the coordinator's endpoint is due for replacement before the gap has
+  passed; it waits for the gap's end", with a `count`: 450,000 arrivals came
+  less than 2 minutes after the last replacement, or after the start. Once for
+  each endpoint.
+- `warn` "the relay still holds a connection of the coordinator's old endpoint;
+  binding the new one", with a `count`: it was still there when both waits had
+  passed.
+- `warn` "the coordinator's new endpoint did not bind; trying again", with the
+  bind's `error` and the `count` of failed tries in a row. The next try comes
+  after 1, 2, 4 and so on up to 30 s. While this line repeats, the relay has no
+  coordinator.
+- `info` "the coordinator's endpoint was replaced".
+- `error` "the coordinator's endpoint has not reached this box's relay: check
+  that `[coordinator] relay_urls` names this box's own relay and that the relay
+  answers there": 30 s after an endpoint's bind the gate has let in no
+  connection of the coordinator, and again every 5 minutes while that holds.
+  agora goes on serving. If `relay_urls` names another relay, the connections to
+  that relay do not count as arrivals, so the endpoint may not be replaced in
+  time. With no `relay_urls` nothing is checked.
+- `info` "the coordinator's endpoint has reached this box's relay": once, for an
+  endpoint that got the line before.
+- `error` "Endpoint dropped without calling `Endpoint::close`. Aborting
+  ungracefully.", from the network library, under `iroh::socket`: the close of
+  the old endpoint took longer than 3 s. That endpoint ends by itself, within
+  about a minute.
+
+Alert on agora's own `error` line, and on "did not bind" when it repeats.
+
+**A hosted relay names one relay address, its own.** With more than one entry
+in `[coordinator] relay_urls`, agora does not start. A relay that is running
+when its file gets a second entry goes on serving; a SIGUSR1 then re-reads
+neither per-source cap and logs the warning `SIGUSR1: config re-read failed;
+the per-source caps are unchanged (0 = off)`.
 
 ## The snapshot door (`[relay.entitlement.door]`)
 
@@ -273,12 +355,16 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
   `snapshot_rollback_refused` line at `warn`, and one refused on its epoch
   before that logs no `snapshot_rollback_refused` line. Neither names the
   submitter.
-  Debug is off by default. The opt-in sink writes on the runtime worker that
-  emits, so a stalled sink can hold a door permit: a refusal's after its
-  close, and a successful answer's before it is sent; an over-bound
-  refusal's also holds the door's accept loop and its stop (owed t9/106).
-  A stalled sink write inside a handler holds the door's stop too: the stop's
-  abort cannot interrupt a synchronous write, and the stop joins its handlers.
+  Debug is off by default. The opt-in sink writes on the thread that emits: a
+  runtime worker or, for a successful answer that took a turn, the blocking
+  thread that ran the decision. So a stalled sink can hold a door permit: a
+  refusal's after its close, and a successful answer's before it is sent; an
+  over-bound refusal's also holds the door's accept loop and its stop (owed
+  t9/106). A stalled sink write on a worker inside a handler holds the door's
+  stop too: the stop's abort cannot interrupt a synchronous write, and the stop
+  joins its handlers. One on the blocking thread does not hold the door's stop,
+  but it holds that mesh's turn to check a list and one of the box's, and the
+  end of the process still waits for it.
 - **To see the address a machine comes from,** watch the door's port on the box
   while that machine tries again. No door line names a source address, at any
   level. This needs tcpdump on the box; where it is not there, installing it is

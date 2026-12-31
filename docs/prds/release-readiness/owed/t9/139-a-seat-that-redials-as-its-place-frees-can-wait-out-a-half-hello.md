@@ -17,16 +17,17 @@ second datagram once the first is refused. So one dial refused over its
 source's share counts once or twice in `SourceCap::refused()`. And if a place
 frees between the two datagrams, the second one takes it. That attempt can
 never complete, because its first half was refused, so it holds the place as a
-half hello until `INBOUND_HANDSHAKE_DEADLINE` (30 s) ends it. Until then its
-source has one place fewer, and a redial is refused unless another place frees.
+half hello until `INBOUND_HANDSHAKE_DEADLINE` (30 s) ends it, and for
+`ENDED_HANDSHAKE_HOLD` (3 s) after that. Until then its source has one place
+fewer, and a redial is refused unless another place frees.
 
 ## Bounds
 
 The snapshot door's per-source share is 4. The coordinator's cap is off unless
 set (`crates/proxenos-agora/src/config.rs:130-135`). A source is an IP address,
 so seats behind one router share its four places. The case needs that source to
-hold four live door connections already, from one seat or several, and one of
-its seats to redial just as one of them frees. The wait ends at 30 s. A hostile
+hold all four of them already, from one seat or several, and one of
+its seats to redial just as one of them frees. The wait ends at 33 s. A hostile
 peer gains nothing by it beyond its own share: the half hello takes a place its
 source would have held anyway. `refused()` is read only by tests, and the cap
 decides on the places a source holds, never on that count.

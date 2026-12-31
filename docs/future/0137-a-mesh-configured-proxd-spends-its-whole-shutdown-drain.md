@@ -48,6 +48,18 @@ log, not yet traced.
 - **The likely fix** is a shutdown arm on that sleep. It explains 5 s, not the 30 s
   measured above.
 
+## The dial, and an old login item on a Mac (2026-12-28, read, not run)
+
+- **An arm on the sleep is not enough.** After the sleep the same task dials, for at
+  most 30 s (`DIAL_BOUND`), and the dial does not watch the stop either. It needs a
+  shutdown arm too. Six tests that now and then take just over 5 s fit this wait
+  ([t13/221](../prds/release-readiness/owed/t13/221-a-test-of-the-kept-member-list-takes-five-seconds-on-windows-now-and-then.md)).
+- **On a Mac with an old login item, 5 s is all the time there is.** launchd kills
+  `proxd` 50 s after its SIGTERM (`ExitTimeOut` in both plists), but 5 s after it on an
+  install registered before that setting, until it is registered again. A seat there
+  with a peer it cannot reach can spend all of it on this wait, and the store's close,
+  which comes after the drain, may not be reached.
+
 ## Relation to future/0128
 
 0128 is an idle pre-handshake IPC connection holding the drain, because the

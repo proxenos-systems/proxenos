@@ -14,7 +14,7 @@ use prost::Message as _;
 use proxenos_audit::{AuditEntry, AuditLog, AuditQuery};
 use proxenos_grants::binding::{SshAdmissionBindingV1, SshSigningBindingV1};
 use proxenos_grants::{Binding, GrantClass, encode_binding};
-use proxenos_mesh::load_or_create_transport_key;
+use proxenos_mesh::{load_or_create_capability_key, load_or_create_transport_key};
 use proxenos_mesh_cert::{
     CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_ADMISSION_PROFILE_V1,
     GRANT_SSH_SIGNING_PROFILE_V1, GrantRecordPayload, MeshRoot,
@@ -60,9 +60,31 @@ pub(super) fn snapshot_bytes(root: &MeshRoot, target_ep: [u8; 32], dialer_ep: [u
 /// armed G3 rig's one (gortyn/3.4: a seat names itself by SOLE binding, so
 /// one member is exactly the shape a single armed daemon needs).
 pub(super) fn snapshot_bytes_for(root: &MeshRoot, members: &[([u8; 32], &str)]) -> Vec<u8> {
+    let key = || {
+        let key = proxenos_mesh_cert::CapabilityKey::generate();
+        key.public_bytes().to_vec()
+    };
+    let members: Vec<_> = members.iter().map(|(ep, dev)| (*ep, *dev, key())).collect();
+    snapshot_bytes_with_keys(root, &members)
+}
+
+/// [`snapshot_bytes_for`] with each member's capability key.
+pub(super) fn snapshot_bytes_with_keys(
+    root: &MeshRoot,
+    members: &[([u8; 32], &str, Vec<u8>)],
+) -> Vec<u8> {
+    snapshot_bytes_at(root, 1, members)
+}
+
+/// The same as list `epoch`.
+pub(super) fn snapshot_bytes_at(
+    root: &MeshRoot,
+    epoch: u64,
+    members: &[([u8; 32], &str, Vec<u8>)],
+) -> Vec<u8> {
     let certs: Vec<_> = members
         .iter()
-        .map(|(ep, dev)| {
+        .map(|(ep, dev, key)| {
             root.mint(CertPayload {
                 format_version: 0,
                 endpoint_id: ep.to_vec(),
@@ -73,9 +95,7 @@ pub(super) fn snapshot_bytes_for(root: &MeshRoot, members: &[([u8; 32], &str)]) 
                 not_after_unix: now_unix() + 86_400,
                 // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
                 // with an empty slot on every protocol but coordination.
-                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
-                    .public_bytes()
-                    .to_vec(),
+                capability_pubkey: key.clone(),
                 transport_key_kind: 0,
                 not_before_unix: now_unix().saturating_sub(86_400),
                 key_provenance: 0,
@@ -85,7 +105,7 @@ pub(super) fn snapshot_bytes_for(root: &MeshRoot, members: &[([u8; 32], &str)]) 
             .expect("mint cert")
         })
         .collect();
-    root.sign_snapshot(1, &certs, &[])
+    root.sign_snapshot(epoch, &certs, &[])
         .expect("sign snapshot")
         .encode_to_vec()
 }
@@ -507,6 +527,17 @@ pub(super) async fn boot_pair(
     sshd_port: u16,
     host_key_pub_contents: &str,
 ) -> Result<Pair> {
+    boot_pair_with(client, sshd_port, host_key_pub_contents, false).await
+}
+
+/// [`boot_pair`]. With `own_keys` the certificates name the capability keys that the two
+/// seats hold, so that they can prove them and hand each other what they have.
+pub(super) async fn boot_pair_with(
+    client: std::path::PathBuf,
+    sshd_port: u16,
+    host_key_pub_contents: &str,
+    own_keys: bool,
+) -> Result<Pair> {
     let (target_parent, target_dir) = state_tempdir()?;
     let (dialer_parent, dialer_dir) = state_tempdir()?;
     let shared = TempDir::new()?;
@@ -518,7 +549,18 @@ pub(super) async fn boot_pair(
     let root_pub = shared.path().join("root-pub.sec1");
     let snapshot = shared.path().join("snapshot.bin");
     std::fs::write(&root_pub, root.root_public_sec1())?;
-    std::fs::write(&snapshot, snapshot_bytes(&root, target_ep, dialer_ep))?;
+    let list = if own_keys {
+        let key = |dir: &TempDir| -> Result<Vec<u8>> {
+            let key = load_or_create_capability_key(&dir.path().join("mesh/capability.key"))?;
+            Ok(key.public_bytes().to_vec())
+        };
+        let target = (target_ep, TARGET, key(&target_dir)?);
+        let dialer = (dialer_ep, DIALER, key(&dialer_dir)?);
+        snapshot_bytes_with_keys(&root, &[target, dialer])
+    } else {
+        snapshot_bytes(&root, target_ep, dialer_ep)
+    };
+    std::fs::write(&snapshot, list)?;
 
     let host_keys = shared.path().join("hostkeys");
     std::fs::create_dir_all(&host_keys)?;

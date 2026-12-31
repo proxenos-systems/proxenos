@@ -114,7 +114,10 @@ start. With an image the ceiling is now 1,917
 (`FIRECRACKER_APPENDED_DRIVE_BYTES`). The headroom test counts
 the image too: the tightest line is still that seed on Firecracker, 239 bytes under
 1,917 (2026-12-24). Without the image it is 332 under 1,952, not 508: the lines have
-grown since.
+grown since. Since the launch adds Claude Code's placeholder token, 179 bytes are
+left with the image (2026-12-28), and by the same 60 bytes 272 without it (a sum,
+not printed by a test). Since the `claude-code` recipe names its context window, 125
+are left with the image (2026-12-29), and by the same 54 bytes 218 without it (a sum).
 
 **Pins, each proved to discriminate:**
 - `a_harness_images_drive_lowers_the_firecracker_ceiling` (on Firecracker 1,952
@@ -143,7 +146,14 @@ grown since.
   counts the harness image and its lower ceiling too. An entry 300 bytes longer fails only
   that part, 0/1 (`20261224-091247Z-7478-000000`): it is more than the 239
   bytes to spare with an image, and less than the 332 without one. The control:
-  `20261224-091225Z-6262-000000`, 1/0.
+  `20261224-091225Z-6262-000000`, 1/0. That run is older than the placeholder
+  token: with it 300 bytes are too many for both, and only an entry of 180 to 272
+  bytes fails the image part alone (126 to 218 since 2026-12-29, with the context
+  window's entry). Proved again with an entry of 220 bytes
+  (2026-12-28): it fails that part alone, 0/1 (`20261229-030706Z-26082-000000`);
+  the control, this test and ten others: `20261229-030511Z-96042-000000`, 11/0.
+  Those two runs are older than the context window's entry: with it 220 bytes are too
+  many for both.
 
 Option 3 (deliver `extra_env` over the control channel so the line carries
 only fixed-size tokens) remains open as the structural fix; this item's

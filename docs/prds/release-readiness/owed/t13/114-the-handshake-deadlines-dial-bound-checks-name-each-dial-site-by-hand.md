@@ -34,6 +34,9 @@ timeout) and one SQLite pool in `ee/`.
 *(2026-12-25: the coordinator client now dials with `dial_coordination(`, still under
 `DIAL_BOUND`, so a new search needs that pattern too.)*
 
+*(2026-12-29: a seat now gives up a handshake whose first message came by relay after 10 seconds,
+below these bounds on purpose, so the checks do not cover a dial by relay to a seat.)*
+
 No agora or app code dials the mesh. The join step's door client, the next dial site, does not
 exist yet.
 

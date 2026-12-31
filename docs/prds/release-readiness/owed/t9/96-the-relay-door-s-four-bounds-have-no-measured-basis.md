@@ -56,10 +56,10 @@ observer must already be able to attribute; the refusing step, the epoch and the
 permit before the linger, which the linger's ruling (rr-867-door-linger-1) and its pin keep.
 
 Those limits do not reach the endpoint's queue of waiting attempts (#867's second outside round,
-rr-867-outside2-1). At noq-proto 1.5.0's defaults (`config/mod.rs` 254-256) it holds 10 MiB per
+rr-867-outside2-1). At noq-proto 1.7.0's defaults (`config/mod.rs` 254-256) it holds 10 MiB per
 waiting attempt, and 100 MiB and 65,536 attempts per endpoint. Attempts wait there from the bind to
-the first accept, and while `MAX_INFLIGHT_HANDSHAKES` (64) handshakes are in flight, as accept is
-then not polled. iroh 1.5.0 exposes no setting for it. Read from the library's source, unmeasured;
+the first accept, and whenever nothing polls accept. iroh 1.7.0 has no setting that reaches it. Read from
+the library's source, unmeasured;
 the door's endpoint doc (`door_transport_config`) says the same.
 
 This item is a reading of the code and the held ADR text. Nothing in it was
@@ -80,7 +80,7 @@ measured.
    - the box-wide bound against what concurrent joins need, and the door's
      memory per connection, its QUIC limits' per-connection figure included;
    - the waiting-attempt queue's memory per endpoint, before the first
-     accept and at the handshake bound.
+     accept.
 2. Any bound the measurement moves is changed in code with a pin, and the
    door's default share is recomputed if the box-wide bound moves.
 3. Each measurement is cited by run id in rule 7's text and in this item's

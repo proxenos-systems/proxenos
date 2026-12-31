@@ -2,7 +2,8 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! `[mesh]` config-table wiring (byzantion/1.3): convert the unconditional
-//! serde shape ([`MeshFileConfig`]) into the supervisor's
+//! serde shape ([`MeshFileConfig`]), which holds `config.toml`'s table and the
+//! join's settings merged (`join_file.rs`), into the supervisor's
 //! [`proxenos_mesh::MeshConfig`]. Wiring only — validation errors here fail
 //! daemon startup (a present `[mesh]` table means the operator wants mesh; a
 //! half-working mesh would betray that intent), and all supervisor logic
@@ -15,13 +16,17 @@ use std::time::Duration;
 use std::sync::Arc;
 
 use anyhow::Context;
+use prost::Message as _;
 use proxenos_audit::{AuditEvent, AuditLog, build_event};
 use proxenos_mesh::{
-    CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, StaticPeer, VerifierPolicy,
+    CapabilityEnvelopePayload, CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, StaticPeer,
+    VerifierPolicy,
 };
+use proxenos_mesh_cert::{CapabilityEnvelope, is_canonical_device_uuid};
 use proxenos_proto::audit as audit_proto;
 
 use crate::config::MeshFileConfig;
+use crate::join_file::decode_hex32;
 
 /// The platform default for mDNS LAN discovery when `[mesh]` is present and
 /// `lan_discovery` is absent (fix/macos-mdns).
@@ -139,6 +144,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         snapshot_path,
         // Wired by main beside the writer that fills it (`kept_list`).
         kept_list: None,
+        root_sha256: None,
         transport_key_path: mesh_dir.join("transport.key"),
         // byzantion/3.1: like transport.key, a fixed path under the mesh
         // state dir — not a config key. Optional at startup (the phase-3
@@ -208,6 +214,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // `[mesh].serve_ssh_agent` (it wraps the grant plane and the upstream
         // agent socket, which config resolution never sees).
         ssh_agent_handler: None,
+        keryx_handler: None,
         // gortyn/1.1: the membership handle the grant plane shares is
         // allocated by main (which owns both consumers) and injected there,
         // beside the events sender — config resolution stays pure.
@@ -242,12 +249,14 @@ fn audit_event_for(ev: MeshEvent) -> AuditEvent {
             members,
             authority_key_sec1,
             source,
+            peer_device_uuid,
         } => build_event(
             audit_proto::MeshSnapshotInstalledPayload {
                 epoch,
                 members: u32::try_from(members).unwrap_or(u32::MAX),
                 authority_key_hex: hex(&authority_key_sec1),
                 source: source.to_string(),
+                peer_device_uuid,
             },
             None,
             None,
@@ -257,12 +266,14 @@ fn audit_event_for(ev: MeshEvent) -> AuditEvent {
         MeshEvent::SnapshotRejected {
             reason,
             source,
+            peer_device_uuid,
             suppressed,
         } => build_event(
             audit_proto::MeshSnapshotRejectedPayload {
                 reason,
                 source: source.to_string(),
                 suppressed,
+                peer_device_uuid,
             },
             None,
             None,
@@ -284,16 +295,16 @@ fn audit_event_for(ev: MeshEvent) -> AuditEvent {
 
 pub(crate) use proxenos_types::hex;
 
-fn decode_hex32(s: &str) -> Option<[u8; 32]> {
-    // Every character a hex digit: `from_str_radix` alone takes a leading `+`.
-    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, chunk) in s.as_bytes().chunks(2).enumerate() {
-        out[i] = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
-    }
-    Some(out)
+/// The issuer that a refused envelope claims, for the refusal's audit row: `""` when it
+/// has no readable payload, or claims something that is no device uuid. Nothing is
+/// verified here. The sender chooses that text and the row is permanent, so only the one
+/// form that a member's uuid has goes in.
+pub(crate) fn claimed_issuer(envelope: &CapabilityEnvelope) -> String {
+    CapabilityEnvelopePayload::decode(envelope.payload.as_slice())
+        .map(|payload| payload.issuer_device_uuid)
+        .ok()
+        .filter(|claim| is_canonical_device_uuid(claim))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -318,6 +329,7 @@ mod tests {
             serve_coordinator: None,
             serve_ssh: None,
             serve_ssh_agent: None,
+            serve_signed_state: None,
             ssh_host_keys_dir: None,
             ssh_target_port: None,
             use_fleet_inference: None,
@@ -525,6 +537,7 @@ mod tests {
             members: 3,
             authority_key_sec1: vec![0xab, 0xcd],
             source: "coordinator",
+            peer_device_uuid: String::new(),
         });
         assert_eq!(ev.kind, "mesh.snapshot_installed");
         assert!(
@@ -553,14 +566,33 @@ mod tests {
             members: 2,
             authority_key_sec1: vec![0xab],
             source: "publish",
+            peer_device_uuid: String::new(),
         });
         assert_eq!(ev.kind, "mesh.snapshot_installed");
         let p = audit_proto::MeshSnapshotInstalledPayload::decode(ev.payload.as_slice()).unwrap();
-        assert_eq!(p.source, "publish");
+        assert_eq!(
+            (p.source.as_str(), p.peer_device_uuid.as_str()),
+            ("publish", "")
+        );
+
+        // `future/0102`: the row names the member that handed the list over.
+        let ev = audit_event_for(MeshEvent::SnapshotInstalled {
+            epoch: 10,
+            members: 2,
+            authority_key_sec1: vec![0xab],
+            source: "peer",
+            peer_device_uuid: "seat-b".into(),
+        });
+        let p = audit_proto::MeshSnapshotInstalledPayload::decode(ev.payload.as_slice()).unwrap();
+        assert_eq!(
+            (p.source.as_str(), p.peer_device_uuid.as_str()),
+            ("peer", "seat-b")
+        );
 
         let ev = audit_event_for(MeshEvent::SnapshotRejected {
             reason: "verify: nope".into(),
             source: "file",
+            peer_device_uuid: String::new(),
             suppressed: 0,
         });
         assert_eq!(ev.kind, "mesh.snapshot_rejected");
@@ -575,12 +607,17 @@ mod tests {
         assert_eq!(p.suppressed, 0);
         let ev_suppressed = audit_event_for(MeshEvent::SnapshotRejected {
             reason: "verify: nope".into(),
-            source: "file",
+            source: "peer",
+            peer_device_uuid: "seat-b".into(),
             suppressed: 17,
         });
         let p = audit_proto::MeshSnapshotRejectedPayload::decode(ev_suppressed.payload.as_slice())
             .unwrap();
         assert_eq!(p.suppressed, 17, "the rolled-up count reaches the chain");
+        assert_eq!(
+            (p.source.as_str(), p.peer_device_uuid.as_str()),
+            ("peer", "seat-b")
+        );
 
         let ev = audit_event_for(MeshEvent::PeerRemoved {
             peer: [0x11; 32],

@@ -38,7 +38,7 @@
 
 **[17](./17-a-micro-vm-create-has-no-deadline-on-firecracker-s-api-and-no-row-before-the-vm-starts.md)** A micro-VM create has no deadline on Firecracker's API, and no row before the VM starts — Fixed · defect · low · later-phase. Fixed: PR #1076 (2026-12-24) — shipped crates/proxenos-sandbox/src/backend/firecracker.rs::write_vmm_record; deviation only a proxd that dies before that record is written, or that cannot write it, can leave a VMM that no start finds; pin proxenos-sandbox::reconcile_ends_a_vmm_that_only_its_record_names; run 20261225-070214Z-4074285-000000 MET 0/1; applies when proxd runs on Linux
 
-**[18](./18-the-record-of-a-failed-create-names-no-user-session-or-task.md)** The record of a failed create names no user, session or task — Owed · defect · low · cost.
+**[18](./18-the-record-of-a-failed-create-names-no-user-session-or-task.md)** The record of a failed create names no user, session or task — Fixed · defect · low · cost. Fixed: ffc19bad95cec1ff37028d63ee70d67c554f843d (2026-12-27) — shipped crates/proxenos-sandbox/src/backend/mod.rs::CreateActor; deviation none; pin proxenos-sandbox::a_failed_creates_entry_names_who_asked; run 20261228-062847Z-17726-000000 MET 0/1; applies when always
 
 <!-- owed/release-readiness/t11/19: unfiled -->
 

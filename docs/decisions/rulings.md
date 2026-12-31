@@ -516,7 +516,7 @@ Field meanings:
 | rr-883-delta2-triage-1 | 2026-11-27 | Spent. Arbiter: after the second delta review of the probe-record PR, a new row pins that a file appearing after run 1's check is named in run 1, the file check after the retry is one pass, and an unused name and two descriptions are corrected; on the operator's pick, a Skill call the CLI rejects for a malformed input still fails its probe, and a re-run probe's file carries no session label; and, on the operator's word, no third delta review is posted. | #883 |
 | rr-handshake-deadline-round1-1 | 2026-11-27 | Spent. Arbiter: the local review round over #887's first three commits found no correctness defect; one review-fix commit checks the four other dial bounds against the deadline, says the connection's release on expiry is read from the library's source and not pinned by a test, and stops the test's forwarder at its first receive error; three findings are not changed, and there is no second round. | #887 |
 | rr-handshake-slots-owed-1 | 2026-11-27 | Operator: the limit the handshake deadline leaves is its own owed item, t13/109, blocking the first distribution outside the PBC, with its line on the outside-distribution list. [§](#rr-handshake-slots-owed-1--the-limit-the-handshake-deadline-leaves-is-its-own-owed-item) | #887 |
-| rr-handshake-deadline-rule-1 | 2026-11-27 | Arbiter: the inbound handshake deadline is 30 s on a stated reason, not a measurement (it equals proxenos-mesh's dial bound), with a compile-time check in proxenos-mesh if one line holds it; the pinning test fills every slot with stalled dialers and asserts only the honest dial's patience. [§](#rr-handshake-deadline-rule-1--the-handshake-deadlines-basis-and-its-test) | #887 |
+| rr-handshake-deadline-rule-1 | 2026-11-27 | Partly superseded by rr-operator-3592. Arbiter: the inbound handshake deadline is 30 s on a stated reason, not a measurement (it equals proxenos-mesh's dial bound), with a compile-time check in proxenos-mesh if one line holds it; the pinning test fills every slot with stalled dialers and asserts only the honest dial's patience. [§](#rr-handshake-deadline-rule-1--the-handshake-deadlines-basis-and-its-test) | #887 |
 | rr-arb217-answered-1 | 2026-11-27 | Operator: the missing inbound handshake deadline found in PR #867's review is fixed in its own PR against main, with a test and a splice, under an owed item that blocks the first distribution outside the PBC and that PR closes; #867 takes the fix by merging main. [§](#rr-arb217-answered-1--the-missing-handshake-deadline-is-fixed-in-its-own-pr) | #887 |
 | rr-retired-kind-texts-1 | 2026-11-27 | Spent. Operator: approved by name the wording of the audit log's refusal of a retired kind in the phase-1 error listing, the invariants and the agent guide. | #885 |
 | rr-885-review1-triage-1 | 2026-11-27 | Spent. Arbiter, with the operator's answers: triaged this change's first review: the best-effort append logs a refused retired kind with its own error text, and the audit log's append doc states the refusal; the source scan's table, the phase-1 paragraph on append and the stored-row test are not changed; the source scan, which this change edited, is re-verified by splice for its record. | #885 |
@@ -712,7 +712,7 @@ Field meanings:
 | rr-guard-tree-entry-suite-1 | 2026-11-18 | Operator: the fail-first proof of rr-guard-tree-entry-1's harness cases goes through panoptest, as one table suite that runs the guard's harness (`bounded-egress-table`), cited by run id: VIOLATED against the old guard, MET against the new one. [§](#rr-guard-tree-entry-suite-1--the-guards-fail-first-proof-goes-through-a-panoptest-table-suite) | #759 |
 | rr-t974-scope-2 | 2026-11-18 | Operator: owed t9/74 (`evidence.mjs touched` does not read pins that only docs cite) is low and blocks nothing; owed t9/75 (a census of pins cited in closed docs) blocks the public release. [§](#rr-t974-scope-2--the-two-evidence-gaps-and-what-each-blocks) | #856 |
 | rr-t974-scope-1 | 2026-11-18 | Spent. Arbiter: a census of the pins that closed docs cite, edited in merged work without a `Re-verified:` trailer, is warranted before the public release, as its own owed item (t9/75), apart from the tooling gap (t9/74). | #856 |
-| rr-856-cert-triage-1 | 2026-11-18 | Partly superseded by rr-856-fix6-declined-1; rr-856-fix4-eperm-1. Arbiter: of #856's certified review's findings, 1, 3, 4, 6 and 9 are fixed in #856, 2 is a stated limit and 8 is declined; the five record-cited pins the PR's store-open edit touched are re-verified with fresh splices; owed t9/74 is filed, and t9/75 beside it. The operator approved 5 and 10. [§](#rr-856-cert-triage-1--the-certified-reviews-findings) | #856 |
+| rr-856-cert-triage-1 | 2026-11-18 | Partly superseded by rr-856-fix6-declined-1; rr-856-fix4-eperm-1; rr-j2b-slice-3-cases-1; rr-j2b-slice-3-typed-table-1. Arbiter: of #856's certified review's findings, 1, 3, 4, 6 and 9 are fixed in #856, 2 is a stated limit and 8 is declined; the five record-cited pins the PR's store-open edit touched are re-verified with fresh splices; owed t9/74 is filed, and t9/75 beside it. The operator approved 5 and 10. [§](#rr-856-cert-triage-1--the-certified-reviews-findings) | #856 |
 | rr-t13-102-blocking-1 | 2026-11-18 | Operator: the subscription store's renewal-binding gap (filed as owed t14/01) is minor and not a release gate; if it is still unfixed when the release is cut, the close triage moves it to `docs/future/` as high priority with minor impact. [§](#rr-t13-102-blocking-1--the-renewal-binding-gap-is-minor-and-not-a-release-gate) | #875 |
 | rr-bun-bump-q8-q9-1 | 2026-11-18 | Spent. Arbiter: t7/25's Blocking line stays word for word with one dated line beneath it, and odin's shared ci-app image is not retagged by this PR: odin runs use only what the plan lists, with the CI-container switch unset, and odin's copy is rebuilt by its next gate run with the switch. | #869 |
 | rr-owed-verify-seal-rows-1 | 2026-11-18 | Operator: t13/11's three short clause rows close as follows. Instantiate's refusal is proved by a seal table that names every failing row, and the seal before the snapshot by a test that fails the snapshot read (proved for that case only). The seal check sharing the insert's hold is accepted as checked by reading, for #865, and its by-construction fix is owed t9/71, Gate RELEASE. [§](#rr-owed-verify-seal-rows-1--t1311s-three-short-clause-rows) | #865 |
@@ -1697,7 +1697,7 @@ Field meanings:
 
 - **Date:** 2026-12-17
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3469-2
 - **Question:** How large may one member's directory entry be, and what happens to a larger one?
 - **Decision:** At most 1,024 bytes encoded, and at most 16 service names. A larger entry is refused with the existing refusal, in fixed words and the limit's number, and the member's earlier entry stays. The coordinator stores an exact-size copy of an accepted entry.
 - **Why:** A seat's entry takes about 110 bytes today, and under 350 with every service a seat publishes and the longest host name in a relay address with no path, so the limit leaves room for more services. A relay address with a very long path can still take an honest entry over the limit. The count is there because a short name takes more memory than bytes.
@@ -4477,7 +4477,7 @@ Field meanings:
 
 - **Date:** 2026-11-27
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3592
 - **Question:** For owed t13/108's fix, is a 30 s deadline on each inbound mesh handshake, equal to proxenos-mesh's dial bound, an acceptable basis without a measurement, and may the pinning test stall handshakes through a forwarder that passes only a dialer's first datagram?
 - **Decision:** Yes to both. The constant's doc states the reason, says it is a reason and not a measurement, names the dial bound and states that the deadline bounds how long one handshake holds a slot, not how many a peer opens; proxenos-mesh holds a one-line compile-time check that its dial bound is not above it if the constant can be made public for it. The test uses the real clock and a test-only short deadline, takes its slot count from `MAX_INFLIGHT_HANDSHAKES`, and asserts one time bound, the honest dial's patience, well under the QUIC idle timeout; a rebind keeps the production value. No text describes a peer that keeps a handshake alive.
 - **Why:** an honest dial under the dial bound has given up by the deadline, so the value cannot refuse one; the forwarder's peer goes silent after its first datagram, which is not a recipe.
@@ -5515,7 +5515,7 @@ Field meanings:
 
 - **Date:** 2026-11-18
 - **Decided by:** arbiter (findings 5 and 10: the operator approved them)
-- **Status:** partly superseded by rr-856-fix6-declined-1; rr-856-fix4-eperm-1
+- **Status:** partly superseded by rr-856-fix6-declined-1; rr-856-fix4-eperm-1; rr-j2b-slice-3-cases-1; rr-j2b-slice-3-typed-table-1
 - **Question:** #856's certified review (run 44429356578, at `1ab6d57c`) returned ten findings. Which
   are fixed in #856, and how?
 - **Decision:**
@@ -6893,7 +6893,7 @@ Field meanings:
 
 - **Date:** 2026-11-15
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3476
 - **Question:** Where does the join base part (the first build of the join design: the daemon's join, leave and identity commands) write the machine's identity file
   for the phone, and under what extension? The extension came from a scratch
   build and was unruled.
@@ -7944,7 +7944,7 @@ Field meanings:
 
 - **Date:** 2026-11-13
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3354
 - **Question:** The root app can import a request composed elsewhere and sign it. What may tester builds import?
 - **Decision:** In tester builds, an imported request that adds a machine or changes any member's keys is refused, while renewals, relay changes and grant sets can still be imported. Development builds keep the whole importer for the runbooks. The end state removes the importer.
 - **Why:** The operator picked the recommended option. Its stated cost: tester and development builds then sign different things, and only a test and review keep that difference in check.
@@ -9253,7 +9253,7 @@ Field meanings:
 
 - **Date:** 2026-11-06
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3286
 - **Question:** Owed t13/60 found that the updater signatures carry no app version, so the updater plugin's signed-version check never runs and an older validly signed artifact could be served under a newer version. Is it fixed now, in which PR, and what of freeze attacks? Separately, the release-env PR targets main while the first `v*` tag was to be cut from beta-2: which base does it take?
 - **Decision:**
   1. Operator: t13/60 is fixed now, before the first `v*` tag, in the release-env PR. The arbiter's shape: both signing sites pass `--app-version` with `$VERSION`, from the same source as latest.json's version; the app config sets `requireSignedVersion` to true (the operator's pick) and leaves `allowDowngrades` unset; a throwaway-key rehearsal shows the signature's trusted comment carries the version and a mismatched announced version fails; a static check covers every `signer sign` call and the config flag; and at the first draft, verifier B runs with the mismatch negative on the draft's signatures before publishing.

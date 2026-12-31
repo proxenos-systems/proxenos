@@ -275,7 +275,7 @@ struct ChangeDetailRows: View {
                 }
                 if let detail = ChangeDetail(change, model: model) {
                     Text(verbatim: detail.action).font(.callout.bold())
-                    if change.checkWithSender { CheckWithSender() }
+                    if model.warnsOfSender(change) { CheckWithSender() }
                     facts(detail.facts)
                     if !detail.before.isEmpty {
                         Text(verbatim: "Before").font(.callout.bold())
@@ -290,7 +290,7 @@ struct ChangeDetailRows: View {
                     GrantChangeHeader(change: change, set: set)
                     GrantChangeCard(model: model, change: change, set: set)
                 }
-                Text(verbatim: ApprovalShortCopy.fromAFile)
+                Text(verbatim: model.origin.words)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 step("Previous", to: index - 1, in: changes)

@@ -22,12 +22,33 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 fn register_frame(req_id: u64, cap: &str, name: &str) -> proto::ClientFrame {
+    register_recipe_frame(req_id, cap, &recipe(name))
+}
+
+/// [`recipe`] with a note to the agent and no setup, so its launch's first exec
+/// is the note's (`future/0214`).
+fn noted(name: &str) -> proxenos_recipes::HarnessRecipe {
+    proxenos_recipes::HarnessRecipe {
+        setup_command: None,
+        agent_note: Some(proxenos_recipes::AgentNote {
+            command: "place the note".into(),
+            text: None,
+        }),
+        ..recipe(name)
+    }
+}
+
+fn register_recipe_frame(
+    req_id: u64,
+    cap: &str,
+    recipe: &proxenos_recipes::HarnessRecipe,
+) -> proto::ClientFrame {
     proto::ClientFrame {
         request_id: req_id,
         body: Some(proto::client_frame::Body::RegisterRecipe(
             proto::RegisterRecipeRequest {
                 capability_id: cap.into(),
-                recipe: Some(recipe_to_proto(&recipe(name))),
+                recipe: Some(recipe_to_proto(recipe)),
             },
         )),
     }
@@ -159,6 +180,19 @@ async fn recipe_register_get_list_remove_round_trip() {
         Some(proto::server_frame::Body::ListRecipes(r)) => {
             assert_eq!(r.recipes.len(), 1);
             assert_eq!(r.recipes[0].name, "wire-recipe");
+            // future/0214: beside the recipes, what this proxd puts in a note.
+            let defaults = r.agent_note_defaults.expect("the note's defaults");
+            assert_eq!(defaults.text, proxenos_recipes::DEFAULT_AGENT_NOTE_TEXT);
+            let sent: Vec<(&str, &str)> = defaults
+                .presets
+                .iter()
+                .map(|p| (p.agent.as_str(), p.command.as_str()))
+                .collect();
+            let shipped: Vec<(&str, &str)> = proxenos_recipes::AGENT_NOTE_PRESETS
+                .iter()
+                .map(|p| (p.agent, p.command))
+                .collect();
+            assert_eq!(sent, shipped);
         }
         other => panic!("expected ListRecipes, got {other:?}"),
     }
@@ -316,10 +350,46 @@ async fn launch_recipe_over_the_wire() {
             assert!(!r.network_policy_capability_id.is_empty());
             assert!(!r.exec_capability_id.is_empty());
             assert_eq!(r.entrypoint, vec!["claude"]);
+            assert_eq!(r.agent_note_report, None, "the recipe has no note");
         }
         other => panic!("expected LaunchRecipe, got {other:?}"),
     }
     assert_eq!(fake.creates.lock().unwrap().len(), 1);
+
+    // A recipe with a note to the agent that fails (future/0214): the launch is
+    // answered all the same, and says how the note ended.
+    conn.send(&register_recipe_frame(6, &cap, &noted("wire-note")))
+        .await
+        .unwrap();
+    let noted_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    fake.answer_next_exec(Ok(proxenos_sandbox::ExecutionReport {
+        exit_code: Some(4),
+        termination: None,
+        stdout: Some(Vec::new()),
+        stdout_left_out: Some(0),
+        stderr: Some(b"File exists".to_vec()),
+        stderr_left_out: Some(0),
+        wall_time_elapsed: std::time::Duration::ZERO,
+        peak_memory_bytes: 0,
+    }));
+    conn.send(&launch(7, cap.clone(), noted_id)).await.unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::LaunchRecipe(r)) => assert_eq!(
+            r.agent_note_report,
+            Some(proto::AgentNoteReportProto {
+                result: "failed".into(),
+                exit_code: Some(4),
+                detail: String::new(),
+                stdout: Vec::new(),
+                stderr: b"File exists".to_vec(),
+            })
+        ),
+        other => panic!("expected LaunchRecipe, got {other:?}"),
+    }
+    assert_eq!(fake.creates.lock().unwrap().len(), 2);
 
     // Unknown capability: the launch gate is as opaque as every other.
     conn.send(&launch(5, Uuid::new_v4().to_string(), recipe_id))
@@ -327,7 +397,7 @@ async fn launch_recipe_over_the_wire() {
         .unwrap();
     let msg = expect_error(&mut conn, 5, error_codes::NOT_FOUND).await;
     assert_eq!(msg, "capability not found");
-    assert_eq!(fake.creates.lock().unwrap().len(), 1, "no second create");
+    assert_eq!(fake.creates.lock().unwrap().len(), 2, "no third create");
 
     drop(conn);
     h.shutdown().await;
@@ -827,12 +897,21 @@ async fn a_client_gone_during_the_setup_ready_wait_ends_it() {
 /// answers the request. Either way the loop's `unavailable` (request id 0)
 /// follows.
 async fn shutdown_mid_setup(setup_exit_code: i32, finish_ok: bool) -> Option<proto::ServerFrame> {
+    shutdown_mid_exec(&recipe("shutdown-launch"), setup_exit_code, finish_ok).await
+}
+
+/// Shut proxd down while the launch's first exec runs.
+async fn shutdown_mid_exec(
+    recipe: &proxenos_recipes::HarnessRecipe,
+    setup_exit_code: i32,
+    finish_ok: bool,
+) -> Option<proto::ServerFrame> {
     let fake = Arc::new(FakeSandboxRegistry::new(setup_exit_code));
     let h = Harness::start_with_seams(recipe_seams(Some(fake.clone()))).await;
     let mut conn = h.connect().await;
     open_session(&mut conn).await;
     let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
-    conn.send(&register_frame(3, &cap, "shutdown-launch"))
+    conn.send(&register_recipe_frame(3, &cap, recipe))
         .await
         .unwrap();
     let recipe_id = match recv_frame(&mut conn).await.body {
@@ -889,6 +968,14 @@ async fn a_shutdown_mid_setup_stops_it_and_answers_only_unavailable() {
     assert!(shutdown_mid_setup(0, false).await.is_none());
 }
 
+/// The same for the note to the agent (`future/0214`): a stop is no failed note,
+/// so it ends the launch.
+#[tokio::test]
+async fn a_shutdown_mid_note_stops_it_and_answers_only_unavailable() {
+    let noted = noted("shutdown-note");
+    assert!(shutdown_mid_exec(&noted, 0, false).await.is_none());
+}
+
 /// owed/release-readiness/t13/03: a launch whose setup finished during
 /// shutdown is answered, so a retry never launches twice.
 #[tokio::test]
@@ -911,7 +998,7 @@ async fn a_shutdown_mid_setup_still_answers_a_setup_that_failed() {
     match answer.body {
         Some(proto::server_frame::Body::Error(e)) => {
             assert!(
-                e.message.contains("setup command failed in sandbox"),
+                e.message.contains("is still running: destroy it before"),
                 "{e:?}"
             );
         }

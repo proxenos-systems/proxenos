@@ -119,6 +119,7 @@ use std::collections::{HashMap, HashSet};
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use prost::Message;
+use sha2::{Digest, Sha256};
 
 mod connect_token;
 mod envelope;
@@ -656,7 +657,6 @@ pub const CONFIRMATION_WORDS: [&str; 256] = [
 /// spelling would silently differ from the canonical form's — exactly the
 /// confusion this rendering exists to prevent.
 pub fn confirmation_words(device_uuid: &str) -> Option<String> {
-    use sha2::{Digest, Sha256};
     if !is_canonical_device_uuid(device_uuid) {
         return None;
     }
@@ -715,7 +715,6 @@ pub fn key_binding_confirmation_words(
     endpoint_id: &[u8; 32],
     capability_pubkey: &[u8; 32],
 ) -> String {
-    use sha2::{Digest, Sha256};
     let mut pair = Vec::with_capacity(64);
     pair.extend_from_slice(endpoint_id);
     pair.extend_from_slice(capability_pubkey);
@@ -1962,7 +1961,11 @@ fn to_id32(v: &[u8]) -> Option<[u8; 32]> {
 /// deny-all until the first snapshot installs.
 #[derive(Clone, Default, Debug)]
 pub struct AuthorizedSet {
-    ids: HashSet<[u8; 32]>,
+    /// Each member's `EndpointId`, with the last second its certificate is good
+    /// for ([`MemberRecord::not_after_unix`]). A gate asks for the membership of
+    /// every connection it judges, and this map answers without a walk over
+    /// `members`.
+    ids: HashMap<[u8; 32], u64>,
     /// Per-member cert facts the envelope verifier resolves against
     /// (byzantion/3.1): device UUID → the cert-bound `EndpointId` + the tag-9
     /// capability key. Retained from the same decode pass that builds `ids`
@@ -1980,6 +1983,31 @@ pub struct AuthorizedSet {
     /// The `not_after_unix` of every cert this build dropped for the
     /// remaining-life ceiling — see [`Self::ceiling_heal_due`].
     ceiling_dropped_not_after: Vec<u64>,
+    /// See [`Self::hashes`].
+    hashes: Option<SnapshotHashes>,
+}
+
+/// What a seat calls its member list by when it compares it with another seat's
+/// ([`AuthorizedSet::hashes`]). Both are SHA-256.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SnapshotHashes {
+    /// Of the root's public key (SEC1) that signed the list.
+    pub root: [u8; 32],
+    /// Of the signed payload, without its wrapper: anybody can change the wrapper and
+    /// leave the signature good.
+    pub payload: [u8; 32],
+}
+
+impl SnapshotHashes {
+    /// [`Self::root`] of this public key.
+    pub fn root_of(root_public_sec1: &[u8]) -> [u8; 32] {
+        Sha256::digest(root_public_sec1).into()
+    }
+
+    /// [`Self::payload`] of this list. It says nothing of the signature.
+    pub fn payload_of(snapshot: &SignedSnapshot) -> [u8; 32] {
+        Sha256::digest(&snapshot.payload).into()
+    }
 }
 
 /// One authorized member's cert-derived facts (see [`AuthorizedSet::members`]).
@@ -1993,12 +2021,27 @@ pub(crate) struct MemberRecord {
     pub(crate) not_after_unix: u64,
 }
 
-/// The root's signature over a snapshot, and nothing more: the payload
-/// decodes, its version is v3, its authority claim is `root_public_sec1`, and
-/// the root's signature verifies over the RECEIVED payload bytes. No member
-/// certificate, revocation list or binding rule is checked, and no clock is
-/// read. Returns the decoded payload, so a caller can compare its epoch only
-/// after the root has signed it.
+/// What [`verify_snapshot_root_signature`] reads of a [`SnapshotPayload`] ahead of
+/// the signature: the same tags and types, and no other field. prost steps over the
+/// rest without decoding it.
+#[derive(Clone, PartialEq, Message)]
+struct SnapshotHead {
+    #[prost(uint32, tag = "1")]
+    format_version: u32,
+    #[prost(bytes = "vec", tag = "3")]
+    authority_key_sec1: Vec<u8>,
+}
+
+/// The root's signature over a snapshot, and nothing more. Asked in this order:
+/// the payload's version is v3, its authority claim is `root_public_sec1`, the
+/// root's signature verifies over the RECEIVED payload bytes, and the payload
+/// decodes. No member certificate, revocation list or binding rule is checked,
+/// and no clock is read. Returns the decoded payload, so a caller can compare its
+/// epoch only after the root has signed it.
+///
+/// [`CertError::BadPayload`] says that the payload's own fields cannot be told
+/// apart (one runs past the end, say), that its version or its authority is of
+/// another type, or that a payload with a good signature does not decode.
 ///
 /// [`AuthorizedSet::from_snapshot`] runs exactly this first, so the two can
 /// never disagree on what a root-signed snapshot is. The relay's snapshot
@@ -2008,15 +2051,15 @@ pub fn verify_snapshot_root_signature(
     snapshot: &SignedSnapshot,
     root_public_sec1: &[u8],
 ) -> Result<SnapshotPayload, CertError> {
-    let payload =
-        SnapshotPayload::decode(snapshot.payload.as_slice()).map_err(|_| CertError::BadPayload)?;
+    let head =
+        SnapshotHead::decode(snapshot.payload.as_slice()).map_err(|_| CertError::BadPayload)?;
     // Version gate BEFORE the signature check — a v1 snapshot refuses
     // loudly BY NAME (see the same ordering note in [`verify_cert`]).
-    if payload.format_version != SNAPSHOT_FORMAT_VERSION {
+    if head.format_version != SNAPSHOT_FORMAT_VERSION {
         return Err(CertError::UnsupportedSnapshotFormatVersion);
     }
     let anchor = parse_root(root_public_sec1)?;
-    if payload.authority_key_sec1.as_slice() != root_public_sec1 {
+    if head.authority_key_sec1.as_slice() != root_public_sec1 {
         return Err(CertError::SnapshotAuthorityMismatch);
     }
     verify_sig(
@@ -2024,7 +2067,7 @@ pub fn verify_snapshot_root_signature(
         &labeled(SNAPSHOT_DOMAIN_LABEL_V3, &snapshot.payload),
         &snapshot.root_sig,
     )?;
-    Ok(payload)
+    SnapshotPayload::decode(snapshot.payload.as_slice()).map_err(|_| CertError::BadPayload)
 }
 
 impl AuthorizedSet {
@@ -2074,7 +2117,8 @@ impl AuthorizedSet {
             let rev = verify_revocation(list, root_public_sec1)?;
             revoked_devices.extend(rev.revoked_device_uuids);
         }
-        let mut ids = HashSet::new();
+        let mut ids = HashMap::new();
+        let mut capability_keys: HashSet<Vec<u8>> = HashSet::new();
         let mut members: HashMap<String, MemberRecord> = HashMap::new();
         let mut ceiling_dropped_not_after = Vec::new();
         for cert in &payload.certs {
@@ -2149,32 +2193,30 @@ impl AuthorizedSet {
             // collision is the signer's bug and failing to the
             // previous epoch is the safe state. An EMPTY capability
             // slot means "no key" and never collides.
-            if let Some(holder) = members
-                .iter()
-                .find(|(_, m)| m.endpoint_id == id)
-                .map(|(uuid, _)| uuid)
-            {
+            // The holder is looked for only to name it in the refusal.
+            let holder_of = |held: &dyn Fn(&MemberRecord) -> bool| {
+                let holder = members.iter().find(|(_, m)| held(m));
+                holder.map_or("", |(uuid, _)| uuid.as_str())
+            };
+            if ids.contains_key(&id) {
                 tracing::error!(
                     device_uuid = %cert_payload.device_uuid,
-                    bound_to = %holder,
+                    bound_to = %holder_of(&|m| m.endpoint_id == id),
                     "snapshot refused: one EndpointId under two device_uuids"
                 );
                 return Err(CertError::DuplicateEndpointBinding);
             }
             if !cert_payload.capability_pubkey.is_empty()
-                && let Some(holder) = members
-                    .iter()
-                    .find(|(_, m)| m.capability_pubkey == cert_payload.capability_pubkey)
-                    .map(|(uuid, _)| uuid)
+                && !capability_keys.insert(cert_payload.capability_pubkey.clone())
             {
                 tracing::error!(
                     device_uuid = %cert_payload.device_uuid,
-                    bound_to = %holder,
+                    bound_to = %holder_of(&|m| m.capability_pubkey == cert_payload.capability_pubkey),
                     "snapshot refused: one capability key under two device_uuids"
                 );
                 return Err(CertError::DuplicateCapabilityBinding);
             }
-            ids.insert(id);
+            ids.insert(id, cert_payload.not_after_unix);
             members.insert(
                 cert_payload.device_uuid,
                 MemberRecord {
@@ -2190,6 +2232,10 @@ impl AuthorizedSet {
             epoch: payload.epoch,
             relay_entries: parse_relay_entries(&payload.relays),
             ceiling_dropped_not_after,
+            hashes: Some(SnapshotHashes {
+                root: SnapshotHashes::root_of(root_public_sec1),
+                payload: SnapshotHashes::payload_of(snapshot),
+            }),
         })
     }
 
@@ -2296,7 +2342,7 @@ impl AuthorizedSet {
 
     /// Whether `id` presented a valid, in-window cert for an unrevoked device.
     pub fn contains(&self, id: &[u8; 32]) -> bool {
-        self.ids.contains(id)
+        self.ids.contains_key(id)
     }
 
     /// Whether `id` is a member AT `now_unix`: in the set, and the cert that
@@ -2312,11 +2358,9 @@ impl AuthorizedSet {
     /// ahead drops a member early by its skew; a clock stepped backwards
     /// re-admits until it passes the instant again.
     pub fn contains_at(&self, id: &[u8; 32], now_unix: u64) -> bool {
-        self.ids.contains(id)
-            && self
-                .members
-                .values()
-                .any(|m| &m.endpoint_id == id && now_unix <= m.not_after_unix)
+        self.ids
+            .get(id)
+            .is_some_and(|&not_after| now_unix <= not_after)
     }
 
     /// Whether `endpoint_id` is a *keyless member*: a member whose installed
@@ -2329,6 +2373,16 @@ impl AuthorizedSet {
         self.members
             .values()
             .any(|m| &m.endpoint_id == endpoint_id && m.capability_pubkey.is_empty())
+    }
+
+    /// The capability public key of the member that `endpoint_id` binds, empty for a
+    /// keyless one; `None` for no member. For a caller that has judged a proof and must
+    /// see, when it acts on it, whether the member still has that key (`future/0102`).
+    pub fn capability_pubkey_of(&self, endpoint_id: &[u8; 32]) -> Option<&[u8]> {
+        self.members
+            .values()
+            .find(|m| &m.endpoint_id == endpoint_id)
+            .map(|m| m.capability_pubkey.as_slice())
     }
 
     /// Number of authorized endpoints.
@@ -2348,6 +2402,12 @@ impl AuthorizedSet {
         self.epoch
     }
 
+    /// The hashes of the root and of the list this set was built from; `None` for the
+    /// default empty set, which no list made.
+    pub fn hashes(&self) -> Option<SnapshotHashes> {
+        self.hashes
+    }
+
     /// Iterate the authorized member `EndpointId`s (unordered).
     ///
     /// Read-only enumeration of the already-verified set — every trust
@@ -2356,7 +2416,7 @@ impl AuthorizedSet {
     /// (drop non-members on epoch advance) and the daemon's
     /// once-per-peer-per-epoch removal diff (`mesh.peer_removed`).
     pub fn member_ids(&self) -> impl Iterator<Item = &[u8; 32]> {
-        self.ids.iter()
+        self.ids.keys()
     }
 }
 
@@ -2694,11 +2754,12 @@ mod tests {
             );
         }
         let set = AuthorizedSet {
-            ids: HashSet::from([shared]),
+            ids: HashMap::from([(shared, 0)]),
             members,
             epoch: 1,
             relay_entries: Vec::new(),
             ceiling_dropped_not_after: Vec::new(),
+            hashes: None,
         };
 
         assert_eq!(
@@ -3285,6 +3346,21 @@ mod tests {
             replay.epoch() <= installed.epoch(),
             "replay must not supersede"
         );
+    }
+
+    #[test]
+    fn a_set_carries_the_hashes_of_its_root_and_of_the_signed_list() {
+        let root = MeshRoot::generate();
+        let pk = root.root_public_sec1();
+        let member = [([12u8; 32], "00000000-0000-4000-8000-0000000000ac")];
+        let list = snapshot_for(&root, 1, &member, &[]);
+        let set = AuthorizedSet::from_snapshot(&list, &pk, NOW, POLICY).unwrap();
+        let hashes = SnapshotHashes {
+            root: Sha256::digest(&pk).into(),
+            payload: Sha256::digest(&list.payload).into(),
+        };
+        assert_eq!(set.hashes(), Some(hashes));
+        assert_eq!(AuthorizedSet::default().hashes(), None);
     }
 
     #[test]

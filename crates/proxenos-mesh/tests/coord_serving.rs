@@ -112,6 +112,10 @@ impl proxenos_ipc::MembershipView for MembershipOnly {
         self.0.contains(id)
     }
 
+    fn is_member(&self, id: &proxenos_ipc::MeshId) -> bool {
+        self.admits(id)
+    }
+
     fn relayed_meshes(&self, _: &proxenos_ipc::MeshId) -> Vec<[u8; 32]> {
         Vec::new()
     }
@@ -199,6 +203,7 @@ async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat 
         root_pub_path,
         snapshot_path: snapshot_path.clone(),
         kept_list: None,
+        root_sha256: None,
         transport_key_path: dir.join("mesh/transport.key"),
         capability_key_path: dir.join("mesh/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -224,6 +229,7 @@ async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat 
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: spec.serve_coordinator,
         authorized: None,

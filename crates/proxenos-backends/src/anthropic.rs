@@ -48,11 +48,11 @@ use std::time::Duration;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The pinned `anthropic-version` header value (the documented stable version).
-const ANTHROPIC_VERSION: &str = "2023-06-01";
+pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 /// The max page size the API accepts. Requested so the full catalog returns in
 /// one round-trip; the `after_id` loop still handles a real continuation.
-const PAGE_LIMIT: &str = "1000";
+pub(crate) const PAGE_LIMIT: &str = "1000";
 
 /// The logical endpoint label used in error/audit context (never the secret).
 const MODELS_ENDPOINT: &str = "/v1/models";
@@ -66,15 +66,15 @@ const MAX_PAGES: usize = 32;
 
 /// Adapter for an Anthropic native-API backend.
 pub struct AnthropicAdapter {
-    http: reqwest::Client,
+    http: crate::HostedClients,
 }
 
 impl AnthropicAdapter {
-    /// Construct an adapter with a timeout-bounded, redirect-refusing HTTP
-    /// client (`crate::probe_client`). Fails only if the
+    /// Construct an adapter with timeout-bounded, redirect-refusing HTTP
+    /// clients (`crate::HostedClients`). Fails only if the
     /// HTTP/TLS backend cannot be initialized (surfaced at daemon startup).
     pub fn new() -> Result<Self, AdapterError> {
-        let http = crate::probe_client(PROBE_TIMEOUT)?;
+        let http = crate::HostedClients::new(PROBE_TIMEOUT)?;
         Ok(Self { http })
     }
 
@@ -98,6 +98,7 @@ impl AnthropicAdapter {
         }
         let resp = self
             .http
+            .for_url(models_url)
             .get(models_url)
             .header("x-api-key", key)
             .header("anthropic-version", ANTHROPIC_VERSION)

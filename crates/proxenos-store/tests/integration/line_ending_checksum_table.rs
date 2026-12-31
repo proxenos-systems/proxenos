@@ -61,7 +61,7 @@ async fn any_other_checksum_refuses_and_writes_nothing() {
 
     let mut flipped = lf_stamp(target);
     flipped[0] ^= 1;
-    let lf = target.sql.replace('\r', "");
+    let lf = target.sql.as_str().replace('\r', "");
     let cases: Vec<(&str, Vec<u8>)> = vec![
         ("one flipped byte", flipped),
         ("the next migration's CRLF stamp", crlf_stamp(next)),
@@ -134,10 +134,10 @@ async fn a_store_refused_for_another_reason_is_not_written() {
     stamp(tmp.path(), &[(first.version, crlf_stamp(first))]).await;
     execute(
         tmp.path(),
-        &format!(
+        sqlx::AssertSqlSafe(format!(
             "UPDATE _sqlx_migrations SET success = 0 WHERE version = {}",
             last.version
-        ),
+        )),
     )
     .await;
     let before = recorded(tmp.path()).await;

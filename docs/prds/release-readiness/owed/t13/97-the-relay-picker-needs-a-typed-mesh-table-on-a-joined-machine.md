@@ -32,6 +32,10 @@ Under C1 the first build keeps the app writer and its refusal, and changes the p
   mesh enabled after a leave, and once its root is gone the daemon will not start.
 - The pane's corrected copy goes to the operator before it ships.
 
+**Update (2026-12-29, #1172):** the join's settings file and the pane's new text have merged. On a machine with no
+`[mesh]` table the pane now says that relays can't be chosen there, that a machine set up by `proxd join` uses all of its
+mesh's relays, and that a person can add the table by hand. The limit stands.
+
 ## What is owed
 
 A plan with its Warrant, as UX work, for a relay selection that a joined machine can make

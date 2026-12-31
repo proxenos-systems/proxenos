@@ -492,6 +492,125 @@ async fn an_openrouter_error_envelope_never_deletes_the_operators_pools() {
     );
 }
 
+/// A cut list from an OpenAI-compatible provider. The adapter follows no pages,
+/// so a list that says it has more would make the reconcile remove every pool
+/// that the first page does not name.
+#[tokio::test]
+async fn a_cut_openai_compatible_list_never_deletes_the_operators_pools() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(json_200(
+            r#"{"data":[{"id":"vendor/a"},{"id":"vendor/b"}],"has_more":false}"#,
+        ))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(json_200(r#"{"data":[{"id":"vendor/a"}],"has_more":true}"#))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+
+    let passes = hosted_reconcile_passes(
+        &server.uri(),
+        BackendKind::OpenAiCompatible,
+        "openrouter",
+        2,
+    )
+    .await;
+    assert_eq!(
+        passes[0].0.pools_upserted, 2,
+        "`has_more: false` is a whole list"
+    );
+
+    let (report, pools) = &passes[1];
+    assert_eq!(
+        *pools, 2,
+        "the pool that the cut list left out must survive"
+    );
+    assert_eq!(report.backends_unreachable, 1, "a cut list is a fault");
+    assert_eq!(report.pools_upserted, 0);
+}
+
+/// Most providers send no `has_more`, and one may send `null`: both lists are
+/// whole, and a model that they no longer name goes, as before.
+#[tokio::test]
+async fn a_list_without_has_more_or_with_null_is_whole() {
+    for second in [
+        r#"{"data":[{"id":"vendor/a"}]}"#,
+        r#"{"data":[{"id":"vendor/a"}],"has_more":null}"#,
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(json_200(
+                r#"{"data":[{"id":"vendor/a"},{"id":"vendor/b"}]}"#,
+            ))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(json_200(second))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+
+        let passes = hosted_reconcile_passes(
+            &server.uri(),
+            BackendKind::OpenAiCompatible,
+            "openrouter",
+            2,
+        )
+        .await;
+        assert_eq!(passes[0].1, 2);
+        assert_eq!(passes[1].0.backends_reachable, 1, "{second}");
+        assert_eq!(passes[1].1, 1, "{second}");
+    }
+}
+
+/// A `has_more` that is no boolean leaves open whether the list is whole, so it
+/// is a fault as well, and every pool stays.
+#[tokio::test]
+async fn a_has_more_that_is_no_boolean_removes_no_pool() {
+    for second in [
+        r#"{"data":[{"id":"vendor/a"}],"has_more":0}"#,
+        r#"{"data":[{"id":"vendor/a"}],"has_more":"false"}"#,
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(json_200(
+                r#"{"data":[{"id":"vendor/a"},{"id":"vendor/b"}]}"#,
+            ))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(json_200(second))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+
+        let passes = hosted_reconcile_passes(
+            &server.uri(),
+            BackendKind::OpenAiCompatible,
+            "openrouter",
+            2,
+        )
+        .await;
+        assert_eq!(passes[0].1, 2);
+        assert_eq!(passes[1].0.backends_unreachable, 1, "{second}");
+        assert_eq!(passes[1].1, 2, "{second}");
+    }
+}
+
 // =============================================================================
 // Redirect policy (repo-correctness hardening, R4)
 // =============================================================================

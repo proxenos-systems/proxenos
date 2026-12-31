@@ -20,6 +20,8 @@ A wasmtime instance is not a place where a process-tree lives: no fork/exec, no 
 
 **When built: share the management plane, not the process trait.** A component execution context is still a registered, owner-scoped, capability-gated, audited object (registry row, `SandboxLifecycle`-family caps, `sandbox.*`-family audit kinds, the reserved IPC tags 46–49). Its execution surface is its own: **instantiate + invoke over curated host imports, metered by fuel and epoch budgets.**
 
+**Before it ships,** a recipe must be able to name the kinds of sandbox it allows, so that an edit cannot quietly move one from a virtual machine to a component ([`0268`](./0268-key-per-sandbox-names-by-a-stable-recipe-id.md), §Scope added 2026-10-18).
+
 ## Two consumer shapes, one core
 
 1. **Invocation-shaped plugins** (4.6's original vision): routing scorers, recipe hooks, inference-path request/response filters, context redaction/transforms. Per-call fuel budgets, microsecond instantiation, deny-by-default imports. The reason container-per-call can never substitute: proxd needs per-invocation visibility and the latency floor of a container (~100 ms) or an AVF VM (~5–7 s handshake, measured at 4.7) is wrong by orders of magnitude.

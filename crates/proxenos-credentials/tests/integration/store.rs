@@ -803,9 +803,9 @@ async fn malformed_credential_uuid_columns_report_their_own_context() {
             .execute(&mut *conn)
             .await
             .unwrap();
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE credentials SET {column} = 'not-a-uuid' WHERE id = ?"
-        ))
+        )))
         .bind(id.0.to_string())
         .execute(&mut *conn)
         .await
@@ -881,9 +881,9 @@ async fn malformed_handle_uuid_columns_report_their_own_context() {
             .execute(&mut *conn)
             .await
             .unwrap();
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE credential_handles SET {column} = 'not-a-uuid' WHERE id = ?"
-        ))
+        )))
         .bind(handle_id.0.to_string())
         .execute(&mut *conn)
         .await

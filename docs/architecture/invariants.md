@@ -31,7 +31,7 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
 - **Migrations are append-only.** Migrations under
   `crates/proxenos-store/migrations/` are append-only. Never edit a committed
   migration. Add a new one.
-- **A migration's recorded checksum never depends on line endings.** sqlx 0.8
+- **A migration's recorded checksum never depends on line endings.** sqlx
   records each applied migration's checksum as the SHA-384 of the embedded SQL
   bytes and compares it exactly on every open. Before this rule, the hosted
   Windows runner (autocrlf) embedded CRLF SQL, and the 0.29.0 Windows bundle's
@@ -89,13 +89,15 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator, publish, reevaluate, kept}` append-only (`publish`
+  `source ∈ {file, coordinator, publish, reevaluate, kept, peer}` append-only (`publish`
   joined at byzantion/5.4 — an inbound coord publish that installs is the
   seat's own trust-state transition, the SAME kinds; `reevaluate` joined at
   release-readiness T8.3: the seat's same-epoch ceiling heal, on installed
   rows; on rejected rows since T8 D2(b): a refused re-evaluate, at most one
   per epoch; `kept` joined at release-readiness t13/215: the seat's own kept
-  list, offered at start, on installed and rejected rows); payload growth is append-only
+  list, offered at start, on installed and rejected rows; `peer` joined at
+  `future/0102`: a list that another member handed over, on installed and
+  rejected rows); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -119,9 +121,11 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   append-only from birth (the nineteen `GrantError::reason()` strings +
   `decode` + `rollback_refused`, then `custody_refused` + `read_failed`
   for a polled file that is there but was never read, gortyn/phase-8's
-  Astra round) and its two sequence fields are populated
-  ONLY on `rollback_refused`, the one arm where the candidate is
-  authenticated; `grant.set_installed` carries the pinned
+  Astra round, then `same_seq_other_content` for another root-signed set at
+  the installed one's sequence, `future/0102`) and its two sequence fields
+  are populated ONLY on `rollback_refused` and `same_seq_other_content`, the
+  two arms where the candidate is authenticated; `grant.set_installed`
+  carries the pinned
   `authority_key_hex` it verified against and the `revoked_grant_ids` the
   install omitted — revocation is BY OMISSION, so the diff is the
   `mesh.peer_removed` obligation discharged as a field, keeping one signed
@@ -284,17 +288,20 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
     entry carrying `OI` and `CI` with `NO_PROPAGATE` clear.
   - An existing directory out of custody is refused. Only an EMPTY one the
     account, SYSTEM or Administrators could have made is adopted.
-  - `state.db`, its `-wal`, `-shm` and `-journal`, and `config.toml` are
-    judged by the file rule before SQLite or the config layer uses them.
+  - `state.db`, its `-wal`, `-shm` and `-journal`, `config.toml` and the join's
+    settings file are judged by the file rule before SQLite or the config layer
+    uses them.
     Under the file rule, the owner is the account, SYSTEM or Administrators,
     and allow entries name only the account and SYSTEM.
-  - `config.toml`, the mesh root, the snapshot, the kept member list, the
+  - `config.toml`, the join's settings file, the mesh root, the snapshot, the
+    kept member list, the
     grant set, the kept grant set and `ssh\host-pins` are judged on the handle
     they are read through. The six mesh and ssh files' containing directory
     takes the file rule too (the kept list's and the kept set's is always the
     state directory's `mesh` folder),
     and for an absent one so does its first existing ancestor; `config.toml`'s
-    directory is the state directory, which `Store::open` then judges by the
+    and the join file's directory is the state directory, which `Store::open`
+    then judges by the
     directory rule.
   - Only NotFound is absent. In the store's check, a file that the first
     look found may be taken as absent afterwards only if it is `-wal` or
@@ -767,9 +774,20 @@ See also `docs/architecture/capabilities.md`,
   for the issuance, and
   `agent_forward_create_checks_the_tag_29_capability_against_its_own_target`
   for the raw create, where a capability minted for K1 behind a spec naming K2
-  refuses). The `ExecCommandProto` / `ExecutionReportProto` tags in
-  `proto/sandbox.proto` are likewise append-only. Message-field tags are
-  append-only as well (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`,
+  refuses), and `future/0102` the `keryx = 30` unit variant (`Keryx`: it opens
+  `proxenos/keryx/1`, the protocol over which seats hand each other the member
+  list and the grant set, and nothing else; a kind of its own because the
+  envelope that carries it is valid from 24 hours before to 24 hours after the
+  clock of the seat that made it, so it must be worth nothing at every other door
+  that takes an envelope; proxd mints it for itself, and no local door asks for
+  it; never template-seeded, so the owner set stays 8; pinned by
+  `keryx_encodes_at_oneof_tag_30` for the tag,
+  `keryx_covers_only_itself_and_only_itself_covers_it` for the lattice,
+  `clause_5_keryx_opens_no_stoa_op` for the stoa door and
+  `keryx_is_never_template_seeded` for the seed). The `ExecCommandProto` /
+  `ExecutionReportProto` tags in `proto/sandbox.proto` are likewise append-only.
+  Message-field tags are append-only as well (e.g.
+  `SandboxCreateRequest.network_policy_capability_id = 4`,
   v1.0/3.7; gortyn/3.2's `MountProto.agent_socket = 5` — the
   `AgentSocketMountProto { capability_id }` directive, mount tags 1–4 frozen —
   release-readiness harness image's `MountProto.harness_image = 6`
@@ -2697,7 +2715,14 @@ See also `docs/architecture/sandboxing.md`,
   capability's owner and the launching session; a revocation is unrecorded only
   under an audit-store fault, which the ERROR log names, `future/0156`). A failed setup
   leaves the created sandbox + an error carrying its id —
-  evidence over tidiness.
+  evidence over tidiness. A failed note to the agent (`agent_note`, `future/0214`) does not
+  fail a launch: the launch goes on, and `recipe.launched` says how the note ended, with an
+  append-only word and the exit code, never with the command's output. The launch still ends
+  if the sandbox has ended, its control channel is lost, the exec capability no longer holds,
+  the caller is gone or proxd stops. The text reaches the command as a variable of that one
+  exec and is in no sandbox's spec or row. (Pinned by
+  `a_note_that_fails_never_fails_the_launch` and
+  `a_note_runs_after_the_setup_with_its_text_in_that_execs_env`.)
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
   `a_failed_create_revokes_the_launchs_pre_issues`,
   `a_failed_create_revokes_every_kind_of_pre_issue`,
@@ -2825,7 +2850,7 @@ See also `docs/architecture/sandboxing.md`,
   `-pi-enumerate`, `-exact-github`) and their reseed primitive were REMOVED by operator ruling
   (2026-10-12, release-readiness F3): a reseed targets today's builder, so any later
   widening of the default would reach upgrading installs silently. An install that
-  ran any build from 0.27.1 through 0.29.x already holds today's seeded rows. One that
+  ran any build from 0.27.1 through 0.29.x already holds the rows as 0.29.x seeded them. One that
   never did keeps its older rows: from before 0.20.0 the seeds stay at the container
   tier (such a row names a kind that does not exist and does not launch, ADR 0039), from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
   keep `*.github.com`; only the glob is named at startup (proxd's wildcard WARN). For
@@ -2845,7 +2870,10 @@ See also `docs/architecture/sandboxing.md`,
 - **The recipe endpoint target is operator-set and forward-compatible.** v1 recipes point
   `endpoint_config` at the backend directly (policy-bounded, not brokered); v1.0/phase-7
   flips the target to the daemon's inference endpoint with no recipe-schema change. The
-  injected env var set per `api_flavor` (the design-notes table) is the stable contract.
+  injected env var set per `api_flavor` (the design-notes table) is the stable contract; a
+  keyless Anthropic-flavor launch through `proxenos://broker` also gets
+  `ANTHROPIC_AUTH_TOKEN` with the keyless placeholder, unless `extra_env` or a credential
+  sets it.
 - **The flavor's API-key env var is the credential slot; env precedence per name is fixed**
   (v1.0/5.4). A `credential_handles` entry REPLACES the keyless placeholder (and any
   colliding `extra_env` literal) as the key var's sole source — after resolution the
@@ -2855,7 +2883,8 @@ See also `docs/architecture/sandboxing.md`,
   is a validation error. An `extra_env` literal can never carry a key past the placeholder
   — real keys go through the broker, and of those a recipe row (and a `recipe get` dump)
   holds only the credential's id. Text that the owner types into `extra_env`,
-  `setup_command`, `entrypoint` or the endpoint address is stored and shown as typed.
+  `setup_command`, `agent_note`, `entrypoint` or the endpoint address is stored and shown as
+  typed.
   proxd writes no literal environment variable into a sandbox's row, neither its name nor
   its value.
   (Pinned by the `launch.rs` four-corner precedence tests + the kernel
@@ -3402,10 +3431,13 @@ Capabilities above; this section covers the app + the distribution build.)
   change and every other element is exactly where it was. The narrow exception
   is genuinely additive growth the user is watching (appending rows to a
   streaming list); spontaneous appear/disappear jolts are not.
-- **The daemon launch-defaults config file is the ONE sanctioned
-  daemon-behaviour addition outside 8.1/8.2 (v1.0/8.6).** `<state_dir>/config.toml`
+- **The daemon's launch defaults come from two files and no third: the config
+  file, which is the ONE sanctioned daemon-behaviour addition outside 8.1/8.2
+  (v1.0/8.6), and, under it, the join's own settings file (join-ceremony).**
+  `<state_dir>/config.toml`
   (beside `node-name`/`socket-path`/`state.db` — NOT a home dotfile, so it honours
-  `--state-dir`). Precedence is **flag ▸ env ▸ file ▸ default** (clap
+  `--state-dir`). Precedence is **flag ▸ env ▸ file ▸ join file ▸ default**
+  (clap
   `ArgMatches::value_source`: a `CommandLine`/`EnvVariable` source wins; a
   `DefaultValue` or unset `Option` lets the file supply it) — so the dev loop
   (flags + `PROXENOS_*` env) is byte-for-byte unchanged. Contents = launch
@@ -3416,7 +3448,8 @@ Capabilities above; this section covers the app + the distribution build.)
   `ssh_agent_forward_seat` (gortyn/4.4), `pool_probe_interval_secs`,
   `route_policy`, `log_level`, `backend`, `firecracker_binary` (byzantion/8.1,
   file ▸ env, no flag); and three file-only tables, `[mesh]` (presence IS
-  enablement), `[grants]` (presence is not) and `[approval]` (gortyn/phase-6:
+  enablement, as the join file's is, below), `[grants]` (presence is not) and
+  `[approval]` (gortyn/phase-6:
   `timeout_secs`, one of {15, 30, 60, 90}, default 30, any other value
   refusing with the set named; parsed on every platform; O7 dropped
   `steal_focus`; gortyn/phase-7: `prefer_factor`, one kind name, file-only,
@@ -3427,8 +3460,8 @@ Capabilities above; this section covers the app + the distribution build.)
   header lands inside that table and refuses.
   `ssh_agent_forward_seat` names the key-holding seat the HOST agent door
   forwards to and GRANTS NOTHING: unset ⇒ no door exists (on Unix a leftover
-  socket is unlinked); set ⇒ startup refuses on a non-canonical uuid, without
-  `[mesh]`, when it names THIS seat, and, on Unix, when the daemon's runtime
+  socket is unlinked); set ⇒ startup refuses on a non-canonical uuid, with the
+  mesh off, when it names THIS seat, and, on Unix, when the daemon's runtime
   directory is not a private real directory of its uid (the door binds beside
   the IPC socket), or when that runtime directory is lexically at or under
   `--state-dir`. Both directory refusals precede the store opening and sandbox
@@ -3489,20 +3522,73 @@ Capabilities above; this section covers the app + the distribution build.)
   never touches another key). All are launch-defaults semantics — "applies at daemon restart" is
   stated in the UI, and the daemon gains no write RPC and no config re-read
   (`future/0045` records the live-reload upgrade + its triggers). No new
-  authority, no audit kind. Join, leave and daemon startup share exclusion
+  authority, no audit kind. **The join's own settings file**
+  (`<state_dir>/join.toml`, a fixed path beside the config file) is the ONE
+  other source of launch defaults, and it sits UNDER the config file: flag ▸ env
+  ▸ `config.toml` ▸ the join file ▸ default. Only the join step writes it,
+  replacing it whole, and only the leave step deletes it; both are subcommands
+  of `proxd` that a person runs on the machine as the daemon's account, never
+  the running daemon and never the app. It holds at most ONE `[coordinator]`
+  (`endpoint_id`, `relay_url`) and at most ONE `[entitlement]` pair (`url` with
+  `managed_suffixes`, always both), and `root_sha256`, the SHA-256 of the root
+  key it was written for, and nothing else; an unknown key refuses startup. Its
+  presence IS enablement, as the `[mesh]` table's is: the mesh is on when either
+  exists, and the pinned root is then required as before. What a person typed
+  wins. A `[mesh.entitlement]` table that sets `url` or `managed_suffixes`
+  supplies the whole pair; the pair is never split across the two files. A
+  `[[mesh.coordinators]]` entry wins over the join's for the same `endpoint_id`,
+  and other typed entries are used beside it. The join step writes the file
+  LAST, after the root-key confirmation, the selected snapshot's verification
+  and the permitted trust files' install, and only values it has checked against
+  the snapshot that will remain installed: the coordinator's id is a member of
+  it and not this machine; its relay address is in that snapshot's signed relay
+  set; the entitlement pair is a built-in ring's, picked by that signed relay
+  address, or one the person typed to confirm. Mixed built-in rings in the
+  effective relay set, missing coordinates when effective relays exist, or
+  incomplete coordinates, a coordinator relay excluded by `relay_selection`, an
+  unlisted coordinator with a built-in ring elsewhere in the effective set, and
+  an argument pair that disagrees with the selected built-in ring refuse the
+  settings whole: no file is written. With no effective relays, no coordinates
+  and no entitlement arguments, an otherwise empty file is written, naming its
+  root, and enables the mesh. An absent file is ordinary. A file that is
+  unreadable, malformed, written for another root or (Windows) out of custody
+  refuses startup; it is never dropped. The daemon reads it once, at start, and
+  gains no write and no re-read. No new authority, no audit kind. Join, leave
+  and daemon startup share exclusion
   over the same state directory. Startup takes it before the first settings or
   trust read and any mutable state preparation, and holds it for the daemon's
   lifetime without a gap at store open. Join and leave hold it from their
   checks through their mutations. A busy refusal precedes every mutation; the
-  person stops the daemon before either command. The base join refuses ANY
-  installed root, including the same root, a kept member list and a kept grant
-  set, and writes no config keys. The commands refuse relative or non-default
+  person stops the daemon before either command. A first join refuses ANY
+  installed root, a kept member list and a kept grant set; a join on the root
+  that this machine's own finished join installed is a re-join. Neither writes
+  config keys. A same-root re-join verifies the installed and candidate
+  snapshots under one policy and refuses an older candidate before mutation. The
+  installed snapshot is the list that a daemon start would use: the newer of
+  `snapshot.bin` and the kept member list. At equal epoch it retains identical
+  signed bytes and permits settings repair; different bytes refuse. An
+  unreadable or unverifiable installed snapshot refuses; only NotFound is
+  absent. Every settings check uses the selected snapshot that will remain
+  installed, including its binding of this machine's own keys. A different root
+  still refuses. The final settings rename commits initial enablement only when
+  no typed mesh table or prior join file exists; it is not a transaction over
+  trust and settings together. If a join file exists and the selected snapshot
+  would change the installed bytes, the whole command refuses before mutation
+  and requires leave followed by a fresh join. An absent installed snapshot also
+  counts as a change while a join file exists; leave tolerates a proven-owned
+  snapshot already absent, subject to its other checks. An identical-snapshot
+  settings repair remains allowed. This refusal installs nothing. The commands
+  refuse relative or non-default
   root or snapshot paths, and the grant set's when the join places one. Leave
   removes only files proven installed by the join, config keys the join wrote,
   and the kept member list and the kept grant set, whose names are proxd's own
   (regular files only; a link or folder at either refuses the whole leave);
-  absent or ambiguous ownership evidence refuses
-  before deletion. A snapshot or grant set replaced at its recorded destination
+  absent or ambiguous ownership evidence refuses before deletion. The join's
+  record names the settings file before the join writes it, and that mark alone
+  is its evidence: leave removes the file also when it no longer reads, and
+  first of all. A settings file that no record names is never adopted, replaced
+  or deleted, and refuses the whole join or leave. A snapshot or grant set
+  replaced at its recorded destination
   stays the join's while it verifies under the recorded root; the root stays
   the join's only while its bytes are the recorded root's. A pre-existing
   operator-managed file is never adopted or deleted. The builder's ownership
@@ -3510,9 +3596,10 @@ Capabilities above; this section covers the app + the distribution build.)
   require their own explicit design before deletion ships. With no such
   evidence, the fallback is refusal and printed by-hand handling. Impl:
   `proxenos-daemon/src/config.rs`.
-- **Updater trust model: pinned pubkey, signed static manifest, downloads in
-  the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
-  the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is
+- **Updater trust model: pinned pubkey, signed update files, unsigned static
+  manifest, downloads in the Rust core (v1.0/8.6).** `tauri-plugin-updater`
+  verifies each update against the public key pinned in `tauri.conf.json`
+  (`plugins.updater`); the endpoint is
   **https-only** — release builds hard-error on a non-https endpoint, and
   `dangerousInsecureTransportProtocol` is a TEST-only build override (set by the
   build script's `UPDATER_ENDPOINT` path), NEVER the committed config. Download +
@@ -3520,7 +3607,11 @@ Capabilities above; this section covers the app + the distribution build.)
   no-remote-content. Production endpoint = GitHub Releases `latest.json` (zero-infra,
   404-soft until public). The **private updater key NEVER lands in the repo**; the
   update artifact is a gzip TAR (`tar -czf`, not a zip) of the signed+notarized
-  `.app`, signed with the updater key (`docs/build/updater.md`).
+  `.app`, signed with the updater key (`docs/build/updater.md`). The manifest itself is
+  unsigned and has no expiry, so whoever serves it can withhold an update, but cannot
+  make the app install one that the key did not sign. A release build therefore carries
+  the commit date of its tag, and when that date is more than 90 days old by the
+  computer's clock, the app says so; it never blocks.
 - **The daemon helper ships with the app — one bundle, one version.** An update
   replaces its file; the running daemon stays the old one, and the app offers to
   refresh it (§"Linux packaging", both platforms). `proxd`
@@ -3553,7 +3644,7 @@ Capabilities above; this section covers the app + the distribution build.)
   named the surface's shared gate; tag 98 is the tag-97 twin and the pane never
   consumes the tag-97 inventory) — with no new authority (Principle 17
   verbatim), polls on a fast fixed cadence (2.5 s, client-side; no daemon push
-  channel exists), and is ALWAYS in the nav — a daemon without `[mesh]` renders
+  channel exists), and is ALWAYS in the nav — a daemon with the mesh off renders
   the friendly empty state (runtime nav insertion is rejected under no-CLS).
   Its DTOs are codegen'd like every other command's.
 - **The Grants pane (gortyn/1.1) is an ordinary read surface, and it DECODES.**
@@ -3661,14 +3752,6 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   alias that moves with `current`). The pin
   stays inside `FIRECRACKER_PINNED_VERSION_LINE` (checked by tests in the
   daemon and the doctor). `/dev/kvm` stays the seat's.
-- **A release's container-tier image is built in the Firecracker guest's job
-  (2026-12-22).** `guest-image-firecracker` in `release.yml` builds
-  `proxenos-base-image.tar.zst` beside the guest, and `appimage-linux` gives both to its build
-  through `PROXENOS_PREBUILT_BASE_IMAGE` and
-  `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`, and refuses a missing or empty one; `proxd`
-  itself holds only the guest (ADR 0039). So the
-  image's package manifest reaches `source-linux-guests`, and the job that holds the
-  updater key builds no image.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
   tauri/linuxdeploy bundle the build host's `libwayland-*`/`libepoxy` as transitive
   GTK/WebKit deps; against a newer host Mesa the webkit web process aborts with
@@ -4408,15 +4491,15 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   `proxenos-ipc` — so the helper itself contains no `unsafe`.
 
 - **macOS AVF guest image is a multi-stage Debian-trixie Containerfile.**
-  `assets/macos-guest/{Containerfile,build.sh}` matches the Linux base-image's pin
-  convention (`debian:trixie-slim` by index digest — the same digest as
-  `assets/base-image/`, "same userland in both backends" per PRD line 374). The two
+  `assets/macos-guest/{Containerfile,build.sh}` pins `debian:trixie-slim` by index
+  digest, the same digest as the Firecracker and Windows guests, so that every guest
+  has the same base userland. The two
   stages: `rootfs` (production — trixie-slim + `linux-image-cloud-arm64` + the
   static-pie aarch64-musl `proxenos-agent-entrypoint` + e2fsprogs (the guest
   entrypoint formats and fscks the recipe's harness image; the Firecracker and Windows
   guests carry it the same way)) and `builder` (rootfs as the build-time tool image for
   `mkfs.ext4 -d`). Pinning by index digest is load-bearing for reproducibility — bumps to a
-  newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
+  newer trixie-slim should bump the macOS, Firecracker and Windows guests' Containerfiles in
   lockstep. A release build of a guest image (`PROXENOS_GUEST_RELEASE=1`; macOS,
   Firecracker, Windows) takes every Debian package it installs from the one date in
   `assets/guest-snapshot` and compiles the guest agent in `assets/guest-tools`; it
@@ -4942,10 +5025,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     field, a discovered value, or anything a ceremony request can
     influence. "One client" is the property; "a small number" is not.
   - **No App Transport Security exception**, so the one client cannot be
-    pointed at a plaintext or otherwise-weakened origin. (The app generates
-    its `Info.plist` from build settings, so an exception would live as
-    `INFOPLIST_KEY_NSAppTransportSecurity*` in the pbxproj — that is where
-    the check looks.)
+    pointed at a plaintext or otherwise-weakened origin. (Xcode generates the
+    app's `Info.plist` from build settings and merges the committed
+    `ios/ProxenosRoot/Info.plist` into it, so an exception would live as
+    `INFOPLIST_KEY_NSAppTransportSecurity*` in the pbxproj or as
+    `NSAppTransportSecurity` in that file: the check looks in both.)
   - **The ceremony and signing paths stay byte-unchanged**, proven from each
     path's entry (mode and blob) in the commit, the index and the work tree
     rather than asserted, apart from an exact, commit-cited transition listed
@@ -5017,7 +5101,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `--workspace` gate IS the mesh gate). The compile opt-out is
   `--no-default-features` — iroh-free by construction — kept building and its
   `[mesh]`-config refusal arm tested by the ci.yml no-mesh check; runtime
-  enablement stays config-gated (`[mesh]` table presence = mesh on). Admission is the H1
+  enablement stays file-gated (the `[mesh]` table's presence, or the join
+  file's, = mesh on). Admission is the H1
   one-way door — a peer absent from the validated, unrevoked `AuthorizedSet` is
   rejected at `after_handshake` before any application byte; a dial that a relay
   attributes to a non-member goes unanswered before the handshake: the relay's
@@ -5042,32 +5127,91 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   slots go to direct dialers whose address is not proven. Past that, a direct
   dialer proves its address (QUIC Retry) before it takes a slot. One proven
   source, an IPv4 address or an IPv6 /48, holds at most 8; a machine with several
-  sources holds more. The count is of handshakes, not connections, and each is
-  released when the accept loop sees its handshake end, however it ends, or when
-  the transport is dropped. A relayed dial has no address: it counts by the
+  sources holds more. Direct dials together hold at most 48, proven or not, so the
+  other 16 are for dials by relay, which may use all 64. A direct dial past that is
+  left unanswered, as when every slot is held. The count is of handshakes, not
+  connections, and each is released when its slot comes back (below), or when the
+  transport is dropped. A relayed dial has no address: it counts by the
   endpoint id that the relay names, and one id holds at most 32. Past that it is
   left unanswered: its dialer sends again after waits that grow from one second to
   seven, and gets in on the same dial if a slot frees in time, otherwise on its next
   one. The relay's word is not verified yet: a wrong id can cost the endpoint it
   names its share, and admits nobody. Not every
   dialer is asked for the proof: a member that dials by relay and directly at once
-  would leave a slot held until the handshake deadline each time (measured at iroh
-  1.7.0).
+  would leave a handshake that only the handshake deadline ends each time (measured
+  at iroh 1.7.0). A handshake that is not complete is given up after 10 seconds
+  there if its first message came by relay, after 30 otherwise. The 30 is the
+  longest that a dial of ours tries, the 10 is a choice. An honest dial by relay can
+  take longer on a very slow or lossy way. It then fails: a machine's standing
+  connection is dialed again by itself, a single call can return an error. Pinned by
+  `direct_dials_hold_no_more_than_their_part_of_the_slots`,
+  `a_direct_dial_past_the_direct_part_is_left_unanswered_and_the_log_says_so` and
+  `a_seat_ends_a_relayed_handshake_sooner_than_a_direct_one`.
 - **A relay's coordinator shares out its 64 handshake slots among relayed dials.**
   One endpoint id holds at most 4. On a hosted relay one mesh holds at most 16,
   whichever of its endpoints dial, and once 48 slots are held, direct dials counted
   too, a relayed dial gets one only if its mesh holds none. An endpoint that several
   meshes let in counts in the one that holds the fewest. A dial past a share is left
   unanswered, as on a seat. The numbers are choices, not measurements. Direct dials
-  have no share there: whoever runs the relay keeps the coordinator's port closed
-  (`crates/proxenos-agora/README.md`). Pinned by
+  together hold at most 48 there too, and have no share by source: whoever runs the
+  relay keeps the coordinator's port closed (`crates/proxenos-agora/README.md`). A
+  handshake that is not complete there is given up after 30 seconds, by relay too.
+  The snapshot door is on no relay and has no such part. Pinned by
   `one_endpoint_id_holds_no_more_relayed_handshakes_than_its_share`,
   `only_a_seats_endpoint_shares_out_its_handshake_slots`,
-  `one_mesh_holds_no_more_relayed_handshakes_than_its_share` and
-  `the_last_slots_go_to_meshes_that_hold_none`; that together they leave room for
-  another mesh over a real relay, by
+  `one_mesh_holds_no_more_relayed_handshakes_than_its_share`,
+  `the_last_slots_go_to_meshes_that_hold_none`,
+  `direct_dials_leave_slots_for_relayed_ones` and
+  `a_coordinator_gives_a_relayed_handshake_its_full_time`; that together they leave
+  room for another mesh over a real relay, by
   `one_endpoint_over_the_relay_cannot_hold_every_slot` and
   `one_mesh_over_the_relay_cannot_hold_every_slot`.
+- **An ended handshake keeps its slot for 3 seconds**, unless it finished under a
+  member's key or, by relay, under the very key that the relay named. This holds at
+  every mesh endpoint: a seat, a relay's coordinator and the snapshot door, which
+  knows no members, so there every handshake keeps its slot. On a hosted relay, an
+  endpoint that a slot lets in while it warms is not a member. Until the slot comes
+  back it counts in the shares above, and the connection cap of its address counts it
+  too. While all 64 slots are held a new dial is left unanswered; its dialer sends
+  again by itself until that dial ends. So the slots bound how many attempts that
+  keep their slot an endpoint takes in a given time. An endpoint that is replaced
+  does not wait for these slots. The 3 seconds are a choice. Pinned by
+  `an_ended_handshake_keeps_its_slot_for_three_seconds`,
+  `a_handshake_that_ends_late_keeps_its_slot_from_its_end`,
+  `a_finished_handshake_keeps_its_slot_only_for_a_stranger`,
+  `a_slot_comes_back_at_once_for_a_member_or_the_id_the_relay_named`,
+  `a_finished_handshake_under_the_relays_key_gives_its_place_back_at_once`,
+  `a_warming_slot_makes_nobody_a_member`,
+  `a_dial_that_finds_every_slot_held_is_left_unanswered`,
+  `failed_dials_of_one_source_use_up_its_share_and_no_others`,
+  `a_rebind_does_not_wait_for_the_slots_that_ended_handshakes_keep`,
+  `a_dropped_transport_keeps_no_ended_handshakes_slot`,
+  `the_doors_view_admits_everybody_and_knows_no_member` and
+  `a_finished_handshake_under_another_key_keeps_its_place_while_a_slot_warms`.
+- **A hosted relay replaces its coordinator's endpoint** after 450,000 arrivals, at most
+  once in 2 minutes. An arrival is a relay connection that the gate lets in, a direct dial
+  to the coordinator whose handshake finishes, is refused or fails, or a dial by relay
+  whose handshake is refused, fails or finishes under another key than its relay
+  connection's; one that the handshake deadline cuts off does not count. The relay
+  connections open at a replacement count again for the next one. The old endpoint leaves
+  the box's relay before the new one
+  binds; after two waits of 5 s the new one binds anyway, with a log line if the relay
+  still holds the old one's connection. Slots,
+  revocations and the machines' relay connections stay; a machine's connection to the
+  coordinator ends. The numbers are choices. Pinned by
+  `a_hosted_relay_replaces_by_the_named_constants`,
+  `a_replacement_is_due_at_the_count_once_the_gap_has_passed` and
+  `the_coordinator_is_replaced_at_the_count_and_serves_its_member_again`; what counts as
+  an arrival, by `hosted_arrivals_count_every_admission_and_every_end`,
+  `relay_arrivals_and_direct_handshakes_are_counted_together`,
+  `a_member_that_dials_by_relay_is_one_arrival`,
+  `handshakes_under_other_keys_over_one_relay_connection_are_counted`,
+  `a_handshake_the_deadline_ends_is_not_counted_as_resolved` and
+  `connections_open_at_a_replacement_count_for_the_next_one`; the order at the relay, by
+  `a_replacement_takes_the_old_endpoint_out_of_the_relay_first`,
+  `a_stale_connection_that_comes_back_is_not_taken_for_gone` and
+  `a_connection_whose_end_never_comes_holds_the_bind_for_two_waits_only`; that the slots
+  and the revocations stay, by `a_replacement_keeps_the_slots_and_the_revocations`.
 - **A mesh endpoint limits each connection:** at most 32 MiB that the peer has sent and
   nobody has read yet, at most 100 streams both ways at once, no one-way stream and no
   datagram, set at every bind and rebind. The relay's snapshot door has tighter limits of
@@ -5076,9 +5220,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `the_mesh_config_sets_its_limits_and_keeps_iroh_s_other_values`.
 - **A seat limits how many connections of one member it keeps at a time:** 16 for stoa,
   288 for inference (it serves 256 of them, the rest are only told `saturated`), and 4
-  each for SSH, the SSH agent, presence and the seat's own coordinator. One more is
-  closed before it is registered, with the reason `stoa-`, `inference-`, `ssh-`,
-  `agent-`, `presence-` or `coord-connection-limit`. The member's other connections
+  each for SSH, the SSH agent, presence, the seat's own coordinator and keryx. One more
+  is closed before it is registered, with the reason `stoa-`, `inference-`, `ssh-`,
+  `agent-`, `presence-`, `coord-` or `keryx-connection-limit`. The member's other connections
   stand, and those that this seat dialed itself are not counted. Pinned by
   `a_member_s_connections_are_counted_per_protocol`,
   `a_member_s_289th_connection_is_closed` and
@@ -5229,9 +5373,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   audit per-event. Its envelope wraps `PoolManage` (the local pool-read
   gate's grant) at the SHORT per-op TTL (`FLEET_VIEW_ENVELOPE_TTL_SECS`);
   `PoolObserve` is the recorded org-tier split.
-  Mesh configuration is the `[mesh]` table in
-  `<state_dir>/config.toml` (file-only launch defaults; table presence =
-  mesh on; a mesh-less build refuses a `[mesh]` config loudly);
+  Mesh configuration is the `[mesh]` table in `<state_dir>/config.toml` and,
+  under it, the join's settings file (file-only launch defaults; the presence of
+  either = mesh on; a mesh-less build refuses either loudly);
   `verifier_policy` absent = `Production` (the explicit dev opt-in is
   `"allow-dev-software"`, WARN-logged; the startup line names the resolved
   policy). The transport secret is file-custodied
@@ -5343,8 +5487,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   SANDBOX tier's typed refusals stand, §Sandboxing). FRAMED prost, never 0-RTT; it publishes NO
   directory service string (unlike `presence`, `stoa`, `inference` and `coord`), because a seat
   that holds keys must not advertise that it does. The mesh crate carries the wire and stays
-  GRANT-BLIND: every authorization question belongs to the injected handler). The directory
-  service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
+  GRANT-BLIND: every authorization question belongs to the injected handler);
+  `proxenos/keryx/1` (**BOUND**, `future/0102` — seats hand each other the member list and
+  the grant set; offered IFF a `MeshConfig` `keryx_handler` is configured and the seat has a
+  capability key, fail-closed. It publishes no directory service string: whom a seat asks
+  follows from its own member list, never from a word in the directory. The mesh crate
+  carries the wire and stays GRANT-BLIND).
+  The directory service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
   self-published IFF the seat serves a2a; advisory only); `inference`
   joined at byzantion/4.2 (self-published IFF the seat serves fleet
   inference; advisory only — NO model IDs or namespace strings ever enter
@@ -5366,7 +5515,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   plural, file-only) beside the file source — every source feeds the ONE
   caller-owned install gate (highest valid epoch wins; the three snapshot
   events carry the append-only
-  `source ∈ {file, coordinator, publish, reevaluate, kept}`
+  `source ∈ {file, coordinator, publish, reevaluate, kept, peer}`
   field — `publish` from byzantion/5.4's inbound-publish source — and the
   daemon's audit pump appends the three `mesh.*` kinds off the supervisor's
   `MeshEvent` feed, kernel-initiated).
@@ -5374,15 +5523,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   proto3-default-absent, so a throttled writer's rows stay byte-identical to
   a pre-`0.24.1` writer's; no audit KIND was added, so the CI-checked total
   stays **57**. `mesh.snapshot_rejected` EMISSION is bounded at the gate,
-  per source — a fingerprint memo of the last emitted
+  per source, and for `peer` (`future/0102`) per handing member — a fingerprint memo of the last emitted
   `(candidate bytes, reason)` plus a budget that refills on the supervisor
   tick, with the rolled-up `suppressed` count riding the next emitted row so
   the chain never under-reports silently. The one exception is a refused
   same-bytes ceiling re-evaluate's row (`source=reevaluate`, release-readiness
   T8 D2(b)): no remote source drives it, so it bypasses the budget, and the
-  gate's per-epoch latch bounds it to one row per installed epoch. Two of the three sources are
+  gate's per-epoch latch bounds it to one row per installed epoch. Three of the sources are
   remote-driven and unbounded (coordinator `Notify` re-polls, inbound
-  `Publish` per stream) and the audit chain has NO retention, prune, or
+  `Publish` per stream, a member's lists on `proxenos/keryx/1`) and the audit chain has NO retention, prune, or
   vacuum path, so an unbounded refusal row is a permanent disk fill plus a
   growing `verify_chain` cost; the `tracing::warn` at each refusal stays
   unconditional. The bound lives on the SHARED gate rather than per caller
@@ -5390,10 +5539,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   grant plane: `install_grant_set` is a different crate's gate sharing no
   code with this one, deliberately (a mesh-off daemon has no supervisor,
   and `proxenos-mesh` shares machinery with `proxenos-agora`, which must
-  never write a seat's chain). When `GrantSetSource::{Coordinator,
-  Publish}` are wired, the same memo-plus-budget is an OBLIGATION to build
-  at that gate (`future/0077`), never a property inherited — latent today
-  only because the one production caller is pinned to `File` and dedups. Derived
+  never write a seat's chain). `GrantSetSource::Peer` (`future/0102`) has a
+  budget of its own there: three rows in ten minutes for each member. When
+  `GrantSetSource::{Coordinator, Publish}` are wired, the same is an
+  OBLIGATION to build at that gate (`future/0077`), never a property
+  inherited — latent for them today only because nothing offers a set from
+  them. Derived
   dialing from membership ∩
   directory (the static list is the manual override; since byzantion/5.4 a
   serving seat's OWN directory feeds it too, and coordinator fetch targets
@@ -5451,6 +5602,73 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   daemon keeps both its seat and coordinator roles. The rule is the seat's:
   `proxenos-agora`'s coordinator endpoints state their exemption and keep their existing
   membership, slot and entitlement conditions, with no new keylessness restriction.
+- **Seats hand each other the member list and the grant set** over `proxenos/keryx/1`
+  (`future/0102`). It is distribution only: only the phone signs, and what arrives goes
+  through the same install gate as a file, strictly newer or not at all. No coordinator
+  carries a grant set.
+  *Proof first.* Each side shows a capability envelope that wraps the grant `keryx` and
+  whose issuer is the machine at the other end of this connection. Neither says what it
+  has before it has judged the other's proof. A proof is dated 24 hours back and 24 hours
+  ahead, so that a seat whose clock is wrong by less than a day still hears of a
+  revocation. It counts for the key that made it: each later send asks the installed list
+  again, on dialed connections too.
+  *Then the list, then the set.* The seat with the lower number asks, and the other one
+  gives. A seat gives no set while its own gate has refused a newer list that the root
+  signed, nor, when the set came from its own file, before the list file has been polled
+  once after it. It gives only the set that it has said in this exchange, and only while
+  the list is the one it has said; a set that came in between waits for the next
+  exchange. A seat takes no set from one that says it has a newer list, unless its own
+  gate has refused that list, or a higher one, signed by the root. It takes only the set
+  that was said. A seat remembers that it refused a list until it restarts, longer only
+  for a list in its own files; it learns it again when a seat offers that list again,
+  which can take an hour. A set that the root signed for one seat only is not given.
+  *Equal numbers.* The same payload is no event. Another payload at the same number is a
+  conflict: each seat keeps its own, and only a higher number ends it.
+  *The setting.* `[mesh] serve_signed_state`, absent = on. With `false` a seat gives
+  neither file; it still takes both and still says what it has. A seat that serves as a
+  coordinator still gives the list to those that ask the coordinator.
+  *Records.* The receiving seat's install and refusal rows carry `source=peer` and name
+  the giving seat; the refusal rows are bounded per giving seat. The giving seat writes a
+  `mesh.stoa_served` row, `op = serve_grant_set`, before the first byte: it shows that a
+  set was offered, not that it arrived. There is one per member and set while the seat
+  runs, and a restart can write it again. If the row cannot be written, the set is given
+  all the same, with a WARN: a seat that cannot write its log must not keep a revoked
+  grant alive on the others.
+  *Limits.* Accepted exchanges: one at a time per member (the next waits up to 60 s for
+  its place) and 16 in all, 60 s each once begun, the first frame within 5 s. A dialed
+  exchange also has 60 s. Frames of 4 KiB, 8 MiB only for a file this seat asked for;
+  one file taken at a time, and four given, at most one of them to the same member. An
+  exchange waits up to 15 s in all for the place to take a file, first come, first
+  served. A member that holds that place for more than 5 s and brings nothing of use, or
+  that brings a bad file, is left alone for 30 s, then for twice as long each time, up
+  to 10 minutes, until it brings a good one; a quick answer of no use costs it 30 s each
+  time. The same file goes to a member again only after a pause that grows in the same
+  way. No word of a member makes this seat ask it again sooner than after 30 s; when this
+  seat's own place for taking stayed taken, it asks again after 5 s.
+  *What it does not do.* A seat that is off, or that no seat with the newer files can
+  reach, keeps what it has. A seat on a build without this protocol, or without a
+  capability key, takes nothing by it. A taken-over seat can say anything about itself
+  and can hold a file back; it cannot forge one or bring an older one back. Every member
+  with a capability key can read the whole set.
+  Pinned by `neither_side_says_its_state_before_both_proofs_are_judged`,
+  `a_proof_is_the_peers_own_and_for_this_protocol`,
+  `a_keryx_proof_is_dated_a_day_back_and_a_day_ahead`,
+  `a_peer_that_left_or_has_another_key_gets_no_file_and_no_state`,
+  `the_newer_set_goes_over_after_the_newer_list`,
+  `a_newer_set_is_in_force_and_saved_on_the_other_seat`,
+  `a_set_is_not_taken_without_its_list`,
+  `a_set_is_given_only_when_nothing_is_missing_here`,
+  `a_set_that_came_in_the_middle_of_an_exchange_is_not_given`,
+  `a_set_that_is_not_the_one_said_is_not_installed`,
+  `a_conflict_of_sets_does_not_stop_the_newer_list`,
+  `a_scoped_set_and_a_seat_that_does_not_give`,
+  `a_given_set_has_one_row_for_each_member`, `each_member_has_its_own_refusal_rows`,
+  `each_member_has_its_own_rows_for_refused_sets`,
+  `the_place_for_taking_has_a_queue`,
+  `the_same_file_goes_to_a_member_again_only_after_a_pause`,
+  `a_seventeenth_exchange_is_closed_as_busy`,
+  `a_member_s_second_exchange_waits_for_its_first` and
+  `only_the_frame_after_an_own_want_may_be_long`.
 - **The ssh host-key pin store is daemon-owned, known_hosts-formatted, and
   fail-closed (gortyn/2.2 P2-11, PRD decision 4).** `<state_dir>/ssh/host-pins`
   holds one entry per TARGET `device_uuid` (the cert-bound identity, stable
@@ -5616,9 +5834,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   over `proxenos/coord/1`. It verifies on ingest against its pinned anchor
   and applies the caller-owned install-iff-greater, with the seat's one
   same-epoch exception, the same-bytes ceiling re-evaluate (release-readiness
-  T8 D2(b)): every sweep tick (single-mesh, and each hosted slot) re-verifies
-  the installed bytes once this box's clock admits a ceiling-dropped cert,
-  and pushes the unchanged epoch so coord connections re-check membership —
+  T8 D2(b)): once this box's clock admits a ceiling-dropped cert, the sweep tick
+  re-verifies the installed bytes (a hosted slot at most once in 60 s, and
+  beside the run loop), and pushes the unchanged epoch so coord connections
+  re-check membership —
   hygiene, not trust:
   consumers ALWAYS re-verify against their own pinned root under their own
   explicit policy (H9). Any member may publish (the artifact is
@@ -5699,7 +5918,32 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   one entrance, serialized with installs, re-evaluation and slot pruning; pruning
   detaches a slot only under that step's lock, and the epoch floor is read and
   raised inside it. A member's publish commits only into a slot still registered at
-  that step, and may still fill an empty one during its warming window. A hosted
+  that step, and one that came during the warming window of an empty slot may still
+  fill it. For a filled slot the gate asks the cheap questions first: the same bytes are
+  "already current"; then, for a list that a member publishes, its size; then the root's
+  signature alone; then the epoch; then, for a member's list again, the number of its
+  certificates; and only a newer list has its certificates verified. That pass runs off
+  the runtime's workers, one at a time for a mesh and on at most half of the cores for
+  the box (at least one), and holds its permits until it ends. The boot file's list is
+  asked no question first and takes no turn: the run loop verifies it itself, at
+  start-up and on SIGHUP. A list that a member publishes holds at most 2,048
+  certificates and 1 MiB; a larger one is refused without a pass, unless it is the list
+  that the slot holds already. A mesh has one place for a list that waits for its turn,
+  within a bound on the bytes that wait on the box. The list keeps that place whether or
+  not its publisher still waits; the publisher hears "busy" after 10 s if the pass has
+  not begun. Only a list with a higher epoch takes the place over, if there is room for
+  its bytes; any other list, but a copy of the one that waits, is refused as busy at
+  once. Once a mesh stands in the box's queue, its pass starts after at most one pass of
+  each other mesh. An empty slot is filled only if one of those who sent the list is a
+  member by it. If the last published list that failed its pass for a fault of its own
+  is published again, it is refused with the same reason, without another pass, for at
+  most 10 minutes; the snapshot door neither asks nor fills this memory. An offer at the
+  snapshot door waits at most 10 s and keeps no place; without a turn it gets the door's
+  one refusal. An early check can only refuse or answer "already current"; nothing is
+  installed on its word, since the pass checks the root's signature again and the one
+  step under the lock asks again what can have changed (the bytes that the slot holds,
+  the epoch, the floor, and whether the slot is still registered), and a pass that ends
+  after a newer install commits nothing. A hosted
   relay may also run the **snapshot door** (ADR 0028's door amendment): a second
   endpoint, under its own key and a member of no mesh, that admits NOBODY. A paid
   voucher plus a root-signed, strictly newer snapshot that names the
@@ -5718,18 +5962,20 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   file on, a refusal's event names the endpoint and the slot, never an address, a
   record like a debug line. Transport state and the standing epoch floors are
   separate RAM state, with retention stated in the ADR.
-  ONE unified sweep, run on
-  every install (via a wake `Notify`) AND the periodic tick, with precedence
-  **entitlement-expiry > warming > membership**; dead slots are pruned on the tick
-  (the boot slot never). The deny grammar is parsing-stable — `entitlement:
+  ONE unified sweep, run on every install, on a heal that installs and on a
+  connection marked for closing (this one over its own mesh alone; each via a
+  wake `Notify`) AND the periodic tick, with precedence
+  **entitlement-expiry > warming > membership > ceiling**; dead slots are pruned
+  on the tick (the boot slot never). The deny grammar is parsing-stable — `entitlement:
   missing voucher` / `invalid voucher (<why>)` / `voucher expired` (each an
   `entitlement_deny` event), beside `unauthorized: endpoint not in mesh
-  membership` (a `deny`) for a valid voucher whose endpoint is not a member. The
-  JSONL event sink (`events.rs`) gains a skip-if-none `slot` attribution so the
+  membership` (a `deny`) for a valid voucher whose endpoint is not a member, and
+  `unauthorized: mesh at capacity` (a `deny`) for a member that the mesh's
+  ceilings refuse. The JSONL event sink (`events.rs`) gains a skip-if-none `slot` attribution so the
   four single-mesh kinds (`allow`/`deny`/`disconnect`/`revocation_disconnect`)
-  emit byte-identically and the six hosted kinds (`entitlement_deny`,
+  emit byte-identically and the seven hosted kinds (`entitlement_deny`,
   `entitlement_disconnect`, `slot_created`, `slot_filled`, `warming_expired`,
-  `slot_pruned`) carry it — NEVER an audit kind (kinds stay 51). Every event is
+  `slot_pruned`, `ceiling_disconnect`) carry it — NEVER an audit kind (kinds stay 51). Every event is
   also traced regardless of the sink, at `debug`. The journal subscriber
   (`logging.rs`, `future/0188`) holds three lines no `RUST_LOG` can move: below
   `error` it admits only agora's own targets (`agora`, `proxenos_agora*`); it
@@ -5738,9 +5984,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   device or slot id (`peer`, `endpoint_id`, `slot`, `connection_id`, or any
   unlisted name) never reaches it. Two lines there tell of the handshake slots,
   each at most once a minute for each endpoint and with counts only: that every
-  slot is held, and that relayed dials were left unanswered. The second counts
+  slot, or the direct dials' part of them, is held, and that relayed dials were
+  left unanswered. The second counts
   attempts since its last line: a dial that sends again counts again, and the
-  rest of a short burst can go unwritten. So unsetting
+  rest of a short burst can go unwritten. One more line, `mesh_at_capacity`,
+  says that a mesh's ceiling refused a member's connection: at most once a
+  minute for each mesh, with a count and no name. So unsetting
   `events_jsonl` keeps the paying roster off disk at any filter. An
   identifier written into a message's text is not covered; the build-time
   identifying build is release-readiness T8.6's. `membership_is_empty`
@@ -5865,9 +6114,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   preference: `iroh-relay` does not CLOSE the connection it replaces (it parks
   it on an unbounded `inactive` list and reaps it only cooperatively, via the
   keepalive or the active connection ending), so nothing below us bounds a peer
-  that keeps its replaced connections open. The membership path `record_live`
-  still has no cap — a filled slot's connections belong to signed members,
-  which is a different threat model. TWO residuals
+  that keeps its replaced connections open. A filled slot has ceilings of its
+  own, checked and taken under the slot's one lock: 512 connections for the mesh
+  and 8 for one endpoint. At either, an endpoint that already has an unmarked
+  connection is seated and its oldest is marked, and the sweep, woken at once,
+  closes it; at the mesh's ceiling an endpoint with none is refused (`unauthorized: mesh at
+  capacity`). Marked connections count toward a hard end, 640 for the mesh and
+  16 for one endpoint, past which everyone is refused. They count connections,
+  not machines. The single-mesh relay has none: it serves one owner. TWO
+  residuals
   stand, both bounded by the window and both only on a MEMBERLESS slot:
   ~`warming_secs` of free relay transit per prune→recreate cycle, and DENIAL OF
   BOOTSTRAP — a squatter at the cap keeps the victim's real seat out of the only
@@ -6305,6 +6560,21 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   parity is fixture-pinned in the app core's tests. The phone's diff +
   replay ledger remain the gate; the app never signs and holds no key
   custody.
+  LLM Root is a third composer, for a renewal or for one added machine:
+  it prepares the request from its own record (`existing[]` and `relays`
+  as recorded, `grants` pinned to `{"op":"none"}`), in memory, and it
+  passes the same decode checks and review. It shares no definition and
+  no fixtures with the other two, because its request never leaves the
+  phone. `new` is empty, or holds one machine: no request with it exists
+  before the person has entered the eight words which that machine shows
+  for its two keys. `existing[]` leaves out only a machine that was added
+  on this phone, whose join code was never entered, and that the person
+  chose to take out; the review shows it as removed.
+  Its `installed_epoch` is the
+  epoch this phone last signed: it says nothing about the fleet and its
+  floor can never refuse, so on this path only what the phone keeps
+  itself surfaces a restored or rolled-back record: the restore witness,
+  the anchor and the list of signed files.
 - **The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4**
   (v1.0/8r discharged from paper): the recorded m34 run
   (`results/M3.4.jsonl`) proved envelope-gated cross-node dispatch with
@@ -6425,8 +6695,9 @@ turn a verdict into a refusal, and how an operator reads it back. The grant
 **The ceremony rail is the plane's ONLY production mint path** (gortyn/1.1
 Chunk E): a real set exists solely because the phone signed a v5 ceremony's
 `replace` block — the spike CLI composes, the phone's diff approves, the
-engine signs at its own `lastSignedSeq + 1`, and delivery is a per-seat
-file at `[grants].set_path` per the grant-ceremony runbook
+engine signs at its own `lastSignedSeq + 1`, and delivery is a file
+at `[grants].set_path` of one seat, from which the others take it
+(`proxenos/keryx/1`), or of each seat, per the grant-ceremony runbook
 (`docs/prds/gortyn/phase-1-grant-ceremony-runbook.md`); no seat-side or
 daemon path mints a set, and `dev_software` signing stays test-rig-only.
 
@@ -6460,8 +6731,7 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   alike, on ssh admission and peer signing both, with no refusal row and one
   WARN per connection (coordinator-roles part 1, corrected 2026-12-16,
   `rr-coord-roles-refusal-log-1`).
-  `enforce !=
-  "off"` with no `[mesh]` table REFUSES STARTUP (the
+  `enforce != "off"` with the mesh off REFUSES STARTUP (the
   `refuse_mesh_config_if_unbuilt` precedent): ADR 0029 decision 3 makes current
   fleet enrollment a precondition for every class, so arming without it could
   only ever deny. Honour the intent or refuse it loudly; never accept it and do
@@ -6472,8 +6742,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   gated because it needs two artifacts only a mesh seat has: the pinned root
   anchor to verify against, and a snapshot-bound `device_uuid` to scope-verify
   with.
-- **Install is install-iff-STRICTLY-greater on `seq`, and equal counts as a
-  rollback** (ADR 0029 decision 4). Revocation is by omission, so two different
+- **Install is install-iff-STRICTLY-greater on `seq`, and an equal one never
+  installs** (ADR 0029 decision 4). Revocation is by omission, so two different
   sets sharing a sequence are two different answers to "what is authorized
   here", and honouring the second would undo a revocation without ever going
   backwards. A refused candidate leaves the installed set standing. Byte-
@@ -6484,8 +6754,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   decision 4's install trigger as-built): `install_grant_set` fires
   `GrantSweepClient` → `Event::GrantSetInstalled` → an immediate `sweep()`,
   the coordinator-snapshot immediate-sweep mould — placed on the ONE install
-  gate so every delivery source (file today, coordinator carriage later)
-  inherits it, fire-and-forget (a stopped supervisor holds no live
+  gate so every delivery source (the operator's file, the seat's own kept set,
+  another seat) inherits it, fire-and-forget (a stopped supervisor holds no live
   connections). `SshAdmitted` rechecks retention immediately after recording
   so an install wake that overtakes admission cannot miss the live stream;
   the every-tick sweep remains the load-bearing backstop. Measured on the
@@ -6521,10 +6791,15 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   append-only from birth (the `GrantError::reason()` strings plus `decode` and
   `rollback_refused`; gortyn/phase-8's Astra round appended `custody_refused`
   and `read_failed`, for a polled file that is there but was never read, once
-  per refused file and never at boot, where the read refuses startup instead),
+  per refused file and never at boot, where the read refuses startup instead;
+  `future/0102` appended `same_seq_other_content`, for another root-signed set
+  at the installed one's sequence, once per content while that set is
+  installed: the installed set stays, and only a higher sequence replaces it,
+  after a restart too as long as the seat's own copy holds it),
   and its two sequence fields are populated ONLY on
-  `rollback_refused`, the one arm where the candidate is authenticated —
-  elsewhere copying a `seq` out of an unverified payload would put
+  `rollback_refused` and `same_seq_other_content`, the two arms where the
+  candidate is authenticated — elsewhere copying a `seq` out of an unverified
+  payload would put
   attacker-chosen data on the hash chain. `grant.set_installed` carries the
   pinned `authority_key_hex` it verified against (a swapped anchor is otherwise
   indistinguishable from a legitimate install) and the `revoked_grant_ids` the
@@ -6569,7 +6844,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   envelope would gain the peer seat's binding graph with no new authorization
   decision anywhere. gortyn/1.1 adds no such op — the vocabulary stays
   `query_audit` + `query_pools` — but the coupling is invisible from the stoa
-  side and must not be rediscovered.
+  side and must not be rediscovered. `proxenos/keryx/1` (`future/0102`) hands a
+  grant set to other seats and does not fire trigger (2): it is not a stoa op, and
+  it asks for a grant kind of its own, `keryx`, never for `SystemMetadata`. What
+  it opens is a decision of its own, not the reach of an older grant: every member
+  that proves its capability key can read the grant set over it, and so which seat
+  may reach which.
 - **There are exactly THREE enforcement points, and they share ONE verify
   path** (ADR 0029, spike gate G1): hosted-inference egress
   (`GrantEgressAuthorizer`, behind `proxenos_endpoint::EgressAuthorizer`),

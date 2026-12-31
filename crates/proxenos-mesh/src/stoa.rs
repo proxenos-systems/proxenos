@@ -57,7 +57,8 @@ use crate::{CLOSE_PROTOCOL_ERROR, MeshCallError, STOA_ALPN};
 /// write. The redial-machinery bound reused; a wedged peer must not park a dispatch
 /// arm or a serving loop forever.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
-// A dial under this bound must not outlast the accept side's handshake deadline.
+// A dial under this bound must not outlast the accept side's handshake deadline;
+// by relay to a seat it can (`SEAT_RELAYED_HANDSHAKE_DEADLINE`).
 const _: () =
     assert!(CALL_TIMEOUT.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 

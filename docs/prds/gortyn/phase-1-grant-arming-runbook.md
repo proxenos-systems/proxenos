@@ -31,6 +31,10 @@ arm, `proxenos/ssh/1` admission, and the ssh-agent signing path.
 - **Arming without a `[mesh]` table is a startup REFUSAL, not a warning.**
   Every class requires current fleet enrollment (ADR 0029 decision 3), so an
   unenrolled seat could only ever deny. Honour the intent or refuse it loudly.
+
+  **Update (2026-12-29, #1172):** `join.toml`, the settings file that
+  `proxd join` writes, turns the mesh on too. So this refusal comes only when
+  there is neither a `[mesh]` table nor a `join.toml`.
 - **Nothing here changes what is authorized.** Posture decides whether a
   verdict is enforced; only a newly signed set changes the verdict itself, and
   only the phone can sign one.
@@ -327,10 +331,10 @@ restart; only tier 3 can change what is authorized.
 | 3 | sign and deliver a corrected set at `seq + 1` | phone ceremony | **yes** |
 | 4 | re-arm one exhausted budget in the ledger | local root | no |
 
-**Tier 1 — back to advisory.** Everything serves again, and the seat keeps
-recording what it would have done. This is the right first move during an
-incident: it restores service without discarding the evidence you need to fix
-the grant.
+**Tier 1 — back to advisory.** Everything serves again except SSH signing for
+other machines, which needs a grant at every posture; the seat keeps recording
+what it would have done. This is the right first move during an incident: it
+restores service without discarding the evidence you need to fix the grant.
 
 **Tier 2 — disarm.** The signing and egress verdicts are no longer computed;
 ssh admission on a serving seat still evaluates and refuses (§0). With a real
@@ -353,11 +357,11 @@ Use this tier when the evidence is already captured and you want the
 verdicts out of the picture.
 
 **Tier 3 — a corrected set.** The only way to change a verdict. Sign at
-`seq + 1` (the signer owns the sequence) and deliver; install-iff-greater
-takes it and the diff is recorded in the `grant.set_installed` row, including
-the ids the new set revoked by omission. Note that revocation is BY OMISSION —
-a corrected set must carry every grant you still want, not only the changed
-one.
+`seq + 1` (the signer owns the sequence) and deliver (on one seat; the others
+take it, ceremony runbook §6); install-iff-greater takes it and the diff is
+recorded in the `grant.set_installed` row, including the ids the new set
+revoked by omission. Note that revocation is BY OMISSION — a corrected set
+must carry every grant you still want, not only the changed one.
 
 **Tier 4 — the single-grant ledger re-arm.** For the specific case of a
 counted grant whose budget was mis-sized (§2) and is now exhausted, where you
@@ -379,6 +383,16 @@ Remove `[approval]` before rolling back below 0.29.0.
 Before rolling proxd back below 0.32.0, put the newest signed grant set at
 `[grants].set_path`: an older build does not read the seat's own copy and
 starts on that file alone.
+Take `serve_signed_state` out of `config.toml` first: an older build does not
+start with a key that it does not know.
+
+**Update (2026-12-29, #1172):** an older build does not read `join.toml`
+either. A machine whose mesh is on by that file alone starts with the mesh off.
+With `enforce` at `audit` or `on`, or with `ssh_agent_forward_seat` set, it
+does not start. To keep the mesh on, first put what that file holds into
+`config.toml`: its coordinator as a `[[mesh.coordinators]]` entry, its
+entitlement address and suffixes under `[mesh.entitlement]`. If it holds
+neither, a line `[mesh]` is enough.
 
 ## 6. What is NOT a rollback
 
@@ -388,18 +402,33 @@ unreadable file is the not-yet-delivered steady state — the poller keeps the
 set it has and keeps polling. So removing the file:
 
 - changes nothing at all while the daemon is running, and
-- from 0.32.0, changes nothing at the next restart either: the seat installs
-  the same set again from its own copy, `<state_dir>/mesh/grant-set.kept.bin`
-  (audit `source` `kept`). Before 0.32.0 that restart left an armed seat with
-  no set.
+- from 0.32.0, changes nothing at the next restart either, unless its last save
+  failed, which proxd's log says: the seat installs the same set again from its
+  own copy, `<state_dir>/mesh/grant-set.kept.bin` (audit `source` `kept`).
+  Before 0.32.0 that restart left an armed seat with no set.
 
 To stop enforcing, change the posture (tier 1 or 2). To end every grant with
-the root, sign a new set at a higher sequence with no records. To end every
-grant on one seat without the root: stop proxd, remove the file at
-`[grants].set_path` and `<state_dir>/mesh/grant-set.kept.bin`, and start proxd
-again. An armed seat then has **no set** and denies every gated operation in
-every class (`no_grant_set`). It also has no number to hold on to: the next
-set it finds at `set_path` installs at any sequence, an older one too.
+the root, sign a new set at a higher sequence with no records.
+
+To end every grant on one seat without the root, take it out of the mesh: stop
+proxd, remove the `[mesh]` table from `config.toml`, set `enforce = "off"`
+(without a mesh proxd does not start at `audit` or `on`), and start it. No
+other seat reaches it then. But at `off` its own requests are not checked
+against any grant: read tier 2 (§5) about the agent socket first.
+
+**Update (2026-12-29, #1172):** on a machine that has a `join.toml` beside its
+`config.toml`, those steps are not enough: that file keeps the mesh on, and
+other seats still reach this one. There, stop proxd and run `proxd leave`, which
+removes `join.toml`, the root key and the member list. If it refuses, do what it
+says before you start proxd. Then go on with the steps above, from the `[mesh]`
+table. To come back, join again.
+
+Removing the file at `[grants].set_path` and
+`<state_dir>/mesh/grant-set.kept.bin` is not enough from 0.32.0: the seat takes
+the set again from the next seat that is online. While it reaches none, an armed
+seat has **no set** and denies every gated operation in every class
+(`no_grant_set`). It also has no number to hold on to: the next set it finds, or
+is given, installs at any sequence, an older one too.
 
 **Rolling the set back to an earlier `seq` is refused**, by design: install
 is strictly-greater-only, which is what makes revocation irreversible. A

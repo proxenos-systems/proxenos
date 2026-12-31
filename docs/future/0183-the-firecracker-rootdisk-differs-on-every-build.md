@@ -98,8 +98,8 @@ built without xattrs, and two Odin builds are identical).*
    `rootdisk.ext4` files and archive shas.
 3. Then re-capture the rootdisk and archive baselines. CI's summary rows
    become stable, and a seat unpacks only when the guest really changed. The
-   base image (`assets/base-image/build.sh`) uses the same entrypoint
-   recipe, so it likely shares the cause.
+   Linux container's base image uses the same entrypoint recipe, so it likely
+   shares the cause. (2026-12-28: that image is no longer built.)
 
 ## As measured (release-readiness/T9, 2026-10-17)
 

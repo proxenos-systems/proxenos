@@ -1138,6 +1138,72 @@ proptest! {
     }
 }
 
+fn raw_root() -> &'static RawRoot {
+    static ROOT: std::sync::OnceLock<RawRoot> = std::sync::OnceLock::new();
+    ROOT.get_or_init(RawRoot::generate)
+}
+
+/// One field of a snapshot's payload, on its own on the wire.
+fn payload_field(pinned: Vec<u8>) -> impl Strategy<Value = Vec<u8>> {
+    let empty = SnapshotPayload::default;
+    prop_oneof![
+        prop_oneof![Just(SNAPSHOT_FORMAT_VERSION), any::<u32>()].prop_map(move |format_version| {
+            SnapshotPayload {
+                format_version,
+                ..empty()
+            }
+        }),
+        any::<u64>().prop_map(move |epoch| SnapshotPayload { epoch, ..empty() }),
+        prop_oneof![Just(pinned), prop::collection::vec(any::<u8>(), 0..70)].prop_map(
+            move |authority_key_sec1| SnapshotPayload {
+                authority_key_sec1,
+                ..empty()
+            }
+        ),
+        prop::collection::vec(any::<u8>(), 0..8).prop_map(move |payload| SnapshotPayload {
+            certs: vec![DeviceCert {
+                payload,
+                root_sig: vec![]
+            }],
+            ..empty()
+        }),
+        "[a-z]{0,8}".prop_map(move |name| SnapshotPayload {
+            relays: vec![RelayEntry {
+                name,
+                ..RelayEntry::default()
+            }],
+            ..empty()
+        }),
+    ]
+    .prop_map(|field| field.encode_to_vec())
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    /// The version and the authority that are read ahead of the signature are those
+    /// of the whole payload, in whatever order the fields come and also if one comes
+    /// twice.
+    #[test]
+    fn a_snapshots_version_and_authority_are_those_of_its_whole_payload(
+        fields in prop::collection::vec(payload_field(raw_root().public_sec1()), 0..8),
+    ) {
+        let raw = raw_root();
+        let payload = fields.concat();
+        let whole = SnapshotPayload::decode(payload.as_slice()).unwrap();
+        let sig: Signature = raw.signing.sign(&labeled(SNAPSHOT_DOMAIN_LABEL_V3, &payload));
+        let snapshot = SignedSnapshot { payload, root_sig: sig.to_bytes().to_vec() };
+        let want = if whole.format_version != SNAPSHOT_FORMAT_VERSION {
+            Err(CertError::UnsupportedSnapshotFormatVersion)
+        } else if whole.authority_key_sec1 != raw.public_sec1() {
+            Err(CertError::SnapshotAuthorityMismatch)
+        } else {
+            Ok(whole)
+        };
+        prop_assert_eq!(verify_snapshot_root_signature(&snapshot, &raw.public_sec1()), want);
+    }
+}
+
 // =============================================================================
 // The relay-entry input rule (release-readiness rr-relay-host-profile-2,
 // rr-relay-host-length-2, rr-relay-host-hyphen-2, rr-relay-suggestion-2,

@@ -123,7 +123,7 @@
 
 **[60](./60-the-updater-signature-does-not-bind-the-app-version.md)** the updater signature does not bind the app version — Fixed · defect · medium · later-phase. Fixed: PR #819, 0d331825 and a4bba6d3 (2026-11-06) — merged d0a2417e (2026-11-07); the item's four bullets: `--app-version "$VERSION"` at both sign sites (`release.yml`'s macOS updater step, `build-app-appimage-linux.sh` §5); `requireSignedVersion: true` with `allowDowngrades` unset; `ci-gate-table.py`'s release rows pinning both; `docs/build/release.md` §2's verifier B with the mismatch negative. Pinned by `scripts/ci-gate-table.py`'s release rows, proved to discriminate at main 024850cb (record T13s; suite `ci-gate-table`, generic parser, expect pass, so a splice reads VIOLATED; read from the raw log): splice S1 (`38fd7df7ab57cd39`, the macOS site unbound) `20261118-001305Z-69094-000000` and S2 (`08ec0b80701445d1`, the AppImage site unbound) `20261118-001331Z-76879-000000` each VIOLATED, with `release-signer-sign-binds-version <that file>` and `release-signed-and-announced-version-is-VERSION` failing; S3 (`f5e7bf3fd757748a`, `requireSignedVersion: false`) `20261118-001353Z-84200-000000` VIOLATED, with `release-app-requires-signed-version` failing; each exit 1; control `20261118-001231Z-61028-000000` MET, 0 failing rows. Scope: the pins are structural (the commands and the config); no CI step checks a signature's trusted comment end to end, and release.md §2's verifier B run is an operator step before each publish; the scan covers `.github/workflows/*.yml` and `scripts/**/*.sh`. Deviation: none.
 
-**[61](./61-the-updater-manifest-has-no-freshness-guarantee.md)** the updater manifest has no freshness guarantee (freeze attacks) — Owed · hardening · later-phase.
+**[61](./61-the-updater-manifest-has-no-freshness-guarantee.md)** the updater manifest has no freshness guarantee (freeze attacks) — Fixed · hardening · later-phase. Fixed: PR #1157 (2026-12-28) — shipped app/src-tauri/src/release_age.rs::release_age_notice; deviation no signed, expiring manifest and no second key: the app goes by its own release's date, so it says nothing in the first 90 days and trusts the computer's clock (rr-operator-3286, the rest is future/0336); pin app/src-tauri/src/release_age.rs::the_notice_shows_only_after_90_days; run 20261228-224555Z-42135-000000 MET 0/1; applies when the app was built by release.yml, or by hand with PROXENOS_RELEASE_TIME set
 
 **[62](./62-the-release-path-hooks-remaining-spelling-and-consistency-gaps.md)** the release-path hook's remaining spelling and consistency gaps — Owed · hardening · low · later-phase.
 
@@ -271,7 +271,7 @@
 
 **[134](./134-the-docs-and-one-code-comment-say-cache-none-refuses-the-mmap-an-exec-needs.md)** The docs and one code comment say `cache=none` refuses the mmap an exec needs — Owed · defect · trivial · later-phase.
 
-**[135](./135-the-base-image-doc-says-the-9-4-s8-probe-ran-an-esbuild-that-was-descoped.md)** The base-image doc says the 9.4 S8 probe ran an esbuild that was descoped — Owed · defect · trivial · later-phase.
+**[135](./135-the-base-image-doc-says-the-9-4-s8-probe-ran-an-esbuild-that-was-descoped.md)** The base-image doc says the 9.4 S8 probe ran an esbuild that was descoped — Fixed · defect · trivial · later-phase. Fixed: PR #1151 (2026-12-28) — shipped docs/build/base-image.md::descoped; deviation none; pin none a dated comment in a document, which no test can pin; run none; applies when always
 
 **[136](./136-the-self-hosted-runner-doc-times-the-writable-bind-live-test-with-its-old-s8.md)** The self-hosted runner doc times the writable-bind live test with its old S8 — Owed · defect · trivial · later-phase.
 
@@ -449,15 +449,15 @@
 
 **[223](./223-sandbox-attach-raw-has-not-run-on-linux.md)** `sandbox attach --raw` has not run on Linux — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/224: unfiled -->
+**[224](./224-a-sandbox-s-new-connections-can-be-cut-off-while-it-downloads.md)** A sandbox's new connections can be cut off while it downloads — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t13/225: unfiled -->
 
 <!-- owed/release-readiness/t13/226: unfiled -->
 
-<!-- owed/release-readiness/t13/227: unfiled -->
+**[227](./227-an-audit-read-with-a-filter-copies-its-rows-to-a-temporary-table-before-it-gives-the-first.md)** an audit read with a filter copies its rows to a temporary table before it gives the first — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t13/228: unfiled -->
+**[228](./228-proxd-join-leaves-five-small-things-unsaid-or-unclear.md)** `proxd join` leaves five small things unsaid or unclear — Owed · defect · minor · second-opinion.
 
 <!-- owed/release-readiness/t13/229: unfiled -->
 

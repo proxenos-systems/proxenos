@@ -61,9 +61,15 @@ mod fleet;
 mod inference;
 #[cfg(feature = "mesh")]
 mod join;
+mod join_file;
 // release-readiness t13/215: the writer of the seat's own kept member list.
 #[cfg(feature = "mesh")]
 mod kept_list;
+// future/0102: the judge of another seat's proof, and what this seat says it has.
+#[cfg(feature = "mesh")]
+mod keryx;
+#[cfg(feature = "mesh")]
+mod keryx_task;
 mod log_file;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
@@ -72,6 +78,7 @@ mod log_file;
 #[cfg(feature = "mesh")]
 mod mesh;
 mod node;
+mod proxy_env;
 // gortyn/1.1 (ADR 0029): the fleet-SSH enforcement points. Mesh-gated — the
 // `SshHandler` seam lives in proxenos-mesh, which is an optional dep.
 #[cfg(feature = "mesh")]
@@ -83,6 +90,9 @@ mod ssh;
     expect(dead_code, reason = "only Windows has the service to ask")
 )]
 mod ssh_listener;
+// future/0102: when to warn that another machine has not confirmed the list or the set.
+#[cfg(feature = "mesh")]
+mod seat_warnings;
 // release-readiness F3: the startup WARN for a stored wildcard egress row.
 mod wildcard_egress;
 
@@ -218,6 +228,9 @@ fn run_ceremony_step(
         cli::Command::Join {
             inputs,
             root_fingerprint,
+            entitlement_url,
+            managed_suffix,
+            confirm_entitlement_host,
         } => {
             let inputs: Vec<join::Input<'_>> = inputs
                 .iter()
@@ -232,8 +245,13 @@ fn run_ceremony_step(
             join::join(
                 state_dir,
                 &inputs,
-                root_fingerprint.as_deref(),
-                &mut std::io::stdin().lock(),
+                &join::Given {
+                    root_fingerprint: root_fingerprint.as_deref(),
+                    entitlement_url: entitlement_url.as_deref(),
+                    managed_suffix: managed_suffix.as_deref(),
+                    confirm_entitlement_host: confirm_entitlement_host.as_deref(),
+                },
+                &mut join::stdin(),
                 &mut join::terminal_prompt,
                 &mut out,
             )
@@ -337,6 +355,8 @@ async fn daemon_main() -> anyhow::Result<()> {
     // the anyhow error surfaces on stderr — fail loud, never silently drop
     // operator config.
     let launch = config::resolve(&matches, &args, config::load(&state_dir)?);
+    // The join's own settings file, read here on the same terms.
+    let join_file = join_file::load(&state_dir)?;
     // gortyn/8.1 (P8-11): an absolute socket path on Unix, a named pipe on
     // Windows — refused here, before tracing, like the rest of the file layer.
     config::refuse_agent_socket_if_unusable(
@@ -374,13 +394,30 @@ async fn daemon_main() -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     raise_nofile_soft_limit_macos();
 
-    // byzantion/1.3: `[mesh]` table presence = mesh on (file-only keys — no
-    // flag, no env). A mesh-less (--no-default-features) build refuses a
-    // mesh-enabled config LOUDLY: silently ignoring the table would betray
-    // operator intent.
-    let mesh_file = launch.mesh;
+    // byzantion/1.3: a `[mesh]` table, or the join's settings file under it =
+    // mesh on (file-only keys — no flag, no env). A mesh-less
+    // (--no-default-features) build refuses either LOUDLY: silently ignoring it
+    // would betray operator intent.
     #[cfg(not(feature = "mesh"))]
-    config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
+    {
+        config::refuse_mesh_config_if_unbuilt(&launch.mesh)?;
+        join_file::refuse_if_unbuilt(&state_dir, join_file.as_ref())?;
+    }
+    #[cfg(feature = "mesh")]
+    let root_sha256 = join_file
+        .as_ref()
+        .and_then(join_file::JoinFile::root_sha256);
+    let merged = join_file::merge(launch.mesh, join_file);
+    if merged.mesh.is_some() {
+        tracing::info!(
+            target: "mesh",
+            coordinators_from = merged.coordinators_from.as_str(),
+            entitlement_from = merged.entitlement_from.as_str(),
+            "where the mesh settings come from"
+        );
+    }
+    // Every later reader of the mesh table reads this one.
+    let mesh_file = merged.mesh;
 
     // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_ssh_agent` names
     // a SECOND prerequisite (a resolvable upstream agent), refused here —
@@ -402,7 +439,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     // gortyn/4.4 P4-48: the same doctrine one key later, for the DIALING half.
     // `ssh_agent_forward_seat` names the seat this daemon's host-side agent door
     // forwards to; it refuses here — before the store opens — on a
-    // non-canonical uuid or without a [mesh] table. Windows refused too until
+    // non-canonical uuid or with the mesh off. Windows refused too until
     // gortyn/8.3 (P8-19): its door is the daemon pipe's `-agent` twin.
     // Whether the seat is THIS seat cannot be judged yet: the local uuid exists
     // only after the boot snapshot installs inside `MeshSupervisor::start`, so
@@ -476,9 +513,9 @@ async fn daemon_main() -> anyhow::Result<()> {
     // gortyn/1.1: resolved BEFORE the store opens so a config the seat cannot
     // honour — arming without enrollment, an unparseable posture, a zero
     // staleness ceiling — fails startup before any state is touched. The
-    // `[mesh]` presence check is the enrollment precondition (ADR 0029 D3),
-    // and it covers the mesh-less BUILD for free: the table cannot be present
-    // there, so `mesh_present` is false and the same guard fires.
+    // mesh-on check is the enrollment precondition (ADR 0029 D3), and it covers
+    // the mesh-less BUILD for free: that has refused both files above, so
+    // `mesh_present` is false and the same guard fires.
     let grant_settings =
         grants::Settings::resolve(launch.grants.as_ref(), &state_dir, mesh_file.is_some())?;
 
@@ -803,12 +840,15 @@ async fn daemon_main() -> anyhow::Result<()> {
     // tokens of it at sandbox-create time.
     let shutdown = CancellationToken::new();
 
-    // The dispatch client, built by the endpoint's ONE constructor (short
+    // The dispatch clients, built by the endpoint's ONE constructor (short
     // connect timeout, no overall timeout, no redirect following — see
-    // `proxenos_endpoint::dispatch_client`). Shared between the host listener
+    // `proxenos_endpoint::dispatch_clients`). Shared between the host listener
     // and every per-sandbox channel server.
-    let dispatch_http =
-        proxenos_endpoint::dispatch_client().context("build the inference-dispatch HTTP client")?;
+    let dispatch_http = proxenos_endpoint::dispatch_clients()
+        .context("build the inference-dispatch HTTP clients")?;
+    if let Some(line) = proxy_env::notice(|name| std::env::var_os(name)) {
+        tracing::info!("{line}");
+    }
     // The backend adapters, built once and shared (the same `Arc`) between the
     // kernel's `calibrate_pool` handler (v1.0/6.4, kind-dispatched), the periodic
     // reconcile task, AND the inference endpoint's `ensure_loaded` (v1.0/0.10.5
@@ -1039,9 +1079,9 @@ async fn daemon_main() -> anyhow::Result<()> {
     let agent_doors = agent::forward::AgentDoors {
         broker: agent::AgentBroker {
             upstream: launch.ssh_agent_socket.clone(),
-            // gortyn/4.3: `[mesh]` presence IS mesh-on (byzantion/1.3), and
-            // a mesh-less build has already refused a mesh config above
-            // (`refuse_mesh_config_if_unbuilt`), so this cannot be true on
+            // gortyn/4.3: the merged table's presence IS mesh-on (byzantion/1.3),
+            // and a mesh-less build has already refused both of its files
+            // above, so this cannot be true on
             // a build that could not dial — no feature conjunct needed.
             mesh_configured: mesh_file.is_some(),
             plane: grant_plane.clone(),
@@ -1436,61 +1476,25 @@ async fn daemon_main() -> anyhow::Result<()> {
     // periodic task — recipes are admin-driven, not ambient state.
     let recipe_registry_concrete =
         proxenos_recipes::SqliteRecipeRegistry::new(store.pool().clone(), audit.clone());
-    // Seed the v1.0 default recipes (Claude Code) on FIRST start only. A
+    // Seed the default recipes (`seeded_recipes`) on FIRST start only. A
     // state-dir sentinel (the node-name-pin precedent) makes the seed
     // idempotent AND operator-removable: a "seed if absent by name" would
     // re-add a recipe the operator deleted on the next boot; the sentinel
     // persists even after the row is gone, so removal sticks. A failed seed or
     // sentinel write is non-fatal and self-heals (the next boot retries; the
     // insert is conflict-idempotent), so neither aborts startup.
-    // Each seed GENERATION gets its own sentinel, so an operator who removed
-    // a recipe from an earlier generation never gets it back, while a later
-    // generation's seed still lands exactly once on existing state dirs.
-    // `default-recipes-v2.seeded` gates the brokered `claude-code` (the
-    // recommended default — `proxenos://broker`, routes to any discovered
-    // backend regardless of port).
-    //
-    // The phase-4 `default-recipes.seeded` generation (`claude-code-local`,
-    // direct keyless oMLX) is RETIRED at v1.0/0.10.5: that recipe is
-    // structurally non-functional from inside a sandbox (`docs/future/0016`:
-    // loopback bypass + the CONNECT-only egress refuses plain-HTTP), so
-    // seeding it only misled operators. Existing installs keep their already-
-    // seeded row (operator-removal-survival; we never un-seed); fresh installs
-    // get only the brokered default. A direct-to-backend recipe is an explicit
-    // operator choice (`claude_code_variant` / `recipe register --base-url`),
-    // never a shipped recipe.
-    //
-    // v1.0/phase-11 adds the brokered `pi` and `opencode` harnesses as seeded
-    // defaults, EACH behind its own generation sentinel so it lands exactly once
-    // on existing installs too (and an operator who removes one keeps it gone).
-    // OpenCode was gated on operator validation of its local tool-calling (the
-    // Vercel-AI-SDK weak spot) — VALIDATED live in an AVF sandbox 2026-06-25
-    // (multi-turn tool-calling through the broker to a local model), so it is now
-    // seeded alongside Pi (`docs/architecture/harness-recipes.md`).
-    for (sentinel_name, recipes, content) in [
-        (
-            "default-recipes-v2.seeded",
-            vec![proxenos_recipes::claude_code_broker_recipe()],
-            "claude-code\n",
-        ),
-        (
-            "default-recipes-pi.seeded",
-            vec![proxenos_recipes::pi_broker_recipe()],
-            "pi\n",
-        ),
-        (
-            "default-recipes-opencode.seeded",
-            vec![proxenos_recipes::opencode_broker_recipe()],
-            "opencode\n",
-        ),
-    ] {
+    for seed in proxenos_recipes::seeded_recipes() {
+        let sentinel_name = seed.sentinel;
         let sentinel = state_dir.join(sentinel_name);
         if sentinel.exists() {
             continue;
         }
-        match recipe_registry_concrete.seed_recipes(&recipes).await {
+        match recipe_registry_concrete
+            .seed_recipes(std::slice::from_ref(&seed.recipe))
+            .await
+        {
             Ok(n) => {
-                if let Err(e) = std::fs::write(&sentinel, content) {
+                if let Err(e) = std::fs::write(&sentinel, format!("{}\n", seed.recipe.name)) {
                     tracing::warn!(
                         error = %e,
                         sentinel = sentinel_name,
@@ -1875,6 +1879,8 @@ async fn daemon_main() -> anyhow::Result<()> {
         // two prerequisites were already refused at startup, so `true` here
         // means the handler can be built.
         let serve_ssh_agent = mesh_file.serve_ssh_agent.unwrap_or(false);
+        // future/0102: on unless it says false, so that a revocation spreads by itself.
+        let serve_signed_state = mesh_file.serve_signed_state.unwrap_or(true);
         let ssh_host_keys_dir = mesh_file
             .ssh_host_keys_dir
             .clone()
@@ -1885,6 +1891,7 @@ async fn daemon_main() -> anyhow::Result<()> {
             .unwrap_or(22);
         let mut cfg = mesh::config_from_file(mesh_file, &state_dir)
             .context("resolve the [mesh] config table")?;
+        cfg.root_sha256 = root_sha256;
         // H7's wake channel: capacity 1, so a full channel already means "a
         // refetch is pending" and a second deny needs no queue slot.
         let (forced_tx, forced_rx) = tokio::sync::mpsc::channel(1);
@@ -1898,10 +1905,9 @@ async fn daemon_main() -> anyhow::Result<()> {
         tasks.spawn(mesh::audit_pump(audit.clone(), events_rx));
         // release-readiness t13/215: the list this seat installs is there
         // again after a restart.
-        tasks.spawn(kept_list::keep_member_list(
-            &mut cfg,
-            &state_dir.join("mesh"),
-        ));
+        let (saved_list, list_writer) =
+            kept_list::keep_member_list(&mut cfg, &state_dir.join("mesh"));
+        tasks.spawn(list_writer);
         // gortyn/1.1: hand the supervisor the SAME membership handle the grant
         // plane holds, so the seat the plane resolves and the set the mesh
         // serves against can never be two different things. The supervisor
@@ -1992,6 +1998,29 @@ async fn daemon_main() -> anyhow::Result<()> {
             ));
             mesh_ssh_agent::warn_live_requester_rows(&grant_plane);
         }
+        let (grant_set_keeper, grant_set_writer) = grants::keep_grant_set(&state_dir.join("mesh"));
+        let seat_states = std::sync::Arc::<proxenos_kernel::seat_states::SeatStates>::default();
+        let _ = kernel.seat_states.set(seat_states.clone());
+        let keryx_asked = std::sync::Arc::new(keryx_task::Asked::new(seat_states));
+        // Sets that other machines hand over, to the one task that installs them. One at
+        // a time is under way.
+        let (peer_sets_tx, peer_sets_rx) = tokio::sync::mpsc::channel(1);
+        // future/0102: on every mesh seat. The protocol is offered only if the seat
+        // has a capability key too.
+        cfg.keryx_handler = Some(std::sync::Arc::new(keryx::KernelKeryxHandler::new(
+            grant_plane.clone(),
+            grant_set_keeper.record().clone(),
+            saved_list,
+            keryx_asked.clone(),
+            audit.clone(),
+            local_id,
+            keryx::Serves {
+                ssh: serve_ssh,
+                ssh_agent: serve_ssh_agent,
+                signed_state: serve_signed_state,
+            },
+            peer_sets_tx,
+        )));
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: `start` consumes the config — so capture the
         // refresh task's inputs first. `relay_urls` is the bootstrap half of
@@ -2007,6 +2036,12 @@ async fn daemon_main() -> anyhow::Result<()> {
         let grant_poll_interval = cfg.poll_interval;
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
+            .map_err(|e| match e {
+                proxenos_mesh::MeshStartError::OtherRoot { .. } => {
+                    anyhow::Error::new(e).context(join_file::unusable(&state_dir))
+                }
+                e => e.into(),
+            })
             .context("start the mesh supervisor")?;
         // byzantion/4.3: land the outbound handle into the dialer the
         // endpoint state already carries (the divert seam goes live here).
@@ -2103,6 +2138,38 @@ async fn daemon_main() -> anyhow::Result<()> {
                 token,
             ));
         }
+        // future/0102: ask every member what it has, whatever this seat serves.
+        {
+            let status = supervisor.peer_status_client();
+            let client = supervisor.keryx_client();
+            let list_len = supervisor.installed_list_len();
+            let sets = grant_set_keeper.record().clone();
+            let (plane, record) = (grant_plane.clone(), sets.clone());
+            let polled_after = supervisor.list_was_polled_after();
+            tasks.spawn(keryx_task::ask_members(
+                grant_plane.clone(),
+                keryx_asked.clone(),
+                supervisor.capability_key().is_some(),
+                move || {
+                    let status = status.clone();
+                    async move {
+                        let peers = status.peers().await.unwrap_or_default();
+                        let present = peers.into_iter().filter(|peer| peer.present);
+                        present.map(|peer| peer.endpoint_id).collect()
+                    }
+                },
+                move || {
+                    let set = sets.in_force().map_or(0, |set| set.bytes.len());
+                    [list_len(), set].map(|len| len > proxenos_mesh::keryx::MAX_GIFT_LEN)
+                },
+                move || keryx_task::set_waits(&plane, &record, &polled_after),
+                move |peer| {
+                    let client = client.clone();
+                    async move { client.exchange(peer).await }
+                },
+                shutdown.clone(),
+            ));
+        }
         // byzantion/4.2: the fleet-view puller — a kernel periodic task on
         // the reconcile_pools idiom (immediate first tick), gated on the
         // operator's `use_fleet_inference` opt-in.
@@ -2143,10 +2210,21 @@ async fn daemon_main() -> anyhow::Result<()> {
         // second read that could disagree with it, or fail into a seat that
         // runs with no poller and so denies every grant under `on`.
         //
+        // future/0102: the sets that other machines hand over, through the same
+        // gate with the same sweep.
+        let peer_sets = grants::PeerSets::new(
+            grant_plane.clone(),
+            audit.clone(),
+            supervisor.root_pub_sec1(),
+            Some(supervisor.grant_sweep_client()),
+            serve_ssh_agent,
+            grant_set_keeper.clone(),
+            keryx_asked,
+        );
+        tasks.spawn(peer_sets.run(peer_sets_rx, shutdown.clone()));
         // The set it installs is there again after a restart: the writer of
-        // the seat's own kept set ends when the poller, which holds the
-        // keeper, has ended.
-        let (grant_set_keeper, grant_set_writer) = grants::keep_grant_set(&state_dir.join("mesh"));
+        // the seat's own kept set ends when the poller and the task above,
+        // which hold a keeper each, have ended.
         tasks.spawn(grant_set_writer);
         tasks.spawn(grants::grant_set_file_task(
             grant_plane.clone(),
@@ -2963,9 +3041,9 @@ mod main_rs_code_tests {
     }
 
     /// The join ceremony's base contract (E1, form "P", rr-join-j2-plan-1):
-    /// daemon startup takes the early lock FIRST — before `config.toml` is
-    /// read and before anything that reads or changes state (the store and
-    /// its preparation, the node-name pin) — and the store is opened ON that
+    /// daemon startup takes the early lock FIRST — before `config.toml` or
+    /// `join.toml` is read and before anything that reads or changes state (the
+    /// store and its preparation, the node-name pin) — and the store is opened ON that
     /// lock, so it is held for the daemon's life with no release at store
     /// open (rr-join-j2-startorder-1: the rest of the order is unchanged). A
     /// ceremony step returns before the daemon's lock: it takes its own.
@@ -2987,9 +3065,11 @@ mod main_rs_code_tests {
             "a ceremony step leaves before the daemon's lock"
         );
         let config = at("config::load(&state_dir)");
+        let join_file = at("join_file::load(&state_dir)");
         let store = at("let store = Store::open_prepared(early_lock)");
         let pin = at("node::resolve_and_pin_node_name(");
         assert!(lock < config && config < store);
+        assert!(lock < join_file && join_file < store);
         assert!(
             !body.contains("prepare_state_dir"),
             "the state dir is prepared inside the store open, not before the config read"
@@ -3082,13 +3162,14 @@ mod main_rs_code_tests {
         let getter = concat!("supervisor.root_pub", "_sec1()");
         assert_eq!(
             bare.matches("root_pub").count(),
-            1,
-            "main names the root beyond `{getter}`: the poller must take the supervisor's"
+            2,
+            "main names the root beyond `{getter}`: the poller, and the task for sets from \
+             other machines, must take the supervisor's"
         );
         assert_eq!(
             bare.matches(getter).count(),
-            1,
-            "the one mention is the getter"
+            2,
+            "both mentions are the getter"
         );
         assert!(
             !bare.contains(concat!("root-pub", ".sec1")),

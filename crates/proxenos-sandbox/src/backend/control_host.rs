@@ -57,6 +57,11 @@ use tokio::sync::{RwLock, mpsc, oneshot};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+/// How long the use of one credential handle may take before the log says that
+/// the sandbox waits for it. A key store that a person has to unlock takes some
+/// seconds when all is well.
+const KEY_STORE_SLOW: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The ONE hook the shared control-channel host is parameterized
 /// over: resolving a connecting peer's transport identity to the
 /// sandbox the backend attributed at `create()` time. Firecracker and
@@ -462,7 +467,11 @@ impl ControlHost {
     ///    already charged and audited and dropping them converts a charged use
     ///    into nothing at all;
     /// 3. returns the error, naming how many of how many were delivered, so
-    ///    the caller's log says what the audit trail means.
+    ///    the caller's log says what the audit trail means. If the connection
+    ///    is gone by then, none were, and the error names the failure too.
+    ///
+    /// The key store has no time limit here: it may be waiting for a person.
+    /// A wait of [`KEY_STORE_SLOW`] is logged once, and so is its end.
     ///
     /// The caller can be aborted at any await here (a close ends the control
     /// loop). Each use of a handle therefore runs in a task of its own: once
@@ -484,16 +493,42 @@ impl ControlHost {
         let mut resolved: Vec<(String, Zeroizing<String>)> = Vec::with_capacity(total);
         let mut failure: Option<(String, SandboxError)> = None;
 
-        for entry in pending.entries {
+        for (index, entry) in pending.entries.into_iter().enumerate() {
             let broker = Arc::clone(&self.broker);
             let (handle_id, operation) = (entry.handle_id, entry.operation);
             let owning_task = pending.owning_task;
-            let using = tokio::spawn(async move {
+            let mut using = tokio::spawn(async move {
                 broker
                     .use_handle_from_sandbox(handle_id, operation, owning_task, sandbox_id)
                     .await
             });
-            let value = match using.await {
+            let asked = tokio::time::Instant::now();
+            let used = match tokio::time::timeout(KEY_STORE_SLOW, &mut using).await {
+                Ok(used) => used,
+                Err(_) => {
+                    tracing::warn!(
+                        backend = self.backend_name,
+                        sandbox_id = %sandbox_id,
+                        entry = %entry.name,
+                        position = index + 1,
+                        total,
+                        waited_secs = asked.elapsed().as_secs(),
+                        "still waiting for a credential of this sandbox; until it is answered, \
+                         commands in the sandbox are refused as \"not found\" — the key store \
+                         may be locked, or waiting for a person"
+                    );
+                    let used = using.await;
+                    tracing::info!(
+                        backend = self.backend_name,
+                        sandbox_id = %sandbox_id,
+                        entry = %entry.name,
+                        waited_secs = asked.elapsed().as_secs(),
+                        "the wait for a credential of this sandbox is over"
+                    );
+                    used
+                }
+            };
+            let value = match used {
                 Ok(used) => used.map_err(|e| e.to_string()),
                 // The task panicked, or proxd ends.
                 Err(_) => Err("the broker gave no answer".to_string()),
@@ -522,10 +557,15 @@ impl ControlHost {
         // Deliver what was resolved even on the failure path — those uses are
         // already charged and audited.
         if !resolved.is_empty() {
-            let room = outgoing
-                .reserve()
-                .await
-                .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
+            let room = outgoing.reserve().await.map_err(|e| {
+                let earlier = failure.as_ref().map_or_else(String::new, |(name, error)| {
+                    format!("; resolution had failed at {name:?}: {error}")
+                });
+                SandboxError::Backend(format!(
+                    "credential env send: {e}; delivered 0 of {total} entries, {delivered} \
+                     resolved{earlier}"
+                ))
+            })?;
             let entries = resolved
                 .into_iter()
                 .map(
@@ -638,10 +678,12 @@ impl ControlHost {
     /// - `SandboxError::NotFound` if no live control channel is
     ///   installed for `sandbox_id` (handshake not yet complete or
     ///   sandbox terminated).
-    /// - `SandboxError::Backend` on connection / channel failures, when
-    ///   `stop` ended the exec, and when captured output was lost to a fault
-    ///   of proxd's own ([`collected_output`]), past the wall time too. The
-    ///   audit row is written first.
+    /// - `SandboxError::Backend` on connection / channel failures, and when
+    ///   `stop` ended the exec.
+    /// - `SandboxError::ExecOutputLost` when captured output was lost to a
+    ///   fault of proxd's own ([`collected_output`]), past the wall time too.
+    ///
+    /// The audit row is written first.
     pub(crate) async fn exec_in(
         &self,
         pass: CapabilityCheckPass,
@@ -1061,11 +1103,6 @@ const EXEC_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 /// The error a stopped exec returns; its caller is gone, so nobody reads it.
 const STOPPED_DETAIL: &str = "exec stopped: its caller is gone";
 
-/// The error of an exec whose captured output was lost. It does not say that the
-/// command ended: past the wall time its exit may not have been seen.
-const OUTPUT_LOST_DETAIL: &str =
-    "the exec's captured output was lost; its outcome is in the audit log";
-
 /// What a captured exec keeps of stdout and stderr together: one IPC frame,
 /// less 64 KiB for the report's other fields and its envelopes, so the answer
 /// always fits its frame. Without it the command decides how much proxd holds,
@@ -1084,7 +1121,7 @@ fn collected_output(
     collected.or_else(|error| {
         tracing::error!(%sandbox_id, captured, %error, "the task that collects an exec's output failed");
         if captured {
-            return Err(SandboxError::Backend(OUTPUT_LOST_DETAIL.into()));
+            return Err(SandboxError::ExecOutputLost);
         }
         Ok(FinishedOutput::default())
     })
@@ -3359,6 +3396,88 @@ mod tests {
         assert_eq!(use_count(&th.host.broker, third).await, 0);
     }
 
+    /// A key store that does not answer gets one WARN at 10 s, and one INFO when
+    /// it answers after all; the credentials still arrive. A read that is
+    /// answered at once has no line.
+    #[tokio::test]
+    async fn a_key_store_that_does_not_answer_is_logged_once() {
+        use std::time::Duration;
+        let tmp = TempDir::new().unwrap();
+        let (secrets, mut asked) = AskingStore::new();
+        let th = test_host_over(&tmp, secrets).await;
+        let (id, pending) = pending_handles(&th, &["FIRST", "SECOND"]).await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_tests_module(
+            module_path!(),
+        ));
+        let _subscriber = tracing::subscriber::set_default(events.clone());
+        let lines = |level| events.fields_for(level, &id.to_string());
+        let (tx, mut rx) = mpsc::channel::<SandboxControlFrame>(4);
+        let (sent, ()) = tokio::join!(th.host.send_credential_env(id, pending, &tx), async {
+            asked.recv().await.unwrap().send(true).unwrap();
+            let second = asked.recv().await.unwrap();
+            // The clock stands still only while the store is asked: no database
+            // work is under way that a jump could time out.
+            tokio::time::pause();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert_eq!(events.snapshot(), vec![], "no line before 10 s");
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            assert_eq!(lines(tracing::Level::WARN).len(), 1, "one line at 10 s");
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            tokio::time::resume();
+            assert_eq!(events.snapshot().len(), 1, "no second line");
+            second.send(true).unwrap();
+        });
+        sent.expect("both are delivered");
+        let warned = &lines(tracing::Level::WARN)[0];
+        assert_eq!(
+            (&*warned["entry"], &*warned["position"], &*warned["total"]),
+            ("SECOND", "2", "2")
+        );
+        assert!(
+            warned["message"].contains("the key store may be locked"),
+            "{warned:?}"
+        );
+        let answered = lines(tracing::Level::INFO);
+        assert_eq!(answered.len(), 1, "{answered:?}");
+        let waited: u64 = answered[0]["waited_secs"].parse().unwrap();
+        assert!(waited >= 71, "the whole wait: {waited} s");
+        assert_eq!(events.snapshot().len(), 2);
+        let Some(ScfBody::CredentialEnv(env)) = rx.try_recv().unwrap().body else {
+            panic!("expected a CredentialEnv frame");
+        };
+        assert_eq!(env.entries.len(), 2);
+    }
+
+    /// The sandbox's connection is gone when its credentials are resolved: the
+    /// error says that none arrived, how many were resolved, and what had
+    /// failed before, if anything.
+    #[tokio::test]
+    async fn credentials_lost_with_the_connection_are_counted() {
+        for second_works in [true, false] {
+            let tmp = TempDir::new().unwrap();
+            let (secrets, mut asked) = AskingStore::new();
+            let th = test_host_over(&tmp, secrets).await;
+            let (id, pending) = pending_handles(&th, &["FIRST", "SECOND"]).await;
+            let (tx, rx) = mpsc::channel::<SandboxControlFrame>(4);
+            drop(rx);
+            let (sent, ()) = tokio::join!(th.host.send_credential_env(id, pending, &tx), async {
+                asked.recv().await.unwrap().send(true).unwrap();
+                asked.recv().await.unwrap().send(second_works).unwrap();
+            });
+            let err = sent.expect_err("nobody receives").to_string();
+            let resolved = if second_works { 2 } else { 1 };
+            assert!(
+                err.contains(&format!("delivered 0 of 2 entries, {resolved} resolved")),
+                "{err}"
+            );
+            assert_eq!(
+                err.contains("resolution had failed at \"SECOND\": "),
+                !second_works,
+                "{err}"
+            );
+        }
+    }
+
     /// A `LiveControlChannel` whose `outgoing` is already FULL, so the
     /// next `send` parks forever. The receiver is returned and must be
     /// kept alive — dropping it closes the channel and `send` would
@@ -3868,7 +3987,8 @@ mod tests {
     /// requires — enters a fresh user + mount namespace and mounts the tmpfs
     /// there; the mount dies with it. A host that refuses the namespace or the
     /// mount, or whose pages are not the guests' 4 KiB, cannot model the
-    /// guest and says `DEFERRED` loudly. Linux only: CI's linux lane allows
+    /// guest and says `DEFERRED` loudly; under `PROXENOS_REQUIRE_LIVE_SANDBOX`,
+    /// which CI's linux lane sets, it fails instead. Linux only: CI's linux lane allows
     /// unprivileged user namespaces, and odin's real gate runs it. Splices:
     /// two pages in place of the `2 * AGENT_NOTICE_PAGE_BYTES` term turn this
     /// red, and so does dropping the `2 * EGRESS_NOTICE_PAGE_BYTES` term.
@@ -3883,6 +4003,16 @@ mod tests {
 
         // The child could not build its namespace or mount: not a verdict.
         const SETUP: i32 = 75;
+
+        // This host cannot model the guest: said aloud, and a failure where
+        // the lane promises that it can.
+        let deferred = |why: String| {
+            assert!(
+                std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+                "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but {why}"
+            );
+            eprintln!("DEFERRED{why}");
+        };
 
         // The frame's worst case in pages: the largest `known_hosts` the
         // daemon's own bound admits beside the stanza, found as the boundary
@@ -3915,10 +4045,10 @@ mod tests {
         // memory is passed.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         if page != 4096 {
-            eprintln!(
-                "DEFERRED[page-size]: this host's pages are {page} bytes and the guests' are \
+            deferred(format!(
+                "[page-size]: this host's pages are {page} bytes and the guests' are \
                  4096, so a tmpfs here cannot model the guest run dir"
-            );
+            ));
             return;
         }
 
@@ -4015,10 +4145,11 @@ mod tests {
                 assert!(libc::WIFEXITED(status), "the sizing child was killed");
                 match libc::WEXITSTATUS(status) {
                     0 => {}
-                    SETUP => eprintln!(
-                        "DEFERRED[userns-tmpfs]: this host refused the user namespace or the \
+                    SETUP => deferred(
+                        "[userns-tmpfs]: this host refused the user namespace or the \
                          tmpfs mount (the child's line above says which), so the guest run \
                          dir's size was not exercised here"
+                            .to_string(),
                     ),
                     code => panic!(
                         "the guest run dir's tmpfs ({size} bytes) did not hold the files: exit \
@@ -4635,7 +4766,7 @@ mod tests {
         }
         let id = SandboxId(Uuid::new_v4());
         match collected_output(id, true, failed().await) {
-            Err(SandboxError::Backend(msg)) => assert_eq!(msg, OUTPUT_LOST_DETAIL),
+            Err(SandboxError::ExecOutputLost) => {}
             other => panic!("expected the lost-output error, got {other:?}"),
         }
         let uncaptured = collected_output(id, false, failed().await).unwrap();

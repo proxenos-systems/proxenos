@@ -42,11 +42,14 @@ standing `verify_snapshot`/`dump_members` pair.
   the changed one. `records: []` is legal — fleet-wide revoke-everything —
   and gated on the phone's explicit acknowledgment toggle, including
   recovery when the phone can no longer enumerate the prior count.
-- **Delivery is per-seat files; nothing distributes the set for you.** The
-  coordinator carries membership snapshots, NOT grant sets (carriage is a
-  recorded future); the set reaches each proxd seat as a file at
-  `[grants].set_path`. agora and pub take no grant set (not proxd seats);
-  fsn1 gets only the ordinary epoch boot-file refresh.
+- **You put the set on one seat; the seats hand it on.** From 0.32.0 a proxd
+  seat that is online takes the newer member list, and then the newer grant
+  set, from another seat by itself (`proxenos/keryx/1`), normally within
+  seconds. No coordinator carries a grant set. A seat still needs the file at
+  `[grants].set_path` when it runs an older build, when the set is scoped to
+  that seat alone, or when it reaches no seat that has the set and gives it.
+  agora and pub take no grant set (not proxd seats); fsn1 gets only the
+  ordinary epoch boot-file refresh.
 - **Install is inert by default.** Every seat ships `enforce = "off"`;
   installing a set changes no request handling anywhere until a seat is
   taken through the arming runbook. That is what makes this ceremony safe
@@ -55,7 +58,9 @@ standing `verify_snapshot`/`dump_members` pair.
   once** — mac-dev has been `on` since 2026-09-15 — and a mis-composed
   `ssh-signing` record fails SILENTLY there (the key is withheld from the
   identities answer; nothing is denied). An armed seat takes §6's positive
-  control before the window closes.
+  control before the window closes. *Amended 2026-12-27:* two things need a
+  grant at `off` too, and a new set changes them at once: SSH logins from
+  other machines on a seat that serves ssh, and SSH signing for other machines.
 - **Abort at any point before the phone signs is clean** (delete the
   request file; nothing distributed). After the phone signs, the set
   either installs or it doesn't — an uninstalled signed set is inert, and
@@ -303,7 +308,22 @@ artifacts beside the epoch's others.
 
 ## 6. Per-seat install + read-back
 
-Per proxd seat (both artifacts, atomically — copy beside + `mv`; **no
+**A wrong set reaches every online seat within seconds, and closes sessions
+there; only a seat at `enforce = "audit"` keeps them open, though it has the
+wrong set too.** So start on a seat that gives nothing: one with
+`serve_signed_state = false` under `[mesh]` in its `config.toml` (read at
+proxd's start). Do steps 1 to 5 there, then on one seat that gives. Only a set
+with a higher number ends a wrong one.
+
+**The member list first, then the grant set.** A seat hands on a set from a
+file only after it has read the list file once more. With the old list still
+there, a seat that the new list removes could get the set.
+
+Then open the Grants pane, "Other machines", on that seat: every seat should
+have both. One that is off takes them when it is back and another one is
+online. Step 5, the positive control, stays due on every armed seat.
+
+On the first seat (both artifacts, atomically — copy beside + `mv`; **no
 restarts**: both pollers self-heal within one `snapshot_poll_secs`
 interval, default 5 s):
 
@@ -376,8 +396,9 @@ failure.
 
 ## 7. Durability + the phone backup
 
-- [ ] Every proxd seat's two files landed (§6); the archive holds both artifacts + the verify
-      JSON; fsn1's boot file holds `$NEW_EPOCH` and step 1's re-run with
+- [ ] Every proxd seat has both (§6, "Other machines"), or got the files by
+      hand; the archive holds both artifacts + the verify JSON; fsn1's boot
+      file holds `$NEW_EPOCH` and step 1's re-run with
       `--durable-confirmed` exited 0.
 - [ ] **Phone backup NOW** — after the ceremony, never between sign and
       fleet convergence: *restore only from a backup taken at your
@@ -402,3 +423,4 @@ Rolling the set back to an earlier seq is refused
 (`grant.set_rejected{rollback_refused}`), and deleting `grant-set.bin`
 disarms nothing — the arming runbook §6's trap. The phone never rolls
 back: `$SEQ` stands, and a corrected world is always the next seq.
+A corrected set travels as the wrong one did: put it on one seat.

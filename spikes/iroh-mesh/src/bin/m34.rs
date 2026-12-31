@@ -972,7 +972,7 @@ fn capture_chain(db: &Path, out: &Path) -> anyhow::Result<usize> {
     let mut rows = stmt.query([])?;
     let mut entries = Vec::new();
     while let Some(row) = rows.next()? {
-        let seq: u64 = row.get(0)?;
+        let seq = u64::try_from(row.get::<_, i64>(0)?)?;
         let hash: Vec<u8> = row.get(1)?;
         let kind: String = row.get(2)?;
         let id: String = row.get(3)?;

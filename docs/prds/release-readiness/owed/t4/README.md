@@ -41,15 +41,15 @@
 
 **[19](./19-a-harness-image-is-not-refused-below-a-relative-home.md)** A recipe's harness image is not refused below a home that is no absolute path — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t4/20: unfiled -->
+**[20](./20-the-sentence-behind-an-i-opens-on-hovering-only.md)** The sentence behind an (i) in the desktop app opens on hovering only — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t4/21: unfiled -->
+**[21](./21-pi-and-opencode-answer-when-opened-from-the-app.md)** Pi and OpenCode answer when opened from the app — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t4/22: unfiled -->
+**[22](./22-the-app-opens-every-agent-in-the-root-folder.md)** The app opens every agent in `/` — Fixed · defect · medium · later-phase. Fixed: dcf8c65661916c409edd93a291f605cd1b427ff8 (2026-12-29) — shipped app/src-tauri/src/attach.rs::workspace_folder; deviation a terminal opened while the launch's setup still runs, or after that setup failed, still starts in `/`, and so do `proxenos sandbox attach` without `--cwd` and `proxenos sandbox exec`; pin app/src-tauri/src/attach.rs::a_terminal_starts_in_the_workspace_of_its_own_launch; run 20261230-025332Z-26201-000000 MET 0/2; applies when the launch of a recipe with a workspace has completed
 
-<!-- owed/release-readiness/t4/23: unfiled -->
+**[23](./23-what-happens-to-saved-recipes-after-an-update-of-proxenos.md)** What happens to saved recipes after an update of Proxenos — Owed · design-input · later-phase.
 
-<!-- owed/release-readiness/t4/24: unfiled -->
+**[24](./24-opencode-and-hermes-get-a-broken-config-from-a-recipe-without-a-model.md)** OpenCode gets a broken config and Hermes's setup fails from a recipe without a model — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t4/25: unfiled -->
 
@@ -62,6 +62,26 @@
 <!-- owed/release-readiness/t4/29: unfiled -->
 
 <!-- owed/release-readiness/t4/30: unfiled -->
+
+<!-- owed/release-readiness/t4/31: unfiled -->
+
+<!-- owed/release-readiness/t4/32: unfiled -->
+
+<!-- owed/release-readiness/t4/33: unfiled -->
+
+<!-- owed/release-readiness/t4/34: unfiled -->
+
+<!-- owed/release-readiness/t4/35: unfiled -->
+
+<!-- owed/release-readiness/t4/36: unfiled -->
+
+<!-- owed/release-readiness/t4/37: unfiled -->
+
+<!-- owed/release-readiness/t4/38: unfiled -->
+
+<!-- owed/release-readiness/t4/39: unfiled -->
+
+<!-- owed/release-readiness/t4/40: unfiled -->
 
 <!-- tracker:index:end -->
 

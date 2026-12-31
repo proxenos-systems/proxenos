@@ -121,7 +121,8 @@ guest's landlock denies with `EACCES`. The AVF guest deliberately applies
 **neither landlock nor seccomp**: landlock would be redundant (every write-denial
 surface is already RO at a lower layer, and the RO path list keeps `/` readable,
 so it adds no read confinement) and no seccomp filter is armed: the entrypoint
-arms its own only in the Firecracker guest. On AVF the hardware VM boundary + the RO rootdisk + RO virtio-fs shares
+arms its own only in the Firecracker guest, so the Windows guest has none either.
+On AVF the hardware VM boundary + the RO rootdisk + RO virtio-fs shares
 are the isolation; in-guest seccomp/landlock as defense-in-depth on top of the VM
 remain a separate, deferred decision
 ([future/0011](../future/0011-macos-security-probe-parity.md)).

@@ -1,11 +1,13 @@
 # owed/release-readiness/t13/135 — The base-image doc says the 9.4 S8 probe ran an esbuild that was descoped
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** trivial
 > **Owed-because:** later-phase
 > **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-08 — the s8-exec lane (fix/fc-s8-small-exec), from the t13/134 prose sweep; number assigned by the orchestrator
+> **Fixed:** PR #1151 (2026-12-28) — shipped docs/build/base-image.md::descoped; deviation none;
+> pin none a dated comment in a document, which no test can pin; run none; applies when always
 
 ## The gap
 

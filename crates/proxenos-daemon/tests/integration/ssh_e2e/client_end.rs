@@ -135,6 +135,14 @@ async fn settles(count: &AtomicUsize, want: usize) -> usize {
     count.load(Ordering::Relaxed)
 }
 
+/// Prints this machine's processor times, as `client_end.js` does the guest's, or why
+/// they cannot be read.
+fn print_processor_times(when: &str) {
+    let stat = std::fs::read_to_string("/proc/stat").unwrap_or_else(|error| error.to_string());
+    let all = stat.lines().next().unwrap_or_default();
+    eprintln!("CLIENT-END MACHINE {when} {all}");
+}
+
 /// The threads of the guest's PID 1, the relay's among them.
 async fn guest_threads(rig: &mut G1Rig) -> Result<usize> {
     let status = rig
@@ -188,7 +196,12 @@ async fn a_firecracker_clients_end_reaches_its_destination() -> Result<()> {
 
         // Clients that leave with bytes unread leave nothing behind.
         let before = guest_threads(&mut rig).await?;
-        guest_part(&mut rig, "download").await?;
+        print_processor_times("BEFORE");
+        let downloaded = guest_part(&mut rig, "download").await;
+        print_processor_times("AFTER");
+        for line in downloaded?.stdout.lines() {
+            eprintln!("CLIENT-END {line}");
+        }
         let mut after = guest_threads(&mut rig).await?;
         for _ in 0..20 {
             if after == before {

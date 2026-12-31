@@ -139,6 +139,11 @@ success-output = "immediate"
 filter = 'package(proxenos-daemon) & test(=ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured)'
 success-output = "immediate"
 
+# owed/release-readiness/t13/224: how long each of its connects took, passed or not.
+[[profile.ci.overrides]]
+filter = 'package(proxenos-daemon) & test(=ssh_e2e::client_end::a_firecracker_clients_end_reaches_its_destination)'
+success-output = "immediate"
+
 # byzantion/9.6 benchmark long slow-timeout (see the default-profile twin above).
 [[profile.ci.overrides]]
 filter = 'package(proxenos-daemon) & test(live_fc_workspace_bench)'

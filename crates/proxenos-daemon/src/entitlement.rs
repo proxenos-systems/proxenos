@@ -52,6 +52,25 @@ const DEFAULT_ENTITLEMENT_URL: &str = "https://entitlement.proxenos.systems";
 /// The default managed-relay suffix — the relays Proxenos operates.
 const DEFAULT_MANAGED_SUFFIX: &str = "relay.proxenos.systems";
 
+/// The beta ring's service, and the suffix of its relays. Neither ring's suffix
+/// covers a relay of the other, so no pair is right for both.
+const BETA_ENTITLEMENT_URL: &str = "https://entitlement.beta.proxenos.systems";
+const BETA_MANAGED_SUFFIX: &str = "relay.beta.proxenos.systems";
+
+/// The rings that Proxenos runs, production's first: each service's address with the
+/// suffix that its vouchers go to. A join picks one by the coordinator's signed
+/// relay. A daemon with no settings uses production's, whatever its relays are.
+pub fn built_in_pairs() -> [crate::join_file::Entitlement; 2] {
+    [
+        (DEFAULT_ENTITLEMENT_URL, DEFAULT_MANAGED_SUFFIX),
+        (BETA_ENTITLEMENT_URL, BETA_MANAGED_SUFFIX),
+    ]
+    .map(|(url, suffix)| crate::join_file::Entitlement {
+        url: url.to_string(),
+        managed_suffixes: vec![suffix.to_string()],
+    })
+}
+
 /// Steady-state refresh cadence (ADR 0028 decision 7's daily half).
 const DEFAULT_REFRESH_SECS: u64 = 86_400;
 

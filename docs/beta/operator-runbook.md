@@ -421,6 +421,10 @@ Linux build box, then install it:
 On fsn1 (B0b), the binary is production's own; don't replace it. **Undo:**
 delete the file.
 
+**Before an update.** Read the relay's `[coordinator] relay_urls`. With more
+than one entry, agora from this build on does not start: name the box's own
+relay only.
+
 ### B3. The ceremony that names the relay (with R4's runbook)
 
 This is the Q2 default. agora-beta boots from the test mesh's root (the
@@ -541,6 +545,19 @@ production binds the primary IPv4 (B0b) and agora-beta the second one.
 
 **Undo:** delete `/etc/proxenos-agora-beta/`.
 
+**Keep `transport.key` if you rebuild the relay.** The coordinator's endpoint id
+comes from this key. The member list of each tester's mesh names that id, and so
+do the settings of each machine. With another key, no machine reaches the
+coordinator until its mesh has a new member list and the machine has new
+settings. So the new host gets the key of the old one. The two relays must never
+run at the same time with it. Keep this order: stop and disable the relay on the
+old host, copy the key, and start the relay on the new host. Only when B6 shows
+agora-beta's endpoint id as the new relay's `coordinator_id`, delete the key on
+the old host and any copy made on the way. If the old host is lost, the key is
+lost too, since B6 deletes the other copies. The relay then needs a new key,
+each mesh a new member list, and each machine new settings. This page has no
+commands for these steps yet.
+
 ### B5. Retention, before the first start
 
 Set this before agora-beta starts for the first time, so no tester's
@@ -619,12 +636,14 @@ dead time service agora would never start.
 ```
 ! git -C ~/workspace/proxenos show <sha>:docs/beta/proxenos-agora-beta.service | ssh root@<beta relay IP> 'cat > /etc/systemd/system/proxenos-agora-beta.service'
 ! ssh root@<fsn1> 'systemctl cat proxenos-agora' | diff - <(ssh root@<beta relay IP> 'systemctl cat proxenos-agora-beta')
-! ssh root@<beta relay IP> 'systemctl daemon-reload && systemctl enable --now proxenos-agora-beta && sleep 15 && journalctl -u proxenos-agora-beta -n 40 --no-pager | grep -E "issuer pin loaded|boot-seeded slot|ZERO|certificate|error|WARN"'
+! ssh root@<beta relay IP> 'systemctl daemon-reload && systemctl enable --now proxenos-agora-beta && sleep 15 && journalctl -u proxenos-agora-beta -n 40 --no-pager | grep -E "coordinator up|issuer pin loaded|boot-seeded slot|ZERO|certificate|error|WARN"'
 ```
 
 The diff should show only names, paths, the restart delay, and what
 production carries as drop-ins: the time-sync target and the memory limit.
 Expect all of these:
+- `agora coordinator up`, with agora-beta's endpoint id (B3) as its
+  `coordinator_id`. No other line shows which key the relay runs on;
 - `issuer pin loaded issuer_key_id=<the BETA id from A3>`, and exactly one
   such line;
 - `boot-seeded slot loaded (hosted) members=<N> epoch=<the B3 epoch>
@@ -643,7 +662,12 @@ limit was set on that box, and `MemorySwapMax` is `0`. `infinity` means that
 there is no limit: stop, and look at the unit. A relay that hits the limit
 restarts, with what every restart brings: its connections drop, and until
 the members hand their lists in again it knows only the one in its boot
-file, which can be older (owed release-readiness/t13/48).
+file, which can be older (owed release-readiness/t13/48). Two parts of what
+the relay holds are bounded by design: a key cache of fixed size, and what
+the coordinator's endpoint keeps for past arrivals, which each replacement
+frees for new ones; the size that the system shows for the process need not
+fall when that happens, and can go on growing until a restart
+(`crates/proxenos-agora/README.md`).
 
 Then, from the Mac:
 
@@ -651,9 +675,9 @@ Then, from the Mac:
 ! curl -sI https://usw1-1.relay.beta.proxenos.systems/ | head -1
 ```
 
-Once the relay is running on its key, delete the Mac's copies of
+Once that `coordinator_id` is the right one, delete the Mac's copies of
 agora-beta's two private keys, by exact name, with a listing before and
-after:
+after. With another id, delete nothing:
 
 ```
 ! ls -l ~/rr-beta-artifacts/
@@ -766,8 +790,9 @@ step 7, and remove the comp grant (A9) if it was added. If `proxd join` has
 been run on a machine by then, undo the joins first (after step 6).
 
 **Before the session.** The tester's proxd and desktop app come from a build
-that holds coordinator roles part 1 whole (DIST-18), and every other line of
-the list "Before outside distribution" in
+that holds coordinator roles part 1 whole (DIST-18) and whose `proxd join`
+knows the beta relays (step 6 needs the entitlement lines that it prints), and
+every other line of the list "Before outside distribution" in
 `docs/prds/release-readiness/README.md` holds for what the tester gets,
 except what only this session can show (owed t13/85, point 4). Send the tester
 `first-request.example.json`, `seat-config.toml` and the relay's three
@@ -858,12 +883,15 @@ off before step 2, and on again at the end of step 6.
    `proxd join root-pub.sec1 snapshot-1.bin` with the phone's two files. It
    asks for 16 characters: the tester types the Fingerprint from "Show root
    key QR + fingerprint", not the "Public key" line of the phone's first
-   screen. With these two files `proxd join` prints no coordinator entry, and
-   says so. Add the `[mesh]` line it prints and the lines of
-   [`seat-config.toml`](seat-config.toml) to the machine's `config.toml`,
-   with agora-beta's endpoint id in place of the zeros, then turn the switch
-   on again. The join code it shows at the end is not needed: the phone has
-   no place to type it yet. Then the tester opens the app's Fleet pane: under
+   screen. With these two files `proxd join` writes no settings file, and
+   says so. Add the `[mesh]` line and the `[mesh.entitlement]` lines that it
+   prints to the machine's `config.toml`. Leave out the coordinator lines that
+   it prints: their values are not filled in. In their place, add the
+   `[[mesh.coordinators]]` lines of [`seat-config.toml`](seat-config.toml),
+   with agora-beta's endpoint id in place of the zeros.
+   Then turn the switch on again. The join code it shows at the end is not
+   needed: the phone asks for one only when the machine was added on the
+   phone. Then the tester opens the app's Fleet pane: under
    Coordinator, the row that begins with the first 8 characters of
    agora-beta's endpoint id must show Connected "yes". That says only that
    the machine has reached the coordinator, not that the relay has taken the
@@ -903,7 +931,7 @@ which it was run, before step 7:
 
 - turns the "Start the daemon at login" switch off, as before step 2;
 - takes the whole `[mesh]` table out of `config.toml`, with everything under
-  it: the line that `proxd join` printed, a relay choice made in the app's
+  it: the `[mesh]` line, a relay choice made in the app's
   Fleet pane, and the `[mesh.entitlement]` and `[[mesh.coordinators]]`
   tables. Where nothing was added yet, there is nothing to take out. This
   comes first because `proxd leave` reads `config.toml` and stops at a

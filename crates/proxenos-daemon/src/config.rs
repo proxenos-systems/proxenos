@@ -11,8 +11,9 @@
 //! plist's `ProgramArguments` (editing those would force an app update
 //! or a hand-edit of a system file).
 //!
-//! Precedence is **flag ▸ env ▸ config file ▸ built-in default**: the
-//! file only supplies a setting that neither a CLI flag nor an
+//! Precedence is **flag ▸ env ▸ config file ▸ the join's file ▸ built-in
+//! default** (`join.toml`, which `proxd join` writes: `join_file.rs`): the
+//! config file only supplies a setting that neither a CLI flag nor an
 //! environment variable set, so the dev loop (today's flags +
 //! `PROXENOS_*` env) keeps working byte-for-byte. The file lives beside
 //! the rest of the daemon's state (`node-name`, `socket-path`,
@@ -21,8 +22,9 @@
 //! client-side (the state-dir override can't live in a state-dir file:
 //! the app needs the state dir to find it — chicken-and-egg).
 //!
-//! This is the one sanctioned daemon-behaviour addition of the
-//! distribution milestone (design-notes decision 6; the recorded
+//! This file is the one sanctioned daemon-behaviour addition of the
+//! distribution milestone; the join's file came later, under a rule of its own
+//! (invariants.md) (design-notes decision 6; the recorded
 //! acceptance-#10 brush — a deliberate, planned-up-front decision).
 
 use crate::cli::{Args, BackendChoice};
@@ -87,10 +89,11 @@ pub struct FileConfig {
     /// and offers the micro-VM tier iff it passes.
     pub firecracker_binary: Option<String>,
     /// The mesh supervisor's config table (byzantion/1.3). **Table presence
-    /// = mesh on**; keys are FILE-only (no flags, no env). Compiled
-    /// UNCONDITIONALLY (pure serde, no iroh) so `deny_unknown_fields` never
-    /// bricks a cross-build config — a mesh-less proxd instead refuses a
-    /// present `[mesh]` table loudly at startup.
+    /// = mesh on**, as the join's own file is (`join_file.rs`); keys are
+    /// FILE-only (no flags, no env). Compiled UNCONDITIONALLY (pure serde, no
+    /// iroh) so `deny_unknown_fields` never bricks a cross-build config — a
+    /// mesh-less proxd instead refuses a present `[mesh]` table loudly at
+    /// startup.
     pub mesh: Option<MeshFileConfig>,
     /// The factor-grant plane's config table (gortyn/1.1, ADR 0029). FILE-only,
     /// like `[mesh]`. Unlike `[mesh]`, **table presence is not enablement** —
@@ -176,7 +179,7 @@ pub struct GrantsFileConfig {
 
 /// The `[mesh]` table shape. Every key optional (defaults documented per
 /// field, applied by the mesh wiring); an unknown key is a startup error.
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Debug, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MeshFileConfig {
     /// The pinned SEC1 root public key. Default
@@ -302,6 +305,12 @@ pub struct MeshFileConfig {
     /// refuses because no grant covers the requester, not because the posture
     /// declines to look.
     pub serve_ssh_agent: Option<bool>,
+    /// Give this machine's member list and its grant set to other machines of the mesh
+    /// that have older ones (`future/0102`). **Absent = ON.** `false`: this machine gives
+    /// neither its member list nor its grant set to other machines. It still takes both,
+    /// and still says what it has. If it serves as a coordinator, it still gives the list
+    /// to those that ask the coordinator.
+    pub serve_signed_state: Option<bool>,
     /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
     /// the fleet-view puller and merges peers' pools into routing snapshots
     /// (and, from 4.3, permits the remote divert).
@@ -326,7 +335,7 @@ pub struct MeshFileConfig {
 /// Naming these in config rather than compiling them in is the same rule the
 /// relay URLs follow: a self-hoster running their own entitlement service and
 /// their own managed relays must be able to say so.
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Debug, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MeshEntitlementConfig {
     /// The entitlement service's base URL. Default
@@ -408,7 +417,7 @@ fn parse_read(path: &Path, read: std::io::Result<Vec<u8>>) -> anyhow::Result<Fil
 
 /// A parse error as the number of its line, its message and the setting's name
 /// ([`proxenos_ipc::config_error`]).
-fn without_the_line(text: &str, mut error: toml::de::Error) -> String {
+pub(crate) fn without_the_line(text: &str, mut error: toml::de::Error) -> String {
     // Without the text it prints the name instead of the line.
     error.set_input(None);
     proxenos_ipc::config_error(text, error.span(), &error.to_string())
@@ -590,10 +599,10 @@ pub fn refuse_agent_socket_if_unusable(
 /// 1. **A non-canonical uuid** — REFUSED, never rewritten (P4-33b): the seat
 ///    string is matched byte-wise against the membership snapshot, so
 ///    canonicalizing here would silently forward to a seat the operator did
-///    not name. It precedes the `[mesh]` check because a typo is a typo
-///    whether or not the table is present, and it is the more actionable of
+///    not name. It precedes the mesh check because a typo is a typo
+///    whether or not the mesh is on, and it is the more actionable of
 ///    the two.
-/// 2. **No `[mesh]` table** — a door with no mesh has nowhere to dial.
+/// 2. **The mesh is off** — a door with no mesh has nowhere to dial.
 ///
 /// Until gortyn/8.3 a first arm refused Windows outright: the door and its
 /// forwarding client were `cfg(unix)` (gortyn/phase-4 decision 13). Since 8.3
@@ -622,9 +631,10 @@ pub fn refuse_forward_seat_if_unsatisfiable(
     }
     if !mesh_present {
         anyhow::bail!(
-            "ssh_agent_forward_seat requires a [mesh] table: the host agent door \
+            "ssh_agent_forward_seat requires the mesh to be on: the host agent door \
              forwards over the mesh, and a seat with no mesh has nowhere to dial. \
-             Add the [mesh] table to config.toml, or remove the seat — {source}."
+             Run `proxd join`, or add the [mesh] table to config.toml, or remove the \
+             seat — {source}."
         );
     }
     Ok(())
@@ -1556,6 +1566,22 @@ mod tests {
         }
     }
 
+    /// Test 22 of `future/0102`, commit 6: only a bool is a value of the setting.
+    #[test]
+    fn mesh_serve_signed_state_takes_true_and_false_only() {
+        let dir = state_dir();
+        let path = dir.path().join("config.toml");
+        for (value, expected) in [("true", Some(true)), ("false", Some(false))] {
+            std::fs::write(&path, format!("[mesh]\nserve_signed_state = {value}\n")).unwrap();
+            let file = load(dir.path()).unwrap();
+            assert_eq!(file.mesh.unwrap().serve_signed_state, expected);
+        }
+        for value in ["\"maybe\"", "\"false\"", "0"] {
+            std::fs::write(&path, format!("[mesh]\nserve_signed_state = {value}\n")).unwrap();
+            assert!(load(dir.path()).is_err(), "{value}");
+        }
+    }
+
     /// stoa (owed release-readiness t13/104): `[mesh].serve_agent` is renamed
     /// `serve_ssh_agent`, with no alias. The new key parses; a file still
     /// holding the old key refuses to load and the refusal names it, so a seat
@@ -1866,6 +1892,10 @@ mod tests {
             "absent = OFF, applied at wiring (gortyn/4.2)"
         );
         assert!(
+            mesh.serve_signed_state.is_none(),
+            "absent = ON, applied at wiring (future/0102)"
+        );
+        assert!(
             mesh.ssh_host_keys_dir.is_none(),
             "absent = /etc/ssh, applied at wiring (gortyn/2.1)"
         );
@@ -1936,6 +1966,7 @@ mod tests {
              serve_coordinator = true\n\
              serve_ssh = true\n\
              serve_ssh_agent = true\n\
+             serve_signed_state = false\n\
              ssh_target_port = 2222\n\
              use_fleet_inference = true\n\
              fleet_view_poll_secs = 10\n\
@@ -1977,6 +2008,7 @@ mod tests {
         assert_eq!(mesh.serve_coordinator, Some(true));
         assert_eq!(mesh.serve_ssh, Some(true));
         assert_eq!(mesh.serve_ssh_agent, Some(true));
+        assert_eq!(mesh.serve_signed_state, Some(false));
         assert_eq!(mesh.ssh_target_port.map(NonZeroU16::get), Some(2222));
         assert_eq!(mesh.use_fleet_inference, Some(true));
         assert_eq!(mesh.fleet_view_poll_secs, Some(10));
@@ -2208,6 +2240,7 @@ mod tests {
                 serve_coordinator: None,
                 serve_ssh: None,
                 serve_ssh_agent: None,
+                serve_signed_state: None,
                 ssh_host_keys_dir: None,
                 ssh_target_port: None,
                 use_fleet_inference: None,
@@ -2430,8 +2463,8 @@ mod tests {
                     "{bad:?} (mesh={mesh_present}): {text}"
                 );
                 assert!(
-                    !text.contains("Add the [mesh] table"),
-                    "a typo must not be blamed on the table: {text}"
+                    !text.contains("nowhere to dial"),
+                    "a typo must not be blamed on the mesh: {text}"
                 );
             }
         }
@@ -2440,7 +2473,9 @@ mod tests {
         let err = refuse_forward_seat_if_unsatisfiable(Some(&good), false)
             .expect_err("no [mesh] table must refuse startup");
         let text = format!("{err}");
-        assert!(text.contains("[mesh]"), "{text}");
+        for part in ["nowhere to dial", "[mesh] table", "`proxd join`"] {
+            assert!(text.contains(part), "no {part}: {text}");
+        }
         assert!(!text.contains("canonical device uuid"), "{text}");
         assert!(
             !text.contains("Windows"),

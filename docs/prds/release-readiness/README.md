@@ -266,6 +266,8 @@ outside user reaches runs a build that holds it.
   *(2026-12-27: since 2026-12-26 (#1111, rr-t13-109-slots-2) dials that come over
   a relay have shares of the slots, on a seat and on a relay's coordinator. The
   closed port covers the direct dials there.)*
+  *(2026-12-29: direct dials together now hold at most 48 of the 64 slots, on a seat and on a
+  relay's coordinator (rr-operator-3559).)*
 - **DIST-18** Coordinator roles part 1 is merged whole, and is in every build
   an outside tester gets: a mesh member with no capability key, such as a
   relay coordinator, is limited to coordination. It does not gate internal
@@ -441,7 +443,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T10 | Android | a research note → its own PRD | none | one research session | — |
 | T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether Ruling 0 and the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038, 0034's body); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR; `owed/release-readiness/t11/01` (Firecracker destroy's check-then-kill window, owned by T7, filed 2026-10-25) |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
-| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling; after 1.0 since 2026-12-23, rr-recheck-gates-2); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move; open and watched, and since 2026-12-22 it does not block the release) |
+| T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling; after 1.0 since 2026-12-23, rr-recheck-gates-2); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit; Resolved 2026-12-28); `owed/release-readiness/t13/02` (the mesh reconnects after a network move; open and watched, and since 2026-12-22 it does not block the release) |
 | T14 | the phone app (LLM Root) and its ceremonies | this PRD, §T14 | per item | — | `owed/release-readiness/t14/`: every phone owed item filed from 2026-11-17 on, UX or not; items filed earlier keep their numbers |
 
 ### Rulings taken 2026-10-05
@@ -725,7 +727,9 @@ pinned its issuer.
   167-173`) — once a snapshot installs, the signed relay ceiling governs. So
   the beta test mesh reaches the beta relay through a ceremony that names it
   in its relay set. The phone is the one place the entitlement origin is a
-  build constant.
+  build constant. *2026-12-29: `proxd` has the entitlement addresses of both
+  rings built in now, and `proxd join` saves or prints the one that fits the
+  relays in use. What `[mesh.entitlement]` in `config.toml` sets still wins.*
 - **Testers** get `comp add <hash> --until <≤ 90 days>` on the beta box.
   Sandbox purchases are evidence, and optional for testers.
 - **The production hostname today runs SANDBOX with the throwaway ids** —
@@ -3120,6 +3124,17 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   Measured on odin: `pi --version` prints 0.80.2, `opencode --version`
   1.17.11 and `claude --version` 2.1.305 (Claude Code), the forms the
   checks parse. Not measured: the per-launch cost of `npm view`.
+  *Note (2026-12-28): for pi and opencode the version is a minimum now, so a
+  newer one stays. The first and the third test above went with the exact pin;
+  `a_newer_harness_stays_and_an_older_one_is_replaced`,
+  `opencode_1_is_removed_before_opencode_2_is_installed` and
+  `the_claude_code_setup_checks_before_it_installs` stand in their place. Every
+  test that runs a pi or opencode setup, the first two among them, needs `node`
+  and npm's `semver`. CI's macOS job requires them; the Linux job passes
+  without them, and checks nothing then. In #1158's own CI the Linux job took 6
+  to 7 ms for each of the nine and so did not run them (job 162182235075); the
+  macOS job did. Until the Linux job has `node` and `semver`, the first two pins
+  count only in the macOS job.*
 - **Q10 — the image is not encrypted in this build (design ruling Q10)**
   Shipped: plaintext ext4 blocks, disclosed in the custody table and the
   changelog; owed `t4/04`. No pin.
@@ -3129,6 +3144,8 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   after PR A merges (no stacked PRs). No pin.
 - **D2 — PR A's merge waits for the 0268 seat switch (D2, design ruling
   Q4)** Operator (2026-10-20); #701's merge is held. No pin.
+  *#701 merged on 2026-10-21. The wipe at the 0268 switch is no longer a
+  condition of `future/0268` since 2026-12-28 (rr-recipe-kinds-list-1).*
 - **D3 — macOS AVF keeps its virtio-fs folder in PR A (D3)** Operator
   (2026-10-20), option (b): no `arcbox-vz` exposes a format-naming attach,
   so R4's attach is not built. R5's `try_lock`, the AVF realization row,
@@ -3429,6 +3446,8 @@ reserved) and the merge held for the 0268 switch (D2).*
 *Note (2026-11-03): t4/10's reservation is released. t4/14 absorbs it (the
 operator, after #804's security review). The AVF items above are carried by
 #804, with the switch off.*
+*Note (2026-12-28): #701 merged on 2026-10-21, and the wipe at the 0268 switch (D2) is no
+longer a condition (rr-recipe-kinds-list-1).*
 
 *Close texts (2026-11-04, release-readiness/HarnessImageAvf — the referenced
 form, as T9's block above: the items below are indexed by
@@ -6533,6 +6552,14 @@ were authored by the building session.)*
   - **The bound's condition, stated:** two ticks hold when each decision in flight ends within a
     tick. The mark stops new intakes only, so a decision held longer (a stalled log write, say)
     holds the slot's reclaim for as long as it lasts.
+
+    **Update (2026-12-29, #1175):** a member list that waits for its turn keeps the slot as well.
+    Once the slot is marked, no further list is taken, so the two ticks count from the end of that
+    turn.
+
+    **Update (2026-12-29):** not only a member list keeps the slot. Any certificate pass that runs or
+    waits for its turn does: for a list, for a heal, for an offer at the door. A marked slot starts
+    no new pass, so the two ticks count from the end of the last one.
   - **The pins, proved to discriminate** (head 65246aa3):
     - `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks`, in which the door's intake
       holds the decision lock at every tick. S16 (`door_offer` ignores the mark) `20261201-015913Z-60950-000000` MET, 1 run,
@@ -7264,6 +7291,8 @@ only.)*
     *Note (2026-12-27, ADR 0039): the base image is no longer in proxd, and this test went with
     it. `a_test_daemon_links_the_shared_guest_image_and_keeps_it_across_a_restart` checks the same
     of the Firecracker guest's image. The recorded runs stand.*
+    *Note (2026-12-28, PR #1151): no build makes that image any more, so the two CI steps that set
+    `PROXENOS_TEST_BASE_IMAGE_DIR` are gone too, with the variable. The recorded runs stand.*
   - **The guest run, kept green** (CI run 48463496810 at e703326c, the `linux` job 148871764502 on
     the guest syn-1, with no test-thread cap): nextest 4321 run, 4321 passed, 49 skipped, no unpack
     failure; the Firecracker live tier 14 of 14. The sampler's `/tmp` peak, the whole mount, sampled
@@ -7820,7 +7849,7 @@ derived at ≤ ~105 s per online such member and unbounded with none; items 2–
 and 6 stay open, not release-gating) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
 from any owner session, T13; no longer a gate since 2026-12-23: after 1.0) ·
-0102 (coordinator carriage of grant sets) ·
+0102 (grant sets reach every seat by themselves — Resolved 2026-12-27) ·
 0112 (noncanonical host names — Resolved 2026-10-29, T13g) · 0118 (a stop failure retires a live sandbox —
 Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
 followed; the Windows helper timeout went to 0090, the pidfd residual is an
@@ -7842,11 +7871,11 @@ Ubuntu 24.04+ — filed by T7d, built by T7h) · 0325 (entitlementd's issuer
 keys re-made on new hosts after RUSTSEC-2026-0387) · 0326 (the Linux picker
 opened on KDE and GNOME after rfd 0.17) · via T8:
 0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
-with it, an audit row that says what a recipe change changed and a
-virtualized-only mark — hoisted 2026-10-18) · 0327 (coord-publish's
-`--voucher` is unproven against the real fsn1: one attended `coord-publish
-fetch` with the operator's voucher, its RESULT line recorded — filed by T13l,
-2026-11-04).
+with it, an audit row that says what a recipe change changed — hoisted
+2026-10-18, Resolved 2026-12-28 without the virtualized-only mark) · 0327
+(coord-publish's `--voucher` is unproven against the real fsn1: one attended
+`coord-publish fetch` with the operator's voucher, its RESULT line recorded —
+filed by T13l, 2026-11-04).
 
 **Tracks (not gates):** T1+T2: 0041 (§1; no gate), 0067 (Resolved),
 0215 (R4b) · T3: 0062, 0131, 0173 (all three after 1.0; 0068 → a later branding

@@ -311,6 +311,7 @@ pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
     });
     Ok(LaunchAgentStatus {
         available: proxd.is_some(),
+        default_dir: crate::daemon::looks_in_default_dir(),
         registered: plist.exists(),
         running: is_loaded(&mut launchctl),
         proxd_path: proxd.map(|p| p.display().to_string()),

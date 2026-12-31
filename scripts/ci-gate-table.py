@@ -1170,7 +1170,7 @@ def release_rows():
     check("release-one-draft-write",
           uploads == ["updater-manifest"]
           and re.search(r"^          draft: true$", manifest, flags=re.M) is not None
-          and set(needs_of(manifest)) >= SIGNING_JOBS | {"attest-proxd"},
+          and set(needs_of(manifest)) >= SIGNING_JOBS | {"attest"},
           f"release writes in {uploads}; needs {needs_of(manifest)}")
     signs = []
     for path in sorted(Path(".github/workflows").glob("*.yml")) + sorted(Path("scripts").rglob("*.sh")):

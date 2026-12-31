@@ -168,13 +168,15 @@ pub const AGENT_MAX_FRAME_LEN: u32 = 262_144 + 64;
 /// encode them, so there is no core reason to relay.
 pub const AGENT_MAX_INNER_MESSAGE_LEN: usize = 262_144;
 
-/// Bound on each first protocol exchange: the serving open-frame read and the
-/// dialer's decision-frame read (the `proxenos/ssh/1` and
-/// `proxenos/inference/1` parity). A wedged peer must not park either end,
+/// Bound on each first protocol exchange, each by itself: the serving open-frame
+/// read and the write of its decision, the fresh dial, the open of the dialer's
+/// stream, and its open frame together with the decision (the `proxenos/ssh/1`
+/// and `proxenos/inference/1` parity). A wedged peer must not park either end,
 /// and expiry ends THAT STREAM ONLY — a broken stream is not authority to
 /// close a connection.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
-// A dial under this bound must not outlast the accept side's handshake deadline.
+// A dial under this bound must not outlast the accept side's handshake deadline;
+// by relay to a seat it can (`SEAT_RELAYED_HANDSHAKE_DEADLINE`).
 const _: () =
     assert!(FIRST_FRAME_TIMEOUT.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 
@@ -1054,9 +1056,10 @@ impl Drop for AgentStreamSlot {
 ///   100 concurrent incoming bidirectional streams per connection
 ///   (`proxenos_ipc::MESH_CONNECTION_STREAMS`) times
 ///   [`AGENT_PEER_CONNECTION_LIMIT`] registered connections —
-///   each living at most [`FIRST_FRAME_TIMEOUT`] and holding at most one
-///   1 KiB buffer. A refusal still owes a peer the carrier check admits an
-///   answer, so it cannot be an unread reset; it must not be able to
+///   each living at most twice [`FIRST_FRAME_TIMEOUT`], once for its open and
+///   once for the answer, and holding at most one 1 KiB buffer. A refusal
+///   still owes a peer the carrier check admits an answer, so it does not
+///   start as an unread reset; it must not be able to
 ///   displace a serving stream, so it cannot hold a slot.
 pub(crate) async fn serve_ssh_agent_conn(
     conn: Arc<dyn MeshConn>,
@@ -1280,7 +1283,7 @@ async fn serve_one_agent_stream(
             let accepted = AgentDecision {
                 body: Some(agent_decision::Body::Accepted(AgentAccepted {})),
             };
-            if let Err(e) = wire.write_frame(&accepted).await {
+            if let Err(e) = write_decision(&mut wire, &accepted).await {
                 // A decision is ATTEMPTED, never guaranteed delivered. An
                 // acceptance that failed to write leaves NO row, so the
                 // session is dropped without `ended` — the stream was never
@@ -1314,6 +1317,18 @@ async fn serve_one_agent_stream(
     }
 }
 
+/// Write the decision, for at most [`FIRST_FRAME_TIMEOUT`]: a dialer that does not read
+/// must not hold the stream, or the peer's slot. The caller ends the stream on an error,
+/// and the wire's drop resets it when a part of the frame may have left.
+async fn write_decision(
+    wire: &mut AgentWire,
+    decision: &AgentDecision,
+) -> Result<(), AgentFrameError> {
+    tokio::time::timeout(FIRST_FRAME_TIMEOUT, wire.write_frame(decision))
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into()))
+}
+
 /// Write one refusal decision frame. The STREAM ends and the CONNECTION
 /// stands — a peer must not be able to drop its own live streams by opening
 /// one it knows will refuse.
@@ -1323,7 +1338,7 @@ async fn refuse_decided(wire: &mut AgentWire, peer: MeshId, reason: &str) {
             reason: reason.to_owned(),
         })),
     };
-    if let Err(e) = wire.write_frame(&frame).await {
+    if let Err(e) = write_decision(wire, &frame).await {
         tracing::debug!(
             target: "mesh",
             peer = %hex(&peer),
@@ -2204,6 +2219,7 @@ pub(crate) async fn dial(
     relay_url: Option<String>,
     hints: Vec<std::net::SocketAddr>,
     stale: Option<Arc<dyn MeshConn>>,
+    peer_device_uuid: String,
     open: AgentOpen,
     loop_tx: mpsc::Sender<Event>,
     reply: oneshot::Sender<AgentDialReply>,
@@ -2230,7 +2246,7 @@ pub(crate) async fn dial(
         }
     };
     let conn = Arc::new(conn);
-    match open_registered_stream(conn, stale, &loop_tx).await {
+    match open_registered_stream(conn, stale, &peer_device_uuid, &loop_tx).await {
         Ok((registered_conn, stream)) => {
             let _ = reply.send(handshake(&*registered_conn, stream, &open, false).await);
         }
@@ -2250,6 +2266,7 @@ pub(crate) async fn dial(
 pub(crate) async fn open_registered_stream(
     candidate: Arc<Candidate>,
     mut stale: Option<Arc<dyn MeshConn>>,
+    peer_device_uuid: &str,
     loop_tx: &mpsc::Sender<Event>,
 ) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), MeshCallError> {
     loop {
@@ -2257,6 +2274,7 @@ pub(crate) async fn open_registered_stream(
         if loop_tx
             .send(Event::AgentOutbound {
                 conn: candidate.clone(),
+                peer_device_uuid: peer_device_uuid.to_owned(),
                 stale: stale.take(),
                 registered: registration_complete,
             })
@@ -2284,9 +2302,10 @@ pub(crate) async fn open_registered_stream(
             }
         };
         let Some(selected) = selected else {
-            // `register()` already removed and closed the candidate.
+            // The loop has dealt with the candidate, as on the ssh leg.
             return Err(MeshCallError::Unreachable(
-                "the installed authorized set stopped admitting this connection during agent dial"
+                "the installed authorized set stopped admitting this connection for this device \
+                 during agent dial"
                     .into(),
             ));
         };
@@ -3468,6 +3487,62 @@ mod tests {
             if !matches!(frame.body, Some(agent_frame::Body::Progress(_))) {
                 return Some(frame);
             }
+        }
+    }
+
+    /// A dialer that does not read its decision has its stream reset after
+    /// [`FIRST_FRAME_TIMEOUT`], whatever the decision is. The connection goes on
+    /// serving, the peer's slot is free again, and an accepted stream whose acceptance
+    /// did not leave reports no end.
+    #[tokio::test(start_paused = true)]
+    async fn a_decision_that_nobody_reads_ends_its_stream_after_thirty_seconds() {
+        let malformed = AgentOpenFrame::default();
+        for (at, admit, cap, open) in [
+            ("accepted", true, 1, open_frame()),
+            ("refused", false, 1, open_frame()),
+            ("malformed", true, 1, malformed),
+            ("over the bound", true, 0, open_frame()),
+        ] {
+            let (handler, observed) = if admit {
+                StubHandler::accepting(vec![])
+            } else {
+                StubHandler::refusing("a-test")
+            };
+            let (streams, incoming) = mpsc::unbounded_channel();
+            let conn = Arc::new(QueuedConn {
+                incoming: tokio::sync::Mutex::new(incoming),
+            });
+            let slots = Arc::new(AgentPeerSlots::new(cap));
+            let (tx, _events) = mpsc::channel(16);
+            let serve = tokio::spawn(serve_ssh_agent_conn(
+                conn,
+                handler,
+                Arc::new(RwLock::new(AuthorizedSet::default())),
+                ConnKey {
+                    peer: [7u8; 32],
+                    id: 1,
+                },
+                slots.clone(),
+                tx,
+                CancellationToken::new(),
+            ));
+            // The serving side reads the open as it comes, and no decision fits.
+            let (mut theirs, ours) = tokio::io::duplex(4);
+            let ours = PlainMeshStream::new(ours);
+            let reset = ours.reset_observer();
+            streams.send(Box::new(ours)).unwrap();
+            theirs.write_all(&framed(&open)).await.unwrap();
+
+            let moment = Duration::from_millis(1);
+            tokio::time::sleep(FIRST_FRAME_TIMEOUT - moment).await;
+            assert!(!reset.load(Ordering::SeqCst), "{at}: too soon");
+            assert_eq!(slots.held(), cap, "{at}: served, or over the bound");
+            tokio::time::sleep(moment * 2).await;
+            assert!(reset.load(Ordering::SeqCst), "{at}");
+            assert_eq!(slots.held(), 0, "{at}: the slot is free");
+            assert!(!serve.is_finished(), "{at}: the connection stands");
+            assert!(observed.lock().unwrap().ended.is_empty(), "{at}");
+            serve.abort();
         }
     }
 
@@ -7427,7 +7502,13 @@ mod tests {
         let open = {
             let candidate = candidate.clone();
             tokio::spawn(async move {
-                open_registered_stream(crate::outbound::dialed(candidate), None, &loop_tx).await
+                open_registered_stream(
+                    crate::outbound::dialed(candidate),
+                    None,
+                    "the-peer",
+                    &loop_tx,
+                )
+                .await
             })
         };
         let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
@@ -7711,7 +7792,13 @@ mod tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let open = tokio::spawn(async move {
-            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+            open_registered_stream(
+                crate::outbound::dialed(conn_for_open),
+                None,
+                "the-peer",
+                &loop_tx,
+            )
+            .await
         });
         let queued = loop_rx.recv().await.unwrap();
         let Event::AgentOutbound { registered, .. } = queued else {
@@ -7768,7 +7855,13 @@ mod tests {
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let acknowledged = conn_for_open.clone();
         let open = tokio::spawn(async move {
-            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+            open_registered_stream(
+                crate::outbound::dialed(conn_for_open),
+                None,
+                "the-peer",
+                &loop_tx,
+            )
+            .await
         });
 
         let event = tokio::time::timeout(PATIENCE, loop_rx.recv())
@@ -7814,7 +7907,13 @@ mod tests {
         let (loop_tx, mut loop_rx) = mpsc::channel(1);
         let conn_for_open: Arc<dyn MeshConn> = conn.clone();
         let open = tokio::spawn(async move {
-            open_registered_stream(crate::outbound::dialed(conn_for_open), None, &loop_tx).await
+            open_registered_stream(
+                crate::outbound::dialed(conn_for_open),
+                None,
+                "the-peer",
+                &loop_tx,
+            )
+            .await
         });
         let Some(Event::AgentOutbound { registered, .. }) = loop_rx.recv().await else {
             panic!("expected AgentOutbound");
@@ -7957,6 +8056,7 @@ mod tests {
             None,
             hints,
             stale,
+            "the-peer".into(),
             open,
             loop_tx,
             reply,
@@ -7970,6 +8070,7 @@ mod tests {
                 conn,
                 stale,
                 registered,
+                ..
             }) => {
                 assert_eq!(conn.peer_id(), id_target);
                 assert_eq!(conn.alpn(), SSH_AGENT_ALPN.to_vec());

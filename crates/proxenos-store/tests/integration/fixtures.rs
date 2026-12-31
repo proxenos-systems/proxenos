@@ -4,22 +4,22 @@
 //! Shared helpers: the embedded migrations, the checksums an LF and a CRLF
 //! build stamp for them, and direct reads and writes of `_sqlx_migrations`.
 
-use std::borrow::Cow;
 use std::path::Path;
 
 use proxenos_store::Store;
 use sqlx::migrate::Migration;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::{AssertSqlSafe, SqlSafeStr};
 
 pub fn embedded() -> Vec<Migration> {
     sqlx::migrate!("./migrations").iter().cloned().collect()
 }
 
-/// The checksum sqlx 0.8 stamps for `m`'s SQL with every line ending `eol`,
+/// The checksum sqlx stamps for `m`'s SQL with every line ending `eol`,
 /// derived from whichever form this checkout embeds, so the tests hold on a
 /// CRLF checkout too.
 pub fn stamp_for(m: &Migration, eol: &str) -> Vec<u8> {
-    checksum_of(m, m.sql.replace('\r', "").replace('\n', eol))
+    checksum_of(m, m.sql.as_str().replace('\r', "").replace('\n', eol))
 }
 
 /// What an LF build stamps, and what every build records now.
@@ -38,7 +38,7 @@ pub fn checksum_of(m: &Migration, sql: String) -> Vec<u8> {
         m.version,
         m.description.clone(),
         m.migration_type,
-        Cow::Owned(sql),
+        AssertSqlSafe(sql).into_sql_str(),
         m.no_tx,
     )
     .checksum
@@ -69,7 +69,7 @@ pub async fn stamp(dir: &Path, checksums: &[(i64, Vec<u8>)]) {
 
 /// Run raw SQL against the store in `dir` past `Store::open`, which refuses
 /// some of the shapes the tests arrange.
-pub async fn execute(dir: &Path, sql: &str) {
+pub async fn execute(dir: &Path, sql: impl SqlSafeStr) {
     let pool = SqlitePoolOptions::new()
         .connect_with(SqliteConnectOptions::new().filename(dir.join("state.db")))
         .await

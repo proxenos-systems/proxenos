@@ -71,7 +71,7 @@ use proxenos_proto::ipc as proto;
 use proxenos_recipes::{LaunchParams, RecipeError, codec as recipe_codec};
 use proxenos_routing::{
     DefaultScorer, RegistrySnapshot, RouteAlias, RouteRequest, RouteScorer, RoutingError,
-    codec as routing_codec, decide,
+    TARGET_MAX_BYTES, TARGET_TOO_LONG, codec as routing_codec, decide,
 };
 use proxenos_sandbox::{
     ExecStop, ExecStopCause, NetworkConnectionRow, Sandbox, SandboxError, SandboxRegistry, Signal,
@@ -120,11 +120,13 @@ use sandbox::*;
 use shared::*;
 use ssh::*;
 
-/// Server-side cap on a single `QueryAudit` response. Keeps a malicious
-/// or unbounded client from forcing the daemon to materialise an
-/// arbitrarily large vector of rows. Pinned conservatively under the
-/// 16 MiB frame cap so even maximally-sized payloads stay under it.
+/// Server-side cap on the rows of a single `QueryAudit` response, whatever the
+/// client asks for. It does not bound their size:
+/// [`Kernel::query_audit_wire`] also cuts by bytes.
 const MAX_QUERY_LIMIT: u32 = 10_000;
+
+/// What an answer's frame keeps free for everything around the rows.
+const ANSWER_HEAD_BYTES: usize = 4096;
 
 impl Kernel {
     /// The `QueryAuditLog` internals in wire shape — shared VERBATIM by the
@@ -135,11 +137,17 @@ impl Kernel {
     /// (10 000) is enforced here (`limit == 0` = the server default), and
     /// An absent `since_sequence` means "no lower bound"; an explicit zero
     /// means "after genesis" because the store's bound is exclusive.
+    ///
+    /// The answer fits a frame of `frame_bytes`, the caller's own cap: it ends
+    /// before the first row that does not fit, and `more` says that rows
+    /// follow. A row whose payload alone is too large comes without it and
+    /// with its size, so an answer with `more` always holds a row to go on from.
     pub async fn query_audit_wire(
         &self,
         since_sequence: Option<u64>,
         limit: u32,
         event_kind_filter: String,
+        frame_bytes: usize,
     ) -> Result<proto::QueryAuditLogResponse, proxenos_audit::AuditError> {
         let limit = if limit == 0 {
             MAX_QUERY_LIMIT
@@ -151,17 +159,19 @@ impl Kernel {
         } else {
             Some(event_kind_filter)
         };
-        let entries = self
+        let filter = AuditQuery {
+            since_sequence,
+            limit: Some(limit),
+            event_kind,
+            ..Default::default()
+        };
+        let page = self
             .audit
-            .query(AuditQuery {
-                since_sequence,
-                limit: Some(limit),
-                event_kind,
-                ..Default::default()
-            })
+            .query_page(filter, frame_bytes - ANSWER_HEAD_BYTES)
             .await?;
         Ok(proto::QueryAuditLogResponse {
-            entries: entries.into_iter().map(audit_entry_to_proto).collect(),
+            entries: page.rows.into_iter().map(audit_row_to_proto).collect(),
+            more: Some(page.more),
         })
     }
 }
@@ -603,7 +613,12 @@ async fn run_dispatch(
                     continue;
                 }
                 let resp = kernel
-                    .query_audit_wire(req.since_sequence, req.limit, req.event_kind_filter)
+                    .query_audit_wire(
+                        req.since_sequence,
+                        req.limit,
+                        req.event_kind_filter,
+                        proxenos_ipc::MAX_FRAME_BYTES,
+                    )
                     .await?;
                 conn.send(&proto::ServerFrame {
                     request_id,

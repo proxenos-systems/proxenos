@@ -15,8 +15,7 @@
 > and the daemon logs a WARN. Any response that grows with history fails the
 > same way.
 > **Trigger:** the next consumer of the `user` scope, or any other RPC whose
-> response grows with history (audit queries, sandbox lists with
-> `include_terminated`).
+> response grows with history (sandbox lists with `include_terminated`).
 > **Related:** [future/0175](0175-a-session-bound-capability-outlives-a-daemon-crash.md),
 > `proxenos-ipc/src/codec.rs` (`MAX_FRAME_BYTES`),
 > `handle_list_capabilities` in `proxenos-kernel/src/dispatch/capabilities.rs`
@@ -53,3 +52,7 @@ A fresh daemon without step 1 answers `--scope user` normally.
   `user` by default: the owner's 7 per-session rows are most of the volume
   and say only that a session existed, which `session.opened` already
   records.
+
+*Since 2026-12-28 (release-readiness):* an audit read (tags 13 and 96) no
+longer fails this way. It ends before the frame is full and says with `more`
+that entries follow. The capability list and the sandbox list are as before.

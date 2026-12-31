@@ -171,7 +171,7 @@ changes. Audit kinds stay **51**. This is CI infrastructure only.
 
 **None to the Rust workspace.** Host-side tooling on frigg only, via the
 existing `homebrew_packages` convention: `cargo-nextest`, `cargo-sweep`,
-`protobuf`, `z3`, `libseccomp`, `dbus`, **`gcc`** (plus
+`protobuf`, `z3`, `dbus`, **`gcc`** (plus
 `btop`/`htop`/`iftop`/`vim`). Rust itself comes from **rustup**, not Homebrew —
 see the toolchain split below.
 
@@ -192,15 +192,15 @@ A deliberate deviation from the fleet's Quadlet convention, and it removes the
 highest-risk item outright. The runner agent runs as a **host systemd service**
 and the toolchain is **Homebrew-on-host**, which
 `ansible/playbooks/install-tools.yml` already implements. Consequently
-`build.rs` calls **host** podman and the tests that make user namespaces use the
-**host's**: **no podman-in-podman, no nested user namespaces.** This is exactly
+the guest's `build.sh` calls **host** podman and the tests that make user
+namespaces use the **host's**: **no podman-in-podman, no nested user namespaces.** This is exactly
 the recipe `tools/fleet/README.md` already proves on the Bazzite/Odin devbox
 ("the privileged-test path runs host-native, no container nesting").
 
 **Toolchain split — load-bearing.** Homebrew's `rust` formula ships no
-`rustup`, and `build.rs:302 require_musl_target` **falls through silently when
-`rustup` is absent** — so a Homebrew-only Rust would pass preflight and then
-fail deep inside `assets/base-image/build.sh`. Therefore: **Rust via rustup**
+`rustup`, and so no musl target — a Homebrew-only Rust would fail deep inside
+`assets/firecracker-guest/build.sh`, which the `linux` job runs. Therefore:
+**Rust via rustup**
 (into the runner user's `~/.cargo`), **C-level deps via Homebrew**. This also
 means the `linux` job's toolchain step works unchanged on the runner: it drives
 that same rustup. Since 2026-08-20 that step reads `rust-toolchain.toml` rather
@@ -423,12 +423,10 @@ Now, on the guests only:
   removes the copy the other gate's daemons link to.
 - **The base image no longer.** Until the container left proxd (ADR 0039),
   every Linux proxd unpacked the ~0.9 GB base image too, and the fixture
-  shared that copy in the same way (owed/release-readiness/t13/144). A step in
-  ci.yml's `linux` job and one in nightly-cache-refresh.yml's `refresh-linux`
-  job still set `PROXENOS_TEST_BASE_IMAGE_DIR` to
-  `$RUNNER_TOOL_CACHE/proxenos-base-image-unpacked`, but nothing reads it, and
-  what an earlier run unpacked there stays on the runner's disk until somebody
-  removes it.
+  shared that copy in the same way (owed/release-readiness/t13/144). Nothing
+  builds that image any more. What an earlier run unpacked in
+  `$RUNNER_TOOL_CACHE/proxenos-base-image-unpacked` stays on the runner's disk
+  until somebody removes it.
 - **Why the copy is not in the guests' `/tmp`.** The first CI run of the
   embed (run 37910947678, `syn-1`) failed 11 daemon tests on both tries with
   `Disk quota exceeded`. The guests' `/tmp` is a 5.9 GB tmpfs mounted with
@@ -515,7 +513,7 @@ Four steps become hosted-only, each correct on its own merits:
 | step | why it must not run on frigg |
 |---|---|
 | `Free up runner disk` | targets Ubuntu image paths; `sudo rm -rf` is wrong on a persistent host |
-| `Install protoc + libseccomp-dev + …` | there is no apt on rpm-ostree |
+| `Install protoc + libdbus-1-dev + …` | there is no apt on rpm-ostree |
 | `Allow unprivileged user namespaces` | Ubuntu-24.04 AppArmor concern; frigg already reports `user.max_user_namespaces=127484` |
 | `Swatinem/rust-cache@v2` | would tar and upload a ~40 G `target/` to a 10 G-limited GitHub cache |
 
@@ -558,10 +556,10 @@ only; it never deletes. Eviction is a host concern.
   share one checkout. This is the dominant disk cost and why runner count is a knob.
 - **Not scoped per branch:** one `_work` dir is reused across refs. Branch
   switching costs a rebuild of changed crates, not disk.
-- **Why not sccache:** it caches neither `build.rs` nor linking. This
-  workspace's `build.rs` shells to podman for a ~94 MB rootfs and
-  cross-compiles a static-pie musl entrypoint — a large share of compile time
-  that sccache cannot touch. On a persistent single-tenant box a warm `target/`
+- **Why not sccache:** it caches neither `build.rs` nor linking. When this
+  was decided, this workspace's `build.rs` shelled to podman for a ~94 MB rootfs and
+  cross-compiled a static-pie musl entrypoint — a large share of compile time
+  that sccache could not touch. On a persistent single-tenant box a warm `target/`
   strictly dominates, and the XFS quota gives a *harder* bound than sccache's
   advisory `SCCACHE_CACHE_SIZE`. The later go-public decision routes PRs to
   GitHub-hosted runners instead of trying to preserve this cache on reused
@@ -739,7 +737,7 @@ the repo's canonical pre-1.0 blocker list.
 |---|---|---|---|---|
 | Build cache | Compiled artifacts derived from repo sources; no user or customer data | GitHub → frigg disk | `<ci_runner_home>/<n>/_work/…/target`, `ee/target`, shared `CARGO_HOME` | TTL `ci_runner_sweep_ttl_days` (10 d) via `cargo sweep`; forcibly ended by quota pressure or runner teardown |
 | Source checkout | The private `proxenos` tree at the built ref | GitHub → frigg disk | `<ci_runner_home>/<n>/_work/proxenos/proxenos` | Overwritten each run; deleted at runner teardown or cache wipe |
-| Podman image storage | Debian-trixie base-image layers built by `build.rs` | registry + local build → frigg disk | rootless podman store under `<ci_runner_home>` | `podman system prune` at 10 d; ended by quota pressure or teardown |
+| Podman image storage | Debian-trixie layers of the Firecracker guest, built by its `build.sh` | registry + local build → frigg disk | rootless podman store under `<ci_runner_home>` | `podman system prune` at 10 d; ended by quota pressure or teardown |
 | CI job logs | Build/test output; env var **names** may appear, values are not echoed | frigg → GitHub Actions log store | GitHub | GitHub's default 90-day workflow log retention |
 | Disk metrics | `timestamp,var_used_pct,quota_used_gb,quota_pct` — host telemetry only, no repo content | watchdog → local file (no webhook) | `<ci_runner_metrics_dir>/metrics.csv` (`/var/log/proxenos-ci`, outside the runner's home: As-built notes) | Rotated; 30 days |
 | Runner registration record | Runner name, labels, OS — visible in repo settings | frigg → GitHub | GitHub repo settings | Until the runner is deregistered |
@@ -1092,9 +1090,8 @@ eleven days while the daily cargo-sweep pass reported "Cleaned nothing /
 sweep stays as the backstop for what the nightly doesn't cover (the podman
 store's TTL prune).
 
-The cold paths (container image rebuild-if-stale, rustup install, the REAL
-base-image build via rootless podman, network fetches) stay continuously
-proven instead of being discovered broken during an incident revert; measured
+The cold paths (container image rebuild-if-stale, rustup install, network
+fetches) stay continuously proven instead of being discovered broken during an incident revert; measured
 cold cycles: app lane 12m29s (2026-08-07 validation run). Deliberately NO
 added jitter: the collision domain is the runner's single job slot, and
 serialization is structural — a refresh queues behind anything running, and
@@ -1153,48 +1150,6 @@ assume 16 threads; if the `future/0009` endgame lands on an `nosmt` posture,
 re-baseline before reading a slow warm series as a kill signal.
 
 ---
-
-## Adjacent finding — base-image zstd level (separate change, not runner work)
-
-Surfaced while validating milestone 1: `assets/base-image/build.sh` compresses
-with `zstd --ultra -22 --long=27`, **single-threaded**, which pegged one frigg
-core for ~250–280s of the 5m36s cold build. Measured on the real 394 MiB rootfs
-tar (frigg, zstd 1.5.7):
-
-| setting | secs | bytes | vs `-22` |
-|---|---|---|---|
-| `-3` | 1 | 137,715,047 | +45.7% |
-| `-12` | 11 | 114,950,997 | +21.6% |
-| `-12 --long=27` | 11 | 108,013,371 | +14.3% |
-| `-12 --long=27 -T4` | 7 | 108,013,371 | +14.3% |
-| `-15 --long=27` | 31 | 106,864,774 | +13.1% |
-| `-19 --long=27` | 105 | 95,664,997 | +1.2% |
-| `--ultra -22 --long=27` (current) | ~250–280 | 94,501,410 | — |
-
-Three things the data settles. **`--long=27` is free** — at level 12 it costs no
-time and saves 6.9 MB, so it should never be dropped. **`--ultra -22` has poor
-marginal return** — it buys 1.2% over `-19 --long=27` for ~2.5× the time.
-And `-T4` produced **byte-identical** output to single-threaded here while being
-36% faster.
-
-Reproducibility is **not** the constraint people assume: it means *same inputs →
-same bytes*, and nothing pins the artifact's value (`base_image.rs` computes the
-SHA at runtime purely as a re-unpack sentinel). The level is safe to change. The
-knob that WOULD break `build.sh`'s stated cross-machine aim (not met today:
-`owed/release-readiness/t9/03`) is **`-T0`**,
-whose output depends on host core count — and which would shift on frigg the
-moment SMT takes `nproc` 8→16. Any threading must use a pinned `-T<N>`.
-
-The real cost of lowering it is **distribution size**: the tar is embedded into
-`proxd` via `include_bytes!`, so +13.5 MB lands in every DMG, AppImage, and
-signed updater download. Suggested resolution — make the level an env knob
-defaulting to `-12 --long=27 -T4` (what dev and cold CI pay) with `release.yml`
-setting `--ultra -22 --long=27` (paid once per release, user downloads unchanged).
-
-Note this is **largely orthogonal to the runner work**: with a warm `target/`,
-`build.rs` does not re-run on a typical CI run, so this is a cold-build and
-local-dev win. It belongs in its own commit. **DECISION PENDING** — operator
-leaned `-12`; the `--long=27`/`-T4`/release-split refinement is unconfirmed.
 
 ## Open questions — RESOLVED 2026-07-26
 

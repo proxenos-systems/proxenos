@@ -3,6 +3,9 @@
 
 # Publishing a desktop release
 
+Publish a release at least every 60 days, even a small one: after 90 days the app tells its users
+that a newer one should exist.
+
 A `v*` tag starts `.github/workflows/release.yml`. Its two signing jobs (`release`, the macOS
 app and DMG, and `sign-appimage`, the AppImage's updater file) run in the `desktop-release`
 environment. They build nothing. They start when both builds and both rebuilds of the guests are
@@ -24,24 +27,35 @@ A DMG or AppImage built by hand with the local scripts (`scripts/build-app-dmg-m
     cargo install --locked cargo-about --version 0.9.3 --features cli
 
 A notarized DMG (`NOTARIZE=1`) and every AppImage refuse to build without it. They also refuse
-without the licence texts of the guest images in `proxd`. Each guest's `build.sh` writes those beside
+without the licence texts of the guest image in `proxd`. Each guest's `build.sh` writes those beside
 its archive, so build the guest first (`OUT_DIR=<dir> WORKSPACE_DIR=<repo> assets/<guest>/build.sh`)
 and name the archive: `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` for the DMG,
-`PROXENOS_PREBUILT_BASE_IMAGE` and `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` for the AppImage. An
-AppImage also records which Ubuntu package each bundled library came from, so it needs Ubuntu 22.04
+`PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` for the AppImage. An AppImage also records which Ubuntu package each bundled library came from, so it needs Ubuntu 22.04
 with `python3-apt`.
 
-The first `vX.Y.Z-rc.N` tag is the first run of seven things in release.yml: its licence wiring
+Give each of these builds the time of the commit it is built from, or the app can never say that it
+is old (§2, check 7). A build without it is warned about, at its start and in its last line.
+`NOTARY_PROFILE` names a stored `notarytool` profile; `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` do
+in its place.
+
+    PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=<absolute path of the macOS guest archive> SIGN_IDENTITY="Developer ID Application: …" NOTARIZE=1 NOTARY_PROFILE=<profile> scripts/build-app-dmg-macos.sh
+    PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=<absolute path of the Firecracker guest archive> scripts/build-app-appimage-linux.sh
+
+The first `vX.Y.Z-rc.N` tag is the first run of eight things in release.yml: its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
 build (the `app-frontend` job, whose files both building jobs ship), its downloads by artifact id, its
 source archives (below), its signing jobs, which are separate from the jobs that build, with the
-attestation of the `proxd` bundle in a job of its own (`attest-proxd`), its two jobs that rebuild the
-guest images and compare them, and its list of the guest images' hashes (`guest-images.sha256`).
+attestation of the DMG, the AppImage and the `proxd` bundle in a job of its own (`attest`), its two jobs that rebuild the
+guest images and compare them, its list of the guest images' hashes (`guest-images.sha256`), and the
+step in both building jobs that reads the release's date.
 Before publishing that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
 AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty, and
 that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.txt` and
 `appimage-packages.jsonl` are there too.
 If that run fails partway, its re-run is the first try of §3's steps: note what happened.
+
+When that rehearsal is over, try once to delete its tag: `! git push origin --delete vX.Y.Z-rc.N`. GitHub must
+refuse, because the tag ruleset keeps every `v*` tag. If the tag goes, stop: no production tag before the rule holds.
 
 Every release carries the source of its guest images and bundled libraries, and of the crates under the
 MPL-2.0, in four archives. Each is uploaded before anything built from it: the guest image jobs and
@@ -68,7 +82,7 @@ At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarific
 lists the crates whose pinned licence file changed, so each shipped what cargo-about found unaided,
 often a generic text; re-pin or drop each entry (`tools/licences/README.md`). It never fails the run
 (rr-licence-texts-34). One lapse is expected: curve25519-dalek 5.1.0, whose own whole LICENSE, three
-holders, ships that way. Its entry stays for 4.1.3 until `owed/release-readiness/t9/142`. A lapse
+holders, ships that way. Its entry stays for 4.1.4 until `owed/release-readiness/t9/142`. A lapse
 that names another version is not expected: read it.
 
 ## Tags
@@ -76,9 +90,9 @@ that names another version is not expected: read it.
 - **Production, `vX.Y.Z`:** its commit must be on `main`. CI enforces this: the `tag-policy`
   job fails the run, before the review is requested and before any secret is read. Only a
   production tag is ever published.
-- **Pre-release, `vX.Y.Z-rc.N`:** a rehearsal from a release branch (today
-  `release-readiness/beta-2`). CI checks only the shape; its branch is your check in §1. Its
-  draft is checked like any other (§2), then left unpublished.
+- **Pre-release, `vX.Y.Z-rc.N`:** a rehearsal, from `main` or from a release branch. CI checks
+  only the shape; its branch is your check in §1. Its draft is checked like any other (§2), then
+  left unpublished.
 - Any other shape (build metadata, a two-part version) fails `tag-policy`.
 - Either kind must be exactly `v<the tagged tree's Cargo.toml version>`, or `tag-policy` fails
   it. So a pre-release tag needs that pre-release version (for example `0.32.0-rc.1`) committed
@@ -114,6 +128,10 @@ secret or an organization secret shared with this repository.
   leftover one would let a tag on a commit older than the release-env merge (whose
   `release.yml` has no `tag-policy` and no environment) sign, and publish a non-draft Release.
 
+And the tag ruleset, before the first tag: in the repository's settings, under Rules, Rulesets, an
+active ruleset must cover `refs/tags/v*`, restrict updates and deletions, and list no bypass. No tag
+before it does.
+
 ## 1. Before approving the `desktop-release` deployment
 
 One review covers both signing jobs. It is asked for after the builds and the two
@@ -124,7 +142,7 @@ the unsigned macOS app is kept no longer (§3), and the other build can end hour
 
     git fetch -q --force --tags origin
     git merge-base --is-ancestor <sha> origin/main && echo "on main"
-    git merge-base --is-ancestor <sha> origin/release-readiness/beta-2 && echo "on beta-2"
+    git merge-base --is-ancestor <sha> origin/<release branch> && echo "on the release branch"
     git merge-base --is-ancestor <release-env merge sha> <sha> && echo "has the release-env merge"
     git merge-base --is-ancestor 56cede7186c0fca58fe9bbc3c8451eacd6565d76 <sha> && echo "has the signing split"
     [ "$(git rev-parse 'v<X.Y.Z>^{commit}')" = <sha> ] && echo "the tag points at it"
@@ -140,7 +158,8 @@ reads only the tag's name. Reject it.
 
 Approve only if the last three lines print, and:
 - for a production tag, `on main` prints (CI has already checked this; it's re-checked here);
-- for a pre-release tag, `on main` or `on beta-2` prints.
+- for a pre-release tag, `on main` or `on the release branch` prints. Leave the second line out when
+  there is no release branch.
 
 Otherwise reject the deployment in the run's "Review deployments" panel.
 
@@ -216,15 +235,55 @@ The first line must print exactly one release, with `isDraft` true.
    must print the sha256 that `guest-images.sha256` gives for `proxenos-firecracker-guest.tar.zst`. Then, in
    `$CHECKOUT`:
 
-       : > "$G/empty"
-       PROXENOS_PREBUILT_BASE_IMAGE="$G/empty" PROXENOS_LIVE_FIRECRACKER_TESTS=1 PROXENOS_REQUIRE_LIVE_SANDBOX=1 PROXENOS_LIVE_INTERNET_TESTS=1 \
+       PROXENOS_LIVE_FIRECRACKER_TESTS=1 PROXENOS_REQUIRE_LIVE_SANDBOX=1 PROXENOS_LIVE_INTERNET_TESTS=1 \
        PROXENOS_FIRECRACKER_BINARY="$G/bundle/firecracker" \
        PROXENOS_FIRECRACKER_GUEST_KERNEL="$G/state/firecracker-guest/vmlinux" \
        PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$G/state/firecracker-guest/rootdisk.ext4" \
          cargo nextest run --locked -p proxenos-sandbox --test integration -E 'test(/^firecracker::live_/)'
 
    Every test must pass, in about a minute once built. The AppImage carries the same guest archive in a `proxd` of its own; this check does not start that one.
-7. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
+7. **The release's date.** The app says when its release is more than 90 days old, counted from the
+   tag's commit and not from the day of publishing. First read that date:
+
+       git -C "$CHECKOUT" log -1 --format=%cI <sha>
+
+   It must not lie in the future: the 90 days would start only then.
+
+   An app built without its date says nothing. So look for the date in the app's program itself,
+   unpacked: both packages are compressed, and a search in them finds nothing. In the download
+   directory, with a checkout at `<sha>` in `$CHECKOUT`, on a Mac:
+
+       T="$(git -C "$CHECKOUT" log -1 --format=%ct <sha>)"
+       hdiutil attach -readonly -nobrowse -mountpoint "$PWD/dmg" Proxenos.dmg
+       test "${#T}" -eq 10 && grep -qaF "$T" dmg/Proxenos.app/Contents/MacOS/proxenos-app && echo "this app carries its release's date"
+       hdiutil detach "$PWD/dmg"
+
+   And on an x86_64 Linux machine:
+
+       T="$(git -C "$CHECKOUT" log -1 --format=%ct <sha>)"
+       chmod +x Proxenos_<X.Y.Z>_amd64.AppImage && ./Proxenos_<X.Y.Z>_amd64.AppImage --appimage-extract >/dev/null
+       test "${#T}" -eq 10 && grep -qaF "$T" squashfs-root/usr/bin/proxenos-app && echo "this app carries its release's date"
+
+   Each must print `this app carries its release's date`.
+8. **The record of where the files come from.** The job `attest` leaves one with GitHub for the DMG, the
+   AppImage and the proxd bundle. In the download directory, with `gh` 2.102.0 or newer, signed in (an
+   older one compares the tag and the workflow less strictly):
+
+       gh --version   # must say 2.102.0 or newer
+       made-by-release() { gh attestation verify "$1" --repo proxenos-systems/proxenos --signer-workflow proxenos-systems/proxenos/.github/workflows/release.yml --source-ref "refs/tags/$2" --source-digest <sha>; }
+
+   Then, for each file `F` (`Proxenos.dmg`, `Proxenos_<X.Y.Z>_amd64.AppImage` and the proxd bundle's
+   `.tar.zst`):
+
+       made-by-release F v<X.Y.Z>   # must succeed
+       made-by-release F v0.0.1     # must FAIL: the record names another tag
+
+   The second line is the negative: it shows that the first one reads the tag. It must print
+   `expected SourceRepositoryRef to be refs/tags/v0.0.1, got refs/tags/v<X.Y.Z>`. Any other error, such
+   as one of the network or the login, shows nothing: run it again. The record is public and
+   stays, a rehearsal's too. It says which workflow, tag and commit a file came from, not that the file
+   has no faults or was ever published.
+9. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
    draft stops here: it was the rehearsal.
 
 Publish only if every check passes:
@@ -240,7 +299,7 @@ If an upload fails, a draft with only some of the files stays behind. Nobody has
 so it can be deleted and the tag's run re-run. Delete every draft for
 the tag: repeat `! gh release delete v<X.Y.Z> --yes` until `gh release list --limit 1000 --json tagName,isDraft --jq '.[]|select(.tagName=="v<X.Y.Z>")'`
 prints nothing, then repeat §1's checks, and only then Re-run jobs. Repeat those checks before every
-re-run, and start none if one fails: when only `attest-proxd` or the last job failed, **Re-run failed
+re-run, and start none if one fails: when only `attest` or the last job failed, **Re-run failed
 jobs** asks for no approval and goes on to the draft. A signing job that runs again waits for the
 `desktop-release` approval again. `release.yml` has no manual dispatch.
 
@@ -267,6 +326,8 @@ A run of which all jobs are started again more than 14 days after the package da
 
 What a re-run repeats: the signing jobs build nothing, so after a failed signing or notarizing **Re-run
 failed jobs** runs that job again and the ones after it, with a new approval and without a new build.
+A file of an earlier attempt keeps its record: if `attest` had ended then, the old DMG and the new one
+both pass §2's check 8.
 The guest images, the frontend, the SBOM, the licence texts and the unsigned macOS app are kept for one
 day only (`retention-days: 1`), each from its own upload; a re-run of a later job does not renew it.
 What `release` signs is kept for 11 days and the Linux files for 12. The sources, uploaded first,
@@ -279,3 +340,39 @@ artifacts and find out which job and attempt uploaded each of the two of that na
 attempt uploaded the other one, delete that one and re-run the failed jobs. In a run's first attempt
 there is no ordinary cause: a second upload nobody can explain is a reason to stop the release, not to
 re-run it.
+
+## 4. The check of the Windows signatures
+
+No release has a Windows build yet, and `release.yml` does not call this check yet.
+
+`scripts/check-windows-signatures.ps1` looks at the four Windows programs (`proxd.exe`, `proxenos-hcs-helper.exe`,
+`proxenos-ssh.exe`, `proxenos-test-client.exe`) and refuses them all if one of these does not hold:
+
+| Word in its last line | What must hold for each program |
+|---|---|
+| `files` | the folder holds exactly these four, and each differs from the hash given for its unsigned build |
+| `signature` | it is signed in the file itself, and what the signature covers was not changed afterwards |
+| `trust` | with `-Mode ship`, Windows trusts it; with `-Mode test`, Windows does not, and the only flag on its chain is the unknown root, which Windows must find, in the file or by itself (whether it was revoked is not looked at) |
+| `name` | the certificate's subject equals ours, whole |
+| `number` | the certificate carries our own profile's number, not only the general ones that other customers have too |
+| `timestamp` | it has a timestamp; a real signature then outlives its certificate, a test one does not |
+
+It ends with `FAULTS: none` and exit 0, or with the words of what refused and exit 1. Above that line it prints what it found.
+`FAULTS: stopped` means that an error ended it early; that refuses the programs too. **Only `FAULTS: none` with exit 0 is a
+pass**, never the exit code alone: a parameter that PowerShell itself refuses ends it without either.
+
+It does not show which of our programs, or which build, stands under a name: two of ours swapped, or an older signed one,
+would pass. The hashes of the unsigned programs must come from the build's own output, right before signing.
+
+**If it refuses, nothing is released.** Find the cause, mend it and sign again. Never make the check softer to get a release out.
+
+After a change to it, run its table on a Windows machine with the Windows SDK (CI does it too, `windows-signature-check.yml`,
+which does not block a merge yet):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-check-windows-signatures.ps1 -SignTool <path of signtool.exe>
+
+It must end with `ALL ROWS PASSED`. It makes four throwaway certificates in your own store and, for a moment, puts a throwaway
+root and authority without keys into your store for intermediates (`CurrentUser\CA`), never into one for roots. It removes them
+all again; the line `LEFT` must say 0 for both. A run that is killed leaves them there: look for `CN=Rig-` in both stores.
+Private keys of such a run can stay even then; nothing trusts them.
+Without administrator rights Windows may show no program that is signed by a catalog; then one line fails with `did not run`, for two rows.

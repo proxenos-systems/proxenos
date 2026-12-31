@@ -38,11 +38,15 @@ mod door_measure;
 mod door_run;
 mod door_slots_measure;
 mod local_twin;
+mod mesh_ceiling;
 mod nonmember_candidates;
 mod path_open_spin;
 mod relay_liveness;
 mod relay_pages;
 mod relay_shares;
+mod replace;
+mod replace_proptest;
+mod replace_table;
 mod seat_slots;
 mod starvation_measure;
 mod stranger_memory_measure;
@@ -734,6 +738,9 @@ async fn the_single_mesh_coordinator_refuses_a_member_whose_cert_lapsed_after_th
         installed().read().unwrap().contains(&id_lapsed),
         "the rig: the install admitted it"
     );
+    let view = proxenos_agora::coord::SingleMeshAdmission(installed());
+    let view: &dyn proxenos_ipc::MembershipView = &view;
+    assert!(view.is_member(&id_live) && !view.is_member(&id_lapsed));
 
     let dir = tempfile::tempdir().unwrap();
     let key = agora_key(dir.path());
@@ -1151,6 +1158,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         root_pub_path,
         snapshot_path: snapshot_path.clone(),
         kept_list: None,
+        root_sha256: None,
         transport_key_path: sup_key_path,
         capability_key_path: dir.path().join("sup/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -1187,6 +1195,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -1354,6 +1363,7 @@ async fn install_gate_parity_across_personas() {
         root_pub_path,
         snapshot_path,
         kept_list: None,
+        root_sha256: None,
         transport_key_path: sup_key,
         capability_key_path: dir.path().join("sup/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -1379,6 +1389,7 @@ async fn install_gate_parity_across_personas() {
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: true,
         authorized: None,
@@ -2085,6 +2096,7 @@ mod hosted_multitenant {
             root_pub_path,
             snapshot_path,
             kept_list: None,
+            root_sha256: None,
             transport_key_path: sup_key_path,
             capability_key_path: dir.path().join("seat/capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
@@ -2113,6 +2125,7 @@ mod hosted_multitenant {
             ssh_handler: None,
             // gortyn/4.1: `None` IS the inertness claim.
             ssh_agent_handler: None,
+            keryx_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,
@@ -2404,6 +2417,7 @@ async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
         root_pub_path,
         snapshot_path,
         kept_list: None,
+        root_sha256: None,
         transport_key_path: sup_key_path,
         capability_key_path: dir.path().join("seat/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
@@ -2433,6 +2447,7 @@ async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
         ssh_agent_handler: None,
+        keryx_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,

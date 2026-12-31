@@ -101,6 +101,8 @@ only production, consumer; the crate performs no I/O and holds no key.
   the certified key is the growth path.
   RSA host keys verify only with `rsa-sha2-256/512` signatures; a SHA-1
   `ssh-rsa` signature is "cannot check", distinct from "does not verify".
+  So is any signature by an RSA key outside 2048 to 4096 bits: OpenSSH's own
+  lower limit is 1024, and it allows up to 16384.
 - Session-bind: `is_forwarding` is any nonzero byte, as OpenSSH reads it, and
   a forwarding bind is refused AND taints the connection — OpenSSH records
   it and serves the forwarded channel; here a sandbox never re-forwards its

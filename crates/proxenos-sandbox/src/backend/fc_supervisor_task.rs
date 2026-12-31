@@ -53,7 +53,7 @@
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{PendingClientFiles, PendingCredentials};
-use crate::backend::gate::{ExitGate, wall_clock_retry_backoff};
+use crate::backend::gate::{DESTROY_KILL_BOUND, ExitGate, wall_clock_retry_backoff};
 use crate::backend::oom_evidence::{
     OOM_EVIDENCE_UNAVAILABLE_SUFFIX, OomEvidence, exit_evidence, read_oom_kill_count,
 };
@@ -289,18 +289,28 @@ async fn run_to_close(ctx: &mut Context) -> Option<super::UnwrittenRow> {
         // to reap, a destroy signals the VMM again only if its peek finds it
         // still running (its pidfd keeps naming that one process, so that is
         // safe); one that already exited is this task's to record.
-        {
+        let stopping = {
             let _kill_guard = ctx.gate.cleanup_in_progress.lock().await;
-            if !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
+            let stopping = !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire);
+            if stopping {
                 // Unlike `destroy`, this site needs no PID-reuse guard (R16):
                 // `ctx.child` is owned here and has not been `wait()`ed, so the
                 // kernel cannot have reaped the PID, and it therefore cannot
                 // have been recycled. `destroy` has no such ownership — the
                 // supervisor may already have reaped the corpse — which is why
                 // it signals through the VMM's pidfd instead.
-                let _ = super::firecracker::killpg_sigkill(ctx.pgid);
+                if let Err(error) = super::firecracker::killpg_sigkill(ctx.pgid) {
+                    tracing::warn!(
+                        sandbox_id = %ctx.sandbox_id,
+                        pgid = ctx.pgid,
+                        %error,
+                        "firecracker supervisor: the VM is past its time limit and could not be \
+                         killed"
+                    );
+                }
             }
-        }
+            stopping
+        };
         // Reap the corpse so the kill leaves no zombie — deliberately
         // OUTSIDE the gate. `wait()` on a VMM wedged in uninterruptible
         // sleep (the most plausible cause being a hung 9p backend, which
@@ -310,7 +320,7 @@ async fn run_to_close(ctx: &mut Context) -> Option<super::UnwrittenRow> {
         // the case destroy's pidfd exists to make safe; this
         // makes the wall-clock arm match it rather than trading a bounded
         // race for an unbounded stall.
-        seen_to_end = ctx.child.wait().await.is_ok();
+        seen_to_end = wait_past_the_time_limit(ctx, stopping).await;
     }
 
     // byzantion/8.4: this task runs on EVERY exit path (spontaneous,
@@ -398,6 +408,35 @@ async fn run_to_close(ctx: &mut Context) -> Option<super::UnwrittenRow> {
         Some(ctx.sandbox_id),
     );
     super::UnwrittenRow::append(unwritten, &*ctx.audit, event).await
+}
+
+/// Wait, without a bound, for the VMM's end after its time limit, and say
+/// whether it was seen. If the stop was this task's (`stopping`; else a
+/// destroy's) and the VMM is still there after [`DESTROY_KILL_BOUND`], the log
+/// says so once, and once more when it has ended.
+async fn wait_past_the_time_limit(ctx: &mut Context, stopping: bool) -> bool {
+    let since = tokio::time::Instant::now();
+    if stopping {
+        if let Ok(status) = tokio::time::timeout(DESTROY_KILL_BOUND, ctx.child.wait()).await {
+            return status.is_ok();
+        }
+        tracing::warn!(
+            sandbox_id = %ctx.sandbox_id,
+            pgid = ctx.pgid,
+            waited_secs = since.elapsed().as_secs(),
+            "firecracker supervisor: the VM is past its time limit and has not ended; until it \
+             does, the sandbox stays active and keeps its memory — still waiting"
+        );
+    }
+    let ended = ctx.child.wait().await.is_ok();
+    if stopping && ended {
+        tracing::info!(
+            sandbox_id = %ctx.sandbox_id,
+            waited_secs = since.elapsed().as_secs(),
+            "firecracker supervisor: the VM past its time limit has ended after all"
+        );
+    }
+    ended
 }
 
 #[cfg(test)]
