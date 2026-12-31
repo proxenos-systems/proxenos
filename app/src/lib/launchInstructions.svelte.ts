@@ -20,17 +20,15 @@ export type InstructionsOutcome = Pick<
 export const launchInstructions = $state({
   /** By sandbox id. */
   outcomes: {} as Record<string, InstructionsOutcome>,
-  /** The recipes that the last read showed: a removed one has none to open. */
-  recipeIds: [] as string[],
-  /** The recipe whose instructions the Sandboxes page is asked to open. */
-  toEdit: null as string | null,
+  /** The recipe whose instructions the Sandboxes page is asked to open, and the
+   * session it was asked in: another daemon can have a recipe of the same id. */
+  toEdit: null as { recipeId: string; session: string | null } | null,
 });
 
 /** The lists were read. A read that began before a launch ended does not have its
  * row yet, so what is known of a sandbox stays. */
-export function instructionsRead(launches: RecipeLaunchEvent[], recipeIds: string[]): void {
+export function instructionsRead(launches: RecipeLaunchEvent[]): void {
   for (const l of launches) launchInstructions.outcomes[l.sandbox_id] = l;
-  launchInstructions.recipeIds = recipeIds;
 }
 
 /** A launch ended, before the lists are read again. */

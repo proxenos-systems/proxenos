@@ -51,6 +51,11 @@ export const daemon = $state({
   connectFailure: null as ConnectFailure | null,
 });
 
+/** The session of the connected daemon. Every connect opens a new one. */
+export function connectedSession(): string | null {
+  return daemon.status.connected ? daemon.status.session_id : null;
+}
+
 async function transition(op: () => Promise<DaemonStatus>) {
   daemon.busy = true;
   daemon.error = null;

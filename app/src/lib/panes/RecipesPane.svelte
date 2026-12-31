@@ -26,11 +26,10 @@
   import Icon from "../icons/Icon.svelte";
   import { tick } from "svelte";
   import { errors } from "../launchErrors.svelte";
-  import { NewestRead } from "../newestRead";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { attach } from "../attach.svelte";
-  import { connect, daemon } from "../daemon.svelte";
+  import { connect, connectedSession, daemon } from "../daemon.svelte";
   import { launchesEnded, launchRows, newestFirst } from "../jobs.svelte";
   import {
     checkAndLaunch,
@@ -40,9 +39,9 @@
     type LaunchPress,
   } from "../launch";
   import { changeRecipe, recipeChange } from "../recipeChange.svelte";
+  import { lists, type Lists } from "../recipeLists.svelte";
   import { settings } from "../settings.svelte";
   import {
-    credentialsList,
     describeError,
     egressGroupPresence,
     egressGroupToggle,
@@ -52,23 +51,18 @@
     prefsSetWorkspace,
     recipeCpuLadder,
     recipeLaunchPlan,
-    recipeLaunchesRecent,
     recipeMemoryLadder,
     recipeRemove,
     recipeSave,
-    recipesList,
     recipeSetEnabled,
     recipeWriteCheck,
     sandboxDestroy,
-    sandboxesList,
     type AllowedDestinationView,
-    type CredentialView,
     type EgressGroupPresenceView,
     type EgressGroupToggleView,
     type EgressGroupView,
     type LaunchPlanView,
     type MemoryOvercommit,
-    type RecipeLaunchEvent,
     type RecipeView,
     type RecipeWriteCheck,
     type RowMembershipView,
@@ -81,26 +75,16 @@
   import { instructionsDraft, instructionsProblem, instructionsToSave } from "../agentInstructions";
   import AgentInstructionsPart from "../AgentInstructionsPart.svelte";
   import InstructionsMark from "../InstructionsMark.svelte";
-  import { launchInstructions, instructionsRead } from "../launchInstructions.svelte";
+  import { launchInstructions } from "../launchInstructions.svelte";
 
-  let recipes: RecipeView[] = $state([]);
-  /** Whether an empty list means that there is nothing: no read of the lists
-   * runs, and the last one ended well. */
-  let listsRead = $state(false);
-  const reads = new NewestRead();
-  /** The person has left this page. What still runs here may read on, but the
-   * error line is the next page's: the person can have come back to a new one. */
-  let left = false;
-  let sandboxes: SandboxView[] = $state([]);
-  /** The first read of the lists has ended. Until then a sandbox that is not
-   * among `sandboxes` may still be there. */
-  let listed = $state(false);
-  let launches: RecipeLaunchEvent[] = $state([]);
-  let credentials: CredentialView[] = $state([]);
+  const session = $derived(connectedSession());
+  const recipes = $derived(lists.current?.recipes ?? []);
+  const launches = $derived(lists.current?.launches ?? []);
   /** The egress-group catalog (static per app build) — read-only
    * vocabulary; a recipe stores hosts, never a group. Each recipe's own
    * presence arrives in its view (`egress_presence`). */
   let groups: EgressGroupView[] = $state([]);
+  void egressGroups().then((g) => (groups = g));
   /** The remove sheet's recipe, and the harness home it names (D6, the
    * operator's 2026-10-13 ruling: the ruled sentence plus the path). */
   let removeEl: HTMLDialogElement | undefined;
@@ -116,38 +100,26 @@
   /** The two commands, each in a one-line field (recipeDraft.ts). */
   let entrypoint = $state(argvField([]));
   let setup = $state(argvField([]));
-  /** The connected daemon's default agent instructions; `null` = it is older
-   * than they are. */
-  let defaultInstructions: string | null = $state(null);
   let instructions = $state(instructionsDraft(null));
   let instructionsOpen = $state(false);
   let dialogError: string | null = $state(null);
-  /** The session the editor's snapshot was taken under (PRD ux.md 0142
-   * option C): a reconnect or daemon switch makes the draft stale — it
-   * stays visible, Save is disabled and Reload is offered. The app core
+  /** The lists the editor's snapshot was taken from, with their session (PRD
+   * ux.md 0142 option C): a reconnect or daemon switch makes the draft stale —
+   * it stays visible with the credentials and the default agent instructions it
+   * was opened with, Save is disabled and Reload is offered. The app core
    * refuses a write naming any other session too. */
-  let editorSession: string | null = $state(null);
+  let editorLists = $state.raw<Lists | null>(null);
+  const defaultInstructions = $derived(editorLists?.defaultInstructions ?? null);
+  const credentials = $derived(editorLists?.credentials ?? []);
   /** The app core's version verdict for the editor's session. */
   let writeCheck: RecipeWriteCheck | null = $state(null);
-  const editorStale = $derived(
-    editing !== null &&
-      !(daemon.status.connected && daemon.status.session_id === editorSession),
-  );
+  const editorStale = $derived(editing !== null && editorLists?.session !== session);
   // `$derived.by`: a closure sees the declared type, where the inline form
   // flow-narrows `writeCheck` to its `null` initializer.
   const canWrite = $derived.by(() => {
     const c: RecipeWriteCheck | null = writeCheck;
     return c?.allowed === true && !editorStale;
   });
-  /** The session the recipe LIST was read under; the table's
-   * Enabled toggle writes against it. */
-  let listSession: string | null = $state(null);
-  /** Whether the lists on screen are the connected session's. A new recipe waits
-   * for that: before it, the default agent instructions are nobody's or those of
-   * the daemon before this one. */
-  const listCurrent = $derived(
-    listSession !== null && daemon.status.connected && listSession === daemon.status.session_id,
-  );
   /** How much of each egress group the draft allow-list reaches, re-read
    * from the app core on every edit of it. */
   let editPresence: EgressGroupPresenceView[] = $state([]);
@@ -242,67 +214,24 @@
   const sandboxRecipeId = $derived(
     new Map(launches.map((l) => [l.sandbox_id, l.recipe_id])),
   );
-  const liveSandboxes = $derived(sandboxes.filter((s) => s.terminated_at === null));
+  const liveSandboxes = $derived(
+    (lists.current?.sandboxes ?? []).filter((s) => s.terminated_at === null),
+  );
   /** The launches that run, and those that failed. */
   const launchList = $derived(launchRows());
   const runningRows = $derived(newestFirst(launchList, liveSandboxes));
   const anyLaunchRuns = $derived(launchList.some((l) => l.reason === null));
 
-  /** Re-read the list; `true` when the recipes now on screen came from the
-   * session `listSession` names. A failed read leaves the previous list AND
-   * its session, so nothing older is ever written against a newer session. It
-   * leaves the page's other errors alone: a launch's end reads the list too. */
-  function load(): Promise<boolean> {
-    return reads.run(async (isNewest) => {
-      const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
-      listsRead = false;
-      try {
-        const [list, running, launched, found] = await Promise.all([
-          recipesList(),
-          sandboxesList(false),
-          recipeLaunchesRecent(),
-          // Editor-only: a failure here should not blank the pane. Read with the
-          // lists, so that no editor opens with another daemon's.
-          credentialsList().catch(() => []),
-        ]);
-        if (!isNewest()) return false;
-        recipes = list.recipes;
-        defaultInstructions = list.default_agent_instructions;
-        sandboxes = running;
-        launches = launched;
-        credentials = found;
-        instructionsRead(launched, list.recipes.map((r) => r.id));
-        listSession = session;
-        listsRead = true;
-        listed = true;
-        if (!left) errors.read = null;
-        // Egress groups are a reading aid: a failure leaves the column empty.
-        if (groups.length === 0) groups = await egressGroups().catch(() => []);
-        return true;
-      } catch (e) {
-        if (!isNewest()) return false;
-        if (!left) errors.read = describeError(e);
-        listed = true;
-        return false;
-      }
-    });
-  }
-
+  // The page opened, or another daemon answers, or none. A launch and a removal
+  // name no session, and the built-in recipes have the same id on every daemon:
+  // their dialogs close, or they would act on another daemon's recipe.
   $effect(() => {
-    const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
-    // With a session, the read below overtakes what still runs.
-    if (session === null) reads.drop();
-    // Another daemon's rows, or nobody's: no control on the page may act on them.
-    // "Connect" can go from one daemon to the next without a disconnect.
-    if (session === null || session !== untrack(() => listSession)) {
-      recipes = [];
-      listsRead = false;
-      sandboxes = [];
-      launches = [];
-      listed = false;
-      listSession = null;
-    }
-    if (session !== null) void load();
+    void session;
+    untrack(() => {
+      closeLaunch();
+      removeEl?.close();
+      void lists.read();
+    });
   });
 
   // Relative-time clock, paced by the operator's auto-refresh setting
@@ -356,6 +285,7 @@
   /** Asked of the document: what a terminal waits for can outlast this page,
    * and the person may have come back to a new one. */
   const dialogOpen = () => document.querySelector("dialog[open]") !== null;
+  const reload = () => lists.read();
 
   /** The person has just come to the page: the effect below has not run yet. */
   let returning = true;
@@ -374,11 +304,11 @@
     if (ended.failed) void showRow(ended.failed);
     const terminal = ended.attach;
     if (terminal) {
-      void showTerminal(terminal, { dialogOpen, reload: load }).then((opened) => {
+      void showTerminal(terminal, { dialogOpen, reload }).then((opened) => {
         if (!opened) void showRow(terminal.sandboxId);
       });
     }
-    if (ended.any) void load();
+    if (ended.any) void lists.read();
   });
 
   function blankRecipe(): RecipeView {
@@ -460,21 +390,19 @@
   }
 
   // The box behind "Agent instructions not installed" asks for a recipe's
-  // section, also from the Terminal page. It waits for this page's first read of
-  // the lists and for a change that still runs (recipeChange.svelte.ts), and for
+  // section, also from the Terminal page. It waits for the first read of the
+  // lists and for a change that still runs (recipeChange.svelte.ts), and for
   // nothing else: an editor that opens much later would surprise the person.
   $effect(() => {
-    const id = launchInstructions.toEdit;
-    const connected = daemon.status.connected;
-    if (id === null || recipeChange.running || (connected && !listed)) return;
+    const asked = launchInstructions.toEdit;
+    if (asked === null) return;
+    const here = asked.session === session;
+    if (here && (recipeChange.running || (lists.current === null && lists.reading))) return;
     launchInstructions.toEdit = null;
-    const asked = connected && recipes.find((r) => r.id === id);
-    if (asked) untrack(() => openEditor(asked, true));
+    const recipe = here && recipes.find((r) => r.id === asked.recipeId);
+    if (recipe) untrack(() => openEditor(recipe, true));
   });
-  onDestroy(() => {
-    left = true;
-    launchInstructions.toEdit = null;
-  });
+  onDestroy(() => (launchInstructions.toEdit = null));
 
   function openEditor(r: RecipeView | null, atInstructions = false) {
     if (busy) return;
@@ -495,25 +423,25 @@
     instructions = instructionsDraft(editing.agent_instructions);
     instructionsOpen = atInstructions;
     dialogError = null;
-    adoptSession();
+    adoptLists();
     // Reload re-opens over the open dialog; showModal on an open modal throws
     // on older WebKit.
     if (!editorEl?.open) editorEl?.showModal();
   }
 
-  /** Take the CURRENT session as the editor's and ask the core whether it
-   * may write on it. */
-  function adoptSession() {
-    const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
-    editorSession = session;
+  /** Take the CURRENT lists as the editor's and ask the core whether it may
+   * write on their session. */
+  function adoptLists() {
+    const adopted = lists.current;
+    editorLists = adopted;
     writeCheck = null;
-    if (session === null) return;
-    recipeWriteCheck(session)
+    if (adopted === null) return;
+    recipeWriteCheck(adopted.session)
       .then((c) => {
-        if (editorSession === session) writeCheck = c;
+        if (editorLists === adopted) writeCheck = c;
       })
       .catch((e) => {
-        if (editorSession === session) dialogError = describeError(e);
+        if (editorLists === adopted) dialogError = describeError(e);
       });
   }
 
@@ -528,12 +456,12 @@
     const id = draft.id;
     const name = draft.name;
     errors.page = null;
-    const read = await load();
+    const read = await lists.read();
     // The person has closed the editor meanwhile, or opened another.
     if (editing !== draft || !editorEl?.open) return;
     // Without a good re-read the draft is still the OLD session's: adopting the
     // new one over it would bless exactly the stale snapshot this guards.
-    if (!read || !listCurrent) {
+    if (!read || !lists.current) {
       dialogError = isNew
         ? "The lists could not be read from the connected daemon. Try Reload again."
         : "This recipe could not be re-read from the connected daemon. Try Reload again.";
@@ -541,7 +469,7 @@
     }
     if (isNew) {
       dialogError = null;
-      adoptSession();
+      adoptLists();
       return;
     }
     const fresh =
@@ -551,7 +479,7 @@
       openEditor(fresh);
     } else {
       dialogError = "This recipe is not on the connected daemon any more.";
-      adoptSession();
+      adoptLists();
     }
   }
 
@@ -574,10 +502,10 @@
       agent_instructions: instructionsToSave($state.snapshot(instructions), before.agent_instructions, defaultInstructions),
     };
     try {
-      await recipeSave(r, editorSession ?? "");
+      await recipeSave(r, editorLists?.session ?? "");
       editorEl?.close();
       editing = null;
-      await load();
+      await lists.read();
     } catch (e) {
       if (editorEl?.open) {
         dialogError = describeError(e);
@@ -592,8 +520,8 @@
   async function toggleEnabled(r: RecipeView) {
     errors.page = null;
     try {
-      await recipeSetEnabled(r.id, !r.enabled, listSession ?? "");
-      await load();
+      await recipeSetEnabled(r.id, !r.enabled, lists.current?.session ?? "");
+      await lists.read();
     } catch (e) {
       errors.page = describeError(e);
     }
@@ -620,7 +548,7 @@
     errors.page = null;
     try {
       await recipeRemove(r.id);
-      await load();
+      await lists.read();
       // Retention per the data inventory: removal through the app forgets
       // the remembered workspace. The memory is keyed by the recipe's id
       // (release-readiness T13), which a removal ends for good. The harness
@@ -817,7 +745,7 @@
     try {
       await sandboxDestroy(s.id, "destroyed from the control plane");
       errors.destroyed(s.id);
-      await load();
+      await lists.read();
     } catch (e) {
       errors.page = describeError(e);
     }
@@ -1148,16 +1076,16 @@
         class="btn"
         onclick={() => {
           errors.startAfresh();
-          void load();
+          void lists.read();
         }}
       >
         Refresh
       </button>
       <button
         class="btn primary"
-        aria-disabled={busy || !listCurrent}
+        aria-disabled={busy || !lists.current}
         onclick={() => {
-          if (listCurrent) openEditor(null);
+          if (lists.current) openEditor(null);
         }}
       >
         New recipe
@@ -1187,15 +1115,15 @@
     Connect
   </button>
 {:else}
-  {#if errors.read}
-    <p class="error">{errors.read}</p>
+  {#if lists.error}
+    <p class="error">{lists.error}</p>
   {/if}
   {#if errors.page}
     <p class="error">{errors.page}</p>
   {/if}
   <!-- A failed launch, and a terminal that did not open, say so in their row
        below, if they have one. -->
-  {#each errors.withoutRow(listed ? liveSandboxes.map((s) => s.id) : null) as text}
+  {#each errors.withoutRow(lists.ended ? liveSandboxes.map((s) => s.id) : null) as text}
     <p class="error">{text}</p>
   {/each}
 
@@ -1215,7 +1143,7 @@
     bind:this={runningEl}
   >
   {#if runningRows.length === 0}
-    <p class="muted" class:unread={!listsRead}>
+    <p class="muted" class:unread={!lists.fresh}>
       No sandbox is running. Launch a recipe below.
     </p>
   {:else}
@@ -1273,7 +1201,7 @@
                       title: sandboxRecipeName.get(s.id) ?? (s.name || s.id.slice(0, 8)),
                       argv: entrypointOf(sandboxRecipeId.get(s.id), recipes),
                     },
-                    { dialogOpen, reload: load },
+                    { dialogOpen, reload },
                   );
                 }}
               >
@@ -1297,7 +1225,7 @@
 
   <h2>Recipes</h2>
   {#if recipes.length === 0}
-    <p class="muted" class:unread={!listsRead}>
+    <p class="muted" class:unread={!lists.fresh}>
       No recipes. The built-in ones were removed, and they do not come back
       by themselves. Use New recipe to make one.
     </p>

@@ -23,14 +23,13 @@ const ended = (sandbox_id: string, agent_instructions_report: typeof report | nu
 
 it("a launch's own answer sets the mark, and an older read of the lists keeps it", () => {
   instructionsOfLaunch("r1", ended("s1", report));
-  instructionsRead([row("s0", "wall_clock")], ["r1"]);
+  instructionsRead([row("s0", "wall_clock")]);
   expect(launchInstructions.outcomes["s1"]).toMatchObject({
     recipe_id: "r1",
     agent_instructions_result: "failed",
     agent_instructions_exit_code: 3,
   });
   expect(launchInstructions.outcomes["s0"].agent_instructions_result).toBe("wall_clock");
-  expect(launchInstructions.recipeIds).toEqual(["r1"]);
 });
 
 it("a launch without instructions, and one that failed, set no mark", () => {

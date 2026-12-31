@@ -9,9 +9,11 @@
 <script lang="ts">
   import Icon from "./icons/Icon.svelte";
   import { instructionsNotInstalled, installOutput, whyNotInstalled } from "./agentInstructions";
+  import { connectedSession } from "./daemon.svelte";
   import { jobs } from "./jobs.svelte";
   import { launchInstructions, instructionsReport } from "./launchInstructions.svelte";
   import { recipeChange } from "./recipeChange.svelte";
+  import { lists } from "./recipeLists.svelte";
   import { ui } from "./ui.svelte";
 
   let { sandboxId }: { sandboxId: string } = $props();
@@ -20,11 +22,11 @@
   const outcome = $derived(launchInstructions.outcomes[sandboxId]);
   const report = $derived(instructionsReport(jobs.byId, sandboxId));
   const printed = $derived(installOutput(report));
-  const recipeGone = $derived(!launchInstructions.recipeIds.includes(outcome?.recipe_id ?? ""));
+  const recipeGone = $derived(lists.lacks(outcome?.recipe_id ?? ""));
 
   function openInstructions() {
     box?.close();
-    launchInstructions.toEdit = outcome?.recipe_id ?? null;
+    launchInstructions.toEdit = { recipeId: outcome.recipe_id, session: connectedSession() };
     ui.active = "Sandboxes";
   }
 </script>
