@@ -235,16 +235,34 @@ lasts.
 
 ### A7. The Caddy vhost
 
-Replace the package's default `/etc/caddy/Caddyfile` with this block. It is
-the only site on this host.
+Replace the package's default `/etc/caddy/Caddyfile` with these three blocks.
+It is the only site on this host.
 
 ```
+{
+        servers {
+                protocols h1
+                timeouts {
+                        read_header 20s
+                        read_body 90s
+                        idle 60s
+                }
+        }
+}
+
+http://entitlement.beta.proxenos.systems {
+        redir https://{host}{uri} permanent
+}
+
 entitlement.beta.proxenos.systems {
         reverse_proxy 127.0.0.1:8651 {
                 header_up X-Forwarded-For {remote_host}
         }
 }
 ```
+
+The first and second block limit how long a caller's connection may wait;
+`compose.yaml` says why.
 
 ```
 ! ssh root@<beta entitlement host> 'cp -a /etc/caddy/Caddyfile /root/Caddyfile.pre-beta'
