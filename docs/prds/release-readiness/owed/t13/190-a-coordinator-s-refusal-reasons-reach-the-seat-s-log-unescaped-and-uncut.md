@@ -43,3 +43,13 @@ time). The other two lines are as described.
 
 Unverified: write the three reasons as `cause` is written, escaped and cut, with one test over a reason that holds a
 line break and a terminal code and is too long.
+
+**Proof runs** (2026-12-31, macOS, at 56a917fd004a7bc57a9aa53087252d48e04b1fc3; each fault is one patch, and every
+test chosen for it failed). Control `20261231-141633Z-30843-000000` VIOLATED, 9 passed. A fetch's reason as it came,
+the close line's run. By the same test: a list's reason as it came, `20261231-141650Z-31526-000000` MET 0/1, and, with
+`a_hosted_relays_longest_reason_is_shown_whole`, the cut at 64, `20261231-141702Z-31867-000000` MET 0/2.
+By `a_fetch_refused_for_good_is_one_warning_until_one_is_taken`: each refused fetch is a warning,
+`20261231-141707Z-32045-000000` MET 0/1, and the end of the refusals unsaid where a list is asked for,
+`20261231-141713Z-32219-000000` MET 0/1. By `a_relay_address_that_is_left_out_reaches_the_log_cut_and_escaped`: a
+coordinator's address as it came, `20261231-141719Z-32388-000000` MET 0/1, and another peer's,
+`20261231-141726Z-32583-000000` MET 0/1.

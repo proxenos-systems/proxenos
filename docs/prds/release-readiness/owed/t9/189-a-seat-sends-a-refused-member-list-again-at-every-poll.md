@@ -27,3 +27,8 @@ limit.
 ## Candidate fix
 After a refusal that does not start with `busy`, wait longer before the same bytes are sent again: the
 backoff that the seat's own directory entry has already, up to about a minute. A new list is sent at once.
+
+**Proof runs** (2026-12-31, macOS, at 56a917fd004a7bc57a9aa53087252d48e04b1fc3; each fault is one patch, and every
+test chosen for it failed). Control `20261231-141633Z-30843-000000` VIOLATED, 9 passed. No wait, the close line's run.
+A newer list waits too, `20261231-141640Z-31198-000000` MET 0/1. A changed reason is no warning,
+`20261231-141646Z-31362-000000` MET 0/1.
