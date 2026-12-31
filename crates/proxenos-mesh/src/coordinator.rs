@@ -2333,21 +2333,22 @@ mod tests {
                 .unwrap_or_else(|ended| panic!("{row}: the session ended: {ended:?}"));
             drop(tx);
             let mut said = Vec::new();
-            let mut cleared_first = true;
+            let mut cleared_first = None;
             while let Some(event) = events.recv().await {
                 match event {
                     Event::CoordinatorList { id, list } => {
                         assert_eq!(id, [7; 32], "{row}");
                         said.push(list);
                     }
-                    Event::CoordinatorSnapshot { .. } => cleared_first = said == [None],
+                    Event::CoordinatorSnapshot { .. } => cleared_first = Some(said == [None]),
                     _ => {}
                 }
             }
             assert_eq!(said, want, "{row}");
-            assert!(
+            assert_eq!(
                 cleared_first,
-                "{row}: the old word goes before the new list"
+                (row == "newer").then_some(true),
+                "{row}: only a newer list is handed on, after the old word went"
             );
         }
     }
