@@ -319,7 +319,7 @@ impl Connection {
     /// itself authenticated the peer (iroh's QUIC/TLS-1.3 handshake proves
     /// possession of the `EndpointId` key) and the admission gate
     /// (`transport::AdmissionHook`) already enforced mesh membership before
-    /// any stream could open — the identity is a property of the connection,
+    /// any application byte is read — the identity is a property of the connection,
     /// not a claim by the guest.
     #[cfg(feature = "mesh")]
     pub fn from_iroh_stream(

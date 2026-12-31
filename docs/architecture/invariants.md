@@ -5289,9 +5289,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   and the revocations stay, by `a_replacement_keeps_the_slots_and_the_revocations`.
 - **A mesh endpoint limits each connection:** at most 32 MiB that the peer has sent and
   nobody has read yet, at most 100 streams both ways at once, no one-way stream and no
-  datagram, set at every bind and rebind. The relay's snapshot door and a hosted relay's
-  coordinator have tighter limits of their own. Pinned by
-  `unread_data_on_one_connection_stops_at_the_limit_also_after_a_rebind` and
+  datagram, at every bind and rebind. Until the admission hook has let the peer in, the
+  limits are 64 KiB and one stream both ways. The relay's snapshot door and a hosted
+  relay's coordinator have tighter limits of their own. Pinned by
+  `unread_data_on_one_connection_stops_at_the_limit_also_after_a_rebind`,
+  `a_peer_has_one_stream_and_64_kib_until_it_is_let_in`,
+  `the_peer_that_a_seat_dialed_gets_the_whole_limits`,
+  `a_mesh_endpoint_binds_with_one_stream_and_64_kib` and
   `the_mesh_config_sets_its_limits_and_keeps_iroh_s_other_values`.
 - **A seat limits how many connections of one member it keeps at a time:** 16 for stoa,
   288 for inference (it serves 256 of them, the rest are only told `saturated`), and 4
