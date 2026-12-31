@@ -286,7 +286,7 @@
 
 **[141](./141-the-release-jobs-take-each-other-s-files-by-artifact-name-and-a-name-can-be-uploaded-twice.md)** The release jobs take each other's files by artifact name, and a name can be uploaded twice — Fixed · hardening · medium · later-phase. Fixed: PR #1002 (2026-12-21) — shipped .github/workflows/release.yml::artifact-ids; deviation step 3's second measuring run was not made, because the one run held both forms, and two downloads that feed no bundle stay by name (ci.yml's linux job and advisories.yml's lockfile); pin none a check would be new rows in the hand-written scripts/ci-gate-table.py, which the operator declined to widen (rr-release-wiring-no-check-1); run none; applies when always
 
-**[142](./142-ed25519-dalek-2-keeps-a-curve25519-dalek-with-an-open-advisory.md)** ed25519-dalek 2 keeps a curve25519-dalek with an open advisory — Owed · limitation · later-phase.
+**[142](./142-ed25519-dalek-2-keeps-a-curve25519-dalek-with-an-open-advisory.md)** ed25519-dalek 2 keeps a second curve25519-dalek in the build — Owed · limitation · later-phase.
 
 **[143](./143-the-bundled-sqlite-waits-on-rust-1-94-and-sqlx-0-9.md)** The bundled SQLite waits on Rust 1.94 and sqlx 0.9 — Fixed · limitation · later-phase. Fixed: PR #1147 (2026-12-28) — shipped deny.toml::libsqlite3-sys; deviation no test reads the version of the bundled SQLite, cargo-deny refuses an older one instead, and the pin covers the port, that the checksums of existing migrations still match; pin proxenos-store::the_checksum_does_not_depend_on_line_endings; run 20261228-190336Z-66122-000000 MET 0/1; applies when always
 

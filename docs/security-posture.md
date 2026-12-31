@@ -162,12 +162,6 @@ Most rows are limits the design states. Several have a change planned or propose
 | `owed/release-readiness/t9/94` | An unexplained red in the PR review's permission probe on Linux is a possible gap in its deny posture; a call that read past a deny could carry the CI job's own tokens | Ruled not a blocker of the source gate; it stays as filed. Repository CI, not the product. | rr-go-public-picks-2 |
 | `future/0325` | A relay voucher issuer key that may have leaked timing information still signs | A gate on the first release, not on the source gate: no release ships until the key is replaced. | rr-go-public-picks-1 |
 
-### Dependency advisories
-
-| Item | What | Why accepted | Ruling |
-|---|---|---|---|
-| RUSTSEC-2026-0620 (`curve25519-dalek`; `owed/release-readiness/t9/142`) | Wrong results from curve arithmetic on one processor-specific backend | Our programs hold two versions, 4.1.4 and 5.1.0, and both have the fix. For 4.1.4 we know it from reading its source: the advisory names only 5.1.0 and later, so our check still lists 4.1.4. That backend also compiles in 4.x only under a nightly compiler, and Proxenos ships on pinned stable. A CI check refuses the affected 5.x releases in the main and the `ee/` lockfiles. | rr-advisories-dispositions-1, rr-posture-rows-17 |
-
 ### Named by the follow-ups list
 
 | Item | What | Why accepted | Ruling |
