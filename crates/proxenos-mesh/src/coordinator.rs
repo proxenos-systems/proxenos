@@ -85,6 +85,11 @@ type Dial = Box<dyn Fn(MeshId, Option<String>, Vec<SocketAddr>) -> DialFuture + 
 /// of 1,000 members (about 320 kB) needs about 35 kbit/s, and a 4 MiB frame,
 /// the largest allowed, about 450 kbit/s. On a slower link an answer that used
 /// to arrive late now does not arrive.
+///
+/// A hosted relay's coordinator has less on the link
+/// (`proxenos_ipc::HOSTED_COORDINATOR_WINDOW`), so there its own 30 s for the
+/// answer decide: 1,000 members need about 70 kbit/s, and a list of 1 MiB about
+/// 260 kbit/s.
 const ANSWER_LIMIT: Duration = Duration::from_secs(75);
 const _: () = assert!(
     ANSWER_LIMIT.as_nanos()

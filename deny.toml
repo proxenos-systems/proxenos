@@ -1,5 +1,6 @@
 # cargo-deny configuration — the dependency-license gate for the AGPL-3.0-only
-# core, plus the advisory policy for the scheduled advisories lane.
+# core, plus the advisory policy for the scheduled advisories lane and the
+# release workflow.
 #
 # Asserts every dependency is redistributable under an AGPL-3.0-only outbound:
 # permissive (MIT / Apache / BSD / ISC / Zlib / Unicode / Boost), or a
@@ -8,7 +9,8 @@
 #
 # Run:  cargo deny check licenses sources bans  (PR-blocking — ci.yml `license` job;
 #       CI is the only enforcer: scripts/gate.sh runs no cargo-deny step)
-#       cargo deny --locked check -D index-failure advisories  (scheduled, non-blocking — advisories.yml)
+#       cargo deny --locked check -D index-failure advisories  (scheduled, non-blocking — advisories.yml;
+#       before a release, blocking — release.yml)
 
 [graph]
 # Evaluate only the targets Proxenos ships (Linux, macOS, Windows — both
@@ -82,13 +84,12 @@ confidence-threshold = 0.9
 [bans]
 multiple-versions = "warn"   # informational, not a gate
 deny = [
-    # The RUSTSEC-2026-0620 version guard (operator, 2026-12-15). Its ignore is
-    # keyed by ID and accepts 4.1.4, which the advisory still lists; it would
-    # also hide 5.0.0, whose affected code stable compiles. 5.1.0 has the fix.
+    # The RUSTSEC-2026-0620 version guard (operator, 2026-12-15): 4.1.4 and
+    # 5.1.0 have the fix. CI's PR check reads `bans`, not `advisories`, so
+    # without this only the daily check would report an affected version.
     # Keep the name/version form: the `crate = "name@req"` form of this range
     # refused 5.0.0-rc.0 and let 5.0.0 pass (cargo-deny 0.19.8). The form below
     # was probed on 0.19.8 and 0.20.2, the version CI runs.
-    # It goes with the ignore (owed/release-readiness/t9/142).
     { name = "curve25519-dalek", version = ">=5.0.0-pre.0, <5.1.0", reason = "RUSTSEC-2026-0620 version guard (t9/142)" },
     # The same guard below 4.1.4, which has the fix; 4.1.3 lacks it.
     { name = "curve25519-dalek", version = "<4.1.4", reason = "RUSTSEC-2026-0620 version guard (t9/142)" },
@@ -113,7 +114,9 @@ unknown-git = "deny"
 [advisories]
 # Advisories are deliberately NOT a PR gate. The scheduled advisories lane
 # (.github/workflows/advisories.yml) is the daily, loud but non-blocking
-# check (posture: docs/release-engineering-followups.md). Whether it is
+# check (posture: docs/release-engineering-followups.md). A release does wait
+# for it: release.yml's `advisories` job runs the same check before any build,
+# so an entry below also lets a release through. Whether the daily lane is
 # running is the workflow's state, not this file's: read it with `gh api
 # repos/proxenos-systems/proxenos/actions/workflows/advisories.yml --jq
 # .state` (`active` or `disabled_manually`). House rule: every ignore entry carries a
@@ -137,8 +140,6 @@ ignore = [
     # with the command behind it, the fix path. Each reason here keeps the
     # advisory, its route, at most a one-clause exposure, and its revisit
     # trigger; the evidence stays in the table. Change a reason together
-    # with its table row. What the fix of the first takes stands in
-    # owed/release-readiness/t9/142.
-    { id = "RUSTSEC-2026-0620", reason = "Accepted risk (operator, 2026-12-15). curve25519-dalek AVX-512 miscomputation; 4.1.4, via ed25519-dalek 2.2.0 <- proxenos-mesh-cert, has the fix by reading its source, but the advisory names only 5.1.0 and later. Revisit: the advisory naming 4.1.4, or the move to ed25519-dalek 3 (owed/release-readiness/t9/142). Full row: docs/release-engineering-followups.md, advisory table." },
+    # with its table row.
     { id = "RUSTSEC-2026-0543", reason = "Accepted risk (operator, 2026-12-15). chrono unmaintained, no vulnerability; via netwatch and wmi (Windows). Revisit: those two leaving chrono. Full row: docs/release-engineering-followups.md, advisory table." },
 ]

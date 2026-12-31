@@ -198,13 +198,13 @@ pub use tcp_table::{tcp_rows_v4, tcp_rows_v6};
 pub use token_groups::{NETWORK_LOGON_SID, current_token_has_enabled_group};
 #[cfg(feature = "mesh")]
 pub use transport::{
-    AdmissionHook, BindAddr, BoundAdmissionHook, COORD_ALPN, Candidate, CloseCause, ConnSide,
-    ExemptTransport, INBOUND_HANDSHAKE_DEADLINE, IrohBiStream, IrohConn, IrohTransport,
-    KEYLESS_LOCAL_REASON, KEYLESS_PEER_REASON, KeylessAnswer, MESH_CONNECTION_STREAMS,
-    MESH_CONNECTION_WINDOW, MESH_STREAM_WINDOW, MembershipView, MeshConn, MeshError, MeshId,
-    MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream, Registrar,
-    RegistrationExemption, STREAM_RESET_PROTOCOL_ERROR, SUBMIT_ALPN, SourceCap, keyless_rule,
-    mesh_transport_config,
+    AdmissionHook, Arrival, BindAddr, BoundAdmissionHook, COORD_ALPN, Candidate, CloseCause,
+    ConnRemains, ConnSide, ExemptTransport, INBOUND_HANDSHAKE_DEADLINE, IrohBiStream, IrohConn,
+    IrohTransport, KEYLESS_LOCAL_REASON, KEYLESS_PEER_REASON, KeylessAnswer, LetIn,
+    MESH_CONNECTION_STREAMS, MESH_CONNECTION_WINDOW, MESH_STREAM_WINDOW, MembershipView, MeshConn,
+    MeshError, MeshId, MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream,
+    Registrar, RegistrationExemption, STREAM_RESET_PROTOCOL_ERROR, SUBMIT_ALPN, SourceCap,
+    keyless_rule, mesh_transport_config,
 };
 pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
 pub use verbatim_path::without_verbatim_drive_prefix;

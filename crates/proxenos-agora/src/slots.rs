@@ -47,7 +47,9 @@ use iroh::EndpointId;
 use iroh_relay::server::ConnectionId;
 use iroh_relay::server::clients::Clients;
 use proxenos_ipc::{ConnSide, KeylessAnswer, MembershipView, MeshId};
-use proxenos_mesh::coord_server::{CoordInstallSink, CoordServerState, InstallDisposition};
+use proxenos_mesh::coord_server::{
+    CoordInstallSink, CoordServerState, InstallDisposition, MAX_HOSTED_LIST_BYTES,
+};
 use proxenos_mesh_cert::{
     AuthorizedSet, CertPayload, SnapshotPayload, VerifierPolicy, root_pub_hash,
 };
@@ -56,6 +58,7 @@ use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::events::EventLog;
 use crate::passes::{BoxPasses, MeshPasses, Turn, ran};
+use crate::sessions::{BOX_EXCHANGE_ROOM, MESH_EXCHANGE_ROOM, Sessions};
 use crate::store::{
     AgoraState, DoorDecision, IngestSource, InstallOutcome, Intake, NOT_INCLUDED_REASON,
     SLOT_DETACHED_REASON, SlotFence, not_included, rejected,
@@ -161,7 +164,7 @@ pub const MAX_LIST_CERTS: usize = 2048;
 
 /// Bytes of one list that a member publishes to a hosted slot. Asked before the list
 /// is decoded.
-pub const MAX_LIST_BYTES: usize = 1024 * 1024;
+pub const MAX_LIST_BYTES: usize = MAX_HOSTED_LIST_BYTES;
 
 /// Why a publish was refused for good that is past either bound.
 pub(crate) const TOO_LARGE_REASON: &str =
@@ -214,6 +217,8 @@ pub struct MeshSlot {
     passes: MeshPasses,
     /// The published list that waits for its turn.
     waiting: WaitingList,
+    /// Room for what this mesh's coordinator sessions read and send at the same time.
+    exchanges: Arc<Semaphore>,
     /// When the last heal's pass started ([`HEAL_EVERY_SECS`]).
     last_heal: AtomicU64,
     /// One place, for the heal that waits for its turn or runs.
@@ -273,6 +278,7 @@ impl MeshSlot {
             too_large_line: Mutex::new((0, 0)),
             passes: MeshPasses::new(registry.passes.clone()),
             waiting: WaitingList::default(),
+            exchanges: Arc::new(Semaphore::new(MESH_EXCHANGE_ROOM)),
             last_heal: AtomicU64::new(0),
             heal: Arc::new(Semaphore::new(1)),
             detached: AtomicBool::new(false),
@@ -291,6 +297,11 @@ impl MeshSlot {
     /// The composed coordinator serving state (fed to `coord_server::dispatch`).
     pub fn coord_state(&self) -> Arc<CoordServerState> {
         self.state.coord_state()
+    }
+
+    /// Its room for the large requests and the directory answers of its sessions.
+    pub(crate) fn exchanges(&self) -> Arc<Semaphore> {
+        self.exchanges.clone()
     }
 
     /// Ratchet the entitlement horizon forward: `horizon = max(horizon,
@@ -572,13 +583,10 @@ impl MeshSlot {
             Ok((signed, _)) if signed.certs.len() > MAX_LIST_CERTS => Err(too_large()),
             early => early,
         };
-        // Every machine that has such a list sends it again at each of its polls.
         if let Err(InstallOutcome::Invalid { reason }) = &early
             && reason == TOO_LARGE_REASON
-            && let Some(count) = line_due(&self.too_large_line, now)
         {
-            let source = IngestSource::Publish;
-            tracing::warn!(target: "agora", source = %source, reason = %reason, count, "snapshot_rejected");
+            self.list_too_large(now);
         }
         let (signed, payload) = early?;
         if self.state.membership_is_empty() && !names(&signed, &publisher) {
@@ -593,6 +601,16 @@ impl MeshSlot {
             publishers: vec![publisher],
             bytes,
         })
+    }
+
+    /// Why a list past either bound is refused. Every machine that has such a list
+    /// sends it again at each of its polls, so not each of them gets a line.
+    pub(crate) fn list_too_large(&self, now: u64) -> String {
+        let (source, reason) = (IngestSource::Publish, TOO_LARGE_REASON);
+        if let Some(count) = line_due(&self.too_large_line, now) {
+            tracing::warn!(target: "agora", source = %source, reason = %reason, count, "snapshot_rejected");
+        }
+        reason.to_string()
     }
 
     /// Queue for this mesh's turn with whatever list has the mesh's place then. The
@@ -803,7 +821,7 @@ impl Drop for Place {
 
 /// Count one more reason for a line. `Some`: the line is due, with the count since
 /// the last one.
-fn line_due(line: &Mutex<(u64, u64)>, now: u64) -> Option<u64> {
+pub(crate) fn line_due(line: &Mutex<(u64, u64)>, now: u64) -> Option<u64> {
     let mut line = line.lock().unwrap_or_else(PoisonError::into_inner);
     line.1 += 1;
     if now.abs_diff(line.0) < MESH_LINE_SECS {
@@ -896,6 +914,10 @@ pub struct SlotRegistry {
     epoch_floors: Arc<Mutex<HashMap<[u8; 32], u64>>>,
     /// The box's share of certificate passes, over all slots.
     passes: BoxPasses,
+    /// The box's room for what coordinator sessions read and send, over all slots.
+    exchanges: Arc<Semaphore>,
+    /// The box's coordinator sessions. They outlive the endpoint that took them.
+    sessions: Arc<Sessions>,
 }
 
 impl std::fmt::Debug for SlotRegistry {
@@ -932,7 +954,20 @@ impl SlotRegistry {
             marked_wake: Arc::new(Notify::new()),
             epoch_floors: Arc::new(Mutex::new(HashMap::new())),
             passes: BoxPasses::for_this_box(),
+            exchanges: Arc::new(Semaphore::new(BOX_EXCHANGE_ROOM)),
+            sessions: Arc::default(),
         }
+    }
+
+    /// The box's coordinator sessions.
+    pub(crate) fn sessions(&self) -> &Arc<Sessions> {
+        &self.sessions
+    }
+
+    /// The box's room for the large requests and the directory answers of all
+    /// coordinator sessions.
+    pub(crate) fn exchanges(&self) -> Arc<Semaphore> {
+        self.exchanges.clone()
     }
 
     /// The sweep wake — the run loop awaits this to sweep promptly on an install.
@@ -1492,6 +1527,11 @@ impl MembershipView for SlotRegistry {
 
     fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]> {
         self.relayed_meshes_at(id, crate::boot::now_unix())
+    }
+
+    fn has_room(&self, relay_named: Option<&MeshId>) -> bool {
+        self.sessions
+            .have_room(relay_named, |id| self.relayed_meshes(id))
     }
 
     /// The hosted coordinator's named exemption from the keyless rule
@@ -3359,7 +3399,9 @@ mod tests {
                 DoorDecision::Refused(R::FinalEpoch)
             );
             let served = match slot.coord_state().fetch(&root.root_public_sec1(), 0) {
-                proxenos_mesh::coord_server::FetchOutcome::Newer { snapshot } => snapshot,
+                proxenos_mesh::coord_server::FetchOutcome::Newer { frame } => {
+                    crate::store::list_in(&frame)
+                }
                 other => panic!("expected the installed bytes, got {other:?}"),
             };
             assert_eq!(served, racing, "the racing install stands");
@@ -3960,9 +4002,10 @@ mod tests {
             // One endpoint under two names: the root signed it, and the pass refuses it.
             let broken = |epoch| snapshot_bytes(&root, epoch, &[(me, A), (me, B)], &[]);
             let installed = slot.state.coord_state().fetch(&root.root_public_sec1(), 0);
-            let FetchOutcome::Newer { snapshot: held } = installed else {
+            let FetchOutcome::Newer { frame } = installed else {
                 panic!("the slot serves its list: {installed:?}");
             };
+            let held = crate::store::list_in(&frame);
             let mut unsigned = proxenos_mesh_cert::SignedSnapshot::decode(&*good(6)).unwrap();
             unsigned.root_sig[10] ^= 1;
             let rollback = |current, candidate| D::RollbackRefused { current, candidate };

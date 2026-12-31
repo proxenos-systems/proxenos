@@ -8,7 +8,7 @@
 #       (PR-blocking in ci.yml's ee job, the only enforcer: scripts/gate.sh runs
 #       no cargo-deny step)
 #       cargo deny --manifest-path ee/Cargo.toml --locked --config ee/deny.toml check -D index-failure advisories
-#       (scheduled, non-blocking: advisories.yml)
+#       (scheduled, non-blocking: advisories.yml; before a release, blocking: release.yml)
 
 [graph]
 # Same shipped-target scoping as the root file (see the rationale there);
@@ -55,9 +55,8 @@ confidence-threshold = 0.9
 [bans]
 multiple-versions = "warn"   # informational, not a gate
 deny = [
-    # As in the root file: the RUSTSEC-2026-0620 ignore below accepts 4.1.4 and
-    # would also hide 5.0.0, whose affected code a stable rustc can compile,
-    # and 4.1.3, which lacks the fix.
+    # As in the root file: 4.1.4 and 5.1.0 have the fix of RUSTSEC-2026-0620,
+    # and CI's PR check reads `bans`, not `advisories`.
     { name = "curve25519-dalek", version = ">=5.0.0-pre.0, <5.1.0", reason = "RUSTSEC-2026-0620 version guard (t9/142)" },
     { name = "curve25519-dalek", version = "<4.1.4", reason = "RUSTSEC-2026-0620 version guard (t9/142)" },
     # The RUSTSEC-2026-0459 version guard (operator, 2026-12-27): the SQLite that
@@ -82,6 +81,4 @@ unmaintained = "all"
 # The root file's house rule: every ignore is an accepted risk the operator
 # ruled, with a written reason and a revisit trigger. The evidence is in
 # docs/release-engineering-followups.md, advisory table.
-ignore = [
-    { id = "RUSTSEC-2026-0620", reason = "Accepted risk (operator, 2026-12-15). curve25519-dalek AVX-512 miscomputation; 4.1.4, via ed25519-dalek 2.2.0 <- proxenos-mesh-cert, has the fix by reading its source, but the advisory names only 5.1.0 and later. Revisit: the advisory naming 4.1.4, or the move to ed25519-dalek 3 (owed/release-readiness/t9/142)." },
-]
+ignore = []

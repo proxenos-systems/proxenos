@@ -37,6 +37,8 @@ which of the others the ceremony tools can reach; the lock also serves the spike
   accepts RUSTSEC-2026-0459, so the `deny.toml` below needs two entries, not three.)*
 - *(Note, 2026-12-28: the lock holds `curve25519-dalek` 4.1.4 and 5.1.0, in place of 4.1.3 and 5.0.0-rc.0. The advisory
   still lists 4.1.4, so its entry stays: `owed/release-readiness/t9/142`.)*
+- *(Note, 2026-12-30: the advisory names 4.1.4 as fixed since 2026-12-29, so the `deny.toml` below needs one entry, for
+  `chrono`.)*
 
 ## Candidate fix
 

@@ -41,7 +41,9 @@ in its place.
     PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=<absolute path of the macOS guest archive> SIGN_IDENTITY="Developer ID Application: …" NOTARIZE=1 NOTARY_PROFILE=<profile> scripts/build-app-dmg-macos.sh
     PROXENOS_RELEASE_TIME="$(git log -1 --format=%ct)" PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=<absolute path of the Firecracker guest archive> scripts/build-app-appimage-linux.sh
 
-The first `vX.Y.Z-rc.N` tag is the first run of eight things in release.yml: its licence wiring
+The first `vX.Y.Z-rc.N` tag is the first run of release.yml since August 2026, and its first on a tag.
+So it is the first run of all that was added since, such as its check of the tag and of the packages'
+age (`tag-policy`), its check of our locks for advisories (the `advisories` job), its licence wiring
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
 build (the `app-frontend` job, whose files both building jobs ship), its downloads by artifact id, its
 source archives (below), its signing jobs, which are separate from the jobs that build, with the
@@ -167,6 +169,44 @@ Check by hand that no advisory names `p9`, our vendored copy that the daily scan
 (`future/0172`): `gh api repos/RustSec/advisory-db/contents/crates/p9` must answer 404, and
 `gh api '/advisories?ecosystem=rust&affects=p9' --jq length` must print 0. If not, reject the
 deployment until the advisory has been read against `third_party/p9`.
+
+Check the locks by hand once more. The run's `advisories` job saw neither what came after it nor an
+advisory that has no number yet, which `cargo-deny` leaves out (`owed/release-readiness/t9/180`). In a
+clean checkout at `<sha>`, with `cargo-deny` 0.20.2
+(`cargo install --locked cargo-deny --version 0.20.2`). The first four checks use a new, empty cargo
+folder: with an old one, `cargo-deny` can miss that a crate has been yanked since.
+
+    C="$(mktemp -d)"; H="$(mktemp -d)"
+    deny4() { for d in . ee ios/mesh-cert-ffi macos/proxenos-factor-ffi; do cargo deny --manifest-path "$d/Cargo.toml" --locked --config "$d/deny.toml" "$@" check -D index-failure advisories; done; }
+    (export CARGO_HOME="$C"; deny4); (cd app && bun audit)
+
+It must print `advisories ok` four times, then `No vulnerabilities found`. Then the same four on a copy
+of the database, in which each entry without a number gets a made-up one of its own:
+
+    cp -R "$C/advisory-dbs" "$H/"; ln -s "$C/registry" "$H/registry"; n=0
+    for f in $(find "$H"/advisory-dbs/*/crates -name 'RUSTSEC-0000-0000*'); do
+      n=$((n+1)); id="$(printf 'RUSTSEC-2999-%04d' "$n")"
+      sed "s/RUSTSEC-0000-0000/$id/g" "$f" > "${f%/*}/$id.md" && rm "$f"
+    done; echo "$n without a number"
+    find "$H"/advisory-dbs/*/crates -type f ! -name 'RUSTSEC-2*'
+    (export CARGO_HOME="$H"; deny4 --offline)
+
+It says how many entries it changed; 0 can be right. The line after that must print nothing: a file named
+there has a placeholder that this step does not know, so the check is not complete. Then
+`advisories ok` four times again.
+
+Last, a second list, OSV, with `osv-scanner` 2.7.0:
+
+    osv-scanner scan source -L Cargo.lock -L ee/Cargo.lock -L ios/mesh-cert-ffi/Cargo.lock -L macos/proxenos-factor-ffi/Cargo.lock -L app/bun.lock
+
+Read each finding that no `deny.toml` and no `--ignore` accepts. OSV also names packages that stand in
+a lock but are never built: for those, with the directory of the lock that OSV names,
+`cargo tree --manifest-path <directory>/Cargo.toml --locked --workspace -i <crate>@<version> --target all --all-features -e all`
+prints `nothing to print`.
+
+A finding in any of the three that is left after this: reject the deployment, then follow §3. One with a
+made-up number cannot be accepted in a `deny.toml`, since that number means nothing a day later: fix it, or
+wait for the real one.
 
 ## 2. Before publishing the draft
 
@@ -320,6 +360,13 @@ no reason to re-run: two builds of one commit gave different bytes, so find out 
 differs. If it stopped at a download, **Re-run failed jobs** is enough if the rebuild ends
 and you approve within a day of the end of `build-app-macos`; otherwise use **Re-run all jobs**, as
 above.
+
+A red `advisories` job stopped the run before any build. If its log names an advisory, or a yanked or
+unmaintained crate, fix it by a PR, or accept it in writing there: in the `deny.toml` that the step
+names, or for `bun audit` with an `--ignore` in both workflows and in §1's command. The way on is a new
+version, since the tag's commit keeps its old locks. If the log names none and shows a failed download
+or a lost runner: **Re-run failed jobs**. Any other red (a missing `deny.toml`, a lock that does not fit
+its `Cargo.toml`, an advisory list that this `cargo-deny` cannot read) also takes a PR and a new version.
 
 A run of which all jobs are started again more than 14 days after the package day stops at
 `tag-policy`. The way on is a new version with a newer day.
