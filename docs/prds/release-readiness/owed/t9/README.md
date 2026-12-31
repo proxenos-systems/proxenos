@@ -200,7 +200,7 @@
 
 **[98](./98-evidence-touched-a-change-to-a-test-file-asks-no-re-verification-of-a-record-that-names-the-file-and-pins-no-function-in-it.md)** evidence touched: a change to a test file asks no re-verification of a record that names the file and pins no function in it — Owed · defect · moderate · cost.
 
-**[99](./99-a-revocation-signed-on-the-phone-reaches-the-relay-only-when-a-person-carries-the-file-to-a-seat.md)** A revocation signed on the phone reaches the relay only when a person carries the file to a seat, and nothing confirms it — Owed · defect · medium · later-phase.
+**[99](./99-a-revocation-signed-on-the-phone-reaches-the-relay-only-when-a-person-carries-the-file-to-a-seat.md)** A revocation signed on the phone reaches the relay only when a person carries the file to a seat, and the phone does not show whether it arrived — Owed · defect · medium · later-phase.
 
 **[100](./100-two-nat-traversal-behaviours-of-the-quic-library-run-on-every-endpoint-with-no-off-switch.md)** Two NAT-traversal behaviours of the QUIC library run on every endpoint, with no off switch — Owed · defect · medium · cost.
 

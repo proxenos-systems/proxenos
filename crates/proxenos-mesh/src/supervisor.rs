@@ -53,6 +53,7 @@ use crate::carrier::{CarrierGate, Served};
 use crate::coord_server::{
     self, CarrierPolicy, CoordInstallSink, CoordServerState, InstallDisposition,
 };
+use crate::coordinator::ListAtCoordinator;
 use crate::inference::{self, InferenceHandler};
 use crate::keepalive;
 use crate::keryx::{self, KeryxError, KeryxHandler};
@@ -548,6 +549,17 @@ struct DirEntry {
     relay_url: Option<String>,
 }
 
+/// What this seat knows of a coordinator from the session that it has with it now.
+#[derive(Debug, Clone, Copy, Default)]
+struct SessionFacts {
+    /// A listing has come over it; until then the one held is only kept.
+    listed: bool,
+    /// What its last answer said about the member list it holds, and when that came;
+    /// `None` = nothing. Two poll intervals later it counts no more: a poll that gets
+    /// no answer clears nothing here.
+    list: Option<(ListAtCoordinator, tokio::time::Instant)>,
+}
+
 /// What the leaf tasks tell the supervisor loop.
 pub(crate) enum Event {
     /// The accept loop admitted an inbound connection.
@@ -575,6 +587,12 @@ pub(crate) enum Event {
     /// highest valid epoch wins by the install-iff-greater door, no
     /// precedence machinery.
     CoordinatorSnapshot { bytes: Vec<u8> },
+    /// What a coordinator's answer said about the member list it holds, once a
+    /// poll (`None` = nothing). Advisory: the status report's, nothing else's.
+    CoordinatorList {
+        id: MeshId,
+        list: Option<ListAtCoordinator>,
+    },
     /// A coordinator client's directory query result (advisory — feeds
     /// derived dialing only; NEVER authorization, admission, or identity).
     /// `source` is the coordinator that answered: a listing replaces only
@@ -1707,10 +1725,9 @@ pub(crate) struct SupervisorCore {
     /// Coordinator targets with a live client session (byzantion/6.1 —
     /// advisory; fed by [`Event::CoordinatorSession`] edges from the client
     /// tasks, and by each listing, which comes over a session). Presence in the
-    /// map IS connectedness; the value says whether a listing has come over the
-    /// present session; until then the one held is only kept. Entries prune with their
-    /// derived clients.
-    coordinator_sessions: HashMap<MeshId, bool>,
+    /// map IS connectedness, and what the value says is the present session's
+    /// alone. Entries prune with their derived clients.
+    coordinator_sessions: HashMap<MeshId, SessionFacts>,
     /// When each coordinator last had a session: its start, each listing that came
     /// over it, then its end. An entry says to
     /// [`is_coordinator`](Self::is_coordinator) that the seat did reach it, and its
@@ -3256,7 +3273,9 @@ impl SupervisorCore {
     /// that it has with it now. After a session ends the listing is only kept, until
     /// the next session brings a new one.
     fn listing_is_live(&self, source: &MeshId) -> bool {
-        self.coordinator_sessions.get(source) == Some(&true)
+        self.coordinator_sessions
+            .get(source)
+            .is_some_and(|session| session.listed)
     }
 
     /// One peer's advisory directory row. A coordinator's listing is live or only
@@ -3571,7 +3590,12 @@ impl SupervisorCore {
         let followed =
             self.coord_clients.contains_key(&id) || self.static_coordinator_ids.contains(&id);
         if followed {
-            self.coordinator_sessions.insert(id, listed);
+            if listed {
+                self.coordinator_sessions.entry(id).or_default().listed = true;
+            } else {
+                self.coordinator_sessions
+                    .insert(id, SessionFacts::default());
+            }
             self.coordinator_heard
                 .insert(id, tokio::time::Instant::now());
         }
@@ -4215,6 +4239,13 @@ impl SupervisorCore {
                     .installed()
                 {
                     self.sweep(now);
+                }
+            }
+            Event::CoordinatorList { id, list } => {
+                // With no session there is nothing to say: a late word from a
+                // client that was dropped starts none.
+                if let Some(session) = self.coordinator_sessions.get_mut(&id) {
+                    session.list = list.map(|list| (list, tokio::time::Instant::now()));
                 }
             }
             Event::InboundPublish { bytes, reply } => {
@@ -5236,6 +5267,14 @@ impl SupervisorCore {
                 endpoint_id: id.to_vec(),
                 origin: origin.to_string(),
                 connected: self.coordinator_sessions.contains_key(&id),
+                // With nothing installed there is no list to have.
+                has_installed_list: self
+                    .coordinator_sessions
+                    .get(&id)
+                    .and_then(|session| session.list)
+                    .filter(|(_, came)| came.elapsed() < self.poll_interval.saturating_mul(2))
+                    .filter(|_| installed_epoch != 0)
+                    .map(|(list, _)| list == ListAtCoordinator::Holds(installed_epoch)),
             })
             .collect();
         connections.sort_by(|a, b| a.endpoint_id.cmp(&b.endpoint_id));
@@ -20793,6 +20832,7 @@ mod tests {
         });
         let c = core.mesh_status().coordinator.unwrap();
         assert!(!c.serving);
+        assert_eq!(c.connections[0].has_installed_list, None, "no word yet");
         assert_eq!(c.served_epoch, 1);
         assert_eq!(c.connections.len(), 1);
         assert_eq!(c.connections[0].endpoint_id, id_c.to_vec());
@@ -20804,6 +20844,78 @@ mod tests {
         });
         let c = core.mesh_status().coordinator.unwrap();
         assert!(!c.connections[0].connected);
+
+        // What it said about its member list, against the one installed (1). This
+        // one is a member: a listing from anybody else is dropped unread.
+        // Time stands still from here: a word counts for two poll intervals only.
+        tokio::time::pause();
+        core.static_coordinator_ids = [id_b].into_iter().collect();
+        let id_c = id_b;
+        let has = |core: &SupervisorCore| {
+            core.mesh_status().coordinator.unwrap().connections[0].has_installed_list
+        };
+        let says = |list| Event::CoordinatorList { id: id_c, list };
+        core.on_event(says(Some(ListAtCoordinator::Holds(1))));
+        assert_eq!(
+            has(&core),
+            None,
+            "a word without a session counts for nothing"
+        );
+        assert!(!core.coordinator_sessions.contains_key(&id_c));
+        for (list, want) in [
+            (Some(ListAtCoordinator::Holds(1)), Some(true)),
+            (Some(ListAtCoordinator::Holds(0)), Some(false)),
+            (Some(ListAtCoordinator::Behind), Some(false)),
+            (None, None),
+        ] {
+            core.on_event(Event::CoordinatorSession {
+                id: id_c,
+                connected: true,
+            });
+            core.on_event(says(list));
+            assert_eq!(has(&core), want, "{list:?}");
+            core.on_event(Event::DirectoryListing {
+                source: id_c,
+                entries: vec![],
+            });
+            assert!(
+                core.listing_is_live(&id_c),
+                "INSTRUMENT: the listing landed"
+            );
+            assert_eq!(has(&core), want, "{list:?} outlives a listing");
+            core.on_event(Event::CoordinatorSession {
+                id: id_c,
+                connected: false,
+            });
+            assert_eq!(has(&core), None, "{list:?} goes with its session");
+            core.on_event(Event::CoordinatorSession {
+                id: id_c,
+                connected: true,
+            });
+            assert_eq!(has(&core), None, "{list:?} is not the next session's");
+        }
+
+        // A poll that gets no answer clears nothing, so an old word goes by its age. A
+        // listing says nothing about the list and does not renew it.
+        let step = Duration::from_millis(1);
+        core.on_event(says(Some(ListAtCoordinator::Holds(1))));
+        tokio::time::advance(core.poll_interval * 2 - step).await;
+        core.on_event(Event::DirectoryListing {
+            source: id_c,
+            entries: vec![],
+        });
+        assert_eq!(has(&core), Some(true), "just inside two polls");
+        tokio::time::advance(step).await;
+        assert_eq!(has(&core), None, "two polls old");
+        core.on_event(says(Some(ListAtCoordinator::Holds(1))));
+        assert_eq!(has(&core), Some(true), "the next answer counts");
+        // The config file sets no upper limit to the interval.
+        core.poll_interval = Duration::MAX;
+        assert_eq!(has(&core), Some(true), "the longest interval");
+
+        core.on_event(says(Some(ListAtCoordinator::Holds(0))));
+        core.installed.write().unwrap().epoch = 0;
+        assert_eq!(has(&core), None, "nothing is installed");
     }
 
     /// byzantion/10.5a: the four-field tail-append reaches the wire from the

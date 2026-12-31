@@ -6,7 +6,7 @@
 
 - **Date:** 2026-12-24
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3685
 - **Question:** The security posture page lists open items, and the architecture pages hold the promises, but no page says for a user what Proxenos
   protects, what it does not protect yet, and what lies outside its design. May `docs/threat-model.md` say that, in the words shown, and may
   `README.md` (two places) and `SECURITY.md` link to it, also in the words shown?

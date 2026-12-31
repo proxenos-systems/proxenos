@@ -962,8 +962,8 @@ rule does not change.
    tell an endpoint a snapshot adds from one that a later snapshot revokes: such an endpoint
    can bring the relay forward to the snapshot that names it, and that relay admits it until
    a current member's snapshot arrives, which evicts it and raises the floor against a
-   repeat. Seats refuse it throughout. [OPEN, its delivery to the relay:
-   owed/release-readiness/t9/99.]
+   repeat. A seat that holds the newer list refuses it throughout. [OPEN, its delivery
+   to the relay: owed/release-readiness/t9/99.]
 4. **What installs.** Only what the standing gate installs: verified against the slot's
    own root, at a strictly greater epoch and not below the standing epoch floor. For
    EVERY intake of that gate (the boot seed, re-evaluation, a member's publish and the

@@ -332,6 +332,7 @@ fn coordinator_view(c: Option<&proto::MeshCoordinatorProto>) -> MeshCoordinatorV
                 endpoint_id: hex(&conn.endpoint_id),
                 origin: conn.origin.clone(),
                 connected: conn.connected,
+                has_installed_list: conn.has_installed_list,
             })
             .collect(),
     }
@@ -528,10 +529,13 @@ mod tests {
                 ..Default::default()
             }],
             coordinator: Some(proto::MeshCoordinatorProto {
-                connections: vec![proto::MeshCoordinatorConnProto {
-                    endpoint_id: vec![0xFF, 0x00],
-                    ..Default::default()
-                }],
+                connections: [None, Some(false), Some(true)]
+                    .map(|has_installed_list| proto::MeshCoordinatorConnProto {
+                        endpoint_id: vec![0xFF, 0x00],
+                        has_installed_list,
+                        ..Default::default()
+                    })
+                    .to_vec(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -541,6 +545,12 @@ mod tests {
         assert_eq!(v.members[0].capability_pubkey, "dead");
         assert_eq!(v.peers[0].endpoint_id, "c0de");
         assert_eq!(v.coordinator.connections[0].endpoint_id, "ff00");
+        let has = v.coordinator.connections.iter();
+        assert_eq!(
+            has.map(|c| c.has_installed_list).collect::<Vec<_>>(),
+            [None, Some(false), Some(true)],
+            "not known is not a no"
+        );
     }
 
     #[test]

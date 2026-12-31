@@ -12,6 +12,17 @@ it.
    normally within seconds. A removed machine is cut off. SSH sessions that lost
    only their permission are closed too, but not on a machine whose enforcement
    is set to `audit`.
+
+   **The relay can lag behind.** Your phone does not send the new member list to
+   the relay. The relay gets it from one of your machines that is on, has the new
+   list and is connected to the relay. Until then, the removed machine can still
+   use the relay and can see there which of your machines use it. It cannot reach
+   a machine that has the new list. This ends at the latest when its certificate
+   ends, about 90 days after you last signed for it. If the relay restarts, the
+   removed machine can connect again until one of your other machines that was in
+   the old list and has the new one connects to the relay. On a machine that has
+   the new list, **Fleet** shows when the relay has it too. If **Fleet** shows no
+   line about it, that does not mean that the relay is behind.
 3. On that machine, open the app and check that it took the new files. **Fleet**
    shows the number of its member list ("Installed epoch"). **Grants** shows the
    number of its grant set ("Sequence"); press **Refresh** first. They must be the
