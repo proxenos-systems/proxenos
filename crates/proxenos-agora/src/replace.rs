@@ -14,7 +14,10 @@
 //! they are; a member's coordinator connection ends with the close and its
 //! next dial reaches the new endpoint.
 //!
-//! When: after a count of arrivals, and at most once per gap. The count is
+//! An endpoint that closes by itself is replaced the same way, whatever the
+//! count says, and at most once in [`Policy::own_close_gap`].
+//!
+//! When it is due: after a count of arrivals, and at most once per gap. The count is
 //! the relay connections that were open at the last replacement, the relay
 //! connections the gate has admitted since, and the handshakes that ended by
 //! themselves on the current endpoint: every direct one, and one by relay
@@ -39,15 +42,21 @@ use proxenos_ipc::{ExemptTransport, MeshTransport as _};
 use proxenos_mesh::MeshStartError;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::AbortOnDropHandle;
 
 use crate::access::MeshAccessControl;
 use crate::arrivals::Arrivals;
+use crate::door::{ENDPOINT_CLOSE_BOUND, close_within};
 use crate::slots::SlotRegistry;
 
 /// Replace the endpoint once this many arrivals are counted. A choice.
 pub const REPLACE_AFTER_ARRIVALS: u64 = 450_000;
 /// At most one replacement in this time. A choice.
 pub const REPLACE_MIN_GAP: Duration = Duration::from_secs(120);
+/// After an endpoint that closed by itself, no new one is bound sooner than
+/// this after the last bind: one that closes at once would otherwise be bound
+/// again and again. A choice; it is the longest pause between two failed binds.
+pub const OWN_CLOSE_GAP: Duration = Duration::from_secs(30);
 /// How long each of the two waits for the old endpoint to be out of the
 /// relay lasts. A choice.
 pub const OLD_ENDPOINT_OUT_BOUND: Duration = Duration::from_secs(5);
@@ -88,6 +97,9 @@ pub struct Policy {
     pub after_arrivals: u64,
     /// At most one replacement in this time.
     pub min_gap: Duration,
+    /// The same for an endpoint that closed by itself, whatever the two above
+    /// say.
+    pub own_close_gap: Duration,
     /// How long each of the two waits for the old endpoint to be out lasts.
     pub old_endpoint_out: Duration,
     /// The check that each endpoint reaches the box's own relay. `None`
@@ -102,6 +114,7 @@ impl Policy {
     pub const HOSTED: Self = Self {
         after_arrivals: REPLACE_AFTER_ARRIVALS,
         min_gap: REPLACE_MIN_GAP,
+        own_close_gap: OWN_CLOSE_GAP,
         old_endpoint_out: OLD_ENDPOINT_OUT_BOUND,
         on_own_relay: Some(OnOwnRelay {
             within: ON_OWN_RELAY_WITHIN,
@@ -158,8 +171,8 @@ pub fn next_bind_retry_pause(pause: Duration) -> Duration {
 /// endpoint as the caller bound `first`; `clients` is the box's relay, asked
 /// to drop the old endpoint's connections when they outlast the first wait.
 ///
-/// Like [`crate::coord::serve_hosted`], it also returns when the endpoint
-/// closes by itself.
+/// It returns at the stop alone. An endpoint that closes by itself is
+/// replaced too, with one error line.
 pub async fn serve_hosted<B, F>(
     registry: Arc<SlotRegistry>,
     gate: Arc<MeshAccessControl>,
@@ -171,6 +184,26 @@ pub async fn serve_hosted<B, F>(
 ) where
     B: Fn() -> F,
     F: Future<Output = Result<ExemptTransport, MeshStartError>>,
+{
+    let serve = |transport, stop| crate::coord::serve_hosted(registry.clone(), transport, stop);
+    serve_and_replace(gate, clients, first, bind, serve, policy, shutdown).await;
+}
+
+/// [`serve_hosted`], with what serves one endpoint as an argument, so that a
+/// test can pass one that panics.
+async fn serve_and_replace<B, F, S, T>(
+    gate: Arc<MeshAccessControl>,
+    clients: Clients,
+    first: ExemptTransport,
+    bind: B,
+    serve: S,
+    policy: Policy,
+    shutdown: CancellationToken,
+) where
+    B: Fn() -> F,
+    F: Future<Output = Result<ExemptTransport, MeshStartError>>,
+    S: Fn(ExemptTransport, CancellationToken) -> T,
+    T: Future<Output = ()> + Send + 'static,
 {
     let arrivals = gate.arrivals();
     let mut transport = first;
@@ -185,8 +218,8 @@ pub async fn serve_hosted<B, F>(
     loop {
         let counted = transport.transport().clone();
         let serving = shutdown.child_token();
-        let serve = crate::coord::serve_hosted(registry.clone(), transport, serving.clone());
-        tokio::pin!(serve);
+        // In a task of its own, so that a panic there is an end like any other.
+        let mut served = AbortOnDropHandle::new(tokio::spawn(serve(transport, serving.clone())));
         // Polled beside the serving and dropped with it: each endpoint gets
         // a check of its own, which only writes lines.
         let on_relay = report_until_on_own_relay(
@@ -200,10 +233,10 @@ pub async fn serve_hosted<B, F>(
         let mut check = tokio::time::interval(CHECK_EVERY);
         check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut said_it_waits = false;
-        let replace = loop {
+        let closed_by_itself = loop {
             tokio::select! {
                 biased;
-                () = &mut serve => break false,
+                _ = &mut served => break true,
                 () = &mut on_relay, if !on_relay_ended => on_relay_ended = true,
                 _ = check.tick() => {
                     let count = arrivals
@@ -211,7 +244,7 @@ pub async fn serve_hosted<B, F>(
                         .saturating_sub(ended_at_bind)
                         .saturating_add(counted.handshakes_counted());
                     match due(count, bound_at.elapsed(), &policy) {
-                        Due::Yes => break true,
+                        Due::Yes => break false,
                         Due::Waits if !said_it_waits => {
                             said_it_waits = true;
                             // Counts only: no machine and no mesh.
@@ -226,16 +259,30 @@ pub async fn serve_hosted<B, F>(
                 }
             }
         };
-        if !replace {
-            return;
-        }
         let own = counted.local_id();
         serving.cancel();
-        serve.await;
-        drop(counted);
+        if !closed_by_itself {
+            let _ = served.await;
+        }
+        // The serving has closed its endpoint, unless it panicked. A second close
+        // returns at once.
+        close_within(ENDPOINT_CLOSE_BOUND, counted.close()).await;
+        // The serving ends at the stop too.
         if shutdown.is_cancelled() {
             return;
         }
+        if closed_by_itself {
+            tracing::error!(
+                target: "agora",
+                "the coordinator's endpoint closed by itself; binding a new one"
+            );
+            tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return,
+                () = tokio::time::sleep_until(bound_at + policy.own_close_gap) => {}
+            }
+        }
+        drop(counted);
 
         // The old endpoint out first: no new bind while the relay still holds
         // a connection under the coordinator's id.
@@ -314,9 +361,9 @@ enum Out {
 /// The serving cuts that close off at `ENDPOINT_CLOSE_BOUND`, and iroh then
 /// leaves no way to end the endpoint. It ends by itself once its connections
 /// have drained, after at most 60 s, however a peer delays its answers (read
-/// in iroh and noq-proto 1.7.0). Replacements are at least
-/// [`REPLACE_MIN_GAP`] apart, so at most one old endpoint lives beside the
-/// new one, and nothing adds up.
+/// in iroh and noq-proto 1.7.0). Two binds are at least [`OWN_CLOSE_GAP`]
+/// apart, so at most three old endpoints live beside the new one, and nothing
+/// adds up.
 async fn old_endpoint_out(
     arrivals: &Arrivals,
     clients: &Clients,
@@ -407,6 +454,76 @@ mod tests {
     use super::*;
 
     use iroh_relay::server::{ClientRequest, ConnectionId};
+
+    /// A serving that panics is an endpoint that closed by itself: it is closed,
+    /// and a new one is bound and served until the stop. One that panics at the
+    /// stop is closed too.
+    #[tokio::test]
+    async fn a_serving_that_panics_is_replaced_and_its_endpoint_closed() {
+        let own = iroh::SecretKey::from_bytes(&[7; 32]);
+        let bound = Arc::new(std::sync::Mutex::new(
+            Vec::<Arc<proxenos_ipc::IrohTransport>>::new(),
+        ));
+        let bind = || async {
+            let earlier = bound.lock().unwrap().last().cloned();
+            if let Some(earlier) = earlier {
+                assert!(earlier.is_closed(), "the old endpoint is still open");
+            }
+            let endpoint = proxenos_ipc::IrohTransport::bind_exempt(
+                proxenos_ipc::RegistrationExemption::HostedCoordinator,
+                own.clone(),
+                iroh::RelayMode::Disabled,
+                Arc::new(crate::door::AdmitAny),
+                proxenos_ipc::BindAddr::LoopbackOnly,
+                None,
+                proxenos_ipc::SourceCap::off(),
+            )
+            .await?;
+            bound.lock().unwrap().push(endpoint.transport().clone());
+            Ok(endpoint)
+        };
+        let events = Arc::new(crate::events::EventLog::new(None));
+        let policy = proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware;
+        let registry = Arc::new(SlotRegistry::new(policy, 120, 86_400, events.clone()));
+        let id = *own.public().as_bytes();
+        let gate = MeshAccessControl::with_entitlement(events, registry, vec![], 120, id);
+        let (second_serves, stop) = (CancellationToken::new(), CancellationToken::new());
+        let serve = |transport: ExemptTransport, stop: CancellationToken| {
+            let first = bound.lock().unwrap().len() == 1;
+            let second_serves = second_serves.clone();
+            async move {
+                let _held = transport;
+                assert!(!first, "the first serving panics on purpose");
+                second_serves.cancel();
+                stop.cancelled().await;
+                panic!("the second serving panics at the stop on purpose");
+            }
+        };
+        let first = bind().await.unwrap();
+        let replacing = serve_and_replace(
+            Arc::new(gate),
+            Clients::default(),
+            first,
+            bind,
+            serve,
+            Policy {
+                own_close_gap: Duration::ZERO,
+                ..Policy::hosted(0)
+            },
+            stop.clone(),
+        );
+        let stops = async {
+            second_serves.cancelled().await;
+            stop.cancel();
+        };
+        let both = async { tokio::join!(replacing, stops) };
+        tokio::time::timeout(Duration::from_secs(20), both)
+            .await
+            .expect("a new endpoint is served, and the stop ends it");
+        let bound = bound.lock().unwrap();
+        assert_eq!(bound.len(), 2);
+        assert!(bound[1].is_closed(), "the stop left the endpoint open");
+    }
 
     fn a_connection(own: EndpointId) -> ConnectionId {
         let (parts, ()) = http::Request::new(()).into_parts();

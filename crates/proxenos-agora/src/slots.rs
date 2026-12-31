@@ -4284,6 +4284,7 @@ mod tests {
                 crate::replace::Policy {
                     after_arrivals: 2,
                     min_gap: Duration::ZERO,
+                    own_close_gap: Duration::ZERO,
                     old_endpoint_out: Duration::from_secs(2),
                     on_own_relay: None,
                 },

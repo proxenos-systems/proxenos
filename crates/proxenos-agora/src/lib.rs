@@ -684,7 +684,7 @@ mod run_loop {
             policy = ?policy,
             "agora coordinator up (hosted; slot-resolving router)"
         );
-        let coord_task = tokio::spawn(crate::replace::serve_hosted(
+        let mut coord_task = tokio::spawn(crate::replace::serve_hosted(
             registry.clone(),
             gate.clone(),
             relay_service.clients().clone(),
@@ -708,6 +708,7 @@ mod run_loop {
         crate::cert::spawn(relay_section, server.https_addr(), shutdown.child_token());
 
         let mut relay_ended = false;
+        let mut coord_ended = false;
         loop {
             #[cfg(unix)]
             let hup = hangup.recv();
@@ -735,6 +736,13 @@ mod run_loop {
                     // first, so a stop signal ready on the same poll does
                     // not hide a relay that has already ended.
                     relay_ended = true;
+                    break;
+                }
+                _ = &mut coord_task => {
+                    // `crate::replace` binds a new endpoint for one that closed,
+                    // so before a stop this task ends only by a panic there.
+                    tracing::error!("the coordinator's task ended on its own");
+                    coord_ended = true;
                     break;
                 }
                 _ = int => break,
@@ -822,11 +830,16 @@ mod run_loop {
         if let Some(running) = door {
             let _ = running.task.await;
         }
-        let _ = coord_task.await;
+        if !coord_ended {
+            let _ = coord_task.await;
+        }
         if relay_ended {
             anyhow::bail!("the relay server task ended on its own; agora stopped");
         }
         server.shutdown().await?;
+        if coord_ended {
+            anyhow::bail!("the coordinator's task ended on its own; agora stopped");
+        }
         Ok(())
     }
 
@@ -1458,7 +1471,7 @@ mod run_loop {
         fn run_hosted_serves_its_coordinator_by_the_replacing_loop() {
             let text = include_str!("lib.rs").replace("\r\n", "\n");
             let task = concat!(
-                "        let coord_task = tokio::spawn(crate::replace::serve_hosted(\n",
+                "        let mut coord_task = tokio::spawn(crate::replace::serve_hosted(\n",
                 "            registry.clone(),\n",
                 "            gate.clone(),\n",
                 "            relay_service.clients().clone(),\n",

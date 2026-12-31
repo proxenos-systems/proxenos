@@ -9,12 +9,14 @@ use std::time::Duration;
 
 use proxenos_agora::replace::{
     BIND_RETRY_PAUSE_FIRST, Due, OLD_ENDPOINT_OUT_BOUND, ON_OWN_RELAY_REPEAT, ON_OWN_RELAY_WITHIN,
-    OnOwnRelay, Policy, REPLACE_AFTER_ARRIVALS, REPLACE_MIN_GAP, due, next_bind_retry_pause,
+    OWN_CLOSE_GAP, OnOwnRelay, Policy, REPLACE_AFTER_ARRIVALS, REPLACE_MIN_GAP, due,
+    next_bind_retry_pause,
 };
 
 const POLICY: Policy = Policy {
     after_arrivals: 8,
     min_gap: Duration::from_secs(10),
+    own_close_gap: Duration::ZERO,
     old_endpoint_out: Duration::from_secs(1),
     on_own_relay: None,
 };
@@ -54,16 +56,19 @@ fn a_hosted_relay_replaces_by_the_named_constants() {
         (
             hosted.after_arrivals,
             hosted.min_gap,
+            hosted.own_close_gap,
             hosted.old_endpoint_out
         ),
         (
             REPLACE_AFTER_ARRIVALS,
             REPLACE_MIN_GAP,
+            OWN_CLOSE_GAP,
             OLD_ENDPOINT_OUT_BOUND
         )
     );
     assert_eq!(REPLACE_AFTER_ARRIVALS, 450_000);
     assert_eq!(REPLACE_MIN_GAP, Duration::from_secs(120));
+    assert_eq!(OWN_CLOSE_GAP, Duration::from_secs(30));
     assert_eq!(OLD_ENDPOINT_OUT_BOUND, Duration::from_secs(5));
 }
 
