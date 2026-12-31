@@ -1,7 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-operator-3309 | 2026-12-28 | Partly superseded by rr-operator-3746. Operator: a dial by relay also counts as an arrival when its handshake is refused, fails or finishes under another key than its relay connection's. The count and the gap of rr-operator-3057 stay. [§](#rr-operator-3309--a-dial-by-relay-under-another-key-is-an-arrival) |
-| rr-operator-3285 | 2026-12-28 | Operator: owed t9/66 closes with one point named as open, the size of the relay's process on Linux. Owed t9/182 carries it at Gate RELEASE. [§](#rr-operator-3285--owed-t966-closes-and-the-relays-process-size-stays-open) |
+| rr-operator-3285 | 2026-12-28 | Partly superseded by rr-operator-3786. Operator: owed t9/66 closes with one point named as open, the size of the relay's process on Linux. Owed t9/182 carries it at Gate RELEASE. [§](#rr-operator-3285--owed-t966-closes-and-the-relays-process-size-stays-open) |
 | rr-operator-3105 | 2026-12-27 | Operator: a hosted relay whose `[coordinator] relay_urls` has more than one entry does not start. Owed t9/66 closes on its three parts; what is left becomes owed t9/182. [§](#rr-operator-3105--a-hosted-relay-names-one-relay-address) |
 | rr-operator-3057 | 2026-12-27 | Partly superseded by rr-operator-3309; rr-operator-3746. Operator: a hosted relay replaces its coordinator's endpoint after 450,000 arrivals, at most every 2 minutes; the relay's key cache holds 131,072 keys; owed t9/66 is measured by three parts. [§](#rr-operator-3057--when-a-hosted-relay-replaces-its-coordinators-endpoint) |
 
@@ -19,7 +19,7 @@
 
 - **Date:** 2026-12-28
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3786
 - **Question:** A replacement of the coordinator's endpoint frees what the endpoint kept, but on Linux the size that the system shows for the relay's process still grew over many replacements. May owed t9/66 close with that point named, or does it stay open until the size is settled?
 - **Decision:** It closes. Owed t9/182 carries the process size, which then blocks the release. The size is decided again before the public launch, or earlier if a relay grows.
 - **Why:** The operator took the recommended way. The reasons given with the question: the three parts that t9/66 is measured by are done, and the release gate stays as strong when it moves to the point that is open. The cause is not established and no cure is shown.

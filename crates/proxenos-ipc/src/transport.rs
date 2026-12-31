@@ -1620,7 +1620,8 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
     }
 }
 
-/// Streams both ways that a peer may have open at once on one mesh connection.
+/// Streams both ways that a peer may have open at once on one mesh connection, once
+/// the admission hook has let it in; `MESH_STREAMS_UNTIL_LET_IN` until then.
 /// noq's default, set here because the `proxenos/ssh-agent/1` bounds count on
 /// it and `proxenos/ssh/1` has no number of its own.
 pub const MESH_CONNECTION_STREAMS: u32 = 100;
@@ -1631,7 +1632,8 @@ pub const MESH_CONNECTION_STREAMS: u32 = 100;
 pub const MESH_STREAM_WINDOW: u32 = 1_250_000;
 
 /// Bytes that a peer may have sent on one mesh connection and nobody has read
-/// yet, all its streams together: 26 full streams fit.
+/// yet, all its streams together: 26 full streams fit. It holds once the admission
+/// hook has let the peer in; `MESH_WINDOW_UNTIL_LET_IN` until then.
 ///
 /// The number is a trade. One cached connection carries all SSH from this seat
 /// to another, so streams that nobody reads take from what the other sessions
