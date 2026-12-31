@@ -721,7 +721,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0344](./0344-a-stored-recipe-does-not-get-a-later-version-of-the-built-in-recipe-it-came-from.md)** A stored recipe does not get a later version of the built-in recipe it came from — Open · deferred-feature. Not blocking. An installation keeps the built-in recipes that it was first given, with their setup command, hosts and note to the agent.
 
-<!-- future/0345: unfiled -->
+**[0345](./0345-running-sandboxes-and-recipes-share-one-page.md)** Running sandboxes and recipes share one page, so what runs has only a small area — Open · deferred-refinement. Not blocking. Everything can be reached; with many sandboxes a user scrolls in a small area. The operator asked for a design of two pages on 2026-12-30.
 
 <!-- future/0346: unfiled -->
 

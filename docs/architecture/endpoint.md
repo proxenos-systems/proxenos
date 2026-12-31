@@ -9,9 +9,12 @@ is rewritten to the selected pool, backend credentials attach via the
 byte-for-byte (SSE streams included; of the upstream response headers only
 `Content-Type` is exposed). This is the phase that resolved
 [`future/0016`](../future/0016-in-sandbox-plain-http-inference.md) for the
-brokered path and proved the project's founding goal live on both backends:
+brokered path and proved the project's founding goal live on 2026-06-12, on
+macOS and in the Linux container sandbox, which has since been removed:
 **in-sandbox Claude Code → the daemon → local oMLX**, from the seeded
 `claude-code` recipe unedited, with zero operator action on a fresh install.
+Later runs, on Windows too:
+[Where each agent has answered](harness-recipes.md#where-each-agent-has-answered).
 
 The locked decision record is
 [`prds/v1.0/phase-7-design-notes.md`](../prds/v1.0/phase-7-design-notes.md)
@@ -119,7 +122,7 @@ Per platform:
   own. The egress relay and the pump share one `lo` bring-up; in the
   Firecracker guest the entrypoint drops every capability after it.
 
-Daemon-side composition mirrors the egress injection: both backends take an
+Daemon-side composition mirrors the egress injection: each backend takes an
 `Option<Arc<dyn InferenceConnectionSink>>` at construction; `proxd` implements
 it by spawning one endpoint server per sandbox over the `ChannelListener`.
 The accept loop owns the per-sandbox `InferenceChannelHandle` — when the loop

@@ -12,7 +12,7 @@
 
 `a_list_from_a_coordinator_survives_a_restart` (`crates/proxenos-daemon/src/kept_list_tests.rs`) passed in all of 29
 Windows CI runs of 2026-12-26 and 27. It took 5.205, 5.286, 5.334 and 5.404 s in four of them, and below 1.5 s in the
-others. On Linux and macOS it took at most 0.114 s.
+others. On Linux and macOS it took at most 0.114 s in the runs read first; on macOS 1.273 and 5.156 s in CI runs of #1123 (2026-12-27).
 
 Likely, not shown: a stopping seat waits up to 5 s for its tasks (`STOP_DRAIN_BOUND`,
 `crates/proxenos-mesh/src/supervisor.rs`), and a presence dial watches the stop neither while it waits for its turn nor
