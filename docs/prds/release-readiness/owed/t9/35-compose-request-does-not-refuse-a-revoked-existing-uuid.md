@@ -32,8 +32,10 @@ first phone-driven revocation ceremony puts a revocation list into an installed 
 
 `resolve_existing` gets the snapshot's revocation list and refuses a uuid on it by name, before the
 request is written. The runbook's STOP line stays: it finds a revoked member before the composer
-runs. `--transition` still takes revoked members, whose rows its operator strips by hand, and
-`--new --adopt` with a revoked machine's old keys is not looked at.
+runs. `--transition` still takes revoked members, whose rows its operator strips by hand.
+`--new --adopt` with a revoked machine's old keys is not looked at here: the phone's review names
+the member that last held each key before anything is signed, for the keys given up since that
+phone's record began, and leaves the decision to the person.
 
 ## Related
 

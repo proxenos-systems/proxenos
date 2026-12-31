@@ -5,7 +5,8 @@
 //! grant-plane Part A): the key source is stated per seat, and a run that
 //! refuses for ANY reason leaves no minted key behind. The decision tables live
 //! in `compose_keys`; this pins the composer's ordering, which they cannot see.
-//! The last test is `--existing`'s: a revoked member refuses at the binary too.
+//! `an_existing_member_that_was_revoked_refuses_and_writes_no_request` is
+//! `--existing`'s: a revoked member refuses at the binary too.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -317,7 +318,7 @@ fn an_existing_member_that_was_revoked_refuses_and_writes_no_request() {
         let run = compose(snapshot, uuid, &out);
         assert!(
             run.status.success(),
-            "{snapshot} {uuid}: {}",
+            "{snapshot}: {}",
             String::from_utf8_lossy(&run.stderr)
         );
         assert!(out.exists());
