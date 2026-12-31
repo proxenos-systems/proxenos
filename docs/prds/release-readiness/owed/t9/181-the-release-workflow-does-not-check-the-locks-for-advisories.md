@@ -1,10 +1,15 @@
 # owed/release-readiness/t9/181 — The release workflow does not check the locks for advisories
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Blocking:** Gate RELEASE: the first release waits for it (operator, 2026-12-27).
 > **Filed:** 2026-12-27 — the lane that fixed `t9/175`
+> **Fixed:** 7b39afab14c5c89b4d3570572b68b7500580d551 (2026-12-30) — shipped
+> .github/workflows/release.yml::advisories; deviation the job installs a fixed version of cargo-deny and
+> does not install the app's packages, since bun audit needs only the lock, and the job itself has not run
+> yet: release.yml runs on a tag only; pin scripts/ci-gate-table.py::tag_policy_rows; run
+> 20261231-063546Z-88026-000000 VIOLATED; applies when a release tag starts release.yml
 
 ## The gap
 
