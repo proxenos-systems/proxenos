@@ -20,6 +20,4 @@ yanked = "deny"
 unsound = "all"
 # Named here because cargo-deny 0.22 makes "workspace" the default.
 unmaintained = "all"
-ignore = [
-    { id = "RUSTSEC-2026-0620", reason = "Accepted risk (operator, 2026-12-15). curve25519-dalek AVX-512 miscomputation; 4.1.4, via ed25519-dalek 2.2.0 <- proxenos-mesh-cert, has the fix by reading its source, but the advisory names only 5.1.0 and later; that code is x86_64 only, and both targets here are arm64. Revisit: the advisory naming 4.1.4, or the move to ed25519-dalek 3 (owed/release-readiness/t9/142)." },
-]
+ignore = []
