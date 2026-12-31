@@ -321,9 +321,11 @@ pub fn pair_not_saved(reason: &str, pair: UnsavedPair, config: &Path, typed: Typ
                      address of this machine.",
                 )
             } else {
+                // Not "the old address": the same one may stand there with more suffixes, and the
+                // relays under those lose their vouchers too.
                 (
-                    "it takes the place of the old one: relays that only the old one served then \
-                     get no vouchers",
+                    "it and the suffix take the place of the old settings: relays that only the \
+                     old settings served then get no vouchers",
                     "",
                 )
             };

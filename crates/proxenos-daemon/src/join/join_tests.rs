@@ -1306,8 +1306,8 @@ fn given_beside_typed(rig: &Rig, typed: &str) -> String {
             "are not saved. {config} has entitlement settings of its own, under \
              [mesh.entitlement]. They win over the ones that a join saves, and a machine can have \
              only one entitlement address at a time. The address given is for relays that the \
-             suffix covers. If you set it there, it takes the place of the old one: relays that \
-             only the old one served then get no vouchers. {STEP}\n"
+             suffix covers. If you set it there, it and the suffix take the place of the old \
+             settings: relays that only the old settings served then get no vouchers. {STEP}\n"
         )
     }
 }
