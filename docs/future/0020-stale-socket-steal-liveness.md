@@ -85,3 +85,11 @@ one-daemon-per-runtime-directory model — and inherits its gap. Two shapes:
 The liveness probe above fixes both at the root: a second daemon that refuses
 to steal the IPC socket never reaches the leftover clear. Severity unchanged —
 the trigger is still an operator starting a second daemon by hand.
+
+## The app's switch reaches it too (2026-12-30)
+
+"Launch at login" in Settings starts the daemon of the default state folder without a look at who
+listens (`enable` in the app's `launchd.rs` and `systemd.rs`; read in the code, not tried). So where
+another daemon runs from another state folder, one click is enough; nobody has to start a daemon by
+hand. Setup's button looks first since PR #1193 (`daemon_socket_taken`). The liveness probe above
+cures the switch too; Settings then needs a line that says why nothing started.

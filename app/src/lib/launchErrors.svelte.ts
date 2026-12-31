@@ -25,8 +25,6 @@ export interface EndedLaunch {
 
 export class LaunchErrors {
   private pageLine: { text: string } | null = $state(null);
-  /** Why the lists on the page could not be read, until a read works. */
-  read: string | null = $state(null);
   /** What went wrong with launches, their terminals or their workspace folders,
    * oldest first: two launches can run at once, and each may leave a sandbox to
    * destroy. */

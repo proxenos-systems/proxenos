@@ -72,11 +72,11 @@
 //!
 //! [`SqliteRecipeRegistry::seed_recipes`]: crate::SqliteRecipeRegistry::seed_recipes
 
-use crate::agent_note;
+use crate::agent_instructions;
 use crate::error::RecipeError;
 use crate::types::{
-    AgentNote, ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole,
-    RecipeEnvEntry, RecipeMount, endpoint_vars,
+    AgentInstructions, ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime,
+    MountRole, RecipeEnvEntry, RecipeMount, endpoint_vars,
 };
 use proxenos_capabilities::{
     AllowedDestination, CredentialOperation, DnsHostPattern, NetworkPolicy, Protocol,
@@ -184,9 +184,10 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
         agent_brokering: false,
         agent_forward_target: None,
         agent_approval: proxenos_capabilities::AgentApproval::Deny,
-        agent_note: Some(AgentNote {
-            command: agent_note::CLAUDE_CODE.into(),
+        agent_instructions: Some(AgentInstructions {
+            command: agent_instructions::CLAUDE_CODE.into(),
             text: None,
+            off: false,
         }),
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
@@ -627,13 +628,13 @@ const PI_MODELS_JS: &str = concat!(
 /// inference destination, brokered inference rides the per-sandbox channel), and
 /// the HOME/TMPDIR/npm env that lands everything the harness writes on the
 /// writable harness mount (the RO-rootfs constraint). `setup_command`,
-/// `entrypoint` and `note_command` (`agent_note.rs`) are the per-harness bits.
+/// `entrypoint` and `install_command` (`agent_instructions.rs`) are the per-harness bits.
 fn openai_broker_recipe(
     id: u128,
     name: &str,
     setup_command: Vec<String>,
     entrypoint: Vec<String>,
-    note_command: &str,
+    install_command: &str,
 ) -> HarnessRecipe {
     HarnessRecipe {
         id: RecipeId(Uuid::from_u128(id)),
@@ -671,9 +672,10 @@ fn openai_broker_recipe(
         agent_brokering: false,
         agent_forward_target: None,
         agent_approval: proxenos_capabilities::AgentApproval::Deny,
-        agent_note: Some(AgentNote {
-            command: note_command.into(),
+        agent_instructions: Some(AgentInstructions {
+            command: install_command.into(),
             text: None,
+            off: false,
         }),
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
@@ -848,7 +850,7 @@ pub fn pi_broker_recipe() -> HarnessRecipe {
         "pi",
         vec!["sh".into(), "-c".into(), setup],
         vec!["pi".into()],
-        agent_note::PI,
+        agent_instructions::PI,
     )
 }
 
@@ -926,7 +928,7 @@ pub fn opencode_broker_recipe() -> HarnessRecipe {
         "opencode",
         setup,
         vec!["opencode".into()],
-        agent_note::OPENCODE,
+        agent_instructions::OPENCODE,
     )
 }
 
@@ -1116,7 +1118,7 @@ mkdir -p /run/hermes-ssh
         "hermes",
         vec!["sh".into(), "-c".into(), setup],
         vec!["hermes".into()],
-        agent_note::HERMES,
+        agent_instructions::HERMES,
     );
     // Exactly the hosts the install used in the 2026-09-24 probe (its allowed
     // `network.*` rows), all HTTPS:443:

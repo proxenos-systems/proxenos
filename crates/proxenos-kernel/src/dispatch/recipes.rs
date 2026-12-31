@@ -543,7 +543,7 @@ pub(crate) async fn handle_list_recipes(
                 body: Some(proto::server_frame::Body::ListRecipes(
                     proto::ListRecipesResponse {
                         recipes,
-                        agent_note_defaults: Some(agent_note_defaults()),
+                        agent_instructions_defaults: Some(agent_instructions_defaults()),
                     },
                 )),
             })
@@ -554,13 +554,13 @@ pub(crate) async fn handle_list_recipes(
     Ok(())
 }
 
-/// What this proxd puts in a note to the agent by default (`future/0214`).
-fn agent_note_defaults() -> proto::AgentNoteDefaultsProto {
-    proto::AgentNoteDefaultsProto {
-        text: proxenos_recipes::DEFAULT_AGENT_NOTE_TEXT.to_string(),
-        presets: proxenos_recipes::AGENT_NOTE_PRESETS
+/// What this proxd ships as agent instructions by default (`future/0214`).
+fn agent_instructions_defaults() -> proto::AgentInstructionsDefaultsProto {
+    proto::AgentInstructionsDefaultsProto {
+        text: proxenos_recipes::DEFAULT_AGENT_INSTRUCTIONS_TEXT.to_string(),
+        presets: proxenos_recipes::AGENT_INSTRUCTIONS_PRESETS
             .iter()
-            .map(|p| proto::AgentNotePresetProto {
+            .map(|p| proto::AgentInstructionsPresetProto {
                 agent: p.agent.to_string(),
                 command: p.command.to_string(),
             })

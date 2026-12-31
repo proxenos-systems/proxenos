@@ -5,8 +5,8 @@ paths: ["app/**"]
 # App frontend conventions (`app/`, v1.0/8.3+)
 
 Path-scoped rule: loads when working under `app/` (including `app/src-tauri/`,
-the Rust half of the DTO bindings). Moved out of CLAUDE.md in the 2026-08
-compaction pass. App + distribution invariant headlines: `app-distribution.md`.
+the Rust half of the DTO bindings). App + distribution invariant headlines:
+`app-distribution.md`.
 
 - **Svelte 5 runes ONLY — no stores, no `$:`, no legacy reactivity**;
   `svelte-check` is in the gate beside the ts-rs codegen drift check — the CI

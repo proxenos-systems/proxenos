@@ -28,9 +28,9 @@ Maintainer notes (stripped from agent context; visible on Read):
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Open: none** — gortyn phases 1–8 CLOSED (`0.24.0`–`0.31.0`;
-`docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity (verdict MET with
-stated deviations, `M8.5.jsonl`). Release readiness (PR #519) is next.
+**Open: release readiness** (its state: `docs/prds/release-readiness/README.md`).
+gortyn phases 1–8 are CLOSED (`0.24.0`–`0.31.0`; `docs/prds/gortyn/`); phase-8 =
+Windows fleet-SSH parity (verdict MET with stated deviations, `M8.5.jsonl`).
 
 Registered audit kinds total **63**; workspace version **0.31.1** (a
 patch after the gortyn/phase-8 close). Closed phases:
@@ -353,8 +353,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   grants — never an unbounded factory; the 4 `recipe.*` kinds are append-only;
   a recipe's id is stable for its life (an edit is an in-place `UpdateRecipe`,
   CAS on the loaded content hash); the default seed is silent + sentinel-gated.
-- A failed note to the agent does not fail a recipe launch; `recipe.launched` says how it
-  ended, never what the command printed (`future/0214`).
+- A failed install command for the agent instructions does not fail a recipe launch;
+  `recipe.launched` says how it ended, never what it printed (`future/0214`).
 - Tier-aware role mounts are per-ROLE; every builder requests the VM.
 - On Firecracker and HCS the harness role is the recipe's harness image (guest
   tmpfs when the lifecycle lacks `allow_writable_binds`).

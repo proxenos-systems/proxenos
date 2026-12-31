@@ -179,7 +179,29 @@ pub enum JobResultView {
     },
     /// `recipe_launch`'s provisioned sandbox (consumed by the 8.5
     /// recipes pane; decoded here so the job surface is complete).
-    RecipeLaunch { sandbox_id: String },
+    RecipeLaunch {
+        sandbox_id: String,
+        /// How the install command for the agent instructions ended; `None` = the recipe
+        /// has none or has them switched off, or the daemon is older than they are.
+        agent_instructions_report: Option<AgentInstructionsReportView>,
+    },
+}
+
+/// How a launch's install command for the agent instructions ended (`future/0214`).
+/// Only the launch's own answer has the output: the audit log never holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AgentInstructionsReportView {
+    /// `"ran"` | `"failed"` | `"wall_clock"` (append-only).
+    pub result: String,
+    pub exit_code: Option<i32>,
+    /// The daemon's own words where an exit code says nothing; else empty.
+    pub detail: String,
+    /// The end of what the command printed, as plain text. The sandbox chose
+    /// these characters: show them as text, never as markup or links.
+    pub stdout: String,
+    /// As `stdout`.
+    pub stderr: String,
 }
 
 /// One async job as the app tracks it (v1.0/8.2 registry semantics:
@@ -577,17 +599,30 @@ fn default_agent_approval() -> String {
     "deny".to_owned()
 }
 
-/// A recipe's note to the agent (`future/0214`): the command that puts it in
-/// place, and its text.
+/// A recipe's agent instructions (`future/0214`): the command that installs
+/// them, and their text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
-pub struct AgentNoteView {
+pub struct AgentInstructionsView {
     /// Run in the sandbox at every launch, after the setup command.
     pub command: String,
     /// `None` = the default text of the proxd that launches; `""` = no text;
     /// anything else is the user's own.
     #[ts(type = "string | null")]
     pub text: Option<String>,
+    /// Switched off: a launch does not run the command, and the recipe keeps it.
+    pub off: bool,
+}
+
+/// The answer to `recipes_list`.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeListView {
+    pub recipes: Vec<RecipeView>,
+    /// The daemon's default text for the agent instructions: the editor shows the
+    /// text that a launch will use, and not one of its own. `None` = a daemon
+    /// from before them.
+    pub default_agent_instructions: Option<String>,
 }
 
 /// One harness recipe, projected for the recipes pane (v1.0/8.5) —
@@ -645,10 +680,9 @@ pub struct RecipeView {
     /// rides verbatim, never narrowed.
     #[serde(default = "default_agent_approval")]
     pub agent_approval: String,
-    /// The note to the agent; `None` = the recipe has no note step. Carried
-    /// through a save unchanged: the editor has no control for it yet.
+    /// The agent instructions; `None` = the recipe has none.
     #[serde(default)]
-    pub agent_note: Option<AgentNoteView>,
+    pub agent_instructions: Option<AgentInstructionsView>,
     pub credential_handles: Vec<CredentialHandleRefView>,
     pub endpoint_config: EndpointConfigView,
     /// `"session"` | `"one_shot"` (canonical `lifetime_str` set).
@@ -791,6 +825,10 @@ pub struct RecipeLaunchEvent {
     pub recipe_id: String,
     pub recipe_name: String,
     pub sandbox_id: String,
+    /// `AgentInstructionsReportView::result`; `None` = the recipe had no agent
+    /// instructions or had them switched off, or an entry from before them.
+    pub agent_instructions_result: Option<String>,
+    pub agent_instructions_exit_code: Option<i32>,
 }
 
 /// One launch-time `(role, host path)` mount argument (the recipe

@@ -48,7 +48,7 @@ fn valid_recipe_proto(name: &str, enabled: bool) -> recipes_proto::HarnessRecipe
         agent_forward_target: String::new(),
         // AGENT_APPROVAL_DENY, the zero: a descriptor that says nothing.
         agent_approval: 0,
-        agent_note: None,
+        agent_instructions: None,
         credential_handles: vec![],
         endpoint_config: Some(recipes_proto::EndpointConfigProto {
             base_url: "https://example.com".into(),
