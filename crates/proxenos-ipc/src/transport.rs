@@ -30,7 +30,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -1591,16 +1591,8 @@ fn slot_comes_back_at_once(
     completed_as.is_some_and(|id| relay_named == Some(id) || is_member(id.as_bytes()))
 }
 
-/// Whether a handshake that ended by itself counts beside the relay's own
-/// count of connections: `relay_named` is the id the relay attributes the dial
-/// to (`None` for one that came by no relay), `completed_as` the id its TLS
-/// proved (`None` when it was refused or failed). The two ids are separate
-/// claims, and one relay connection can carry handshakes under many keys. So
-/// a dial by relay is left out only when it completed under the id the relay
-/// named.
-fn counts_apart(relay_named: Option<EndpointId>, completed_as: Option<EndpointId>) -> bool {
-    relay_named.is_none() || completed_as != relay_named
-}
+/// What [`IrohTransport::tell_ended_handshakes`] was given.
+type TellEnded = Box<dyn Fn(Option<MeshId>) + Send + Sync>;
 
 /// The pre-handshake decision (owed release-readiness/t8/11). A dial that the
 /// relay attributes to an endpoint id the hook refuses is left unanswered, so
@@ -1925,11 +1917,10 @@ pub struct IrohTransport {
     // concurrent rebinds interleaving build/swap/close would leak a live
     // endpoint, which is worth a Mutex to make unrepresentable.
     rebind_serial: tokio::sync::Mutex<()>,
-    // Inbound handshakes that ended other than by their deadline, as
-    // `counts_apart` says. Each handshake's future holds a clone and counts
-    // itself, so the count is taken in one place however the accept loop
-    // reads the result.
-    handshakes_counted: Arc<AtomicU64>,
+    // Who is told of the inbound handshakes that ended other than by their
+    // deadline. Each handshake's future holds a clone and tells it itself, so
+    // that happens in one place however the accept loop reads the result.
+    ended_handshakes: Arc<OnceLock<TellEnded>>,
     // A test's shorter stand-in for `INBOUND_HANDSHAKE_DEADLINE`; absent from
     // every non-test build, where the constant is the only value.
     #[cfg(test)]
@@ -2160,7 +2151,7 @@ impl IrohTransport {
             inflight: tokio::sync::Mutex::default(),
             handshake_counts: Arc::default(),
             rebind_serial: tokio::sync::Mutex::new(()),
-            handshakes_counted: Arc::default(),
+            ended_handshakes: Arc::default(),
             #[cfg(test)]
             handshake_deadline: INBOUND_HANDSHAKE_DEADLINE,
             #[cfg(test)]
@@ -2172,18 +2163,19 @@ impl IrohTransport {
         })
     }
 
-    /// How many inbound handshakes have ended other than by their deadline
-    /// since this transport was bound: completed, refused by the admission
-    /// hook, or failed. One by relay is left out when it completed under the
-    /// id that the relay named, which the relay's own count has; so is each
-    /// one the deadline ended. If the deadline falls between iroh's
-    /// registering the remote and the hook's answer, what was registered
-    /// stays and is in no count: one round trip inside the endpoint (read in
-    /// iroh 1.7.0). A handshake is counted when `accept` drives it
-    /// to its end, so the count moves only while something accepts. A rebind
-    /// keeps the count.
-    pub fn handshakes_counted(&self) -> u64 {
-        self.handshakes_counted.load(Ordering::Relaxed)
+    /// Have `tell` called once for each inbound handshake that ends other than
+    /// by its deadline, a direct one and one by relay: with the key its TLS proved
+    /// when it completed, with `None` when the admission hook refused it or it
+    /// failed. What the relay named for a dial is no proof and is not told. If the
+    /// deadline falls between iroh's registering the remote and the hook's
+    /// answer, what was registered stays and nobody is told: one round trip
+    /// inside the endpoint (read in iroh 1.7.0).
+    ///
+    /// It is called while `accept` drives a handshake to its end, so only while
+    /// something accepts, and it must not wait. Given before the first `accept`
+    /// it misses none. The first one given stays, also over a rebind.
+    pub fn tell_ended_handshakes(&self, tell: impl Fn(Option<MeshId>) + Send + Sync + 'static) {
+        let _ = self.ended_handshakes.set(Box::new(tell));
     }
 
     /// What the shares of the handshake slots, then the per-source cap, say to
@@ -2723,16 +2715,13 @@ impl MeshTransport for IrohTransport {
                                             deadline,
                                             incoming.into_future(),
                                         );
-                                        let counted = self.handshakes_counted.clone();
+                                        let told = self.ended_handshakes.clone();
                                         inflight.push(Box::pin(async move {
                                             let outcome = handshake.await;
                                             // `Err` here is the deadline's expiry.
-                                            if let Ok(ended) = &outcome {
-                                                let completed_as =
-                                                    ended.as_ref().ok().map(|conn| conn.remote_id());
-                                                if counts_apart(relay_named, completed_as) {
-                                                    counted.fetch_add(1, Ordering::Relaxed);
-                                                }
+                                            if let (Ok(ended), Some(tell)) = (&outcome, told.get()) {
+                                                let proven = ended.as_ref().ok();
+                                                tell(proven.map(|conn| *conn.remote_id().as_bytes()));
                                             }
                                             EndedHandshake {
                                                 outcome,
@@ -5394,9 +5383,22 @@ mod tests {
     /// connection until `release` is notified per connection.
     struct CapRig {
         server: Arc<IrohTransport>,
+        /// What the server told of its ended handshakes.
+        told: Told,
         view: Arc<CountingView>,
         held: Arc<tokio::sync::Mutex<Vec<Arc<dyn MeshConn>>>>,
         task: tokio::task::JoinHandle<()>,
+    }
+
+    /// The proven key of each handshake that a server told of, in their order.
+    type Told = Arc<Mutex<Vec<Option<MeshId>>>>;
+
+    /// Has `server` tell of its ended handshakes from now on.
+    fn told_by(server: &IrohTransport) -> Told {
+        let told = Told::default();
+        let tells = told.clone();
+        server.tell_ended_handshakes(move |proven| tells.lock().unwrap().push(proven));
+        told
     }
 
     impl CapRig {
@@ -5447,6 +5449,7 @@ mod tests {
 
         fn around(server: Arc<IrohTransport>, view: Arc<CountingView>) -> Self {
             let mut rig = Self {
+                told: told_by(&server),
                 server,
                 view,
                 held: Arc::default(),
@@ -6163,6 +6166,7 @@ mod tests {
         server.handshake_deadline = Duration::from_secs(2);
         server.recipe.relayed_per_id = None;
         let server = Arc::new(server);
+        let told = told_by(&server);
         // So that each filling's are held together, however slowly they come.
         *server.ended_handshake_hold.lock().unwrap() = Duration::from_secs(60);
         let accepts = || {
@@ -6175,7 +6179,7 @@ mod tests {
             if filling == 2 {
                 until("the first filling's handshakes have ended", || {
                     let by_deadline = server.handshakes_expired.load(Ordering::Relaxed);
-                    server.handshakes_counted() as usize + by_deadline == MAX_INFLIGHT_HANDSHAKES
+                    told.lock().unwrap().len() + by_deadline == MAX_INFLIGHT_HANDSHAKES
                 })
                 .await;
                 accept_loop.abort();
@@ -6589,17 +6593,18 @@ mod tests {
         assert_eq!(rig.server.recipe.source_cap.refused(), 0);
     }
 
-    /// A direct handshake that ends by itself is counted as resolved, however
-    /// it ends: completed, refused by the admission hook, or failed for a
-    /// protocol the endpoint does not serve.
+    /// A direct handshake that ends by itself is told once, however it ends:
+    /// with the dialer's key when it completed, without one when the admission
+    /// hook refused it or it failed for a protocol the endpoint does not serve.
     #[tokio::test]
-    async fn a_direct_handshake_that_ends_by_itself_is_counted_as_resolved() {
+    async fn a_direct_handshake_that_ends_by_itself_is_told_with_the_key_it_proved() {
         let rig = CapRig::start_sharing(SourceCap::off(), ONE_PER_SOURCE).await;
-        let resolved = || rig.server.handshakes_counted();
-        assert_eq!(resolved(), 0);
-        let _first = rig.dial().await.expect("the first dial");
+        let told = || rig.told.lock().unwrap().clone();
+        assert_eq!(told(), []);
+        let first = rig.dial().await.expect("the first dial");
+        let key = Some(*first.0.id().as_bytes());
         rig.until_held(1).await;
-        until("the completed handshake counted", || resolved() == 1).await;
+        until("the completed handshake told", || told() == [key]).await;
 
         let asked = rig.asked();
         rig.view.refuse_first.store(asked + 1, Ordering::Relaxed);
@@ -6610,33 +6615,12 @@ mod tests {
                 .expect("the hook's refusal closes the connection");
         }
         assert_eq!(rig.asked(), asked + 1, "the attempt reached the hook");
-        until("the refused handshake counted", || resolved() == 2).await;
+        until("the refused handshake told", || told() == [key, None]).await;
         slots_come_back(&rig.server).await;
 
         assert!(rig.dial_alpn(b"proxenos/not-served/1").await.is_err());
-        until("the failed handshake counted", || resolved() == 3).await;
+        until("the failed handshake told", || told() == [key, None, None]).await;
         assert_eq!(rig.server.handshakes_expired.load(Ordering::Relaxed), 0);
-    }
-
-    /// Which handshakes count beside the relay's own count of connections.
-    #[test]
-    fn a_relayed_handshake_counts_unless_it_completed_under_the_relays_id() {
-        let [a, b] = [1u8, 2].map(|seed| iroh::SecretKey::from_bytes(&[seed; 32]).public());
-        for (relay_named, completed_as, counts) in [
-            // Direct: however it ended.
-            (None, Some(a), true),
-            (None, None, true),
-            // By relay: under the relay's id, under another, refused or failed.
-            (Some(a), Some(a), false),
-            (Some(a), Some(b), true),
-            (Some(a), None, true),
-        ] {
-            assert_eq!(
-                counts_apart(relay_named, completed_as),
-                counts,
-                "{relay_named:?} {completed_as:?}"
-            );
-        }
     }
 
     /// Whose ended handshake gives its slot back at once.
@@ -6685,7 +6669,7 @@ mod tests {
     async fn one_handshake_ends(rig: &CapRig) {
         let ended = || {
             let by_deadline = rig.server.handshakes_expired.load(Ordering::Relaxed);
-            rig.server.handshakes_counted() + by_deadline as u64
+            rig.told.lock().unwrap().len() + by_deadline
         };
         tokio::time::timeout(Duration::from_secs(20), async {
             while ended() == 0 {
@@ -7032,8 +7016,8 @@ mod tests {
         assert_eq!(in_flight(&counts), (0, 0, 0));
     }
 
-    /// A handshake the deadline ends is not counted as resolved; the next one
-    /// from the same source, which completes, is.
+    /// Nobody is told of a handshake the deadline ends; of the next one from the
+    /// same source, which completes, the server tells.
     #[tokio::test]
     async fn a_handshake_the_deadline_ends_is_not_counted_as_resolved() {
         let rig = one_per_source_until(Duration::from_secs(3)).await;
@@ -7042,11 +7026,11 @@ mod tests {
             rig.server.handshakes_expired.load(Ordering::Relaxed) == 1
         })
         .await;
-        assert_eq!(rig.server.handshakes_counted(), 0);
+        assert_eq!(*rig.told.lock().unwrap(), []);
         slots_come_back(&rig.server).await;
         let _next = rig.dial().await.expect("after the deadline");
-        until("the completed handshake counted", || {
-            rig.server.handshakes_counted() == 1
+        until("the completed handshake told", || {
+            rig.told.lock().unwrap().len() == 1
         })
         .await;
     }

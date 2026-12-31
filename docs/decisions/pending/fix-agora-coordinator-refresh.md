@@ -1,15 +1,15 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-operator-3309 | 2026-12-28 | Operator: a dial by relay also counts as an arrival when its handshake is refused, fails or finishes under another key than its relay connection's. The count and the gap of rr-operator-3057 stay. [§](#rr-operator-3309--a-dial-by-relay-under-another-key-is-an-arrival) |
+| rr-operator-3309 | 2026-12-28 | Partly superseded by rr-operator-3746. Operator: a dial by relay also counts as an arrival when its handshake is refused, fails or finishes under another key than its relay connection's. The count and the gap of rr-operator-3057 stay. [§](#rr-operator-3309--a-dial-by-relay-under-another-key-is-an-arrival) |
 | rr-operator-3285 | 2026-12-28 | Operator: owed t9/66 closes with one point named as open, the size of the relay's process on Linux. Owed t9/182 carries it at Gate RELEASE. [§](#rr-operator-3285--owed-t966-closes-and-the-relays-process-size-stays-open) |
 | rr-operator-3105 | 2026-12-27 | Operator: a hosted relay whose `[coordinator] relay_urls` has more than one entry does not start. Owed t9/66 closes on its three parts; what is left becomes owed t9/182. [§](#rr-operator-3105--a-hosted-relay-names-one-relay-address) |
-| rr-operator-3057 | 2026-12-27 | Operator: a hosted relay replaces its coordinator's endpoint after 450,000 arrivals, at most every 2 minutes; the relay's key cache holds 131,072 keys; owed t9/66 is measured by three parts. [§](#rr-operator-3057--when-a-hosted-relay-replaces-its-coordinators-endpoint) |
+| rr-operator-3057 | 2026-12-27 | Partly superseded by rr-operator-3309; rr-operator-3746. Operator: a hosted relay replaces its coordinator's endpoint after 450,000 arrivals, at most every 2 minutes; the relay's key cache holds 131,072 keys; owed t9/66 is measured by three parts. [§](#rr-operator-3057--when-a-hosted-relay-replaces-its-coordinators-endpoint) |
 
 ### rr-operator-3309 — a dial by relay under another key is an arrival
 
 - **Date:** 2026-12-28
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3746
 - **Question:** A dial by relay was not counted, because its relay connection is. One such connection can carry dials under many keys. Do those count as arrivals for the replacement of the coordinator's endpoint?
 - **Decision:** Yes. A dial by relay counts when its handshake is refused, fails or finishes under another key than its relay connection's. The count and the gap of rr-operator-3057 stay.
 - **Why:** The endpoint keeps something for each key, so the count must see each key.
@@ -39,7 +39,7 @@
 
 - **Date:** 2026-12-27
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3309; rr-operator-3746
 - **Question:** A hosted relay's coordinator keeps state for the keys that reach it (owed t9/66), and the fix chosen is to replace its endpoint. After how many arrivals, how often at most, how large is the relay's key cache, and by what is the release blocker measured?
 - **Decision:** Replace after 450,000 arrivals, at most once in 2 minutes. An arrival is a relay connection that the gate lets in, or a direct handshake that its deadline does not cut off. The relay's key cache holds 131,072 keys. The blocker is measured by three parts, each built and tested: that replacement, the cache's size, and the old endpoint leaving the relay before the new one joins. The same bound for the snapshot door stays open, owed before a door is switched on.
 - **Why:** The operator took the recommended values as asked. The reasons given with the question: a lower count and a shorter gap bound what one flood can hold between two replacements, and the cache should be larger than the number of machines one relay serves. The measurements behind the values are kept outside the repository.

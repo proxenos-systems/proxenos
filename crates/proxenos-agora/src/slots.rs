@@ -604,7 +604,8 @@ impl MeshSlot {
     }
 
     /// Why a list past either bound is refused. Every machine that has such a list
-    /// sends it again at each of its polls, so not each of them gets a line.
+    /// sends it again, a machine of an older version at each of its polls and a machine
+    /// of a newer version about once a minute, so not each of them gets a line.
     pub(crate) fn list_too_large(&self, now: u64) -> String {
         let (source, reason) = (IngestSource::Publish, TOO_LARGE_REASON);
         if let Some(count) = line_due(&self.too_large_line, now) {
@@ -4331,7 +4332,19 @@ mod tests {
 
             let turn = slot.passes.try_now().unwrap();
             let _first = send().await;
-            let _second_arrival = dial().await;
+            // The second arrival: one that is refused.
+            let (stranger, _registrar) = IrohTransport::bind(
+                iroh::SecretKey::from_bytes(&[0x77; 32]),
+                vec![COORD_ALPN.to_vec()],
+                iroh::RelayMode::Disabled,
+                AdmissionHook::with_view(Arc::new(crate::door::AdmitAny)),
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+            let at = bound.lock().unwrap().last().unwrap().bound_sockets();
+            let _ = stranger.dial_for_test(own_id, &at, COORD_ALPN).await;
             comes("a new endpoint", || bound.lock().unwrap().len() == 2).await;
             comes("its sender is gone", || slot.waiting.heard_by() == 0).await;
             assert!(slot.waiting.occupied(), "it outlives the old endpoint");

@@ -11,20 +11,124 @@
 //! once after every `Allow` that `on_connect` returns, in either mode, and
 //! once at the top of every `on_disconnect`. Nothing here reads or writes the
 //! slot registry: in hosted mode the registry never sees the coordinator's
-//! own connection, so a count taken from it would miss one.
+//! own connection, so a count taken from it would miss one. Only tests read
+//! [`Arrivals::admitted`] and [`Arrivals::ended`].
+//!
+//! Beside the totals it keeps the [`Count`] that says when the hosted
+//! coordinator's endpoint is replaced ([`crate::replace`]). The gate writes it
+//! too, and so does the coordinator's transport, for each handshake that ended.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use iroh_relay::server::ConnectionId;
+use proxenos_ipc::MeshId;
 use tokio::sync::Notify;
+
+/// One arrival, in the parts that [`Count`] adds up.
+pub const PARTS: u64 = 64;
+
+/// The arrivals since the last replacement, in 64ths. The first one under a
+/// proven key counts whole and each further one a 64th. One that did not finish,
+/// because it was refused or failed, counts whole each time.
+///
+/// It keeps the keys that have come, and how many relay connections each machine
+/// has open, which count again after a replacement. A key that is new costs a
+/// whole arrival, and once `at_most` have come no further key is kept: a
+/// replacement is due then in any case, and it can be a while until one comes. On
+/// a one-mesh relay none ever comes: nothing reads the count there, and the keys
+/// are those of its members.
+#[derive(Debug)]
+pub struct Count {
+    parts: u64,
+    come: HashSet<MeshId>,
+    open: HashMap<MeshId, u64>,
+    at_most: u64,
+}
+
+impl Count {
+    /// Keeps new keys until `at_most` arrivals have come.
+    pub fn new(at_most: u64) -> Self {
+        Self {
+            parts: 0,
+            come: HashSet::new(),
+            open: HashMap::new(),
+            at_most,
+        }
+    }
+
+    /// A relay connection under `machine`'s key was let in.
+    pub fn opened(&mut self, machine: MeshId) {
+        *self.open.entry(machine).or_default() += 1;
+        self.came(machine);
+    }
+
+    /// One of `machine`'s relay connections ended.
+    pub fn closed(&mut self, machine: MeshId) {
+        if let Some(open) = self.open.get_mut(&machine) {
+            *open -= 1;
+            if *open == 0 {
+                self.open.remove(&machine);
+            }
+        }
+    }
+
+    /// A handshake at the coordinator ended by itself: finished under the key
+    /// `proven`, or refused or failed.
+    pub fn handshake_ended(&mut self, proven: Option<MeshId>) {
+        match proven {
+            Some(machine) => self.came(machine),
+            None => self.parts = self.parts.saturating_add(PARTS),
+        }
+    }
+
+    fn came(&mut self, machine: MeshId) {
+        let parts = if self.come.contains(&machine) {
+            1
+        } else {
+            if self.arrivals() < self.at_most {
+                self.come.insert(machine);
+            }
+            PARTS
+        };
+        self.parts = self.parts.saturating_add(parts);
+    }
+
+    /// Count anew, for a new endpoint: only the relay connections that are open
+    /// now have come. What the keys took goes back.
+    pub fn start_anew(&mut self) {
+        self.parts = 0;
+        self.come = HashSet::new();
+        for (machine, open) in std::mem::take(&mut self.open) {
+            self.came(machine);
+            self.parts = self.parts.saturating_add(open - 1);
+            self.open.insert(machine, open);
+        }
+    }
+
+    /// The whole arrivals; a part of one is left out.
+    pub fn arrivals(&self) -> u64 {
+        self.parts / PARTS
+    }
+
+    /// The same in 64ths.
+    pub fn parts(&self) -> u64 {
+        self.parts
+    }
+
+    /// How many keys are kept, and for how many there is room.
+    pub fn kept(&self) -> (usize, usize) {
+        (self.come.len(), self.come.capacity())
+    }
+}
 
 /// The gate's arrival totals and the coordinator's own open connections. See
 /// the module docs.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Arrivals {
+    count: Mutex<Count>,
     admitted: AtomicU64,
     ended: AtomicU64,
     own_admitted: AtomicU64,
@@ -35,12 +139,36 @@ pub struct Arrivals {
     own_changed: Notify,
 }
 
+impl Default for Arrivals {
+    fn default() -> Self {
+        Self {
+            count: Mutex::new(Count::new(crate::replace::REPLACE_AFTER_ARRIVALS)),
+            admitted: AtomicU64::default(),
+            ended: AtomicU64::default(),
+            own_admitted: AtomicU64::default(),
+            own: Mutex::default(),
+            own_changed: Notify::default(),
+        }
+    }
+}
+
 impl Arrivals {
-    /// One relay connection was admitted. `own_coordinator` says that it came
-    /// under the relay's own coordinator id; it is then held as open until
-    /// [`Arrivals::ended_one`] names it.
-    pub(crate) fn admitted_one(&self, connection: ConnectionId, own_coordinator: bool) {
+    /// The count for the current endpoint, locked: the caller lets it go at once.
+    pub fn count(&self) -> MutexGuard<'_, Count> {
+        self.count.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// One relay connection under `machine`'s key was admitted. `own_coordinator`
+    /// says that this is the relay's own coordinator id; the connection is then
+    /// held as open until [`Arrivals::ended_one`] names it.
+    pub(crate) fn admitted_one(
+        &self,
+        machine: MeshId,
+        connection: ConnectionId,
+        own_coordinator: bool,
+    ) {
         self.admitted.fetch_add(1, Ordering::Relaxed);
+        self.count().opened(machine);
         if own_coordinator {
             self.own_admitted.fetch_add(1, Ordering::Relaxed);
             self.own
@@ -50,9 +178,10 @@ impl Arrivals {
         }
     }
 
-    /// The relay reported one admitted connection ended.
-    pub(crate) fn ended_one(&self, connection: ConnectionId) {
+    /// The relay reported one admitted connection of `machine`'s ended.
+    pub(crate) fn ended_one(&self, machine: MeshId, connection: ConnectionId) {
         self.ended.fetch_add(1, Ordering::Relaxed);
+        self.count().closed(machine);
         let removed = self
             .own
             .lock()
@@ -124,5 +253,16 @@ impl Arrivals {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The number is written out, so that a change of it shows.
+    #[test]
+    fn the_relays_count_keeps_new_keys_until_a_replacement_is_due() {
+        assert_eq!(Arrivals::default().count().at_most, 450_000);
     }
 }
