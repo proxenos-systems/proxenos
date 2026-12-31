@@ -89,12 +89,12 @@ fn by_input(reason: &str) -> bool {
 }
 
 /// Before a pair to set: when the step is not to be done. Typed, a pair wins over the one that
-/// the next join saves, and it outlives `proxd leave`. Where a typed one wins already, the next
-/// join cures nothing, and the step is needed with that join too. `selection_named`: the same
-/// text names `relay_selection` for the pair that the person gave.
-fn only_if(reason: &str, selection_named: bool, typed: TypedPair) -> &'static str {
-    let next_join_cures = by_input(reason) && !typed.wins();
-    match (next_join_cures, by_relays(reason) || selection_named) {
+/// the next join saves, and it outlives `proxd leave`. Not for a table that has a pair which
+/// wins already ([`TypedPair::wins`]): there the next join cures nothing, whatever the person
+/// changes before it. `selection_named`: the same text names `relay_selection` for the pair
+/// that the person gave.
+fn only_if(reason: &str, selection_named: bool) -> &'static str {
+    match (by_input(reason), by_relays(reason) || selection_named) {
         (true, true) => {
             "Do the next step only if you do not join again and do not change relay_selection. "
         }
@@ -253,9 +253,14 @@ pub fn refused_beside(
 }
 
 /// The pair's values are not repeated: nobody has confirmed the address's host. `reason` and
-/// `typed`: as in [`ring_pair`], they say when a pair to set is not to be set.
+/// `typed`: as in [`ring_pair`], they say when a pair to set is not to be set. Beside a typed
+/// pair that wins, the step's own words are enough: if this mesh's relays need it.
 pub fn pair_not_saved(reason: &str, pair: UnsavedPair, config: &Path, typed: TypedPair) -> String {
-    let only_if = only_if(reason, false, typed);
+    let only_if = if typed.wins() {
+        ""
+    } else {
+        only_if(reason, false)
+    };
     let what = match pair {
         UnsavedPair::NoRelay => ": this machine uses no relay.".to_string(),
         UnsavedPair::NotSelected => format!(
@@ -304,6 +309,8 @@ pub fn wrong_address(relay: &str, config: &Path) -> String {
 /// things stand. `typed`: a second `[mesh.entitlement]` table would be no TOML, and vouchers
 /// that the person turned off stay off unless they choose. `reason`, `typed` and `given`, the
 /// answer on the pair that the person gave, say when the step is not to be done ([`only_if`]).
+/// Beside a typed pair that wins, a change of `relay_selection` ends the need for the lines only
+/// if no relay of this ring is in use after it.
 pub fn ring_pair(
     reason: &str,
     given: Option<UnsavedPair>,
@@ -327,7 +334,13 @@ pub fn ring_pair(
         String::new()
     };
     let by_given = matches!(given, Some(UnsavedPair::OnlyOne | UnsavedPair::NotSelected));
-    let only_if = only_if(reason, by_given, typed);
+    let only_if = if !typed.wins() {
+        only_if(reason, by_given).to_string()
+    } else if by_relays(reason) || by_given {
+        format!("Do the next step only if this machine is to use {relay}. ")
+    } else {
+        String::new()
+    };
     let (step, header) = if typed != TypedPair::NoTable {
         (
             format!(
