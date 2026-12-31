@@ -727,7 +727,7 @@
     launchError = null;
     const { over, error, elsewhere } = await go(press);
     if (elsewhere) {
-      errors.page = `${press.recipe.name}: this launch was accepted by the daemon that the app was connected to before. It is not shown here.`;
+      errors.page = `${press.recipe.name}: the app was connected anew while this launch was being sent. The daemon from before accepted it, or the one that is connected now. The launch is not shown here.`;
       return;
     }
     if (!press.open()) {

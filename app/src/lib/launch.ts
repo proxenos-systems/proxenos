@@ -36,8 +36,9 @@ export interface LaunchPress {
 
 /** `over`: not launched, the host's memory budget is in the way. `error`: the
  * launch was refused, or its connection ended before it was sent. `elsewhere`:
- * the daemon of an earlier session took it. None of them: it began, or the
- * dialog was closed in time. */
+ * a daemon took it, but the app was connected anew meanwhile. The launch names
+ * no session, so it may be the daemon from before or the one connected now.
+ * None of them: it began, or the dialog was closed in time. */
 export interface LaunchOutcome {
   over?: MemoryOvercommit;
   error?: string;
@@ -63,7 +64,7 @@ export async function checkAndLaunch(press: LaunchPress): Promise<LaunchOutcome>
 /** Asks the daemon. The page's lines from before the press (`clearEarlier`) go
  * only once the launch has begun. A dialog closed meanwhile cannot call it back:
  * it shows as running, opens no terminal, and its folder is not remembered. In
- * another session it has no row: nothing there would tell its end. */
+ * another session it has no row: the page cannot tell which daemon took it. */
 export async function launch(
   press: LaunchPress,
   clearEarlier = errors.standing(),
