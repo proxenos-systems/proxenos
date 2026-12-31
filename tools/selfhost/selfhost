@@ -440,6 +440,9 @@ write_unit() {
 [Unit]
 Description=Proxenos self-hosted dogfood daemon (selfhost)
 After=default.target
+# No default of the system may end the restarts while the password store is not
+# there yet (owed release-readiness t9/178).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

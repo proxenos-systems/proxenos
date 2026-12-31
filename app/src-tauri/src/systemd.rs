@@ -372,6 +372,8 @@ fn unit_path() -> Result<PathBuf, AppError> {
 }
 
 fn unit_contents(proxd: &Path) -> String {
+    // StartLimitIntervalSec=0: no default of the system may end the restarts while
+    // the password store is not there yet (owed release-readiness t9/178).
     // ExecStart tokenizes on whitespace; double-quote the path so a
     // space-bearing install dir still parses (systemd accepts quoted argv).
     format!(
@@ -379,6 +381,7 @@ fn unit_contents(proxd: &Path) -> String {
          Description=Proxenos daemon (proxd)\n\
          Documentation=https://github.com/proxenos-systems/proxenos\n\
          After=default.target\n\
+         StartLimitIntervalSec=0\n\
          \n\
          [Service]\n\
          Type=simple\n\
@@ -1042,6 +1045,9 @@ mod tests {
         // sandbox). The daemon raises its own soft limit at startup; this
         // raises the hard ceiling that raise is bounded by.
         assert!(s.contains("LimitNOFILE=262144"));
+        // In [Unit], where systemd reads it: no default limit ends the restarts.
+        let (unit, _) = s.split_once("[Service]").unwrap();
+        assert!(unit.contains("\nStartLimitIntervalSec=0\n"));
     }
 
     #[test]

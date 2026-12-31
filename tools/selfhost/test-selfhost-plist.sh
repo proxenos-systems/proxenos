@@ -13,6 +13,11 @@
 # OS=Darwin and PLIST under a scratch dir; write_plist runs for real. Python's
 # plistlib is the reader, so the row runs on any host. Registered in
 # panoptest.toml.
+#
+# And of the systemd unit it writes on Linux, the same way, with a `systemctl` that
+# does nothing: StartLimitIntervalSec=0 stands in [Unit], where systemd reads it, so
+# no default limit ends the restarts (owed release-readiness t9/178). Python's
+# configparser is the reader.
 # shellcheck disable=SC2016 # the snippet is eval'd inside the sourced shell
 set -uo pipefail
 
@@ -54,6 +59,40 @@ if bad:
     sys.exit(1)
 PY
 then
+  echo 'PASS plist'
+else
+  exit 1
+fi
+
+OUT="$(SELFHOST_HOME="$tmp/home" SELFHOST_ARTIFACT='' SELFHOST_ARTIFACT_REF='' \
+  SELFHOST_ARTIFACT_TAG='' FIX="$tmp" "$BASH" -c '
+    source "$1"
+    systemctl() { :; }
+    OS=Linux; UNIT_DIR="$FIX/units"; UNIT_PATH="$UNIT_DIR/agent.service"
+    write_unit
+    echo "$UNIT_PATH"' _ "$SELFHOST" 2>&1)"
+STATUS=$?
+if [ "$STATUS" -ne 0 ]; then
+  echo "FAIL write_unit: exit $STATUS: $OUT"
+  exit 1
+fi
+
+if python3 - "$OUT" <<'PY'
+import configparser, sys
+unit = configparser.ConfigParser(interpolation=None)
+unit.optionxform = str
+with open(sys.argv[1]) as f:
+    unit.read_file(f)
+want = [("Unit", "StartLimitIntervalSec", "0"), ("Service", "Restart", "on-failure"),
+        ("Service", "RestartSec", "2"), ("Service", "LimitNOFILE", "262144"),
+        ("Install", "WantedBy", "default.target")]
+bad = [f"[{s}] {k}={unit.get(s, k, fallback=None)!r}" for s, k, v in want if unit.get(s, k, fallback=None) != v]
+if bad:
+    print("FAIL unit: " + "; ".join(bad))
+    sys.exit(1)
+PY
+then
+  echo 'PASS unit'
   echo 'test-selfhost-plist: PASSED'
 else
   exit 1

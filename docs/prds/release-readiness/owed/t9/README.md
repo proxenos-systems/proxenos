@@ -358,7 +358,7 @@
 
 **[177](./177-the-appimage-s-daemon-refresh-has-not-run-from-a-real-appimage.md)** The AppImage's daemon refresh has not run from a real AppImage — Fixed · hardening · cost. Fixed: PR #1090 (2026-12-26) — shipped app/src-tauri/src/proxd_refresh.rs::in_an_appimage; deviation one run on one Linux desktop, and the first start at the new login failed and the service's restart brought it up (t9/178); pin none the item asks for a run of two built AppImages with a person at a desktop, which no test here does; run none; applies when the app runs from an AppImage and its login switch is on
 
-**[178](./178-a-daemon-started-at-a-linux-login-can-lose-its-first-start-to-the-password-store.md)** A daemon started at a Linux login can lose its first start to the password store — Owed · defect · low · cost.
+**[178](./178-a-daemon-started-at-a-linux-login-can-lose-its-first-start-to-the-password-store.md)** A daemon started at a Linux login can lose its first start to the password store — Fixed · defect · low · cost. Fixed: c582f5198bced963a9eea910f204f324357762ee (2026-12-31) — shipped crates/proxenos-daemon/src/main.rs::put_when_store_is_there; deviation no real login and no real password prompt was seen, both are read from the code, and a closed prompt still comes back at each start (t9/191); pin crates/proxenos-daemon/src/main.rs::a_store_that_comes_late_is_waited_for; run 20261231-185514Z-21183-000000 MET 3/4; applies when proxd runs on Linux with the keyring backend
 
 **[179](./179-the-shipped-windows-pair-has-not-run-a-sandbox-with-a-shared-folder.md)** The shipped Windows pair has not run a sandbox with a shared folder — Owed · hardening · cost.
 
@@ -384,9 +384,9 @@
 
 <!-- owed/release-readiness/t9/190: unfiled -->
 
-<!-- owed/release-readiness/t9/191: unfiled -->
+**[191](./191-on-linux-a-closed-password-prompt-comes-back-every-2-seconds.md)** On Linux a closed password prompt comes back every 2 seconds — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/192: unfiled -->
+**[192](./192-proxd-cannot-start-on-a-linux-desktop-whose-password-store-has-no-default-collection.md)** proxd cannot start on a Linux desktop whose password store has no default collection — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t9/193: unfiled -->
 
@@ -403,5 +403,25 @@
 <!-- owed/release-readiness/t9/199: unfiled -->
 
 <!-- owed/release-readiness/t9/200: unfiled -->
+
+<!-- owed/release-readiness/t9/201: unfiled -->
+
+<!-- owed/release-readiness/t9/202: unfiled -->
+
+<!-- owed/release-readiness/t9/203: unfiled -->
+
+<!-- owed/release-readiness/t9/204: unfiled -->
+
+<!-- owed/release-readiness/t9/205: unfiled -->
+
+<!-- owed/release-readiness/t9/206: unfiled -->
+
+<!-- owed/release-readiness/t9/207: unfiled -->
+
+<!-- owed/release-readiness/t9/208: unfiled -->
+
+<!-- owed/release-readiness/t9/209: unfiled -->
+
+<!-- owed/release-readiness/t9/210: unfiled -->
 
 <!-- tracker:index:end -->
