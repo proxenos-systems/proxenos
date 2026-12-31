@@ -399,7 +399,7 @@ No release has a Windows build yet, and `release.yml` does not call this check y
 |---|---|
 | `files` | the folder holds exactly these four, and each differs from the hash given for its unsigned build |
 | `signature` | it is signed in the file itself, and what the signature covers was not changed afterwards |
-| `trust` | with `-Mode ship`, Windows trusts it; with `-Mode test`, Windows does not, and the only flag on its chain is the unknown root, which Windows must find, in the file or by itself (whether it was revoked is not looked at) |
+| `trust` | with `-Mode ship`, Windows trusts it; with `-Mode test`, Windows does not, and the only flag on its chain is the unknown root, which Windows must find, in the file, by itself or in the one given with `-TestRoot` (whether it was revoked is not looked at) |
 | `name` | the certificate's subject equals ours, whole |
 | `number` | the certificate carries our own profile's number, not only the general ones that other customers have too |
 | `timestamp` | it has a timestamp; a real signature then outlives its certificate, a test one does not |
@@ -411,6 +411,10 @@ pass**, never the exit code alone: a parameter that PowerShell itself refuses en
 It does not show which of our programs, or which build, stands under a name: two of ours swapped, or an older signed one,
 would pass. The hashes of the unsigned programs must come from the build's own output, right before signing.
 
+If a test signature does not carry its root, give the root: `-TestRoot <file>` with `-TestRootSha256 <its hash>`, with `-Mode test`
+only. The check compares the hash and uses the root to find the way up. It trusts nothing by that and puts nothing into a store of
+the machine: the unknown root must still be the only flag. The line `ends at:` names the certificate where the way up ends.
+
 **If it refuses, nothing is released.** Find the cause, mend it and sign again. Never make the check softer to get a release out.
 
 After a change to it, run its table on a Windows machine with the Windows SDK (CI does it too, `windows-signature-check.yml`,
@@ -418,7 +422,7 @@ which does not block a merge yet):
 
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-check-windows-signatures.ps1 -SignTool <path of signtool.exe>
 
-It must end with `ALL ROWS PASSED`. It makes four throwaway certificates in your own store and, for a moment, puts a throwaway
+It must end with `ALL ROWS PASSED`. It makes five throwaway certificates in your own store and, for a moment, puts a throwaway
 root and authority without keys into your store for intermediates (`CurrentUser\CA`), never into one for roots. It removes them
 all again; the line `LEFT` must say 0 for both. A run that is killed leaves them there: look for `CN=Rig-` in both stores.
 Private keys of such a run can stay even then; nothing trusts them.

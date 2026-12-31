@@ -13,7 +13,12 @@
 # but Windows must NOT trust the file, and the one flag on its chain must be the
 # unknown root. So Windows must find that root, in the file or by itself: a chain
 # that ends before one is refused. Whether the certificate was revoked is not
-# looked at there.
+# looked at there. A root that stands in neither place can be given:
+#
+#       -TestRoot <file with that one certificate> -TestRootSha256 <the file's hash>
+#
+# It helps to find the way up and is not trusted: the unknown root must still be
+# the one flag. With -Mode ship it is refused.
 #
 # It does not show which of our programs, or which build, stands under a name:
 # -Unsigned is only compared for "differs". Take those hashes from the build's
@@ -35,7 +40,9 @@ param(
     [string]$Subject,
     [string]$ProfileNumber,
     [hashtable]$Unsigned,
-    [string]$SignTool
+    [string]$SignTool,
+    [string]$TestRoot,
+    [string]$TestRootSha256
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
@@ -70,11 +77,17 @@ function Get-Uses($certificate) {
     }
 }
 
+# SHA-256 of some bytes, as Get-FileHash writes it.
+function Get-Sha256([byte[]]$bytes) {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-', '') } finally { $hash.Dispose() }
+}
+
 # Why Windows does not trust the certificate: the chain's own flags. A
 # Signature's `Status` has one value for several reasons. $inside: what the file
-# itself carries. Windows may search these for the way up to a root; that trusts
-# none of them.
-function Get-ChainFlags($certificate, $inside) {
+# itself carries. Windows may search these, and the root given, for the way up to
+# a root; that trusts none of them. `Last` is where that way ends.
+function Read-Chain($certificate, $inside) {
     $chain = New-Object Security.Cryptography.X509Certificates.X509Chain
     try {
         # signtool looks up revocation as Windows is set to; here an unreachable
@@ -82,8 +95,13 @@ function Get-ChainFlags($certificate, $inside) {
         $chain.ChainPolicy.RevocationMode = [Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
         $null = $chain.ChainPolicy.ApplicationPolicy.Add((New-Object Security.Cryptography.Oid $CodeSigning))
         $chain.ChainPolicy.ExtraStore.AddRange($inside)
+        $chain.ChainPolicy.ExtraStore.AddRange($givenRoot)
         $null = $chain.Build($certificate)
-        foreach ($status in $chain.ChainStatus) { $status.Status }
+        $last = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
+        @{
+            Flags = @(foreach ($status in $chain.ChainStatus) { $status.Status })
+            Last = "$($last.Subject), sha256 $(Get-Sha256 $last.RawData)"
+        }
     } finally { $chain.Dispose() }
 }
 
@@ -95,6 +113,20 @@ foreach ($name in 'Folder', 'Subject', 'ProfileNumber', 'SignTool') {
 }
 if ($null -eq $Unsigned -or $Unsigned.Count -eq 0) { throw '-Unsigned is empty' }
 if (-not (Has ('test', 'ship') $Mode)) { throw "-Mode is '$Mode', not test or ship" }
+
+$givenRoot = New-Object Security.Cryptography.X509Certificates.X509Certificate2Collection
+# Given at all, an empty value too: a caller whose value got lost must hear of it.
+if ($PSBoundParameters.ContainsKey('TestRoot') -or $PSBoundParameters.ContainsKey('TestRootSha256')) {
+    if ($Mode -cne 'test') { throw '-TestRoot is for -Mode test only' }
+    if (-not $TestRoot -or -not $TestRootSha256) { throw '-TestRoot and -TestRootSha256 are given together' }
+    # Read once, so that what was compared is what is used.
+    $rootBytes = [IO.File]::ReadAllBytes((Convert-Path -LiteralPath $TestRoot))
+    $rootSha256 = Get-Sha256 $rootBytes
+    if (-not [string]::Equals($rootSha256, $TestRootSha256, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "-TestRoot is another file: sha256 $rootSha256"
+    }
+    $givenRoot.Import($rootBytes)
+}
 
 # --- files -------------------------------------------------------------------
 $there = @(Get-ChildItem -Force -LiteralPath $Folder | ForEach-Object { $_.Name })
@@ -119,7 +151,7 @@ foreach ($name in $Programs) {
     # --- what is there -------------------------------------------------------
     $signature = Get-AuthenticodeSignature -LiteralPath $path
     $signer = $signature.SignerCertificate
-    $foundSubject = ''; $uses = @(); $flags = @()
+    $foundSubject = ''; $uses = @(); $flags = @(); $last = ''
     $inside = New-Object Security.Cryptography.X509Certificates.X509Certificate2Collection
     if ($null -ne $signer) {
         $foundSubject = $signer.Subject
@@ -132,7 +164,9 @@ foreach ($name in $Programs) {
             if ([string]$signature.SignatureType -ceq 'Authenticode') {
                 $inside.Import((Convert-Path -LiteralPath $path))
             }
-            $flags = @(Get-ChainFlags $signer $inside)
+            $chainRead = Read-Chain $signer $inside
+            $flags = $chainRead.Flags
+            $last = $chainRead.Last
         }
     }
     # Reset: what sets no exit code would leave an earlier command's 0 standing.
@@ -151,6 +185,8 @@ foreach ($name in $Programs) {
     Write-Output "  signtool:  exit $signToolExit"
     if ($Mode -eq 'test') {
         Write-Output "  chain:     $flags"
+        # A test signature under another root than the one expected shows here.
+        Write-Output "  ends at:   $last"
         Write-Output "  inside:    $(@($inside | ForEach-Object { $_.Subject }) -join ' | ')"
     }
     Write-Output "  subject:   $foundSubject"

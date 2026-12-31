@@ -9,9 +9,9 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass `
 #       -File scripts\test-check-windows-signatures.ps1 -SignTool <signtool.exe>
 #
-# It makes four certificates in the account's own store (CurrentUser\My),
+# It makes five certificates in the account's own store (CurrentUser\My),
 # trusts none of them, removes them with their keys at the end, also after a
-# failed row, and then counts what is left. The fourth stands under a root and an
+# failed row, and then counts what is left. The fifth stands under a root and an
 # authority whose keys are never saved. These two are in CurrentUser\CA, the store
 # for intermediates, while two sets are signed, and never in a store for roots.
 # One line per row; exit 0 only if every row passed and nothing is left. A run
@@ -48,9 +48,9 @@ $script:failed = 0
 
 function Bad([string]$what) { Write-Output "FAIL  $what"; $script:failed++ }
 
-function New-Rig([string[]]$uses) {
+function New-Rig([string[]]$uses, [DateTime]$end = (Get-Date).AddDays(1)) {
     $made = New-SelfSignedCertificate -Type Custom -Subject $Subject -KeyUsage DigitalSignature `
-        -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter (Get-Date).AddDays(1) `
+        -CertStoreLocation 'Cert:\CurrentUser\My' -NotAfter $end `
         -TextExtension @("2.5.29.37={text}$($uses -join ',')")
     # Read back from the store: PowerShell 7 may hand over a copy without a key.
     $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$($made.Thumbprint)"
@@ -145,9 +145,10 @@ function Set-OneByte([string]$folder, [int]$place) {
     }
 }
 
-# One row: `want` is the check's whole last line, `says` a line that must stand above it.
+# One row: `want` is the check's whole last line, `says` a line that must stand above it,
+# `never` the beginning of a line that must not be there.
 # -Captured: the caller takes the error stream too.
-function Row([string]$name, [string]$want, [string]$folder, [hashtable]$change, [string]$says, [switch]$Captured) {
+function Row([string]$name, [string]$want, [string]$folder, [hashtable]$change, [string]$says, [string]$never, [switch]$Captured) {
     $given = @{ Folder = $folder; Mode = 'test'; Subject = $Subject; ProfileNumber = $Ours; Unsigned = $unsigned; SignTool = $SignTool }
     foreach ($key in $change.Keys) { $given[$key] = $change[$key] }
     $wantExit = if ($want -ceq 'FAULTS: none') { 0 } else { 1 }
@@ -159,8 +160,9 @@ function Row([string]$name, [string]$want, [string]$folder, [hashtable]$change, 
         $code = -1
     }
     $said = -not $says -or $out -ccontains $says
-    if ($out[-1] -ceq $want -and $code -eq $wantExit -and $said) { Write-Output "PASS  $name ($want)"; return }
-    Bad "$name`: want '$want', exit $wantExit; got '$($out[-1])', exit $code$(if (-not $said) { ", without '$says'" })"
+    $silent = -not $never -or @($out | Where-Object { ([string]$_).StartsWith($never, [StringComparison]::Ordinal) }).Count -eq 0
+    if ($out[-1] -ceq $want -and $code -eq $wantExit -and $said -and $silent) { Write-Output "PASS  $name ($want)"; return }
+    Bad "$name`: want '$want', exit $wantExit; got '$($out[-1])', exit $code$(if (-not $said) { ", without '$says'" })$(if (-not $silent) { ", with '$never'" })"
     $out | ForEach-Object { Write-Output "      $_" }
 }
 
@@ -184,6 +186,12 @@ try {
     $ourCertificate = New-Rig @($CodeSigning, $General, $Lifetime, $Ours)
     $generalOnly = New-Rig @($CodeSigning, $General)
     $theirCertificate = New-Rig @($CodeSigning, $General, $Theirs)
+    # Windows does not sign with a certificate that has ended. So this one signs at
+    # once, and its row waits for the end.
+    $shortCertificate = New-Rig @($CodeSigning, $General, $Lifetime, $Ours) (Get-Date).AddSeconds(20)
+    $endedProgram = Join-Path $work 'ended.exe'
+    Copy-Item -LiteralPath $plain -Destination $endedProgram
+    $null = Set-AuthenticodeSignature -LiteralPath $endedProgram -Certificate $shortCertificate -HashAlgorithm SHA256
 
     # A root, an authority under it, and our certificate under that. Only the last
     # one's key is saved, under a name that the clean-up knows before it exists.
@@ -200,6 +208,14 @@ try {
     $public = [Security.Cryptography.X509Certificates.X509ContentType]::Cert
     [IO.File]::WriteAllBytes((Join-Path $work 'root.cer'), $root.Export($public))
     [IO.File]::WriteAllBytes((Join-Path $work 'authority.cer'), $authority.Export($public))
+    # A root that stands above nothing here.
+    $strangerRoot = New-Link "CN=$marker-stranger" (New-Object Security.Cryptography.RSACng 2048) $null $null 6
+    [IO.File]::WriteAllBytes((Join-Path $work 'stranger.cer'), $strangerRoot.Export($public))
+    $rootFile = Join-Path $work 'root.cer'
+    $rootHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $rootFile).Hash
+    $strangerFile = Join-Path $work 'stranger.cer'
+    $strangerHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $strangerFile).Hash
+    $authorityHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $work 'authority.cer')).Hash
     $store = New-Object Security.Cryptography.X509Certificates.X509Store -ArgumentList 'My', 'CurrentUser'
     $store.Open('ReadWrite')
     try { $store.Add($chainCertificate) } finally { $store.Close() }
@@ -212,6 +228,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "signing with a chain ended with $LASTEXITCODE`: $said" }
 
     $unsignedSet = New-Set 'unsigned' $plain
+    $endedSet = New-Set 'ended' $endedProgram
     $signedSet = New-Set 'signed' $plain; Set-Signed $signedSet $ourCertificate
     $generalSet = New-Set 'general' $plain; Set-Signed $generalSet $generalOnly
     $theirSet = New-Set 'theirs' $plain; Set-Signed $theirSet $theirCertificate
@@ -300,13 +317,24 @@ try {
     Row 'a chain of ours, whole in the file' 'FAULTS: timestamp' $wholeSet @{}
     Row 'a chain of ours, its root not in the file' 'FAULTS: trust, timestamp' $noRootSet @{} `
         "FAULT trust: proxd.exe: no way up to a root: the root, or a certificate below it, is not in the file, and Windows does not find it"
+    Row 'its root not in the file, but given' 'FAULTS: timestamp' $noRootSet @{ TestRoot = $rootFile; TestRootSha256 = $rootHash } `
+        "  ends at:   CN=$marker-root, sha256 $rootHash"
+    Row 'its root not in the file, and another one given' 'FAULTS: trust, timestamp' $noRootSet @{ TestRoot = $strangerFile; TestRootSha256 = $strangerHash } `
+        "  ends at:   CN=$marker-authority, sha256 $authorityHash"
+    Row 'a given root that is not the file meant' 'FAULTS: stopped' $noRootSet @{ TestRoot = $strangerFile; TestRootSha256 = $rootHash } `
+        "STOPPED: -TestRoot is another file: sha256 $strangerHash"
+    Row 'a given root without its hash' 'FAULTS: stopped' $noRootSet @{ TestRoot = $rootFile } `
+        'STOPPED: -TestRoot and -TestRootSha256 are given together'
+    Row 'a given root, to be shipped' 'FAULTS: stopped' $noRootSet @{ Mode = 'ship'; TestRoot = $rootFile; TestRootSha256 = $rootHash } `
+        'STOPPED: -TestRoot is for -Mode test only'
     # Two things are wrong here, and the missing root must not hide the other.
     Row 'a chain without its root, changed after signing' 'FAULTS: signature, trust, timestamp' $changedNoRootSet @{} `
         "FAULT trust: proxd.exe: the unknown root must be the only reason against a test certificate; found: signtool exit 1, status HashMismatch, chain PartialChain"
-    Row 'a chain of ours, whole in the file, to be shipped' 'FAULTS: trust, timestamp' $wholeSet @{ Mode = 'ship' }
+    # The chain is read for a test only: an error there must not end the check of a good release.
+    Row 'a chain of ours, whole in the file, to be shipped' 'FAULTS: trust, timestamp' $wholeSet @{ Mode = 'ship' } -never '  chain:'
     # .NET has a current folder of its own, and Set-Location does not move it.
     Push-Location -LiteralPath $work
-    Row 'a folder named from the current one' 'FAULTS: timestamp' (Split-Path -Leaf $signedSet) @{}
+    Row 'a folder and a root named from the current one' 'FAULTS: timestamp' (Split-Path -Leaf $signedSet) @{ TestRoot = 'root.cer'; TestRootSha256 = $rootHash }
     Pop-Location
     # PowerShell 7 only; Windows PowerShell does not know the setting.
     $PSNativeCommandUseErrorActionPreference = $true
@@ -362,6 +390,10 @@ try {
     # Here only Windows' own status can refuse the first, and only signtool's exit code the second.
     Row 'to be shipped, and signtool finds it good' 'FAULTS: trust, timestamp' $signedSet @{ Mode = 'ship'; SignTool = $saysGood }
     Row 'as a test, and signtool finds it good' 'FAULTS: trust, timestamp' $signedSet @{ SignTool = $saysGood }
+    # The one row with a second flag on the chain: the unknown root must be the only one.
+    $wait = ($shortCertificate.NotAfter - (Get-Date)).TotalSeconds + 2
+    if ($wait -gt 0) { Start-Sleep -Seconds ([int][Math]::Ceiling($wait)) }
+    Row 'our certificate, ended since' 'FAULTS: trust, timestamp' $endedSet @{}
     # Without this one a check that refuses everything would pass the table.
     Row 'GREEN: Microsoft''s programs, name and number' 'FAULTS: none' $microsoftSet @{
         Mode = 'ship'; Unsigned = $other; Subject = $microsoft.Subject; ProfileNumber = $microsoftNumber
