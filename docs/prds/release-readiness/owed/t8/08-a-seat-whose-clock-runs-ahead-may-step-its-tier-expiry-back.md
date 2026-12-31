@@ -1,15 +1,18 @@
 # owed/release-readiness/t8/08 — a seat whose clock runs ahead may step its relay tier expiry back at each refresh
 
-> **Status:** Owed
+> **Status:** Accepted
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
-> **Blocking:** Pending: the operator's, after a trace of the refresh scheduling (arbiter ruling
-> rr-r6-w3-gaps-1, 2026-11-15).
+> **Blocking:** None. It was pending, until the refresh scheduling was traced (rr-r6-w3-gaps-1).
 > **Filed:** 2026-11-15 — rr-docs-lane-e, from W3's sixth recorded gap (the house re-root,
 > 2026-11-13 and 14), on rr-r6-w3-gaps-1; number assigned by proxenos-cf
+> **Accepted:** this item, "The trace" (2026-12-30) — the operator's decision, 2026-12-30
+> (rr-operator-3649): the refresh timer counts elapsed time and never reads the seat's clock, and
+> the service sets the expiry; a seat's timer may run some seconds a day fast or slow, which moves
+> the hour of the refresh; each new voucher still gets its full term from the service's clock
 
-*Severity low is the filer's proposal; the severity is the operator's call, pending.*
+*Severity low is the filer's proposal.*
 
 ## What was seen
 
@@ -45,18 +48,31 @@ three files below are the same on main `09a8ab52`):
   does, the safe direction for display. The harmful case is more likely a seat whose clock runs
   behind, holding a voucher it believes valid that the relay already rejects.
 
-## What is not known
+## The trace
 
-- Whether the refresh scheduling (the scheduled refresh, and the forced refresh at
-  `supervisor.rs:1273`, `:1962-1967`, located but not read) refreshes such a seat in time, or the
-  figures have another cause: nothing has traced it in the code.
-- Whether the step accumulates over refreshes or stays one offset behind.
+Read at main `3c967109`, 2026-12-30; nothing was run.
 
-## What is owed
-
-A trace of the refresh scheduling against the figures and the case above. Who owes it is
-unassigned: the coordinator assigns it. The Blocking line and any fix follow the trace (the
-operator's).
+- **The seat's clock is not in the schedule.** `refresh_task`
+  (`crates/proxenos-daemon/src/entitlement.rs`) fetches once at each start, if the seat uses a
+  managed relay, and then waits `refresh_secs`, or at most an hour after a service that it could
+  not reach, with `tokio::time::sleep`, which counts elapsed time (on macOS, and by reading on
+  Linux, only while the machine is awake, t13/88). On Windows that is the performance counter
+  (Rust 1.98.0, `library/std/src/sys/time/windows.rs:31`), "completely independent of the system
+  time and UTC" (Microsoft, "Acquiring high-resolution time stamps").
+- **A refresh out of turn** is set off by a relay's refusal (`force_entitlement_refresh`,
+  `crates/proxenos-mesh/src/supervisor.rs`), not by the time. So a seat whose clock runs steadily
+  behind is refreshed like any other. A clock that is set back can hold a forced refresh up
+  (t13/88).
+- **The six seconds** on both days are two clocks read side by side: the log line carries the seat's
+  time, the voucher the service's. A steady offset moves nothing. This replaces W3's reading and
+  the benign reading above.
+- **The day less five seconds** fits a timer that runs about 58 millionths fast.
+  Microsoft's page names 30 to 50 as typical for such a crystal and up to 500 as rare. That this was
+  the cause on that seat is not shown. The Windows seat of the test mesh moved by a day and one
+  second (`reroot-runbook.md` §15).
+- **It does not add up to a loss.** The hour of the refresh moves by some seconds a day; each voucher
+  is issued anew for its full term: 7 days, or less where the paid period and its 48 hours of
+  grace end earlier.
 
 ## Related
 

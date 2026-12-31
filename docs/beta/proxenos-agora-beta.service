@@ -3,8 +3,8 @@
 # A template for /etc/systemd/system/proxenos-agora-beta.service on the beta
 # relay host, installed by docs/beta/operator-runbook.md Part B. Diff it against
 # production's `systemctl cat proxenos-agora` before installing;
-# the two units should differ only in the names below, the restart delay and
-# what production carries as drop-ins.
+# the two units should differ only in the names below, the restart delay, what
+# production carries as drop-ins and, until production has it, the memory pool.
 
 [Unit]
 Description=Proxenos agora-beta: the beta ring's relay + coordinator
@@ -26,6 +26,8 @@ RestartSec=5
 # share of the box's memory, for a box that runs one relay.
 MemoryMax=50%
 MemorySwapMax=0
+# One pool for the program's memory.
+Environment=MALLOC_ARENA_MAX=1
 Environment=RUST_LOG=info
 
 # ACME TLS-ALPN-01 binds :443 as a non-root user.

@@ -7,17 +7,17 @@
 # normal PR). Run from the repo root.
 #
 # Why a script and not the run summary's text: the fix job
-# (frontend-autofix) runs freshly resolved npm code, which can append its own
-# "ready to commit" section to the run's summary and upload artifacts. So
-# nothing here comes from the summary. It trusts only what that job cannot
-# forge:
+# (frontend-autofix) handles freshly resolved npm packages. It is made to run
+# none of their code, but if some ran, it could append its own "ready to
+# commit" section to the run's summary and upload artifacts. So nothing here
+# comes from the summary. It trusts only what that job cannot forge:
 #   - the job named frontend-autofix-verify concluded `success`;
 #   - that job's OWN log (fetched by its job id) holds exactly one
 #     `VERIFIED-SHA256 <hex>` line;
 #   - the run lists exactly one artifact named `bun-autofix-verified`, and
 #     it hashes to that line. The hash is what holds: an artifact name is
-#     not unique in a run (measured, below), and a second one may be the fix
-#     job's npm code at work, or come from a re-run of the verify job, so a
+#     not unique in a run (measured, below), and a second one may be npm code
+#     at work in the fix job, or come from a re-run of the verify job, so a
 #     run that lists any count but one is refused before the download.
 # Exit 0 only after the copy; any other outcome changes nothing.
 #

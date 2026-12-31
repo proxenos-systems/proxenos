@@ -10,7 +10,8 @@
 > under heavy load, which then asks for the PIN (fail-closed; nothing unlocks); the other two
 > failures are load-only on the evidence so far. Three more tests failed on 2026-12-15 at a load
 > where a re-run passed; their cause is not established. Not yet put to the operator:
-> rr-heavy-lock-2 puts this line to them together with owed t8/08's.
+> rr-heavy-lock-2 puts this line to them; owed t8/08's, which was to go with it, they decided on
+> 2026-12-30 (rr-operator-3649).
 > **Filed:** 2026-11-16 — rr-docs-lane-f, from the relay-door builder's gate runs of 2026-11-15
 > and the arbiter's rulings rr-heavy-lock-1 and rr-heavy-lock-2; number assigned by proxenos-cf
 

@@ -15,7 +15,8 @@
 //! the service); steady-state freshness is THIS half's job: publish,
 //! push-notify, member polls, and bidirectional reconciliation bound the
 //! update window to ~one poll interval (the stated ZDR freshness
-//! limitation). There is deliberately no periodic file re-read.
+//! limitation), and to about 75 seconds more for a list that was refused for
+//! some minutes before. There is deliberately no periodic file re-read.
 //!
 //! **Zero-Data-Retention**: nothing here has a persistence API. The store is
 //! process RAM; restart ⇒ deny-all until the deploy channel re-feeds it,

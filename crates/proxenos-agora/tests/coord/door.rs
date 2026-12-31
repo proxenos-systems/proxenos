@@ -928,17 +928,20 @@ async fn a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is() {
     rig.stop().await;
 }
 
-/// The transport's count of handshakes leaves a seat's own by relay out: a
-/// seat that reaches the coordinator through the relay (by id and relay URL,
-/// no direct hint) is not counted, and a direct dial to the same endpoint is.
+/// The transport tells once of a seat's handshake through the relay (by id and
+/// relay URL, no direct hint), with the seat's own key, and once of a direct dial's
+/// to the same endpoint that the hook refuses, without a key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_relayed_coordinator_handshake_is_not_counted_as_a_direct_one() {
+async fn a_coordinator_handshake_is_told_once_by_relay_and_directly() {
     let mut rig = Rig::start().await;
     let relayed = Posture {
         relay: true,
         discovery: false,
     };
     let coord = rig.coordinator(relayed).await;
+    let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tells = told.clone();
+    coord.tell_ended_handshakes(move |proven| tells.lock().unwrap().push(proven));
     let member = rig.seat(MEMBER_SEED, SeatHook::Any, relayed).await;
     let held = tokio::time::timeout(
         PATIENCE,
@@ -951,12 +954,12 @@ async fn a_relayed_coordinator_handshake_is_not_counted_as_a_direct_one() {
     // path inside the connection, not a new handshake.
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(
-        coord.handshakes_counted(),
-        0,
-        "a relayed handshake was counted as a direct one (path now {:?})",
+        *told.lock().unwrap(),
+        [Some(id(MEMBER_SEED))],
+        "a relayed handshake (path now {:?})",
         held.path().path_kind
     );
-    // The direct control: the same coordinator, dialed by address.
+    // The same coordinator, dialed by address by one that is no member.
     let direct = rig
         .seat(JOINER_SEED, SeatHook::Any, Posture::default())
         .await;
@@ -969,15 +972,16 @@ async fn a_relayed_coordinator_handshake_is_not_counted_as_a_direct_one() {
         ),
     )
     .await;
-    let counted = tokio::time::timeout(PATIENCE, async {
-        while coord.handshakes_counted() == 0 {
+    let _ = tokio::time::timeout(PATIENCE, async {
+        while told.lock().unwrap().len() < 2 {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
     .await;
-    assert!(
-        counted.is_ok(),
-        "the direct dial's handshake was not counted (the control)"
+    assert_eq!(
+        *told.lock().unwrap(),
+        [Some(id(MEMBER_SEED)), None],
+        "the direct dial, which the hook refuses"
     );
     drop(held);
     rig.stop().await;

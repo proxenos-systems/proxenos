@@ -4,9 +4,10 @@ This runbook stands up the BETA ring and takes it down again. It is for the
 operator, who runs every step. Each step is written as `!` lines to copy, in
 order, and each says how to undo it. W2 (2026-11-10 and 11) ran Parts A and
 B as they stood then; "As run in W2" below says what differed. Both have
-changed since, the last time on 2026-12-26, when Part A was rewritten for its
-own host; no whole run of either in today's form is recorded. Part A's A10,
-Part C and Part E have not been run, and no whole run of Part D is recorded.
+changed since: Part A was rewritten for its own host on 2026-12-26 and changed
+last on 2026-12-31 (A7), Part B changed last on 2026-12-31 (B6); no whole run
+of either in today's form is recorded. Part A's A10, Part C and Part E have not
+been run, and no whole run of Part D is recorded.
 
 A ring is `{issuer keypair, entitlementd, relay set, app build}`
 ([`future/0057`](../future/0057-entitlement-deployment-rings.md)). The beta
@@ -672,6 +673,8 @@ dead time service agora would never start.
 
 The diff should show only names, paths, the restart delay, and what
 production carries as drop-ins: the time-sync target and the memory limit.
+Until production's unit has it too, it also shows `MALLOC_ARENA_MAX=1`, which
+gives the program one pool for its memory.
 Expect all of these:
 - `agora coordinator up`, with agora-beta's endpoint id (B3) as its
   `coordinator_id`. No other line shows which key the relay runs on;
@@ -699,6 +702,19 @@ the coordinator's endpoint keeps for past arrivals, which each replacement
 frees for new ones; the size that the system shows for the process need not
 fall when that happens, and can go on growing until a restart
 (`crates/proxenos-agora/README.md`).
+
+Look at the relay's memory after the first start with this unit, after the
+first few replacements, and then about once a month:
+
+```
+! ssh root@<beta relay IP> 'systemctl show proxenos-agora-beta -p NRestarts -p MemoryCurrent -p MemoryMax; grep "^file " /sys/fs/cgroup/system.slice/proxenos-agora-beta.service/memory.stat'
+```
+
+`MemoryCurrent` is everything that counts toward the limit; `file` in it is
+the system's cache, which goes when memory is short. Stop and look for the
+cause if `NRestarts` has grown since the last look, or if `MemoryCurrent`
+without `file` is more than half of `MemoryMax`. The journal goes back about
+8 days and may still say why it restarted.
 
 Then, from the Mac:
 

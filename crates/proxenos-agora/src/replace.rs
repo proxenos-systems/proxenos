@@ -17,13 +17,14 @@
 //! An endpoint that closes by itself is replaced the same way, whatever the
 //! count says, and at most once in [`Policy::own_close_gap`].
 //!
-//! When it is due: after a count of arrivals, and at most once per gap. The count is
-//! the relay connections that were open at the last replacement, the relay
-//! connections the gate has admitted since, and the handshakes that ended by
-//! themselves on the current endpoint: every direct one, and one by relay
-//! unless it completed under its relay connection's own key. The first two
-//! come from the gate ([`crate::arrivals::Arrivals`]), the third from the
-//! transport.
+//! When it is due: after a count of arrivals, and at most once per gap. What
+//! arrives is the relay connections that were open at the last replacement, the
+//! relay connections the gate has admitted since, and the handshakes that ended
+//! by themselves on the current endpoint. The first two come from the gate, the
+//! third from the transport, each with the key it finished under, if it finished.
+//! Under a proven key the first counts one and each further one a 64th; one that
+//! did not finish, because it was refused or failed, counts one each time
+//! ([`crate::arrivals::Count`]).
 //!
 //! The wait for the old endpoint to be out reads the gate of this box's own
 //! relay, so it sees only that relay.
@@ -207,9 +208,6 @@ async fn serve_and_replace<B, F, S, T>(
 {
     let arrivals = gate.arrivals();
     let mut transport = first;
-    // Admitted relay connections that had ended when the current endpoint
-    // was bound: every other admitted one can reach it.
-    let mut ended_at_bind = 0u64;
     // The coordinator's own admissions counted before the current endpoint's
     // bind was tried: a later one is this endpoint's, or that of an old one
     // that the relay still held then.
@@ -217,6 +215,11 @@ async fn serve_and_replace<B, F, S, T>(
     let mut bound_at = Instant::now();
     loop {
         let counted = transport.transport().clone();
+        // Before anything accepts on this endpoint, so none is missed.
+        let told = gate.clone();
+        counted.tell_ended_handshakes(move |proven| {
+            told.arrivals().count().handshake_ended(proven);
+        });
         let serving = shutdown.child_token();
         // In a task of its own, so that a panic there is an end like any other.
         let mut served = AbortOnDropHandle::new(tokio::spawn(serve(transport, serving.clone())));
@@ -239,10 +242,7 @@ async fn serve_and_replace<B, F, S, T>(
                 _ = &mut served => break true,
                 () = &mut on_relay, if !on_relay_ended => on_relay_ended = true,
                 _ = check.tick() => {
-                    let count = arrivals
-                        .admitted()
-                        .saturating_sub(ended_at_bind)
-                        .saturating_add(counted.handshakes_counted());
+                    let count = arrivals.count().arrivals();
                     match due(count, bound_at.elapsed(), &policy) {
                         Due::Yes => break false,
                         Due::Waits if !said_it_waits => {
@@ -299,12 +299,12 @@ async fn serve_and_replace<B, F, S, T>(
         let mut pause = BIND_RETRY_PAUSE_FIRST;
         let mut failed = 0u64;
         transport = loop {
-            // Both read before each try, not after it. A connection that has
+            // Both before each try, not after it. A connection that has
             // ended by now cannot reach the endpoint this try binds, also one
             // that came and went while earlier tries failed; and the new
             // endpoint's own connection can be admitted before its bind
             // returns.
-            let ended = arrivals.ended();
+            arrivals.count().start_anew();
             let own_before = arrivals.own_coordinator_admitted();
             let tried = tokio::select! {
                 biased;
@@ -313,7 +313,6 @@ async fn serve_and_replace<B, F, S, T>(
             };
             match tried {
                 Ok(transport) => {
-                    ended_at_bind = ended;
                     own_before_bind = own_before;
                     break transport;
                 }
@@ -553,19 +552,19 @@ mod tests {
         ] {
             let arrivals = Arrivals::default();
             let (first, second) = (a_connection(own), a_connection(own));
-            arrivals.admitted_one(first, true);
+            arrivals.admitted_one(*own.as_bytes(), first, true);
             let start = Instant::now();
             let relay = async {
                 if let Some(ends) = ends {
                     tokio::time::sleep_until(start + at(ends)).await;
-                    arrivals.ended_one(first);
+                    arrivals.ended_one(*own.as_bytes(), first);
                 }
                 if let Some((back, ends)) = comes_back {
                     tokio::time::sleep_until(start + at(back)).await;
-                    arrivals.admitted_one(second, true);
+                    arrivals.admitted_one(*own.as_bytes(), second, true);
                     if let Some(ends) = ends {
                         tokio::time::sleep_until(start + at(ends)).await;
-                        arrivals.ended_one(second);
+                        arrivals.ended_one(*own.as_bytes(), second);
                     }
                 }
                 std::future::pending::<()>().await

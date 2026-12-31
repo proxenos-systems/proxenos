@@ -11,7 +11,10 @@ t8/11, closed for that case). A direct dial carries no endpoint id before the ha
 still goes to the handshake and meets the admission hook in iroh's `after_handshake`, after iroh
 has registered the connection and queued the seat's address candidates on it
 (crates/proxenos-ipc/src/transport.rs, `early_admission`; iroh 1.5.0
-src/endpoint/connection.rs:346-361). A refused direct dialer can receive them first.
+src/endpoint/connection.rs:346-361). A refused direct dialer can receive them first. By reading
+iroh and noq-proto 1.7.0 (2026-12-28, not run), the library also answers a peer's request for path
+probes in that time, so a direct dialer that the seat then refuses may be able to start some (owed
+t9/186).
 
 To do it, the dialer needs a working address and port of the seat, and nothing else of the seat's:
 the protocol names a seat serves are constants of the software

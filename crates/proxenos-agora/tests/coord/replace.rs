@@ -8,8 +8,8 @@
 //!
 //! Every test counts its arrivals in its comments. The coordinator's own
 //! relay connection is one of them, and so is each one that follows it after
-//! a replacement. A seat that is served and the logins that only arrive are
-//! under different keys: the relay delivers to a key's newest connection.
+//! a replacement. The logins that only arrive are each another machine's, since
+//! only the first of a machine counts whole.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,13 +22,14 @@ use iroh_relay::protos::relay::{ClientToRelayMsg, Datagrams, RelayToClientMsg};
 use iroh_relay::server::{Access, AccessControl as _, ClientRequest};
 use iroh_relay::tls::CaTlsConfig;
 use proxenos_agora::access::MeshAccessControl;
+use proxenos_agora::arrivals::PARTS;
 use proxenos_agora::events::EventLog;
 use proxenos_agora::replace::{self, OnOwnRelay, Policy};
 use proxenos_agora::slots::SlotRegistry;
 use proxenos_agora::store::InstallOutcome;
 use proxenos_ipc::{IrohTransport, MembershipView, MeshError, RegistrationExemption, SourceCap};
 use proxenos_mesh::{COORD_ALPN, MeshStartError};
-use proxenos_mesh_cert::VerifierPolicy;
+use proxenos_mesh_cert::{MeshRoot, VerifierPolicy};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -217,12 +218,19 @@ async fn comes(done: impl Fn() -> bool) -> bool {
     .is_ok()
 }
 
-/// `count` relay connections under `seed`'s key that the gate admits and that
-/// stay open until dropped. None of them dials the coordinator.
-async fn arrive(rig: &Rig, seed: u8, count: usize) -> Vec<Login> {
+/// The relay connections of `count` machines, each of a mesh of its own, that the
+/// gate admits and that stay open until dropped. None of them dials the coordinator.
+/// Each mesh has its list: while one has none, the coordinator lets everybody in.
+async fn arrive(rig: &Rig, count: u8) -> Vec<Login> {
     let mut logins = Vec::new();
-    for _ in 0..count {
-        logins.push(Login::open(&rig.url, seed, &rig.token).await);
+    for seed in (0x31..).take(count.into()) {
+        let root = MeshRoot::generate();
+        let list = snapshot_bytes(&root, 1, &[(id(seed), MEMBER_DEV)], &[]);
+        let now = proxenos_agora::boot::now_unix();
+        let _ = rig
+            .registry
+            .seed_boot_slot(&root.root_public_sec1(), &list, now);
+        logins.push(Login::open(&rig.url, seed, &token_for(&root)).await);
     }
     logins
 }
@@ -235,7 +243,8 @@ async fn dial_directly(served: &Replacing, count: u64) {
         .seat(0x77, SeatHook::Any, Posture::default())
         .await;
     let endpoint = served.current();
-    let before = endpoint.handshakes_counted();
+    let parts = || served.rig.gate.arrivals().count().parts();
+    let before = parts();
     for _ in 0..count {
         let _ = tokio::time::timeout(
             PATIENCE,
@@ -243,8 +252,9 @@ async fn dial_directly(served: &Replacing, count: u64) {
         )
         .await;
     }
+    // They can bring the replacement at once, and the count begins anew.
     until("rig: the direct handshakes ended", || {
-        endpoint.handshakes_counted() - before >= count
+        endpoint.is_closed() || parts().saturating_sub(before) >= count * PARTS
     })
     .await;
 }
@@ -497,8 +507,8 @@ async fn the_coordinator_is_replaced_at_the_count_and_serves_its_member_again() 
     served.past_the_first_gap(&QUICK).await;
     assert_eq!(served.binds(), 1, "replaced below the count");
 
-    // 3 and 4: the other member's.
-    let _arrived = arrive(rig, MEMBER_SEED, 2).await;
+    // 3 and 4: two machines of other meshes.
+    let _arrived = arrive(rig, 2).await;
     assert!(served.has_bound(2).await, "not replaced at the count");
     assert!(
         served_by_relay(rig, &joiner, 2).await,
@@ -507,11 +517,10 @@ async fn the_coordinator_is_replaced_at_the_count_and_serves_its_member_again() 
     served.stop().await;
 }
 
-/// A member that dials the coordinator by relay is one arrival: its relay
-/// connection, which the gate admits. Its handshake comes by the relay and is
-/// not counted again, and nothing is counted late. Shown for an endpoint
-/// that finishes the handshake and closes, then for a seat that fetches its
-/// list and stays.
+/// A member that dials the coordinator by relay is one arrival, its relay
+/// connection, which the gate admits, and a 64th for each dial. Nothing is counted
+/// late. Shown for an endpoint that finishes the handshake and closes, then for a
+/// seat that fetches its list and stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_member_that_dials_by_relay_is_one_arrival() {
     const OUT_OF_REACH: Policy = Policy {
@@ -527,13 +536,10 @@ async fn a_member_that_dials_by_relay_is_one_arrival() {
     let rig = &served.rig;
     install(rig, &rig.snap2());
     let arrivals = rig.gate.arrivals();
-    // Admitted, ended, and the handshakes counted beside them.
+    // Admitted, ended, and what they and the dials count.
     let counts = || {
-        (
-            arrivals.admitted(),
-            arrivals.ended(),
-            served.current().handshakes_counted(),
-        )
+        let parts = arrivals.count().parts();
+        (arrivals.admitted(), arrivals.ended(), parts)
     };
 
     // 1: the coordinator's own connection. 2: the member's.
@@ -549,13 +555,13 @@ async fn a_member_that_dials_by_relay_is_one_arrival() {
     );
     assert_eq!(
         counts(),
-        (2, 1, 0),
+        (2, 1, 2 * PARTS + 1),
         "a member that finished a handshake by relay"
     );
     tokio::time::sleep(LATER).await;
     assert_eq!(
         counts(),
-        (2, 1, 0),
+        (2, 1, 2 * PARTS + 1),
         "some seconds after the member has gone"
     );
 
@@ -566,9 +572,66 @@ async fn a_member_that_dials_by_relay_is_one_arrival() {
         Ok(2),
         "rig: the coordinator serves the seat"
     );
-    assert_eq!(counts(), (3, 1, 0), "a seat that fetched by relay");
+    let fetched = (3, 1, 3 * PARTS + 2);
+    assert_eq!(counts(), fetched, "a seat that fetched by relay");
     tokio::time::sleep(LATER).await;
-    assert_eq!(counts(), (3, 1, 0), "some seconds into the seat's life");
+    assert_eq!(counts(), fetched, "some seconds into the seat's life");
+    served.stop().await;
+}
+
+/// A machine that comes again and again counts one arrival for 64 returns: with the
+/// coordinator's own and the machine's first, a count of three is reached at its
+/// 64th return and not before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_that_comes_again_counts_a_64th_each_time() {
+    const THREE: Policy = Policy {
+        after_arrivals: 3,
+        ..QUICK
+    };
+    // 1: the coordinator's own. 2: the member's first.
+    let served = Replacing::start(THREE).await;
+    let rig = &served.rig;
+    let arrivals = rig.gate.arrivals();
+    for n in 1..=64 {
+        drop(Login::open(&rig.url, MEMBER_SEED, &rig.token).await);
+        until("rig: the relay reported the end", || arrivals.ended() >= n).await;
+    }
+    assert_eq!(arrivals.count().parts(), 2 * PARTS + 63);
+    served.past_the_first_gap(&THREE).await;
+    assert_eq!(served.binds(), 1, "replaced below the count");
+    // 3: the 64th return.
+    drop(Login::open(&rig.url, MEMBER_SEED, &rig.token).await);
+    assert!(served.has_bound(2).await, "not replaced at the count");
+    served.stop().await;
+}
+
+/// A dial by relay that finishes under another key than its relay connection's
+/// counts for the key that finished: one arrival at first, then a 64th each time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dial_over_anothers_relay_connection_counts_for_the_key_that_finished() {
+    let served = Replacing::start(never_due(Duration::from_secs(1))).await;
+    let rig = &served.rig;
+    install(rig, &rig.snap2());
+    // 1: the coordinator's own. 2: the member's.
+    let carrier = Carrier::start(rig, MEMBER_SEED, &rig.token).await;
+    let arrivals = rig.gate.arrivals();
+    assert_eq!(arrivals.count().parts(), 2 * PARTS);
+    let at = iroh::EndpointAddr::new(secret(COORD_SEED).public()).with_ip_addr(carrier.at);
+    // 3: the joiner's, by the member's relay connection.
+    for parts in [3 * PARTS, 3 * PARTS + 1, 3 * PARTS + 2] {
+        let joiner = direct_dialer(secret(JOINER_SEED)).await;
+        let conn = tokio::time::timeout(PATIENCE, joiner.connect(at.clone(), COORD_ALPN))
+            .await
+            .expect("rig: the dial ends")
+            .expect("rig: the joiner is let in");
+        assert!(
+            comes(|| arrivals.count().parts() == parts).await,
+            "{} and not {parts}",
+            arrivals.count().parts()
+        );
+        conn.close(0u32.into(), b"");
+        joiner.close().await;
+    }
     served.stop().await;
 }
 
@@ -579,7 +642,7 @@ async fn a_member_that_dials_by_relay_is_one_arrival() {
 async fn relay_arrivals_and_direct_handshakes_are_counted_together() {
     // 1: the coordinator's own connection. 2: one relay arrival.
     let served = Replacing::start(QUICK).await;
-    let _arrived = arrive(&served.rig, MEMBER_SEED, 1).await;
+    let _arrived = arrive(&served.rig, 1).await;
     served.past_the_first_gap(&QUICK).await;
     assert_eq!(served.binds(), 1, "replaced below the count");
     // 3 and 4: two direct handshakes.
@@ -637,7 +700,7 @@ async fn connections_open_at_a_replacement_count_for_the_next_one() {
     let _guard = captured.install();
     // 1: the coordinator's own. 2 to 4: three that stay open.
     let served = Replacing::start(SPACED).await;
-    let _open = arrive(&served.rig, MEMBER_SEED, 3).await;
+    let _open = arrive(&served.rig, 3).await;
     assert!(served.has_bound(2).await, "not replaced at the count");
     // The old endpoint's own connection has ended (one less), the new
     // endpoint's has come (one more): four.
@@ -662,7 +725,7 @@ async fn connections_open_at_a_replacement_count_for_the_next_one() {
 async fn a_connection_that_ended_before_a_replacement_does_not_count_after_it() {
     // 1: the coordinator's own. 2 to 4: three, of which one ends at once.
     let served = Replacing::start(QUICK).await;
-    let mut open = arrive(&served.rig, MEMBER_SEED, 3).await;
+    let mut open = arrive(&served.rig, 3).await;
     drop(open.pop());
     let arrivals = served.rig.gate.arrivals();
     until("rig: the relay reported the end", || arrivals.ended() >= 1).await;
@@ -682,7 +745,7 @@ async fn a_replacement_takes_the_old_endpoint_out_of_the_relay_first() {
     let coordinator = secret(COORD_SEED).public();
     // 1: the coordinator's own. 2 and 3: two that stay open.
     let served = Replacing::start(QUICK).await;
-    let _open = arrive(&served.rig, MEMBER_SEED, 2).await;
+    let _open = arrive(&served.rig, 2).await;
     // 4: the member's newest relay connection, the one the relay delivers
     // to. It sends a dial's first flight, which the coordinator answers.
     let flight = first_flights(1).await.remove(0);
@@ -732,13 +795,13 @@ async fn a_connection_whose_end_never_comes_holds_the_bind_for_two_waits_only() 
     let _guard = captured.install();
     // 1: the coordinator's own.
     let served = Replacing::start(QUICK).await;
-    // 2: one that the gate admitted and the relay does not know.
+    // One more under its key, that the gate admitted and the relay does not know.
     assert!(matches!(
         served.rig.gate.on_connect(&own_request()).await,
         Access::Allow
     ));
-    // 3 and 4.
-    let _arrived = arrive(&served.rig, MEMBER_SEED, 2).await;
+    // 2 to 4.
+    let _arrived = arrive(&served.rig, 3).await;
     let old = served.current();
     until("rig: the old endpoint closed", || old.is_closed()).await;
     let closed = Instant::now();
@@ -769,7 +832,7 @@ async fn a_stale_connection_of_the_coordinator_is_dropped_before_the_bind() {
     let _guard = captured.install();
     // 1: the coordinator's own.
     let served = Replacing::start(QUICK).await;
-    // 2: a second connection under its key, which no endpoint closes.
+    // A second connection under its key, which no endpoint closes.
     let (mut from_relay, _to_relay) = login(&served.rig.url, COORD_SEED, None)
         .await
         .expect("rig: the relay admits its coordinator's key")
@@ -779,8 +842,8 @@ async fn a_stale_connection_of_the_coordinator_is_dropped_before_the_bind() {
         arrivals.own_coordinator_open() >= 2
     })
     .await;
-    // 3 and 4.
-    let _arrived = arrive(&served.rig, MEMBER_SEED, 2).await;
+    // 2 to 4.
+    let _arrived = arrive(&served.rig, 3).await;
     assert!(served.has_bound(2).await, "no new endpoint was bound");
     let dropped = tokio::time::timeout(PATIENCE, async {
         while let Some(Ok(_)) = from_relay.next().await {}
@@ -808,7 +871,7 @@ async fn a_stale_connection_that_comes_back_is_not_taken_for_gone() {
     let _guard = captured.install();
     // 1: the coordinator's own.
     let served = Replacing::start(QUICK).await;
-    // 2: a second connection under its key.
+    // A second connection under its key.
     let url = served.rig.url.clone();
     let comes_back = tokio::spawn(async move {
         while let Some(client) = login(&url, COORD_SEED, None).await {
@@ -821,8 +884,8 @@ async fn a_stale_connection_that_comes_back_is_not_taken_for_gone() {
         arrivals.own_coordinator_open() >= 2
     })
     .await;
-    // 3 and 4.
-    let _arrived = arrive(&served.rig, MEMBER_SEED, 2).await;
+    // 2 to 4.
+    let _arrived = arrive(&served.rig, 3).await;
     assert!(
         comes(|| served.binds() >= 2).await,
         "no new endpoint was bound"
@@ -843,7 +906,7 @@ async fn connections_that_end_while_the_bind_fails_do_not_count_for_the_next_one
     // 1: the coordinator's own. 2 to 4.
     let served = Replacing::start(QUICK).await;
     served.failing.store(usize::MAX, Ordering::SeqCst);
-    let open = arrive(&served.rig, MEMBER_SEED, 3).await;
+    let open = arrive(&served.rig, 3).await;
     until("rig: a bind was tried and failed", || {
         served.tried.lock().expect("tried lock").len() >= 2
     })
@@ -918,7 +981,7 @@ async fn a_replacement_gives_back_the_places_per_source_address() {
     );
     second.close().await;
     // 3 and 4: two relay connections that dial nobody.
-    let open = arrive(&served.rig, MEMBER_SEED, 2).await;
+    let open = arrive(&served.rig, 2).await;
     assert!(served.has_bound(2).await, "not replaced at the count");
     // Gone, so that they do not bring the next replacement.
     drop(open);
@@ -935,10 +998,10 @@ async fn a_replacement_gives_back_the_places_per_source_address() {
 /// close and the new one's bind, holds at the new one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_revocation_while_no_endpoint_is_bound_holds_at_the_next_one() {
-    // 1: the coordinator's own. 2 to 4: the member's, let in by the gate.
+    // 1: the coordinator's own. 2 to 4.
     let served = Replacing::start(QUICK).await;
     served.failing.store(usize::MAX, Ordering::SeqCst);
-    let open = arrive(&served.rig, MEMBER_SEED, 3).await;
+    let open = arrive(&served.rig, 3).await;
     until("rig: a bind was tried and failed", || {
         served.tried.lock().expect("tried lock").len() >= 2
     })
@@ -1008,7 +1071,7 @@ async fn a_replacement_frees_every_handshake_place() {
     };
     // 1: the coordinator's own. 2 and 3: two that stay open.
     let served = Replacing::start(SLOW).await;
-    let _open = arrive(&served.rig, MEMBER_SEED, 2).await;
+    let _open = arrive(&served.rig, 2).await;
     // 4: the member's newest relay connection.
     let flights = first_flights(6).await;
     let mut login = Login::open(&served.rig.url, MEMBER_SEED, &served.rig.token).await;
@@ -1047,7 +1110,7 @@ async fn a_new_endpoint_that_does_not_bind_is_tried_again() {
     // 1: the coordinator's own. 2 to 4.
     let served = Replacing::start(QUICK).await;
     served.failing.store(2, Ordering::SeqCst);
-    let _arrived = arrive(&served.rig, MEMBER_SEED, 3).await;
+    let _arrived = arrive(&served.rig, 3).await;
     assert!(
         served.has_bound(2).await,
         "the bind was not tried until it bound"
@@ -1077,7 +1140,7 @@ async fn a_stop_ends_a_replacement_between_two_tries_of_its_bind() {
     // 1: the coordinator's own. 2 to 4.
     let served = Replacing::start(QUICK).await;
     served.failing.store(usize::MAX, Ordering::SeqCst);
-    let _arrived = arrive(&served.rig, MEMBER_SEED, 3).await;
+    let _arrived = arrive(&served.rig, 3).await;
     until("rig: the third try failed", || {
         journal_lines(&captured, "did not bind; trying again").len() >= 3
     })
@@ -1092,7 +1155,7 @@ async fn a_stop_ends_a_replacement_in_the_middle_of_its_bind() {
     // 1: the coordinator's own. 2 to 4.
     let served = Replacing::start(QUICK).await;
     served.hanging.store(true, Ordering::SeqCst);
-    let _arrived = arrive(&served.rig, MEMBER_SEED, 3).await;
+    let _arrived = arrive(&served.rig, 3).await;
     until("rig: the second bind was tried", || {
         served.tried.lock().expect("tried lock").len() >= 2
     })
@@ -1112,13 +1175,14 @@ async fn a_stop_ends_a_replacement_that_waits_for_the_old_endpoint() {
         old_endpoint_out: Duration::from_secs(120),
         on_own_relay: None,
     };
-    // 1: the coordinator's own. 2: one whose end never comes. 3 and 4.
+    // 1: the coordinator's own, and one more under its key whose end never comes.
+    // 2 to 4.
     let served = Replacing::start(PATIENT).await;
     assert!(matches!(
         served.rig.gate.on_connect(&own_request()).await,
         Access::Allow
     ));
-    let _arrived = arrive(&served.rig, MEMBER_SEED, 2).await;
+    let _arrived = arrive(&served.rig, 3).await;
     let old = served.current();
     until("rig: the old endpoint closed", || old.is_closed()).await;
     assert_eq!(served.binds(), 1, "rig: the replacement waits");
@@ -1291,7 +1355,7 @@ async fn a_replacement_bound_off_the_relay_is_said() {
     // 1: the coordinator's own, on the relay. 2 to 4.
     let served = Replacing::start(CHECKED).await;
     served.off_relay.store(true, Ordering::SeqCst);
-    let _arrived = arrive(&served.rig, MEMBER_SEED, 3).await;
+    let _arrived = arrive(&served.rig, 3).await;
     assert!(
         comes(|| served.binds() >= 2).await,
         "not replaced at the count"
@@ -1314,7 +1378,7 @@ async fn an_ordinary_replacement_writes_no_line_about_the_relay() {
     // 1: the coordinator's own. 2 to 4: three, of which one ends at once.
     let served = Replacing::start(CHECKED).await;
     served.settled.store(true, Ordering::SeqCst);
-    let mut open = arrive(&served.rig, MEMBER_SEED, 3).await;
+    let mut open = arrive(&served.rig, 3).await;
     drop(open.pop());
     let arrivals = served.rig.gate.arrivals();
     until("rig: the relay reported the end", || arrivals.ended() >= 1).await;
@@ -1446,7 +1510,7 @@ async fn a_stop_binds_no_new_endpoint_and_says_nothing_of_a_close() {
 async fn arrivals_before_an_endpoints_own_close_do_not_count_for_the_next_one() {
     // 1: the coordinator's own. 2 and 3: two that end.
     let served = Replacing::start(QUICK).await;
-    drop(arrive(&served.rig, MEMBER_SEED, 2).await);
+    drop(arrive(&served.rig, 2).await);
     let arrivals = served.rig.gate.arrivals();
     until("rig: the relay reported both ends", || {
         arrivals.ended() >= 2
@@ -1454,7 +1518,9 @@ async fn arrivals_before_an_endpoints_own_close_do_not_count_for_the_next_one() 
     .await;
     served.current().close().await;
     assert!(served.has_bound(2).await, "no new endpoint was bound");
-    // With the new endpoint's own connection they would be four.
+    // One more machine: with the three from before the close it would be the fourth.
+    // The coordinator's own connection comes again under its key, a 64th only.
+    let _fourth = Login::open(&served.rig.url, MEMBER_SEED, &served.rig.token).await;
     tokio::time::sleep(QUICK.min_gap + Duration::from_secs(3)).await;
     assert_eq!(served.binds(), 2, "the ended connections were counted");
     served.stop().await;

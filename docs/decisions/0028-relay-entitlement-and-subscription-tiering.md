@@ -980,8 +980,9 @@ rule does not change.
    This rule is about the door's own code. At the pinned version of the QUIC library two
    transport behaviours cannot be turned off: a peer that has completed the handshake can
    make the endpoint send path probes to addresses that peer names, and is told the
-   machine's interface addresses. [OPEN, both behaviours on every endpoint:
-   owed/release-readiness/t9/100.]
+   machine's interface addresses. [OPEN on the door:
+   owed/release-readiness/t9/100. Accepted on the other endpoints:
+   owed/release-readiness/t9/186.]
 6. **Two answers, one refusal.** "Installed" answers only a successful commit. "Already
    current" requires a coherent read of identical installed bytes and the current verified
    set naming the submitter, while the slot remains registered and filled; the same check

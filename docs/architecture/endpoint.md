@@ -328,9 +328,9 @@ scenario-table rows; counter balance is asserted via wiremock exit paths; the
 host listener is e2e'd in CI (it needs no guest).
 
 The channel transports are proven by the **live flagship suites** (the only
-honest test of guest plumbing — the 4.7 lesson), recorded 2026-06-12 on both
-backends: AVF (the flagship + the hosted-bound variant in one pass) and youki
-(against oMLX over LAN). Four live-found bugs, each fix + pinned test, are
+honest test of guest plumbing — the 4.7 lesson), recorded 2026-06-12 on
+macOS (AVF: the flagship + the hosted-bound variant in one pass) and in the Linux
+container sandbox, which has since been removed (youki: against oMLX over LAN). Four live-found bugs, each fix + pinned test, are
 recorded in the `ce4a492` commit body.
 
 ## What's deferred

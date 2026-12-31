@@ -465,15 +465,15 @@ impl AccessControl for MeshAccessControl {
                 .as_ref()
                 .is_some_and(|ent| ent.own_coordinator_id == id);
             self.arrivals
-                .admitted_one(request.connection_id(), own_coordinator);
+                .admitted_one(id, request.connection_id(), own_coordinator);
         }
         access
     }
 
     fn on_disconnect(&self, endpoint_id: EndpointId, connection_id: ConnectionId) {
         // Before any lookup or early return: every end passes here once.
-        self.arrivals.ended_one(connection_id);
         let id = *endpoint_id.as_bytes();
+        self.arrivals.ended_one(id, connection_id);
         if let Some(ent) = &self.entitlement {
             // Hosted: the registry owns live state (conn → slot attribution).
             let slot = ent.registry.remove_live(connection_id);
@@ -1142,11 +1142,17 @@ mod tests {
         );
         let arrivals = gate.arrivals();
         assert_eq!((arrivals.admitted(), arrivals.ended()), (3, 0));
+        assert_eq!(arrivals.count().arrivals(), 3);
+        arrivals.count().start_anew();
+        assert_eq!(arrivals.count().arrivals(), 3, "all three are open");
 
         for (id, request) in &admitted {
             gate.on_disconnect(EndpointId::from_bytes(id).unwrap(), request.connection_id());
         }
         assert_eq!((arrivals.admitted(), arrivals.ended()), (3, 3));
+        assert_eq!(arrivals.count().arrivals(), 3, "an end takes nothing off");
+        arrivals.count().start_anew();
+        assert_eq!(arrivals.count().parts(), 0, "none is open");
     }
 
     /// Hosted: a connection that is admitted and ends before the relay registers it

@@ -5,12 +5,12 @@
 > **Blocking:** **Gate RELEASE** via the free-tier track (T8) of the
 > release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
 > 2026-10-06; the operator ruled the free tier a public-release gate
-> 2026-10-05). The input to the free-relay-tier phase's PRD, which will be
-> generated in its own session (phase TBD), alongside or just before the phone
-> app (`future/0041` Track B), which the free tier mainly serves. Triggered by
-> ratification of the ADR 0028 amendment (proposed 2026-10-01). Nothing here is
-> built, and nothing here is normative: the decisions and the binding rules live
-> in the amendment.
+> 2026-10-05). The input to T8's plan,
+> [`t8-free-relay-tier.md`](../prds/release-readiness/t8-free-relay-tier.md). Of
+> its ten steps T8.1, T8.3, T8.4 and T8.5 have their records on `main`
+> (2026-12-28), T8.3 without the phone's choice of a shorter lifetime; the rest is
+> not built, but for one line of T8.9. Nothing here is normative: the decisions and
+> the binding rules live in the ADR 0028 amendment.
 > **Date:** 2026-10-02.
 > **Related:** [ADR 0028](../decisions/0028-relay-entitlement-and-subscription-tiering.md)
 > (the amendment: the operator's decisions and the binding rules);

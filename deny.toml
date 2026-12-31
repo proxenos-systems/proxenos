@@ -86,7 +86,8 @@ multiple-versions = "warn"   # informational, not a gate
 deny = [
     # The RUSTSEC-2026-0620 version guard (operator, 2026-12-15): 4.1.4 and
     # 5.1.0 have the fix. CI's PR check reads `bans`, not `advisories`, so
-    # without this only the daily check would report an affected version.
+    # without this, of our own checks, only the daily one and the one before a
+    # release would report an affected version.
     # Keep the name/version form: the `crate = "name@req"` form of this range
     # refused 5.0.0-rc.0 and let 5.0.0 pass (cargo-deny 0.19.8). The form below
     # was probed on 0.19.8 and 0.20.2, the version CI runs.
@@ -125,8 +126,9 @@ unknown-git = "deny"
 # stale entries surface on their own, but only when the check runs: a
 # disabled lane surfaces neither a new advisory nor a stale entry.
 #
-# A yanked release is upstream pulling a version, often for cause; "deny" is
-# free here (this section never gates a PR) and makes the lane loud on it.
+# A yanked release is upstream pulling a version, often for cause; "deny"
+# costs nothing on a PR (this section never gates one), makes the daily lane
+# loud on it and stops a release.
 yanked = "deny"
 # The default reports an unsound crate only when it is a direct dependency.
 unsound = "all"
