@@ -244,13 +244,18 @@ pub fn installed_members(snapshot_bytes: &[u8]) -> anyhow::Result<Installed> {
 }
 
 /// Resolve `--existing` selections against the installed set: every uuid
-/// must be the canonical form AND present in the installed snapshot —
-/// compose-side convenience mirrors of the phone's authoritative checks
-/// (canonical shape + membership in ITS baseline). Keys come verbatim from
-/// the installed cert; key rotation would supply fresh material here when
-/// that path is actually needed.
+/// must be the canonical form, NOT on the snapshot's revocation list, AND
+/// present in the installed snapshot. All three are compose-side
+/// convenience. Shape and presence mirror the phone's authoritative checks
+/// (canonical shape and membership in ITS baseline); the revocation check
+/// has no such twin, as the phone reads no revocation list and refuses by
+/// its own baseline and tombstones. A revoked member's cert can still be in
+/// `installed`, so its presence there says nothing about revocation. Keys
+/// come verbatim from the installed cert; key rotation would supply fresh
+/// material here when that path is actually needed.
 pub fn resolve_existing(
     installed: &[(String, String, String)],
+    revoked: &[String],
     uuids: &[String],
 ) -> anyhow::Result<Vec<(String, String, String)>> {
     uuids
@@ -259,6 +264,11 @@ pub fn resolve_existing(
             anyhow::ensure!(
                 proxenos_mesh_cert::is_canonical_device_uuid(uuid),
                 "--existing {uuid:?} is not the canonical device-UUID form"
+            );
+            anyhow::ensure!(
+                !revoked.contains(uuid),
+                "--existing {uuid} is REVOKED in the installed snapshot: leave it out, \
+                 and the new list does not name it"
             );
             installed
                 .iter()
@@ -748,17 +758,17 @@ mod tests {
     fn resolve_existing_requires_canonical_shape_and_installed_membership() {
         let installed = vec![(UUID_MAC.to_string(), "aa".repeat(32), "c1".repeat(32))];
         // Present resolves with the installed cert's keys, verbatim.
-        let resolved = resolve_existing(&installed, &[UUID_MAC.to_string()]).unwrap();
+        let resolved = resolve_existing(&installed, &[], &[UUID_MAC.to_string()]).unwrap();
         assert_eq!(resolved, installed);
         // A scalar-legal but non-canonical value refuses on SHAPE…
-        let err = resolve_existing(&installed, &["odin-dev".to_string()])
+        let err = resolve_existing(&installed, &[], &["odin-dev".to_string()])
             .unwrap_err()
             .to_string();
         assert!(err.contains("canonical"), "{err}");
         // …and a canonical uuid absent from the installed set refuses on
         // membership.
         let absent = "00000000-0000-4000-8000-0000000000ff".to_string();
-        let err = resolve_existing(&installed, &[absent])
+        let err = resolve_existing(&installed, &[], &[absent])
             .unwrap_err()
             .to_string();
         assert!(err.contains("not in the installed snapshot"), "{err}");
@@ -895,6 +905,38 @@ mod tests {
                 .unwrap()
                 .len(),
             3
+        );
+    }
+
+    /// A revoked member's cert is still among the snapshot's certs, so only
+    /// the revocation list tells it from its neighbours: named as
+    /// `--existing` it is refused, and they still resolve.
+    #[test]
+    fn resolve_existing_refuses_a_revoked_member() {
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        let uuid = |i: u8| format!("00000000-0000-4000-8000-0000000000{i:02x}");
+        let bytes = installed_under(&root, 29, 3, Some(uuid(2).as_str()));
+        let installed = installed_members(&bytes).unwrap();
+        assert!(
+            installed.members.iter().any(|(id, _, _)| *id == uuid(2)),
+            "the certs still carry it"
+        );
+
+        // One revoked uuid among good ones refuses the whole request.
+        let err = resolve_existing(
+            &installed.members,
+            &installed.revoked,
+            &[uuid(1), uuid(2), uuid(3)],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(&uuid(2)) && err.contains("REVOKED"), "{err}");
+
+        let kept =
+            resolve_existing(&installed.members, &installed.revoked, &[uuid(1), uuid(3)]).unwrap();
+        assert_eq!(
+            kept,
+            [installed.members[0].clone(), installed.members[2].clone()]
         );
     }
 
