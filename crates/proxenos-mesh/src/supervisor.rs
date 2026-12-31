@@ -2550,8 +2550,11 @@ impl SupervisorCore {
         let Some(tx) = &self.entitlement_refresh else {
             return;
         };
+        // The distance and not the order: a stamp far ahead of `now` is from before this
+        // seat's clock was set back, and no deny would force a fetch until that time
+        // comes. A clock set back by a second frees nothing.
         if let Some(last) = self.forced_refresh_at.get(url)
-            && now.saturating_sub(*last) < FORCED_REFRESH_MIN_INTERVAL_SECS
+            && now.abs_diff(*last) < FORCED_REFRESH_MIN_INTERVAL_SECS
         {
             return;
         }
@@ -2704,7 +2707,8 @@ impl SupervisorCore {
         }) {
             return;
         }
-        if now.saturating_sub(self.last_rebind_at) < REBIND_MIN_INTERVAL_SECS {
+        // The distance, as in `force_entitlement_refresh`.
+        if now.abs_diff(self.last_rebind_at) < REBIND_MIN_INTERVAL_SECS {
             return;
         }
         self.last_rebind_at = now;
@@ -9673,6 +9677,101 @@ mod tests {
                 assert_eq!(token.as_deref(), Some("voucher-3"));
             }
             other => panic!("expected the fold-path Rebind, got {other:?}"),
+        }
+    }
+
+    const DAY: u64 = 24 * 3600;
+
+    /// A voucher as the service issues it at `now`, valid for seven days.
+    fn voucher(issuer: &proxenos_mesh_cert::VoucherIssuerKey, root: &MeshRoot, now: u64) -> String {
+        voucher_until(issuer, root, now, now + 7 * DAY)
+    }
+
+    fn voucher_until(
+        issuer: &proxenos_mesh_cert::VoucherIssuerKey,
+        root: &MeshRoot,
+        issued_at_unix: u64,
+        expires_at_unix: u64,
+    ) -> String {
+        let payload = proxenos_mesh_cert::RelayVoucherPayload {
+            format_version: 0, // stamped by mint
+            root_pub_sec1: root.root_public_sec1(),
+            tier: proxenos_mesh_cert::VOUCHER_TIER_PREMIUM,
+            issued_at_unix,
+            expires_at_unix,
+            issuer_key_id: vec![], // stamped by mint
+        };
+        proxenos_mesh_cert::encode_token(
+            &proxenos_mesh_cert::mint_voucher(issuer, payload).unwrap(),
+        )
+    }
+
+    /// A seat on these managed relays, whose first bind presented `bound`. The
+    /// receiver hears of each forced fetch.
+    async fn on_managed_relays(
+        root: &MeshRoot,
+        relays: &[&RelayUrl],
+        bound: Option<String>,
+    ) -> (tempfile::TempDir, MeshSupervisor, mpsc::Receiver<()>) {
+        let dir = custody_tempdir();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_urls = relays.iter().map(ToString::to_string).collect();
+        cfg.managed_relay_suffixes = vec!["relay.proxenos.test".to_string()];
+        cfg.relay_auth_token = bound;
+        let (forced_tx, forced_rx) = mpsc::channel(1);
+        cfg.entitlement_refresh = Some(forced_tx);
+        let (_tap, sup) = start_tapped(cfg).await;
+        (dir, sup, forced_rx)
+    }
+
+    fn managed_relay(name: &str) -> RelayUrl {
+        format!("https://{name}.relay.proxenos.test")
+            .parse()
+            .unwrap()
+    }
+
+    /// The sample in which the home relay refuses this seat.
+    fn refuses(relay: &RelayUrl) -> Vec<(RelayUrl, bool, Option<String>)> {
+        let why = "entitlement: invalid voucher (unknown_issuer)";
+        vec![(relay.clone(), false, Some(why.to_string()))]
+    }
+
+    /// The vouchers of the rebinds that are queued now.
+    fn queued_rebinds(sup: &mut MeshSupervisor) -> Vec<Option<String>> {
+        let ops = std::iter::from_fn(|| sup.relay_ops_rx.try_recv().ok());
+        let rebinds = ops.filter_map(|op| match op {
+            RelayOp::Rebind { token, .. } => Some(token),
+            _ => None,
+        });
+        rebinds.collect()
+    }
+
+    /// This seat's clock was set back after the last forced fetch and the last rebind. By
+    /// a second, both limiters hold on. By a year, neither may wait for it to pass.
+    #[tokio::test]
+    async fn a_seat_clock_that_was_set_back_holds_up_no_fetch_and_no_rebind() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let start = now_unix();
+        let relay = managed_relay("fsn1");
+        let held = Some(voucher(&issuer, &root, start - 2 * DAY));
+        let (_dir, mut sup, mut forced_rx) = on_managed_relays(&root, &[&relay], held).await;
+        let longer = voucher(&issuer, &root, start);
+        sup.core.set_relay_auth(Some(longer));
+        for (step, held_up) in [(1, true), (365 * DAY, false)] {
+            let stamp = start + step;
+            sup.core.forced_refresh_at.insert(relay.clone(), stamp);
+            sup.core.last_rebind_at = stamp;
+            sup.core.sample_relay_health(refuses(&relay), start);
+            assert_eq!(forced_rx.try_recv().is_err(), held_up, "fetch, {step} s");
+            let rebinds = queued_rebinds(&mut sup);
+            assert_eq!(rebinds.is_empty(), held_up, "rebind, {step} s");
         }
     }
 
