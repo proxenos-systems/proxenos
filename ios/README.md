@@ -63,9 +63,10 @@ The configuration also picks the privacy file that Apple reads
 `ProxenosRoot/Privacy/Production/PrivacyInfo.xcprivacy` declares no collected
 data, `Privacy/Beta/PrivacyInfo.xcprivacy` the two types that the subscription
 needs. If a configuration loses that line, the build stops, since both files
-want one place. A unit test compares the production app's file with
-`RelaySales.offered`; the beta app's is seen by `archive.sh` alone, since CI
-builds no beta app. To start a sale in production, change the setting and that
+want one place (seen for Release). A unit test compares the production app's
+file with `RelaySales.offered`. No check reads what the beta app's file says:
+`archive.sh` only makes sure that the beta app holds that file. Whoever changes
+it reads it whole. To start a sale in production, change the setting and that
 file together, and the privacy answers in App Store Connect when that version
 goes live.
 
