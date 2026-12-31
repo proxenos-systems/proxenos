@@ -90,6 +90,9 @@
   let removeEl: HTMLDialogElement | undefined;
   let removing: RecipeView | null = $state(null);
   let removeHome: string | null = $state(null);
+  /** Counts the sheet's openings: another daemon can have a recipe of the same
+   * id, so a late answer cannot be told by that. */
+  let removeSeq = 0;
   let confirmDestroy: string | null = $state(null);
   let now = $state(Date.now());
 
@@ -105,12 +108,17 @@
   let dialogError: string | null = $state(null);
   /** The lists the editor's snapshot was taken from, with their session (PRD
    * ux.md 0142 option C): a reconnect or daemon switch makes the draft stale —
-   * it stays visible with the credentials and the default agent instructions it
-   * was opened with, Save is disabled and Reload is offered. The app core
-   * refuses a write naming any other session too. */
+   * it stays visible with the credentials and the default agent instructions of
+   * its session, Save is disabled and Reload is offered. The app core refuses a
+   * write naming any other session too. */
   let editorLists = $state.raw<Lists | null>(null);
   const defaultInstructions = $derived(editorLists?.defaultInstructions ?? null);
-  const credentials = $derived(editorLists?.credentials ?? []);
+  /** A credential can be enrolled just before the editor opens: a later read of
+   * the same session brings it. */
+  const credentials = $derived(
+    (lists.current?.session === editorLists?.session ? lists.current : editorLists)?.credentials ??
+      [],
+  );
   /** The app core's version verdict for the editor's session. */
   let writeCheck: RecipeWriteCheck | null = $state(null);
   const editorStale = $derived(editing !== null && editorLists?.session !== session);
@@ -390,17 +398,18 @@
   }
 
   // The box behind "Agent instructions not installed" asks for a recipe's
-  // section, also from the Terminal page. It waits for the first read of the
-  // lists and for a change that still runs (recipeChange.svelte.ts), and for
-  // nothing else: an editor that opens much later would surprise the person.
+  // section, also from the Terminal page. It waits for the read that began when
+  // this page opened and for a change that still runs (recipeChange.svelte.ts),
+  // and for nothing else: an editor that opens much later would surprise the
+  // person. Nor does it take the place of a dialog that they opened meanwhile.
   $effect(() => {
     const asked = launchInstructions.toEdit;
     if (asked === null) return;
     const here = asked.session === session;
-    if (here && (recipeChange.running || (lists.current === null && lists.reading))) return;
+    if (here && (recipeChange.running || lists.reading)) return;
     launchInstructions.toEdit = null;
     const recipe = here && recipes.find((r) => r.id === asked.recipeId);
-    if (recipe) untrack(() => openEditor(recipe, true));
+    if (recipe && !dialogOpen()) untrack(() => openEditor(recipe, true));
   });
   onDestroy(() => (launchInstructions.toEdit = null));
 
@@ -533,10 +542,11 @@
     if (busy) return;
     removing = r;
     removeHome = null;
+    const seq = ++removeSeq;
     removeEl?.showModal();
     recipeLaunchPlan(r.id)
       .then((p) => {
-        if (removing?.id === r.id) removeHome = p.kept_home;
+        if (seq === removeSeq) removeHome = p.kept_home;
       })
       .catch(() => {});
   }
@@ -695,6 +705,7 @@
       // never because a remembered folder is missing today.
       remember: ws && (workspacePath !== null || workspaceCleared) ? workspacePath : undefined,
       thenAttach,
+      session: connectedSession(),
       // Escape closes the dialog before the event that calls closeLaunch.
       open: () => seq === planSeq && launchEl?.open === true,
     };
@@ -715,7 +726,14 @@
     launchBusy = true;
     launchError = null;
     const { over, error } = await go(press);
-    if (!press.open()) return;
+    if (!press.open()) {
+      // The dialog closed because the connection changed: the person did not
+      // turn away from this launch, and the daemon may have begun it.
+      if (error !== undefined && connectedSession() !== press.session) {
+        errors.page = `${press.recipe.name}: the launch was not confirmed: ${error}`;
+      }
+      return;
+    }
     launchBusy = false;
     if (over) {
       overcommit = { over, press };
@@ -1394,7 +1412,13 @@
 <!-- The remove sheet (D6 + the operator's 2026-10-13 ruling): out of flow,
      the ruled sentence plus the harness home's full path, copyable. No
      delete option: T4 never deletes a home. -->
-<dialog bind:this={removeEl} class="editor" onclose={() => (removing = null)}>
+<dialog
+  bind:this={removeEl}
+  class="editor"
+  onclose={() => {
+    if (!removeEl?.open) removing = null;
+  }}
+>
   {#if removing}
     <h3>Remove <span class="mono">{removing.name}</span>?</h3>
     <p>The recipe is removed from this daemon. This cannot be undone.</p>
@@ -1417,7 +1441,9 @@
 <dialog
   bind:this={overEl}
   class="editor"
-  onclose={() => (overcommit = null)}
+  onclose={() => {
+    if (!overEl?.open) overcommit = null;
+  }}
 >
   {#if overcommit && launching}
     {@const o = overcommit.over}

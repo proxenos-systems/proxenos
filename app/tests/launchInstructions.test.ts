@@ -22,21 +22,28 @@ const ended = (sandbox_id: string, agent_instructions_report: typeof report | nu
 });
 
 it("a launch's own answer sets the mark, and an older read of the lists keeps it", () => {
-  instructionsOfLaunch("r1", ended("s1", report));
-  instructionsRead([row("s0", "wall_clock")]);
+  instructionsOfLaunch("r1", "one", ended("s1", report));
+  instructionsRead([row("s0", "wall_clock")], "two");
   expect(launchInstructions.outcomes["s1"]).toMatchObject({
     recipe_id: "r1",
+    session: "one",
     agent_instructions_result: "failed",
     agent_instructions_exit_code: 3,
   });
-  expect(launchInstructions.outcomes["s0"].agent_instructions_result).toBe("wall_clock");
+  expect(launchInstructions.outcomes["s0"]).toMatchObject({
+    session: "two",
+    agent_instructions_result: "wall_clock",
+  });
+  // The same daemon after a reconnect: its lists have the sandbox again.
+  instructionsRead([row("s1", "failed")], "two");
+  expect(launchInstructions.outcomes["s1"].session).toBe("two");
 });
 
 it("a launch without instructions, and one that failed, set no mark", () => {
-  instructionsOfLaunch("r1", ended("s2", null));
+  instructionsOfLaunch("r1", "one", ended("s2", null));
   expect(launchInstructions.outcomes["s2"].agent_instructions_result).toBeNull();
   const before = Object.keys(launchInstructions.outcomes);
-  instructionsOfLaunch("r1", { result: null });
+  instructionsOfLaunch("r1", "one", { result: null });
   expect(Object.keys(launchInstructions.outcomes)).toEqual(before);
 });
 

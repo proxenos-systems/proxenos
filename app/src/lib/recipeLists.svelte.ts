@@ -96,7 +96,7 @@ export class RecipeLists {
           credentials,
         };
         this.failure = null;
-        instructionsRead(launches);
+        instructionsRead(launches, session);
         return true;
       } catch (e) {
         if (isNewest()) this.failure = { session, text: describeError(e) };

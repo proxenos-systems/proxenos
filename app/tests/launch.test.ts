@@ -14,6 +14,7 @@ const openTerminal = vi.hoisted(() => vi.fn());
 vi.mock("../src/lib/ipc", () => ipc);
 vi.mock("../src/lib/attach.svelte", () => ({ openTerminal }));
 const { checkAndLaunch, launch, showTerminal } = await import("../src/lib/launch");
+const { daemon } = await import("../src/lib/daemon.svelte");
 const { jobs } = await import("../src/lib/jobs.svelte");
 const { errors } = await import("../src/lib/launchErrors.svelte");
 const { ui } = await import("../src/lib/ui.svelte");
@@ -21,9 +22,14 @@ const { ui } = await import("../src/lib/ui.svelte");
 const recipe = { id: "r1", name: "pi", entrypoint: ["pi"], limits: { memory_bytes: 4 } } as never;
 const mounts = [{ role: "workspace", host_path: "/w" }];
 
+function connected(session: string | null): void {
+  daemon.status = { ...daemon.status, connected: session !== null, session_id: session };
+}
+
 /** Nothing launched yet, and an app core that says yes to everything. */
 function fresh(): void {
   jobs.launchingRecipe = {};
+  connected("one");
   errors.startAfresh();
   ipc.recipeLaunchMemoryCheck.mockReset().mockResolvedValue(null);
   ipc.recipeLaunchSubmit.mockReset().mockResolvedValue("j1");
@@ -33,7 +39,8 @@ function fresh(): void {
 /** A press in a dialog that a test can close. */
 function pressed(remember: string | null = "/w") {
   const dialog = { open: true };
-  return { dialog, press: { recipe, mounts, remember, thenAttach: true, open: () => dialog.open } };
+  const open = () => dialog.open;
+  return { dialog, press: { recipe, mounts, remember, thenAttach: true, session: "one", open } };
 }
 const program = () => jobs.launchingRecipe["j1"]?.attach;
 
@@ -68,6 +75,22 @@ it("shows a launch as running, no more, when the dialog is closed while the daem
   await launch(press);
   expect(jobs.launchingRecipe["j1"]).toMatchObject({ recipeId: "r1", name: "pi", attach: null });
   expect(ipc.prefsSetWorkspace).not.toHaveBeenCalled();
+});
+
+it("a launch belongs to the session it was pressed in, and does not show in another one", async () => {
+  // While the daemon is asked: nothing, a connection that is lost, another daemon.
+  for (const [now, tracked] of [["one", true], [null, true], ["two", false]] as const) {
+    fresh();
+    errors.page = "sandbox not found";
+    ipc.recipeLaunchSubmit.mockImplementation(async () => {
+      connected(now);
+      return "j1";
+    });
+    expect(await launch(pressed().press)).toEqual({});
+    expect(jobs.launchingRecipe["j1"]?.session).toBe(tracked ? "one" : undefined);
+    expect(errors.page).toBe(tracked ? null : "sandbox not found");
+    expect(ipc.prefsSetWorkspace).toHaveBeenCalledTimes(tracked ? 1 : 0);
+  }
 });
 
 it("asks before it goes over the memory budget, and launches when the check fails", async () => {

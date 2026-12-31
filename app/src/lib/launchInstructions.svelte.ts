@@ -15,28 +15,37 @@ import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 export type InstructionsOutcome = Pick<
   RecipeLaunchEvent,
   "recipe_id" | "agent_instructions_result" | "agent_instructions_exit_code"
->;
+> & {
+  /** The session it was learned in. A sandbox and its terminal outlive that, and
+   * another daemon can have a recipe of the same id. */
+  session: string | null;
+};
 
 export const launchInstructions = $state({
   /** By sandbox id. */
   outcomes: {} as Record<string, InstructionsOutcome>,
-  /** The recipe whose instructions the Sandboxes page is asked to open, and the
-   * session it was asked in: another daemon can have a recipe of the same id. */
+  /** The recipe whose instructions the Sandboxes page is asked to open, and its
+   * outcome's session. */
   toEdit: null as { recipeId: string; session: string | null } | null,
 });
 
-/** The lists were read. A read that began before a launch ended does not have its
- * row yet, so what is known of a sandbox stays. */
-export function instructionsRead(launches: RecipeLaunchEvent[]): void {
-  for (const l of launches) launchInstructions.outcomes[l.sandbox_id] = l;
+/** The lists were read in `session`. A read that began before a launch ended does
+ * not have its row yet, so what is known of a sandbox stays. */
+export function instructionsRead(launches: RecipeLaunchEvent[], session: string): void {
+  for (const l of launches) launchInstructions.outcomes[l.sandbox_id] = { ...l, session };
 }
 
-/** A launch ended, before the lists are read again. */
-export function instructionsOfLaunch(recipeId: string, job: Pick<JobView, "result">): void {
+/** A launch that was pressed in `session` ended, before the lists are read again. */
+export function instructionsOfLaunch(
+  recipeId: string,
+  session: string | null,
+  job: Pick<JobView, "result">,
+): void {
   if (job.result?.kind !== "recipe_launch") return;
   const report = job.result.agent_instructions_report;
   launchInstructions.outcomes[job.result.sandbox_id] = {
     recipe_id: recipeId,
+    session,
     agent_instructions_result: report?.result ?? null,
     agent_instructions_exit_code: report?.exit_code ?? null,
   };

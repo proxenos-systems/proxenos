@@ -22,11 +22,17 @@
   const outcome = $derived(launchInstructions.outcomes[sandboxId]);
   const report = $derived(instructionsReport(jobs.byId, sandboxId));
   const printed = $derived(installOutput(report));
-  const recipeGone = $derived(lists.lacks(outcome?.recipe_id ?? ""));
+  /** Why its recipe cannot be opened, or nothing. */
+  const why = $derived.by(() => {
+    if (outcome?.session !== connectedSession()) {
+      return "This sandbox is from an earlier connection. Open Sandboxes, then try again.";
+    }
+    return lists.lacks(outcome.recipe_id) ? "This recipe was removed." : "";
+  });
 
   function openInstructions() {
     box?.close();
-    launchInstructions.toEdit = { recipeId: outcome.recipe_id, session: connectedSession() };
+    launchInstructions.toEdit = { recipeId: outcome.recipe_id, session: outcome.session };
     ui.active = "Sandboxes";
   }
 </script>
@@ -54,8 +60,8 @@
       <button class="btn" onclick={() => box?.close()}>Close</button>
       <button
         class="btn primary"
-        disabled={recipeGone}
-        title={recipeGone ? "This recipe was removed." : ""}
+        disabled={why !== ""}
+        title={why}
         onclick={openInstructions}
       >
         Edit instructions
