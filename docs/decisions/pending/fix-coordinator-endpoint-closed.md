@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-3716 | 2026-12-31 | Spent. Operator: approved, word for word, the lines in the README of `proxenos-agora` on a coordinator's endpoint that closes by itself, and a dated line in owed `release-readiness/t13/48` that names the end of a single-mesh agora as one more cause of a restart. |
 | rr-operator-3712 | 2026-12-31 | Operator: when the endpoint of a relay's coordinator has closed by itself, a hosted relay binds a new one, at most once in 30 seconds, and a relay for one mesh stops with an error; the relay's snapshot door says so in one error line. [§](#rr-operator-3712--a-coordinators-endpoint-that-closed-by-itself) |
 
 ### rr-operator-3712 — a coordinator's endpoint that closed by itself

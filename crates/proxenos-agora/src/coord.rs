@@ -113,8 +113,8 @@ pub async fn bind_single_mesh(
 }
 
 /// Serve the coordination protocol on an already-bound endpoint until
-/// `shutdown` cancels. The caller binds the endpoint (the run loop and the
-/// tests via [`bind_single_mesh`])
+/// `shutdown` cancels, or until its endpoint closes. The caller binds the
+/// endpoint (the run loop and the tests via [`bind_single_mesh`])
 /// so this function is transport-posture-agnostic. One shared
 /// [`coord_server::serve_conn`] task per accepted connection, under a child
 /// token — shutdown closes every live connection `(0, b"shutdown")` through

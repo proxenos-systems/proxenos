@@ -344,7 +344,7 @@ impl BoundDoor {
         self.transport.transport()
     }
 
-    /// Serve until `shutdown`.
+    /// Serve until `shutdown`, or until its endpoint closes.
     pub fn serve(self, shutdown: CancellationToken) -> RunningDoor {
         tracing::info!("agora snapshot door up (proxenos/submit/1)");
         let task = tokio::spawn(self.door.clone().serve(self.transport.clone(), shutdown));
@@ -363,7 +363,7 @@ pub struct RunningDoor {
     pub door: Arc<SnapshotDoor>,
     /// Its endpoint (its id, its bound address).
     pub transport: Arc<IrohTransport>,
-    /// The serve task; it ends at shutdown.
+    /// The serve task; it ends at shutdown, or when its endpoint closes.
     pub task: tokio::task::JoinHandle<()>,
 }
 
@@ -470,7 +470,8 @@ impl SnapshotDoor {
         self.permits.available_permits()
     }
 
-    /// Serve `transport` until `shutdown` or the endpoint closes. The caller
+    /// Serve `transport` until `shutdown` or the endpoint closes. If it closes by
+    /// itself, one error line says so, and nothing binds the door anew. The caller
     /// binds the endpoint; its form (the coordinator's key or the door's own)
     /// is the caller's. On return the endpoint's close has started: it
     /// flushes the handlers' closes, and `serve` waits for it for at most
@@ -506,7 +507,14 @@ impl SnapshotDoor {
                             self.refuse(&*conn, None, DoorRefusal::OverBound);
                         }
                     },
-                    Err(_) => break,
+                    Err(_) => {
+                        if !shutdown.is_cancelled() {
+                            tracing::error!(
+                                "the snapshot door closed by itself; it takes no list until agora is restarted"
+                            );
+                        }
+                        break;
+                    }
                 },
             }
         }

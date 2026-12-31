@@ -5268,7 +5268,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   still holds the old one's connection. An endpoint that closes by itself is replaced the
   same way, at most once in 30 s, whatever the count and the 2 minutes say. Slots,
   revocations and the machines' relay connections stay; a machine's connection to the
-  coordinator ends. The numbers are choices. Pinned by
+  coordinator ends. If the coordinator's task ends while no stop was asked for, agora stops
+  with an error; on a one-mesh relay the endpoint's own close does that too. The numbers are
+  choices. Pinned by
   `a_hosted_relay_replaces_by_the_named_constants`,
   `a_replacement_is_due_at_the_count_once_the_gap_has_passed` and
   `the_coordinator_is_replaced_at_the_count_and_serves_its_member_again`; an endpoint that

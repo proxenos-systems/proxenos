@@ -290,8 +290,10 @@ relay connection that the gate lets in, a direct dial to the coordinator whose
 handshake finishes, is refused or fails, or a dial by relay whose handshake is
 refused, fails or finishes under another key than its relay connection's; one
 that the handshake deadline cuts off does not count. The relay connections that
-are open at a replacement count again for the next one. A single-mesh relay does
-not do this.
+are open at a replacement count again for the next one. An endpoint that closes by
+itself is replaced the same way, whatever the count says, at most once in 30
+seconds. A single-mesh relay does neither: when its coordinator's endpoint closes
+by itself, agora stops with an error.
 
 **What machines see.** Their relay connections, the slots and the revocations
 stay. A machine's connection to the coordinator ends, and its next dial reaches
@@ -304,6 +306,8 @@ and waits up to 5 s more, until the relay has held none for one second. Then it
 binds the new endpoint in any case.
 
 **The lines it writes,** all under `agora` but the last:
+- `error` "the coordinator's endpoint closed by itself; binding a new one". The
+  new one is bound 30 s after the last bind at the soonest.
 - `warn` "the coordinator's endpoint is due for replacement before the gap has
   passed; it waits for the gap's end", with a `count`: 450,000 arrivals came
   less than 2 minutes after the last replacement, or after the start. Once for
