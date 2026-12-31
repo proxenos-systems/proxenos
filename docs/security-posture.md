@@ -43,8 +43,7 @@ the row states. `owed/release-readiness/t13/44` is a set of questions not yet me
 Most rows are a party the mesh trusts or once trusted keeping reach.
 `owed/release-readiness/t9/100` needs only a completed handshake; `future/0190` and
 `owed/release-readiness/t8/15` need only admission to the relay and a known endpoint id;
-`future/0056` is a set of gaps in the ceremony tooling, and `owed/release-readiness/t9/35` is one
-more.
+`future/0056` is a set of gaps in the ceremony tooling.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -61,7 +60,6 @@ more.
 | `owed/release-readiness/t13/172` | After a person removes a machine on the phone because its keys may have leaked, the other machines of a mesh with no relay, and no coordinator other than that machine, keep trusting the old keys until the new member list is put on one of them and the others have taken it from there; one that cannot be reached, or runs an older version, keeps trusting them | The user guide states the limit and gives the by-hand step. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t13/216` | After a switch to a new mesh root that is rolled back, a machine that was removed shortly before can be accepted by a seat until that seat fetches the newer member list | Only a seat whose member list file was behind when the switch was prepared. The runbook gives the step that puts the newer list back by hand. | rr-posture-rows-17 |
 | `owed/release-readiness/t8/19` | Seats and relays still use relay protocol v2, under which a hostile relay could pass a seat's relay sign-in on to another relay | Once a seat holds its mesh's signed member list it dials only the relays that list authorizes, so the hostile relay would have to be one of those. Requiring v3 would lock out older seats and relays. | rr-src2-delta-picks-1 |
-| `owed/release-readiness/t9/35` | The request composer does not refuse a member that the installed member list shows as revoked when it is given as an existing one | No installed member list carries a revocation list today, and the runbook has a stop line. Due before the first revocation ceremony run from the phone. | rr-src2-delta-picks-1 |
 | Coordinator roles part 1, the part not yet built (`docs/prds/coordinator-roles/README.md`, no tracker id) | A machine whose capability key was removed still passes its own local grant checks | It reaches only that machine: every seat that has the new member list refuses its connections. The rest of the work is due before any outside tester gets a build (PRD DIST-18). | rr-src2-delta-picks-1 |
 
 ### Faults, races and closed sessions

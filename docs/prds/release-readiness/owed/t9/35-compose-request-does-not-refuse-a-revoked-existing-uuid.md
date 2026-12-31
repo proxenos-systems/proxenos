@@ -1,12 +1,13 @@
 # owed/release-readiness/t9/35 — `compose-request` does not refuse an `--existing` uuid the installed snapshot lists as revoked
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Blocking:** The first phone-driven revocation ceremony (operator ruling rr-beta2-sync-13,
 > 2026-11-06): before it, no installed snapshot carries a revocation list.
 > **Filed:** 2026-11-15 — rr-docs-lane-e, the candidate fix that owed t1/05 deferred, filed on the
 > release-readiness review session's audit (rr-r6-t1-05-1); number assigned by proxenos-cf
+> **Fixed:** 54868807e4f986374f0d63d395cffde705b7f64d (2026-12-30) — shipped spikes/iroh-mesh/src/ceremony.rs::resolve_existing; deviation none; pin spikes/iroh-mesh/tests/compose_mint.rs::an_existing_member_that_was_revoked_refuses_and_writes_no_request; run 20261231-060544Z-18691-000000 MET 1/2; applies when the installed snapshot carries a revocation list
 
 ## The gap
 
@@ -26,6 +27,13 @@ none, and the phone already refuses a tombstoned or non-member `--existing` uuid
 `mesh-root compose-request` (in `spikes/iroh-mesh`) refuses an `--existing` uuid that the
 installed snapshot lists as revoked, with a test that proves it discriminates. Due before the
 first phone-driven revocation ceremony puts a revocation list into an installed snapshot.
+
+## What shipped
+
+`resolve_existing` gets the snapshot's revocation list and refuses a uuid on it by name, before the
+request is written. The runbook's STOP line stays: it finds a revoked member before the composer
+runs. `--transition` still takes revoked members, whose rows its operator strips by hand, and
+`--new --adopt` with a revoked machine's old keys is not looked at.
 
 ## Related
 
