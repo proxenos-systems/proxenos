@@ -574,6 +574,7 @@ mod tests {
     fn encoded_len_under_max_is_accepted_at_compute() {
         let msg = PingResponse {
             daemon_version: "0.0.1".into(),
+            sandbox_unavailable_reason: None,
         };
         assert!(msg.encoded_len() < MAX_FRAME_BYTES);
     }
@@ -611,6 +612,7 @@ mod tests {
         use tokio::io::AsyncWriteExt as _;
         let message = |bytes: usize| PingResponse {
             daemon_version: "v".repeat(bytes),
+            sandbox_unavailable_reason: None,
         };
         let limit = message(100).encoded_len();
         let (ours, theirs) = UnixStream::pair().unwrap();

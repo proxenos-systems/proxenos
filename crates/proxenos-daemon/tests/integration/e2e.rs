@@ -14,7 +14,7 @@
 //! `proxenos-kernel/tests/handshake.rs`; duplicating them via
 //! subprocess would only race over the per-UID default socket path.
 
-use crate::common::attach_spawned;
+use crate::common::{LiveDaemon, attach_spawned, open_session};
 use crate::isolated::ReapOnDrop;
 use anyhow::{Context, Result, anyhow};
 use proxenos_audit::{AuditLog, SqliteAuditLog};
@@ -178,6 +178,30 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     );
     store.close().await;
 
+    Ok(())
+}
+
+/// On Linux a ping names what keeps every sandbox from starting: here a
+/// `firecracker` that is not there. proxd says nothing of it on another system.
+#[tokio::test]
+async fn a_ping_says_why_no_sandbox_can_start() -> Result<()> {
+    const MISSING: &str = "/nonexistent/proxenos-stubbed-firecracker";
+    let mut d = LiveDaemon::spawn_with_env(&[("PROXENOS_FIRECRACKER_BINARY", MISSING)]).await?;
+    open_session(&mut d).await?;
+    let id = d.req_id();
+    let reason = send_ping(&mut d.conn, id).await?.sandbox_unavailable_reason;
+    // On another processor that is the only reason given.
+    let named = if cfg!(target_arch = "x86_64") {
+        MISSING
+    } else {
+        "Linux on ARM"
+    };
+    if cfg!(target_os = "linux") {
+        let reason = reason.context("no reason")?;
+        assert!(reason.contains(named), "{reason}");
+    } else {
+        assert_eq!(reason, None);
+    }
     Ok(())
 }
 

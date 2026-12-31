@@ -207,6 +207,11 @@ pub struct Kernel {
     /// not to reach a host's socket through a shared folder. Unset in kernel-level
     /// tests, where that hook is simply not checked — never a refusal.
     pub state_dir: std::sync::OnceLock<std::path::PathBuf>,
+    /// Why no sandbox can start on this computer (release-readiness t7/18), returned
+    /// in `PingResponse.sandbox_unavailable_reason`. Set at most once by the daemon at
+    /// startup, on Linux only, with the text that it logs and that a create's refusal
+    /// carries. Every client that may ping can read it.
+    pub sandbox_unavailable_reason: std::sync::OnceLock<String>,
     /// The daemon's runtime directory (gortyn/4.4): the directory its IPC
     /// socket — and the host agent door beside it — is ACTUALLY bound in. Set
     /// ONCE by the daemon from the listener's own socket path, never
@@ -312,6 +317,7 @@ impl Kernel {
             ssh_dialer: std::sync::OnceLock::new(),
             ssh_pins: std::sync::OnceLock::new(),
             state_dir: std::sync::OnceLock::new(),
+            sandbox_unavailable_reason: std::sync::OnceLock::new(),
             runtime_dir: std::sync::OnceLock::new(),
             ipc_socket_name: std::sync::OnceLock::new(),
             harness_collection: std::sync::OnceLock::new(),

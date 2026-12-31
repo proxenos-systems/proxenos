@@ -787,7 +787,12 @@ message AuditEntry {
 }
 
 message PingRequest {}
-message PingResponse { string daemon_version = 1; }
+message PingResponse {
+  string daemon_version = 1;
+  // Why no sandbox can start on this computer, as proxd found it when it started.
+  // Absent: one can start, or this proxd does not say.
+  optional string sandbox_unavailable_reason = 2;
+}
 
 message Error {
   string code = 1;

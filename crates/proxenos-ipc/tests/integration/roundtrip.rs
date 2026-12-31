@@ -39,6 +39,7 @@ async fn ping_roundtrip() {
             request_id,
             body: Some(server_frame::Body::Ping(PingResponse {
                 daemon_version: "test-0.0.1".into(),
+                sandbox_unavailable_reason: None,
             })),
         };
         conn.send(&resp).await.expect("send response");

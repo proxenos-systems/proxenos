@@ -16,6 +16,7 @@ use proxenos_audit::{AuditLog, AuditQuery};
 use proxenos_capabilities::{CapabilityGrant, CredentialOperation, encode_grant};
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::capabilities as cap_proto;
+use proxenos_proto::ipc as proto;
 use proxenos_proto::sandbox as sbx;
 use proxenos_types::CredentialId;
 use std::path::{Path, PathBuf};
@@ -347,6 +348,14 @@ async fn drive_fc_share_by_links(
     };
     let summary = sandbox_get(d, &created.sandbox_id).await?;
     anyhow::ensure!(summary.kind == "native_linux_vm", "{summary:?}");
+    // Where a micro-VM starts, a ping gives no reason why none can.
+    let id = d.req_id();
+    let ping = proto::client_frame::Body::Ping(proto::PingRequest {});
+    let answer = round_trip(&mut d.conn, id, ping).await?;
+    anyhow::ensure!(
+        matches!(&answer, proto::server_frame::Body::Ping(p) if p.sandbox_unavailable_reason.is_none()),
+        "{answer:?}"
+    );
     let exec_grant = CapabilityGrant::SandboxExec {
         sandbox_patterns: vec![summary.name],
     };

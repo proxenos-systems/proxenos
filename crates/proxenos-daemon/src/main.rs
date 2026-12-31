@@ -1119,6 +1119,10 @@ async fn daemon_main() -> anyhow::Result<()> {
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
         Arc::new(agent_doors.clone());
 
+    // Why the backend below offers no micro-VM, for the kernel.
+    #[cfg(target_os = "linux")]
+    let mut sandbox_unavailable_reason: Option<String> = None;
+
     // The Linux backend: Firecracker micro-VMs (byzantion/8.1, ADR 0023),
     // composed behind `Kernel::sandbox_registry` (4.7) for the 4.8
     // sandbox-management RPCs. Each VM's control-channel handshake is served
@@ -1256,6 +1260,7 @@ async fn daemon_main() -> anyhow::Result<()> {
             // the host has `/dev/kvm` at all.
             TierDecision::Absent(reason) => {
                 tracing::warn!("firecracker (micro-VM) tier ABSENT: {reason}");
+                sandbox_unavailable_reason = Some(reason.clone());
                 registry = registry.with_vm_tier_absent_reason(reason);
             }
         }
@@ -1587,6 +1592,11 @@ async fn daemon_main() -> anyhow::Result<()> {
     // the hook keeps the spelling as given.
     let n12_state_dir = std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone());
     let _ = kernel.state_dir.set(n12_state_dir);
+    // The app's Setup shows it (release-readiness t7/18).
+    #[cfg(target_os = "linux")]
+    if let Some(reason) = sandbox_unavailable_reason {
+        let _ = kernel.sandbox_unavailable_reason.set(reason);
+    }
     // release-readiness future/0141 B-lite: the managed harness folder
     // collection, from this daemon's environment (`HOME`; `LOCALAPPDATA` on
     // Windows, never the roaming profile). An unavailable location is kept as
