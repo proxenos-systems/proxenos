@@ -1,5 +1,8 @@
 # PRD: gortyn/phase-7 — YubiKey PIV as a screenless factor (Linux and macOS)
 
+> **Status: CLOSED (2026-10-22, `0.30.0`)**, [`results/M7.5.jsonl`](results/M7.5.jsonl). Below stand the plan, with
+> its later amendments, and the close texts of the milestones. The status line that follows is from before the close.
+>
 > **Status:** PLANNED — gortyn/7.0 (the spike) closed **GO** 2026-10-13 (G1
 > passes on fw 5.8.0, G5 on 5.8.0 and 5.7.1; §7.0's close texts, `results/M7.0.jsonl`;
 > the measured numbers below are dated 7.0 amendments) — reviewed to CLEAR
