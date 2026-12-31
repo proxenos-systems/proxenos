@@ -7,7 +7,7 @@
 > 2026-11-06): before it, no installed snapshot carries a revocation list.
 > **Filed:** 2026-11-15 — rr-docs-lane-e, the candidate fix that owed t1/05 deferred, filed on the
 > release-readiness review session's audit (rr-r6-t1-05-1); number assigned by proxenos-cf
-> **Fixed:** 54868807e4f986374f0d63d395cffde705b7f64d (2026-12-30) — shipped spikes/iroh-mesh/src/ceremony.rs::resolve_existing; deviation none; pin spikes/iroh-mesh/tests/compose_mint.rs::an_existing_member_that_was_revoked_refuses_and_writes_no_request; run 20261231-060544Z-18691-000000 MET 1/2; applies when the installed snapshot carries a revocation list
+> **Fixed:** 54868807e4f986374f0d63d395cffde705b7f64d (2026-12-30) — shipped spikes/iroh-mesh/src/ceremony.rs::resolve_existing; deviation none; pin spikes/iroh-mesh/tests/compose_mint.rs::an_existing_member_that_was_revoked_refuses_and_writes_no_request; run 20261231-084015Z-93977-000000 MET 1/2; applies when the installed snapshot carries a revocation list
 
 ## The gap
 
