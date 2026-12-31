@@ -5117,7 +5117,7 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   enablement stays file-gated (the `[mesh]` table's presence, or the join
   file's, = mesh on). Admission is the H1
   one-way door — a peer absent from the validated, unrevoked `AuthorizedSet` is
-  rejected at `after_handshake` before any application byte; a dial that a relay
+  rejected at `after_handshake` before any application byte is read; a dial that a relay
   attributes to a non-member goes unanswered before the handshake: the relay's
   attribution can only turn a dial away, never admit one, and the hook stays the
   authority; the QUIC layer below it still answers a malformed or wrong-version
