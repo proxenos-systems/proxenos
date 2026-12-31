@@ -1588,6 +1588,10 @@ load-bearing ones for this phase:
   pattern scales to more relays without renames), and relay names reach clients as
   **configuration** (the app/daemon ship them in config, never compiled in), so the
   set stays operator-flexible.
+  *Amended (2026-12-30, rr-operator-3544):* LLM Root Beta, the phone app, has one
+  managed relay's name, address and region and its coordinator's id built in, and puts
+  them into the member list that it signs. A change of one of them needs a new build of
+  that app. proxd and the desktop app still have no relay name built in.
 - **Presence↔pool-registry integration depth** in M1.3: advisory-liveness
   surfacing is in; anything that makes routing decisions off mesh presence is
   phase-4 territory. Keep the line.

@@ -165,7 +165,9 @@ Each build PR adds a changelog fragment: B1 for the review's new shape, B2 for "
 renew your machines' certificates without a request from a computer. Grants keep their own end
 dates.", B3 for the relay add. B3 also updates the tester notice's "Joining"
 section and the build's "What to Test" note, as the phone-compose PRD's §Disclosure
-proposed. The privacy rows do not change, because the composer sends nothing.
+proposed. B1 and B2 change no privacy row, because the composer sends nothing. B3 corrects
+one, "The relay's memory" (rr-operator-3608), and adds a sentence to another, "Your first member
+list and your root's public key" (rr-operator-3614).
 
 ### Evidence
 

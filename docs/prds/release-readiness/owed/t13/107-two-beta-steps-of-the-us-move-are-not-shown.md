@@ -48,4 +48,6 @@ address and the relay suffix from the template. `proxd` has them built in, and `
 The coordinator still comes from the template.*
 
 *2026-12-30: LLM Root Beta's join file names the coordinator, so a mesh that took the managed relay on the
-phone needs nothing from the template, and Part E has no lines to add by hand any more.*
+phone needs nothing from the template, and Part E has no lines to add by hand any more. That app has
+the relay and its coordinator built in; proxd and the desktop app still have no managed relay's name
+built in.*
