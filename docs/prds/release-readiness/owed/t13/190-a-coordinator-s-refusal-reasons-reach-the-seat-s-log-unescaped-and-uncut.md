@@ -1,11 +1,19 @@
 # owed/release-readiness/t13/190 — a coordinator's refusal reasons reach the seat's log unescaped and uncut
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** cost
 > **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-22 — mesh-client, the local review of the PR for t13/116; read in the code, not run
+> **Fixed:** 07b2fe238d7c808a3190608630bc16af9b301685 (2026-12-31) — shipped
+> crates/proxenos-mesh/src/coordinator.rs::shown; deviation the cut is at 128 characters and not at
+> the 64 bytes of `cause`, because a hosted relay's longest fixed reason has 77, and
+> 56a917fd004a7bc57a9aa53087252d48e04b1fc3 adds two things that the item does not name: the relay
+> address in "relay_hint_stripped" goes through the same function, and a refused fetch is a warning
+> once for each reason and no longer at every poll; pin
+> proxenos-mesh::the_reason_of_a_refused_fetch_and_of_a_refused_list_is_cut_and_escaped; run
+> 20261231-141656Z-31701-000000 MET 0/1; applies when always
 
 ## The gap
 

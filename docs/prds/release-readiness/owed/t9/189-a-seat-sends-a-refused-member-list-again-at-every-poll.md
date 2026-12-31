@@ -1,10 +1,16 @@
 # owed/release-readiness/t9/189 — A seat sends a refused member list again at every poll
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Severity:** low
 > **Owed-because:** later-phase
 > **Filed:** 2026-12-29 — local review, 2026-12-28
+> **Fixed:** 07b2fe238d7c808a3190608630bc16af9b301685 (2026-12-31) — shipped
+> crates/proxenos-mesh/src/coordinator.rs::RefusedList; deviation the wait comes after every
+> refusal, `busy` too, because a machine would have to read the reason's words to tell them apart,
+> so once a relay has room again and keeps it, a removal can reach it up to about 75 s later than
+> before; pin proxenos-mesh::a_list_refused_for_good_is_sent_about_once_a_minute; run
+> 20261231-141634Z-31019-000000 MET 0/4; applies when always
 
 ## The gap
 A seat whose member list is newer than its coordinator's sends the whole list at each poll (every 5 s by

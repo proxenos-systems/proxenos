@@ -380,7 +380,7 @@
 
 **[188](./188-the-provenance-records-of-the-dmg-and-the-appimage-have-not-been-made-by-a-release-run.md)** The provenance records of the DMG and the AppImage have not been made by a release run — Owed · hardening · later-phase.
 
-**[189](./189-a-seat-sends-a-refused-member-list-again-at-every-poll.md)** A seat sends a refused member list again at every poll — Owed · hardening · low · later-phase.
+**[189](./189-a-seat-sends-a-refused-member-list-again-at-every-poll.md)** A seat sends a refused member list again at every poll — Fixed · hardening · low · later-phase. Fixed: 07b2fe238d7c808a3190608630bc16af9b301685 (2026-12-31) — shipped crates/proxenos-mesh/src/coordinator.rs::RefusedList; deviation the wait comes after every refusal, `busy` too, because a machine would have to read the reason's words to tell them apart, so once a relay has room again and keeps it, a removal can reach it up to about 75 s later than before; pin proxenos-mesh::a_list_refused_for_good_is_sent_about_once_a_minute; run 20261231-141634Z-31019-000000 MET 0/4; applies when always
 
 <!-- owed/release-readiness/t9/190: unfiled -->
 
