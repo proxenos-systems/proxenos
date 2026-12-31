@@ -8,7 +8,7 @@
 //!
 //! The Win32 read that feeds the rule is Windows-only and not observed here.
 
-use proxenos_ipc::ProgramStep::{self, Directory, DirectoryAbove, Program, Root};
+use proxenos_ipc::ProgramStep::{self, Directory, DirectoryAbove, NewDirectory, Program, Root};
 use proxenos_ipc::{
     BUILTIN_ADMINISTRATORS_SID, CustodyViolation, DaclEntry, LOCAL_SYSTEM_SID, ObjectSecurity,
     others_who_can_change,
@@ -260,6 +260,92 @@ fn others_who_can_change_reads_the_whole_list_table() {
     for (case, step, object, expected) in cases {
         assert_eq!(
             others_who_can_change(&object, step, OWN),
+            expected,
+            "{case}"
+        );
+    }
+}
+
+/// A directory just made for a program: what counts on a directory or on the
+/// program counts, also in an entry that only what is made in it inherits.
+#[test]
+fn a_new_directory_answers_for_the_program_too_table() {
+    const CREATOR_OWNER: &str = "S-1-3-0";
+    const APP_PACKAGES: &str = "S-1-15-2-1";
+    const FILES: u8 = 0x01;
+    const FOLDERS: u8 = 0x02;
+    const ONE_LEVEL: u8 = 0x04;
+    const INHERITED: u8 = 0x10;
+    const ALL: u32 = 0x1000_0000;
+    const READ_AND_RUN: u32 = 0xa000_0000;
+    const INSTALL: &str = BUILTIN_ADMINISTRATORS_SID;
+    let grant = |sid: &str| CustodyViolation::Grant(sid.to_string());
+
+    for flags in [
+        0,
+        FILES | FOLDERS,
+        INHERIT_ONLY | FILES,
+        INHERIT_ONLY | FOLDERS,
+        INHERIT_ONLY | FILES | FOLDERS,
+        INHERIT_ONLY | FILES | ONE_LEVEL | INHERITED,
+    ] {
+        for bit in 0..32 {
+            let mask = 1 << bit;
+            let object = owned_by(INSTALL, Some(vec![allow(OTHER, flags, mask)]));
+            // Both steps' rights in the first table, together.
+            let expected = if mask & 0x500d_0146 != 0 {
+                vec![grant(OTHER)]
+            } else {
+                vec![]
+            };
+            assert_eq!(
+                others_who_can_change(&object, NewDirectory, INSTALL),
+                expected,
+                "{mask:#x}, flags {flags:#x}"
+            );
+        }
+    }
+
+    // What a new folder in Program Files gets from Windows' own list there, when
+    // `owner` makes it.
+    let in_program_files = |owner: &str| {
+        let for_all = INHERITED | FILES | FOLDERS | INHERIT_ONLY;
+        let mut entries = vec![
+            allow(TRUSTED_INSTALLER, INHERITED, FULL),
+            allow(TRUSTED_INSTALLER, INHERITED | FOLDERS | INHERIT_ONLY, ALL),
+            allow(owner, INHERITED, FULL),
+            allow(CREATOR_OWNER, for_all, ALL),
+        ];
+        for sid in [LOCAL_SYSTEM_SID, BUILTIN_ADMINISTRATORS_SID] {
+            entries.push(allow(sid, INHERITED, FULL));
+            entries.push(allow(sid, for_all, ALL));
+        }
+        for sid in [USERS, APP_PACKAGES] {
+            entries.push(allow(sid, INHERITED, READ_AND_EXECUTE));
+            entries.push(allow(sid, for_all, READ_AND_RUN));
+        }
+        owned_by(owner, Some(entries))
+    };
+    let cases = [
+        (
+            "Program Files, made by Administrators",
+            in_program_files(INSTALL),
+            vec![],
+        ),
+        (
+            "Program Files, made by the person's own account",
+            in_program_files(OWN),
+            vec![CustodyViolation::Owner(OWN.into()), grant(OWN)],
+        ),
+        (
+            "CREATOR OWNER in an entry for the folder itself",
+            owned_by(INSTALL, Some(vec![allow(CREATOR_OWNER, FILES, FULL)])),
+            vec![grant(CREATOR_OWNER)],
+        ),
+    ];
+    for (case, object, expected) in cases {
+        assert_eq!(
+            others_who_can_change(&object, NewDirectory, INSTALL),
             expected,
             "{case}"
         );

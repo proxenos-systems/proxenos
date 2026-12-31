@@ -15,10 +15,11 @@
 //!   serves under the service account. Not meant to be run by hand.
 //! - `install-service --allow-sid <sid> [--account <acct>] [--pipe <p>]` — copy
 //!   this exe to `Program Files\Proxenos` and register the copy as an auto-start
-//!   service (needs elevation). It refuses if that folder is already there, or if
-//!   another account can change this exe, its folder or a folder above it. To
-//!   update: `uninstall-service`, delete the folder by hand, then this again from
-//!   the new build.
+//!   service (needs elevation). It refuses if that folder is already there, if
+//!   another account can change this exe, its folder or a folder above it, or if
+//!   anybody, the caller's own account included, could change the new folder
+//!   without administrator rights. To update: `uninstall-service`, delete the
+//!   folder by hand, then this again from the new build.
 //! - `uninstall-service` — stop + remove the service (needs elevation); the copy
 //!   stays.
 //! - `install-daemon-task [--proxd <path>]` / `uninstall-daemon-task` — register /
@@ -66,7 +67,10 @@ fn main() -> anyhow::Result<()> {
         },
         /// Install the helper as an auto-start Windows service (needs elevation).
         /// Refused if another account can change this exe, its folder or a folder
-        /// above it, if a link leads to it, or if it is on a share.
+        /// above it, if a link leads to it, or if it is on a share. Also refused if
+        /// anybody, your own account included, could change the new folder without
+        /// administrator rights: use the Command Prompt or PowerShell, not Git Bash,
+        /// MSYS2 or Cygwin.
         InstallService {
             /// The per-user daemon's SID — baked into the service ImagePath as the
             /// pipe's scoped ACL principal. Required.
