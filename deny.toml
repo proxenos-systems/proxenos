@@ -1,5 +1,6 @@
 # cargo-deny configuration — the dependency-license gate for the AGPL-3.0-only
-# core, plus the advisory policy for the scheduled advisories lane.
+# core, plus the advisory policy for the scheduled advisories lane and the
+# release workflow.
 #
 # Asserts every dependency is redistributable under an AGPL-3.0-only outbound:
 # permissive (MIT / Apache / BSD / ISC / Zlib / Unicode / Boost), or a
@@ -8,7 +9,8 @@
 #
 # Run:  cargo deny check licenses sources bans  (PR-blocking — ci.yml `license` job;
 #       CI is the only enforcer: scripts/gate.sh runs no cargo-deny step)
-#       cargo deny --locked check -D index-failure advisories  (scheduled, non-blocking — advisories.yml)
+#       cargo deny --locked check -D index-failure advisories  (scheduled, non-blocking — advisories.yml;
+#       before a release, blocking — release.yml)
 
 [graph]
 # Evaluate only the targets Proxenos ships (Linux, macOS, Windows — both
@@ -112,7 +114,9 @@ unknown-git = "deny"
 [advisories]
 # Advisories are deliberately NOT a PR gate. The scheduled advisories lane
 # (.github/workflows/advisories.yml) is the daily, loud but non-blocking
-# check (posture: docs/release-engineering-followups.md). Whether it is
+# check (posture: docs/release-engineering-followups.md). A release does wait
+# for it: release.yml's `advisories` job runs the same check before any build,
+# so an entry below also lets a release through. Whether the daily lane is
 # running is the workflow's state, not this file's: read it with `gh api
 # repos/proxenos-systems/proxenos/actions/workflows/advisories.yml --jq
 # .state` (`active` or `disabled_manually`). House rule: every ignore entry carries a

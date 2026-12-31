@@ -8,7 +8,7 @@
 #       (PR-blocking in ci.yml's ee job, the only enforcer: scripts/gate.sh runs
 #       no cargo-deny step)
 #       cargo deny --manifest-path ee/Cargo.toml --locked --config ee/deny.toml check -D index-failure advisories
-#       (scheduled, non-blocking: advisories.yml)
+#       (scheduled, non-blocking: advisories.yml; before a release, blocking: release.yml)
 
 [graph]
 # Same shipped-target scoping as the root file (see the rationale there);
