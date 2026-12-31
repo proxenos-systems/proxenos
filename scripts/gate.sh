@@ -9,8 +9,9 @@
 #   scripts/gate.sh fast     inner-loop:     lockfiles, fmt, clippy, spike check, nextest
 #                            (skips doctests + doc)
 #   scripts/gate.sh win      the Windows lane's clippy, cross-checked locally for
-#                            x86_64-pc-windows-gnu, plus CI's rustdoc for the
-#                            host and that target (~30 s warm; see below)
+#                            x86_64-pc-windows-gnu, the app's desktop half
+#                            too, plus CI's rustdoc for the host and that
+#                            target (~30 s warm; see below)
 #   scripts/gate.sh avf      the opt-in macOS AVF VM suite, under the mac-dev
 #                            lock on macOS (as is full/fast with
 #                            PROXENOS_LIVE_AVF_TESTS set; see below)
@@ -102,6 +103,9 @@ if [ "$tier" = win ]; then
     exit 2
   fi
   run "win (clippy $win_target)" cargo clippy --target "$win_target" --workspace --features proxenos-prover/smt --all-targets -- -D warnings
+  # The app's desktop half, which `--workspace` leaves out: the Windows lane
+  # runs this too, with the app's tests, which this tier cannot run.
+  run "win (app clippy desktop $win_target)" cargo clippy --target "$win_target" -p proxenos-app --features desktop --all-targets -- -D warnings
   # CI's rustdoc step, as the linux, macos and windows jobs all run it. An
   # intra-doc link to an item behind cfg(windows), cfg(unix) or a test seam
   # resolves on one target and is a broken link on another, so it fails CI
