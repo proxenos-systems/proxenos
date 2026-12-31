@@ -455,7 +455,7 @@
 
 <!-- owed/release-readiness/t13/226: unfiled -->
 
-**[227](./227-an-audit-read-with-a-filter-copies-its-rows-to-a-temporary-table-before-it-gives-the-first.md)** an audit read with a filter copies its rows to a temporary table before it gives the first — Owed · defect · minor · cost.
+**[227](./227-an-audit-read-with-a-filter-copies-its-rows-to-a-temporary-table-before-it-gives-the-first.md)** an audit read with a filter copies its rows to a temporary table before it gives the first — Fixed · defect · minor · cost. Fixed: 11c10fbc3146dd7cacf82efae353e32aa186d8d0 (2026-12-30) — shipped crates/proxenos-audit/src/sqlite.rs::select; deviation each page of a filtered read still goes through all sequence numbers that the filter finds, and no test of the crate fails when the CROSS JOIN is a plain JOIN or when the outer order is left out; pin crates/proxenos-audit/src/sqlite.rs::no_filter_sorts_whole_entries; run 20261231-061342Z-92795-000000 MET 0/1; applies when an audit read filters by kind, user, session, task or sandbox
 
 **[228](./228-proxd-join-leaves-five-small-things-unsaid-or-unclear.md)** `proxd join` leaves five small things unsaid or unclear — Owed · defect · minor · second-opinion.
 
