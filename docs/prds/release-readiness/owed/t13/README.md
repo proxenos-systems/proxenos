@@ -365,7 +365,7 @@
 
 **[181](./181-a-cancelled-begin-with-can-leave-a-pooled-connection-inside-a-write-transaction.md)** A cancelled begin_with can leave a pooled connection inside a write transaction — Fixed · defect · medium · cost. Fixed: PR #1004 (2026-12-21) — shipped crates/proxenos-store/src/lib.rs::leaves_no_transaction; deviation candidate 3, which closes a connection left inside a transaction and does not stop a caller from dropping the begin, and which caller did so on 2026-12-21, if one did, is not known, and a BEGIN run as a plain query is not seen; pin proxenos-store::a_begin_dropped_before_it_returns_gives_the_write_lock_back; run 20261222-054532Z-22342-000000 MET 1/1; applies when always
 
-**[182](./182-the-windows-proxd-bundle-s-sha256-file-starts-with-a-backslash.md)** The Windows proxd bundle's .sha256 file starts with a backslash — Owed · defect · low · later-phase.
+**[182](./182-the-windows-proxd-bundle-s-sha256-file-starts-with-a-backslash.md)** The Windows proxd bundle's .sha256 file starts with a backslash — Fixed · defect · low · later-phase. Fixed: PR #1053 (2026-12-23) — shipped scripts/package-proxd-bundle.sh::BUNDLE; deviation none; pin scripts/test-package-bundle-helpers.sh::sha256_file_row; run 20261224-013951Z-34922-000000 VIOLATED; applies when the bundle's path holds a backslash, as on a Windows runner
 
 **[183](./183-a-new-sandbox-can-be-given-another-session-s-credential-handle.md)** A new sandbox can be given another session's credential handle — Owed · defect · low · second-opinion.
 
@@ -445,7 +445,7 @@
 
 **[221](./221-a-test-of-the-kept-member-list-takes-five-seconds-on-windows-now-and-then.md)** a test of the kept member list takes five seconds on Windows now and then — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t13/222: unfiled -->
+**[222](./222-sighup-does-not-empty-a-relay-slot-that-was-filled-again-with-an-old-member-list.md)** SIGHUP does not empty a relay slot that was filled again with an old member list — Owed · defect · low · later-phase.
 
 **[223](./223-sandbox-attach-raw-has-not-run-on-linux.md)** `sandbox attach --raw` has not run on Linux — Owed · hardening · cost.
 
@@ -459,9 +459,9 @@
 
 **[228](./228-proxd-join-leaves-five-small-things-unsaid-or-unclear.md)** `proxd join` leaves five small things unsaid or unclear — Owed · defect · minor · second-opinion.
 
-<!-- owed/release-readiness/t13/229: unfiled -->
+**[229](./229-the-desktop-app-does-not-exist-for-windows.md)** The desktop app does not exist for Windows — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t13/230: unfiled -->
+**[230](./230-llm-root-does-not-hold-a-typed-grant-set-number-against-the-signed-files-on-the-phone.md)** LLM Root does not hold a typed grant-set number against the signed files on the phone — Owed · defect · minor · cost.
 
 **[231](./231-settings-does-not-say-that-the-login-daemon-was-refused-because-another-daemon-runs.md)** Settings does not say that the login daemon was refused because another daemon runs — Owed · defect · low · fix-optimization.
 

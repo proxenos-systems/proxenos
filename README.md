@@ -258,8 +258,11 @@ surfaces are still allowed to change, which is exactly what `0.y.z` signals; `1.
 deliberately reserved for the first external API-stability promise, not
 feature-completeness (the convention and the full phase↔version table live in
 [`docs/versioning.md`](docs/versioning.md)). What stands between the tree and a packaged
-release, item by item, is in
-[`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
+release is in the release-readiness plan, under
+[The gates](docs/prds/release-readiness/README.md#the-gates). Gate RELEASE there takes
+in the open items of
+[`docs/release-engineering-followups.md`](docs/release-engineering-followups.md), the
+Gate-RELEASE issues of the plan's Appendix B and the plan's `owed/` items.
 
 ## Getting started: running it from a clone
 

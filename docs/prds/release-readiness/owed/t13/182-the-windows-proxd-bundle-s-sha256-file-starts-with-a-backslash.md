@@ -1,11 +1,12 @@
 # owed/release-readiness/t13/182 — The Windows proxd bundle's .sha256 file starts with a backslash
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
 > **Blocking:** Before a Windows proxd bundle is first published (operator, 2026-12-21).
 > **Filed:** 2026-12-22 — packaging, from the log of branch-bundles.yml run 50972591194
+> **Fixed:** PR #1053 (2026-12-23) — shipped scripts/package-proxd-bundle.sh::BUNDLE; deviation none; pin scripts/test-package-bundle-helpers.sh::sha256_file_row; run 20261224-013951Z-34922-000000 VIOLATED; applies when the bundle's path holds a backslash, as on a Windows runner
 
 ## The gap
 
@@ -25,6 +26,6 @@ The cause: GNU `sha256sum` puts a backslash before the hash when the file's path
 
 Hash the bundle from standard input (`<"$BUNDLE"`), so that no path is printed. It closes when a Windows bundle job uploads a `.sha256` file that holds 64 hex digits and nothing before them.
 
-**Shipped in PR #1053 (2026-12-23), with one step left.** `scripts/package-proxd-bundle.sh` hashes from standard input. `scripts/test-package-bundle-helpers.sh`, which CI runs, has a row that packages a made-up file into a folder with a backslash in its name and compares the `.sha256` file with the bundle's hash. It is red with the old line (`20261224-013951Z-34922-000000`).
+**Shipped in PR #1053 (2026-12-23).** `scripts/package-proxd-bundle.sh` hashes from standard input. `scripts/test-package-bundle-helpers.sh`, which CI runs, has a row that packages a made-up file into a folder with a backslash in its name and compares the `.sha256` file with the bundle's hash. It is red with the old line (`20261224-013951Z-34922-000000`; its suite expects a pass, so its verdict is VIOLATED).
 
-**Left:** a Windows bundle job uploads a clean file, as said above. No job builds a Windows bundle by itself: `ci.yml`'s runs only when started by hand on `main`, and `branch-bundles.yml` only by hand. The next such run after the merge can show it.
+**Seen in a Windows job:** run 52407998588 (`main`, 2026-12-28) packaged under `D:\a\_temp` and uploaded a `.sha256` file of 64 hex digits and a newline, nothing before them. It is the hash of the bundle in the same upload.

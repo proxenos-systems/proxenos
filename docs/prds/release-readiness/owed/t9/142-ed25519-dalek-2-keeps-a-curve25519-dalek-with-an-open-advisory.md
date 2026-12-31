@@ -19,6 +19,9 @@ name 4.1.4 as fixed, which was this item's first reason; that part is done.
 
 - Two `[bans]` entries in the root and in `ee/` `deny.toml` refuse every 5.x below 5.1.0 and everything
   below 4.1.4, and CI's `license` and `ee` jobs run `bans` on every PR.
+- `ios/mesh-cert-ffi/deny.toml` has no such entry, so no check on a pull request refuses an affected
+  version in that lockfile; only an advisory check reports it. The affected code is for x86_64 only, and
+  both targets of that library are arm64.
 
 ## Candidate fix
 
@@ -27,3 +30,5 @@ and declares Rust 1.85. Move the workspace `ed25519-dalek` to 3 and port its cal
 (`proxenos-mesh-cert`'s `envelope.rs` and `lib.rs`).
 This is the code that signs and verifies mesh certificates, so the port first checks that keys,
 signatures and the strictness of verification are unchanged.
+When 4.x leaves the build, the `curve25519-dalek` entry in `about.toml` goes too. The four `[bans]`
+guards do not depend on this move and stay (rr-operator-3628).

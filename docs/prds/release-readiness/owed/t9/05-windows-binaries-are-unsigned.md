@@ -121,7 +121,7 @@ unsigned builds (operator ruling, 2026-10-22). `gortyn/results/M8.5-real-fleet.m
   yet (`docs/threat-model.md`, `docs/release-engineering-followups.md`, `docs/security-posture.md`).
   The bundle's manifest says `"signed": null`. The field's one reader, `tools/selfhost` on macOS, takes the field for a macOS
   signature: say so where the field is written, or give it a value for Windows.
-  Three more items wait before the first published Windows build: t13/182, t9/167 and t9/179. t9/79 waits before any release.
+  Two more items wait before the first published Windows build: t9/167 and t9/179. t9/79 waits before any release.
 - **False positives:** for a release that is flagged, submit it through Microsoft's security
   intelligence portal (the software developer form). Record the steps in the release runbook.
 - **Developers:** state in the Windows build-from-source notes that Defender may flag a local

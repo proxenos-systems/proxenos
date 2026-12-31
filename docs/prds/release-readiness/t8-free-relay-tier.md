@@ -1,6 +1,9 @@
 # PRD: release-readiness T8 — the free relay tier, for the test period
 
-> **Status:** PLANNED (2026-10-15). Nothing built. Written by the T8 S0b
+> **Status:** OPEN. T8.1, T8.4 and T8.5 are built, and T8.3 but for the phone's
+> choice of a shorter lifetime, with their records in `results/`; T8.2, T8.6,
+> T8.7, T8.8 and T8.10 are not, and of T8.9 only the README's billing bullet is
+> done (#968). State of 2026-12-30. Planned 2026-10-15. Written by the T8 S0b
 > session (Opus 5.5) after ADR 0028's amendment was ratified on 2026-10-15
 > (#653, merged at `b63e7072`). One full design review ran in-session (Opus
 > 5.5, fresh context: 1 blocker, 12 majors, 11 minors, all applied or put to
@@ -184,7 +187,7 @@ Three goals, each answered once in §Warrant:
   strings) · the cheapest alternative, rule 6's separate free table (which
   `root_status` never reads), already closes the free half; the plan half
   (a tip jar or `relay.monthly` row minting PAID) still needs the table, so
-  the table stands.
+  the table stands. *(Built in T8.1, #666, merged 2026-10-16.)*
 - **The member-cert ceiling (decision 20):** not a fix · who needs it: free
   relays (rule 2 reaches it through `verify_cert`) and every seat · the
   commitment: a verifier refusal, strictness-only · the cheapest

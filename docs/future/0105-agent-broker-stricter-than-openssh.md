@@ -44,9 +44,10 @@
 > connection this cap independently refuses it, including when a hostbound
 > blob alone proves the destination; (9) the userauth `user` must be
 > non-empty UTF-8 with no NUL (`sshbuf_get_cstring` tolerates a terminal
-> NUL and any bytes); (10) the blob's `pkalg` must equal the requested
-> key's algorithm name byte for byte — OpenSSH compares key TYPES, so there
-> an ECDSA key signs a blob naming another curve; (11) bytes after a
+> NUL and any bytes); (10) the blob's `pkalg` must name the requested
+> key's own algorithm: an `ssh-rsa` key by `ssh-rsa`, `rsa-sha2-256` or
+> `rsa-sha2-512`, every other key by exactly its own name — OpenSSH compares key
+> TYPES, so there an ECDSA key signs a blob naming another curve; (11) bytes after a
 > session-bind's `is_forwarding` are refused (`process_ext_session_bind`
 > has no leftover check); (12) an empty bind session id is refused
 > (OpenSSH checks only the upper bound, and `sshkey_verify` would verify a
@@ -96,7 +97,7 @@ successful bind without establishing a destination; the refusal is retained.
 | 7 | `SIGN_REQUEST` parsed to its last byte | ignore bytes after `flags` | a request the operator's key signs carries bytes nothing parsed; nothing legitimate produces them |
 | 8 | to-be-signed session id ≤ 128; over-cap binds refuse 28 | userauth: check emptiness only; bind: mirror the success acknowledgement without recording a bind | over-cap userauth requests on unbound connections reach the grant check, with a hostbound destination or no destination; bound connections still refuse a session-id mismatch; acknowledging an over-cap bind would falsely report success without a destination |
 | 9 | `user` non-empty UTF-8, no NUL | accept OpenSSH's cstring | an empty or NUL-terminated user reaches the grant match and the audit row; `any_user` admits it blind |
-| 10 | `pkalg` byte-equal to the key's name | compare key types, as OpenSSH | an ECDSA key signs a blob naming another curve — a signature the server would refuse, over bytes the sandbox chose |
+| 10 | `pkalg` names the key's own algorithm; for an RSA key any of its three names | compare key types, as OpenSSH | an ECDSA key signs a blob naming another curve — a signature the server would refuse, over bytes the sandbox chose |
 | 11 | session-bind parsed to its last byte | ignore bytes after `is_forwarding` | a bind the broker verified carries bytes it never read; OpenSSH-identical; a client sending them is not OpenSSH |
 | 12 | bind session id non-empty | accept an empty id | a "verified" destination whose proof is a signature over nothing; the to-be-signed id can never match it anyway |
 | 13 | `user` and `namespace` use the grant format's renderable-scalar rule (gortyn/3.2, review C21 handoff) | accept control, bidi-format and line/paragraph separator scalars | `any_user` can admit text no explicit grant field can carry; parsed audit metadata can alter how its surrounding row renders |

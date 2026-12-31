@@ -707,9 +707,12 @@ again.
 
 ### Where each agent has answered
 
-The table shows the last run of each built-in agent that a file in this
-repository records: the agent ran in a sandbox and answered from a model. The
-built-in recipes reach a model through Proxenos's own endpoint. For Claude Code
+The table shows when each built-in agent last answered, as far as a file in
+this repository records it. In six of the nine cells the agent ran in a sandbox
+and answered from a model. The other three are Claude Code on macOS, see below;
+Pi on Windows, which was installed and started there, with no answer recorded;
+and OpenCode on Windows, with no run recorded. The built-in recipes reach a
+model through Proxenos's own endpoint. For Claude Code
 on macOS, the file records only that the agent wrote a file; the text of pull
 request #1193 tells of such a run with a local model. There can be later runs
 that no file here records.
@@ -1564,10 +1567,12 @@ a tool. No run hung, each tool called was one that the request offered, and ever
 request with tools asked for a stream. Point 6 was not measured: the engine
 lists a window of 1,048,576 tokens, and the largest request had 23,940 bytes.
 With 2.5.1 the gate has not been run on Linux or Windows.
-Other operator open questions: the `models`-map key form (does OpenCode forward
-the bare model id the broker's alias router expects?); the native-binary variant
-on the guest base (Debian-trixie/glibc → the glibc `opencode-linux-{x64,arm64}`
-optional dep must resolve; an Apple-silicon AVF guest needs `-arm64`).
+Two questions that stood open here are answered. The recipe's config names our
+model in its `models` map, and the ten runs above, without `-m`, were all
+answered, so the broker's alias router takes the id that OpenCode sends. The
+native binary for the guest installs and runs on arm64 (those runs) and on x86-64
+(OpenCode answered on Linux on 2026-12-29, `owed/release-readiness/t4/21`; the
+Linux backend runs on x86-64 only). On Windows no run of OpenCode is recorded.
 
 ## Hermes Agent (`hermes`) — registered, not seeded
 
@@ -1994,10 +1999,11 @@ rootfs and the guest panicked at boot. See the comment in
 
 ## Audit
 
-Three `recipe.*` kinds (registered audit total: **40** since v1.0/5.2 added
-`credential.resolved`; the three landed at phase-4 as 37–39):
+Four `recipe.*` kinds (three landed at v1.0/phase-4, `recipe.updated` with
+release-readiness T13, `future/0268`):
 
 - `recipe.registered` / `recipe.removed` — operator-driven registry changes.
+- `recipe.updated` — the diff of one in-place update (`UpdateRecipe`).
 - `recipe.launched` — links recipe id → name → sandbox id → the THREE issued
   capability ids and, since gortyn/3.2, the launch recipe's
   `recipe_content_hash` (field 8; the agent presence capability id is not in
@@ -2006,7 +2012,7 @@ Three `recipe.*` kinds (registered audit total: **40** since v1.0/5.2 added
   install command for the agent instructions ended (fields 10 and 11). Emitted only on full provision (see failure
   semantics).
 
-All three are append-only (parity with `sandbox.*` / `network.*` /
+All four are append-only (parity with `sandbox.*` / `network.*` /
 `backend.*` / `pool.*`).
 
 ## Running a direct recipe against a local oMLX (the operator runbook)
