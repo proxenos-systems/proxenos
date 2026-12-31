@@ -48,7 +48,7 @@ So an outside tester's mesh cannot name the beta relay's coordinator (agora-beta
 private key that lives only on the relay; and adding any running seat copies its private keys to
 the composing machine.
 
-*2026-12-31: three statements above are no longer true of a tester's mesh. LLM Root takes a new
+*2026-12-31: several statements above are no longer true of a tester's mesh. LLM Root takes a new
 machine by the public values that `proxd identity` prints (#1176), and LLM Root Beta adds the
 managed relay's coordinator with no capability key (#1196). So neither needs a private key on
 another machine. Still true: the desktop app's composer adds no member, and `mesh-root
