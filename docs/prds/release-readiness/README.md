@@ -1334,9 +1334,11 @@ proof-of-possession proposals; the logging widening) → 0188 and 0189 first
 (they block the RAM-only claim) → the build: stateless free relay boxes and
 per-box budgets, with no device gate in the test period (ADR 0028 decision
 17; the gate is staged in the T8 PRD's D3) *(settled 2026-12-27: no gate, ADR
-0028 decision 21)*. **RT2-03 lands in its FIRST build session:** the voucher route mints PAID for any active row,
-so it becomes a `(rail, plan)` table before the free rail or any second
-product exists. Not a beta gate; a RELEASE gate (ruled).
+0028 decision 21)*. **RT2-03 landed in its FIRST build session (T8.1, #666,
+2026-10-16):** in the code, what a subscription buys is now read from a
+`(rail, plan)` table (`redemption_tier`,
+`ee/crates/proxenos-entitlementd/src/store.rs`). Before, the voucher route
+minted PAID for any active row. Not a beta gate; a RELEASE gate (ruled).
 
 **The T8 PRD:** [`t8-free-relay-tier.md`](t8-free-relay-tier.md) (PLANNED
 2026-10-15, after the ADR 0028 amendment was ratified in #653). It holds the
@@ -2144,7 +2146,16 @@ items above keep their own shape.)*
   76eea355, outside any record, with cargo-deny 0.19.8 and advisory-db
   3efcfee5: the root check reads `advisories ok` with no
   `advisory-not-detected` warning, and with the ignore list emptied it fails on
-  exactly the six accepted IDs that are left.) Record: `results/T9.jsonl`.
+  exactly the six accepted IDs that are left.) (Reading note, 2026-12-31: five
+  of those six root masks are gone, outside this record: RUSTSEC-2024-0436 with
+  #1135, RUSTSEC-2026-0459 with #1147, RUSTSEC-2023-0071 and RUSTSEC-2026-0387
+  with #1182, and RUSTSEC-2026-0620 with #1202, ruling rr-operator-3628. `ee/`
+  lost its two, -0459 with #1147 and -0620 with #1202, and has none left.
+  Re-measured on #1202 at e20ba1d3, outside any record, with cargo-deny 0.19.8
+  and advisory-db 3231c623: the root and `ee/` checks read `advisories ok` with
+  no `advisory-not-detected` warning, and with the ignore list emptied the root
+  check fails on exactly the one accepted ID that is left, RUSTSEC-2026-0543.)
+  Record: `results/T9.jsonl`.
   The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. (Reading note, 2026-12-23:
@@ -7124,7 +7135,9 @@ the counts' comment. Neither of the last two changes what the test asserts.)*
     frees its slot, in the accept arm and in the endpoint-closed drain. The early admission, the
     `MAX_INFLIGHT_HANDSHAKES` bound (64) and the rebind follow are unchanged. The 30 s is a
     stated reason, not a measurement (rr-handshake-deadline-rule-1): it equals proxenos-mesh's
-    dial bounds, so an honest proxenos dial has given up by it.
+    dial bounds, so an honest proxenos dial has given up by it. *(2026-12-29: at a seat a
+    handshake whose first message came by relay is now given up after 10 seconds,
+    `SEAT_RELAYED_HANDSHAKE_DEADLINE`; every other one keeps the 30.)*
   - **What shipped** (bf1a799c): a compile-time check beside each of those dial bounds that it is
     not above the deadline: `DIAL_BOUND` (in e79c4000), stoa's `CALL_TIMEOUT`, and
     `FIRST_FRAME_TIMEOUT` in ssh, ssh-agent and inference.
@@ -7862,7 +7875,7 @@ from any owner session, T13; no longer a gate since 2026-12-23: after 1.0) ·
 Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
 followed; the Windows helper timeout went to 0090, the pidfd residual is an
 accepted risk) · 0129
-(a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
+(a moved door leaves a dead `IdentityAgent` line — Resolved 2026-10-18, T13) · 0150 (verdict rows lack
 `actor_sandbox` — Resolved 2026-10-30, T13h) · 0155 (a failed create leaves a running sandbox — T7a
 fixed the native-Linux and Firecracker arms; the AVF and HCS arms Resolved
 2026-10-29, T13e) · 0156 (an unattributed capability revoke — Resolved
@@ -7874,16 +7887,16 @@ backend answers 503 + `Retry-After`, local and mesh; a class alias keeps the 404
 t13/33) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by
-T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
-Ubuntu 24.04+ — filed by T7d, built by T7h) · 0325 (entitlementd's issuer
+T7d, T7 batch (e); Resolved 2026-10-18, T7e) · 0278 (no AppArmor profile grants proxd `userns` on
+Ubuntu 24.04+ — filed by T7d, built by T7h; Resolved 2026-10-21) · 0325 (entitlementd's issuer
 keys re-made on new hosts after RUSTSEC-2026-0387) · 0326 (the Linux picker
 opened on KDE and GNOME after rfd 0.17) · via T8:
-0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
+0188 and 0189 (both Resolved 2026-10-16, T8.1), 0190 · 0268 (per-harness OS names key off a stable recipe id;
 with it, an audit row that says what a recipe change changed — hoisted
 2026-10-18, Resolved 2026-12-28 without the virtualized-only mark) · 0327
 (coord-publish's `--voucher` is unproven against the real fsn1: one attended
 `coord-publish fetch` with the operator's voucher, its RESULT line recorded —
-filed by T13l, 2026-11-04).
+filed by T13l, 2026-11-04; Resolved 2026-11-13, W3).
 
 **Tracks (not gates):** T1+T2: 0041 (§1; no gate), 0067 (Resolved),
 0215 (R4b) · T3: 0062, 0131, 0173 (all three after 1.0; 0068 → a later branding

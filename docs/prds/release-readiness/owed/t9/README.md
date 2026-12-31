@@ -202,7 +202,7 @@
 
 **[99](./99-a-revocation-signed-on-the-phone-reaches-the-relay-only-when-a-person-carries-the-file-to-a-seat.md)** A revocation signed on the phone reaches the relay only when a person carries the file to a seat, and the phone does not show whether it arrived — Owed · defect · medium · later-phase.
 
-**[100](./100-two-nat-traversal-behaviours-of-the-quic-library-run-on-every-endpoint-with-no-off-switch.md)** Two NAT-traversal behaviours of the QUIC library run on every endpoint, with no off switch — Owed · defect · medium · cost.
+**[100](./100-two-nat-traversal-behaviours-of-the-quic-library-run-on-every-endpoint-with-no-off-switch.md)** On the relay's door, any peer can start path probes and learn the machine's addresses — Owed · defect · medium · cost.
 
 **[101](./101-a-root-signed-snapshot-has-byte-twins-and-the-first-installed-wins.md)** A root-signed snapshot has byte twins, and the first one installed wins — Owed · defect · low · cost.
 
@@ -368,13 +368,13 @@
 
 **[182](./182-the-snapshot-door-s-endpoint-is-not-rebuilt-and-t9-66-leaves-three-points-open.md)** the snapshot door's endpoint is not rebuilt, and t9/66 leaves three points open — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/183: unfiled -->
+**[183](./183-an-app-that-ends-while-it-refreshes-proxd-leaves-proxd-stopped.md)** An app that ends while it refreshes proxd leaves proxd stopped — Owed · defect · low · later-phase.
 
 **[184](./184-the-windows-guest-has-not-run-since-its-start-program-lost-the-container-s-way-in.md)** The Windows guest has not run since its start program lost the container's way in — Fixed · hardening · cost. Fixed: PR #1173 (2026-12-29) — shipped crates/proxenos-sandbox/tests/integration/native_windows_vm.rs::vm_create_exec_destroy_round_trip; deviation the run was made on 2026-12-28 with a guest built from main at f5fc10b7 and tests from an earlier state of this PR's branch, and the live tests cover the sandbox crate and not a recipe launch by proxd; pin none the item is one owed run and no fix, the tests that ran exist, and no CI lane has a Windows host with HCS to run them; run none; applies when the Windows guest is built from a tree without the container's code
 
 **[185](./185-proxd-s-warning-about-a-shared-daemon-folder-says-more-than-can-happen-on-linux-and-macos.md)** proxd's warning about a shared daemon folder says more than can happen on Linux and macOS — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/186: unfiled -->
+**[186](./186-a-members-peer-can-start-path-probes-from-a-seat-and-learn-its-addresses.md)** A peer can start path probes from a seat or the coordinator, and learns the machine's addresses — Accepted · defect · moderate · cost. Accepted: this item's Bounds — two machines need both behaviours to find a direct path to each other; looked at again at each update of iroh
 
 **[187](./187-the-linux-guest-refuses-timer-create.md)** The Linux guest refuses `timer_create` — Owed · limitation · later-phase.
 
@@ -382,7 +382,7 @@
 
 **[189](./189-a-seat-sends-a-refused-member-list-again-at-every-poll.md)** A seat sends a refused member list again at every poll — Fixed · hardening · low · later-phase. Fixed: 07b2fe238d7c808a3190608630bc16af9b301685 (2026-12-31) — shipped crates/proxenos-mesh/src/coordinator.rs::RefusedList; deviation the wait comes after every refusal, `busy` too, because a machine would have to read the reason's words to tell them apart, so once a relay has room again and keeps it, a removal can reach it up to about 75 s later than before; pin proxenos-mesh::a_list_refused_for_good_is_sent_about_once_a_minute; run 20261231-141634Z-31019-000000 MET 0/4; applies when always
 
-<!-- owed/release-readiness/t9/190: unfiled -->
+**[190](./190-a-machine-cannot-be-removed-from-the-phone-alone.md)** A machine cannot be removed from the phone alone — Owed · deferred-feature · later-phase.
 
 **[191](./191-on-linux-a-closed-password-prompt-comes-back-every-2-seconds.md)** On Linux a closed password prompt comes back every 2 seconds — Owed · hardening · low · cost.
 

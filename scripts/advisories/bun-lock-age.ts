@@ -26,8 +26,8 @@
 //     picked a fresher release of a fixed package is refused.
 //
 // Why: app/bunfig.toml's minimumReleaseAge steers a resolve and never
-// rejects a lockfile, and the fix job that produced new.lock ran freshly
-// resolved npm code. A compromised fix job could hand over a lock holding a
+// rejects a lockfile, and the fix job that produced new.lock handled freshly
+// resolved npm packages. A compromised fix job could hand over a lock holding a
 // days-old release, or a forged dependency list, inside the closure. A
 // missing or unreadable registry answer fails: never a pass on no answer.
 //

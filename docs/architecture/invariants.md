@@ -3284,9 +3284,9 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
 - **The channel exists iff the recipe targets the broker** (`endpoint_config
   .base_url == "proxenos://broker"`, exact match at validation): the
   `Mount::InferenceSocket` directive is injected by `resolve_launch` as
-  platform plumbing, never recipe content (fix-#6 extended), and both
-  backends gate their listener + the in-guest pump env on it (fail-closed:
-  no directive or no wired sink ⇒ no channel, no pump). Possession of the
+  platform plumbing, never recipe content (fix-#6 extended), and every
+  backend serves the channel and sets the in-guest pump env on it alone
+  (fail-closed: no directive or no wired sink ⇒ no channel, no pump). Possession of the
   channel IS the inference grant in v1 (no `LlmInference` capability; a
   first-class one is a recorded v2 multi-principal question).
 - **One sandbox's inference channel is bounded** (`admission.rs`): at most 256
@@ -3431,7 +3431,8 @@ Capabilities above; this section covers the app + the distribution build.)
   frontend never speaks frames. Svelte 5 runes only; Bun is
   package-manager/script-runner only (Vite bundles; nothing ships under Bun);
   `svelte-check` is in the gate; `bun audit` runs in the scheduled
-  non-blocking advisories lane (`docs/release-engineering-followups.md`).
+  non-blocking advisories lane (`docs/release-engineering-followups.md`) and,
+  at a tag, in the release workflow, where a finding stops the release.
   Bun is pinned: `.bun-version` is the one version CI installs, and the guest
   images' Bun donor is digest-pinned to the same release, in lockstep.
 - **No layout-shifting UI — reserve space, don't reflow.** A UI element that

@@ -41,7 +41,7 @@ shows the person one of three states: pending, delivered, or not delivered.
 Every form of it changes the root app's egress rule and who the door accepts. The candidates:
 
 - an HTTPS path on the relay. It is smaller if the relay library's route hook is opened, either
-  upstream or in a vendored copy, which is decided together with owed t9/100;
+  upstream or in a vendored copy;
 - the door over QUIC from the phone;
 - the phone only asking the relay what it holds.
 

@@ -4,9 +4,10 @@ This runbook stands up the BETA ring and takes it down again. It is for the
 operator, who runs every step. Each step is written as `!` lines to copy, in
 order, and each says how to undo it. W2 (2026-11-10 and 11) ran Parts A and
 B as they stood then; "As run in W2" below says what differed. Both have
-changed since, the last time on 2026-12-26, when Part A was rewritten for its
-own host; no whole run of either in today's form is recorded. Part A's A10,
-Part C and Part E have not been run, and no whole run of Part D is recorded.
+changed since: Part A was rewritten for its own host on 2026-12-26 and changed
+last on 2026-12-31 (A7), Part B changed last on 2026-12-31 (B6); no whole run
+of either in today's form is recorded. Part A's A10, Part C and Part E have not
+been run, and no whole run of Part D is recorded.
 
 A ring is `{issuer keypair, entitlementd, relay set, app build}`
 ([`future/0057`](../future/0057-entitlement-deployment-rings.md)). The beta

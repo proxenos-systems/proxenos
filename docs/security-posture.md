@@ -1,16 +1,16 @@
 # Security posture
 
-This statement names every known security item that is still open, whose worst effect is
-something other than denial of service or address disclosure, and that will not be fixed before
-the repository goes public. It was made from a sweep of the open trackers (`docs/future/` and
-`docs/prds/*/owed/`), the repository's open dependency alerts and its accepted dependency
-advisories, brought up to date at `main` `ed2c3463fa1b3f78cb7465dd2d6f78230d214073`. Items whose
-worst effect is denial of service or address disclosure are tracked in the same trackers and are
-not listed here.
+This statement names every known security item that is still open, or accepted as it is, whose
+worst effect is something other than denial of service or address disclosure, and that will not
+be fixed before the repository goes public. It was made from a sweep of the open trackers
+(`docs/future/` and `docs/prds/*/owed/`), the repository's open dependency alerts and its
+accepted dependency advisories, brought up to date at `main`
+`ed2c3463fa1b3f78cb7465dd2d6f78230d214073`. Items whose worst effect is denial of service or
+address disclosure are tracked in the same trackers and are not listed here.
 
 Each row gives the tracker item, what can go wrong (what, never how; no more than the item's own
 text says), why it is accepted, and the ruling that accepted it. Every item stays open in its
-tracker until it is fixed. To report a new issue, see [`SECURITY.md`](../SECURITY.md).
+tracker until it is fixed or accepted there. To report a new issue, see [`SECURITY.md`](../SECURITY.md).
 
 Where a row says that nothing inside a sandbox can do something, it means a sandbox without a bind
 over the daemon's own folders: its state directory, its runtime directory and the folder of its
@@ -41,9 +41,9 @@ the row states. `owed/release-readiness/t13/44` is a set of questions not yet me
 ### Reach through the mesh or a relay
 
 Most rows are a party the mesh trusts or once trusted keeping reach.
-`owed/release-readiness/t9/100` needs only a completed handshake; `future/0190` and
-`owed/release-readiness/t8/15` need only admission to the relay and a known endpoint id;
-`future/0056` is a set of gaps in the ceremony tooling.
+`owed/release-readiness/t9/100` and `owed/release-readiness/t9/186` need only a completed
+handshake; `future/0190` and `owed/release-readiness/t8/15` need only admission to the relay and
+a known endpoint id; `future/0056` is a set of gaps in the ceremony tooling.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -56,11 +56,12 @@ Most rows are a party the mesh trusts or once trusted keeping reach.
 | `future/0056` | Composer and capability-key custody gaps in the ceremony tooling | The trust model is sound and each remaining failure mode is caught eventually; the parts still open move those catches earlier. The restart window left by the parts already fixed is `owed/release-readiness/t13/48`, listed above. | rr-sweep-picks-1 |
 | `future/0190` | A member of one mesh that has learned an endpoint id of another mesh can send that mesh traffic through a relay, which that mesh drops, and can probe its liveness | A residual stated in the relay design; it already exists on hosted paid relays, and a free relay makes it cheaper to attempt. The item, the input to the free relay tier's design, is a gate on the public release. | rr-sweep-picks-1 |
 | `owed/release-readiness/t8/15` | A prober admitted to a seat's relay that knows the seat's endpoint id can tell the seat is online and when it leaves | The prober learns that the seat is online and when it leaves, never an address, a connection or data; the invariants state the limit. The candidate fixes, none built, are upstream or a vendored patch. | rr-sweep-picks-1 |
-| `owed/release-readiness/t9/100` | A handshaked peer can make an endpoint send probe traffic to addresses it names, and learns the machine's interface addresses | The QUIC library cannot turn either behaviour off at the pinned version; ADR 0028's door amendment states the gap. | rr-sweep-picks-1 |
+| `owed/release-readiness/t9/100` | On a relay's door, a handshaked peer can make the endpoint send probe traffic to addresses it names, and learns the machine's interface addresses | The QUIC library cannot turn either behaviour off at the pinned version; ADR 0028's door amendment states the gap. Due before a relay that serves outsiders turns its door on, and before the public store release if the phone uses the door. | rr-sweep-picks-1, rr-operator-3288 |
+| `owed/release-readiness/t9/186` | A member, or somebody who dials a seat directly before it is refused, can make the seat send probe traffic to addresses it names, and learns the machine's addresses. The same holds for the coordinator's endpoint. On a hosted relay that is a member of any mesh there and, while a mesh's place waits for its first list, a stranger too (`future/0058`) | Two machines need both to find a direct path, and the library has no switch. | rr-operator-3288, rr-operator-3705 |
+| `owed/release-readiness/t9/190` | A person who has only the phone cannot remove a machine that was lost or stolen. Until a request made on a computer has been signed and the new list is on one other machine, the mesh goes on trusting the lost one; its certificate ends at most 90 days after the phone last signed for it | With a computer the removal works today: one machine that has the new list hands it to those that can reach it. Removing a machine with the phone alone is planned. | rr-operator-3781-1 |
 | `owed/release-readiness/t13/172` | After a person removes a machine on the phone because its keys may have leaked, the other machines of a mesh with no relay, and no coordinator other than that machine, keep trusting the old keys until the new member list is put on one of them and the others have taken it from there; one that cannot be reached, or runs an older version, keeps trusting them | The user guide states the limit and gives the by-hand step. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t13/216` | After a switch to a new mesh root that is rolled back, a machine that was removed shortly before can be accepted by a seat until that seat fetches the newer member list | Only a seat whose member list file was behind when the switch was prepared. The runbook gives the step that puts the newer list back by hand. | rr-posture-rows-17 |
 | `owed/release-readiness/t8/19` | Seats and relays still use relay protocol v2, under which a hostile relay could pass a seat's relay sign-in on to another relay | Once a seat holds its mesh's signed member list it dials only the relays that list authorizes, so the hostile relay would have to be one of those. Requiring v3 would lock out older seats and relays. | rr-src2-delta-picks-1 |
-| Coordinator roles part 1, the part not yet built (`docs/prds/coordinator-roles/README.md`, no tracker id) | A machine whose capability key was removed still passes its own local grant checks | It reaches only that machine: every seat that has the new member list refuses its connections. The rest of the work is due before any outside tester gets a build (PRD DIST-18). | rr-src2-delta-picks-1 |
 
 ### Faults, races and closed sessions
 
@@ -72,7 +73,8 @@ Most rows need a store, kernel, host or environment fault. `future/0087` and
 that had stopped reading, or a destroy that was not confirmed,
 `owed/release-readiness/t11/15` and `owed/release-readiness/t13/154` also follow a guest that
 stopped or closed its channel, `owed/release-readiness/t11/15` also a stop that macOS refused,
-and `owed/release-readiness/t13/13` also covers a tunnel cut on revocation. `future/0175` follows a
+and `owed/release-readiness/t13/13` also covers a tunnel cut on revocation or after its sandbox has
+ended. `future/0175` follows a
 daemon crash. `future/0019` and `future/0214`
 need no fault: each records an ordinary event with a wrong or
 missing reason. `owed/release-readiness/t13/183` needs no fault either, and
@@ -86,7 +88,7 @@ missing reason. `owed/release-readiness/t13/183` needs no fault either, and
 | `future/0318` | A failed best-effort audit append is lost for good | No attacker: under a store, kernel or host fault, the record or a lifecycle observation is incomplete or wrong. | rr-sweep-picks-1 |
 | `owed/release-readiness/t11/15` | A sandbox that ends by itself just as a destroy arrives (macOS VMs), or after a destroy whose stop macOS left unanswered and then refused, can be recorded as killed by that destroy | No attacker: the sandbox has to end in the short time before the destroy sees it, or macOS has to leave a stop unanswered for 12 seconds and then refuse it, which no run has shown. In the first case the sandbox is gone. In the second the destroy returned an error, and the sandbox runs on, still listed as active, until it ends or a later stop works. Somebody did ask for the destroy; only the recorded cause is wrong. | rr-posture-rows-5, rr-posture-rows-10 |
 | `owed/release-readiness/t13/10` | A shutdown abort leaves a session recorded open and its grants recorded unrevoked, and a user-bound grant it interrupts can stay live for its owner with no record of its issue; a destroy that is not finished when proxd stops, or that proxd on Windows could not confirm, can leave no record that a person asked for it | No attacker: it needs a request still running, or a client that does not read, when a shutdown's 30 s drain ends, a destroy that proxd could not confirm before it stopped, or, on Windows, any destroy that proxd could not confirm, whose caller got an error. The grant gives its owner nothing they could not ask for again. | rr-t13-10-gate-1, rr-posture-rows-10, rr-operator-posture-binds-1 |
-| `owed/release-readiness/t13/13` | A cut, shut-down or errored egress tunnel records zero bytes moved | Only the byte counts are missing: the cut, the shutdown and the error are each still audited with the close's time and an unclean-close flag, a cut also has its denial row, and the architecture docs state the gap for the cut. | rr-sweep-picks-1 |
+| `owed/release-readiness/t13/13` | A cut, shut-down or errored egress tunnel records zero bytes moved | Only the byte counts are missing: the cut (after a revocation or an expiry, or 5 seconds after its sandbox has ended), the shutdown and the error are each still audited with the close's time and an unclean-close flag, a cut after a revocation or an expiry also has its denial row, and the architecture docs state the gap for the cut. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/18` | An async calibrate keeps using a hosted credential after its session closed, attributed to the closed session | The job gains no authority beyond the pool-management capability it was checked against. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/42` | A rolled-back create leaves a terminal event with no created event | No attacker: under a store, kernel or host fault, the record or a lifecycle observation is incomplete or wrong. | rr-sweep-picks-1 |
 | `owed/release-readiness/t13/193` | A store that does not answer at session close, or fails during it, leaves grants of that session live | It needs the database to fail or stay locked during a session close. A damaged row can do it too, but only to its own family of grants: those linked to it by derivation. The session is sealed first, so nothing new is minted under it, but a grant it already held stays live with its egress, mesh-dial, agent and credential authority, and nothing retries. An ERROR or WARN is the only record, and a damaged row can leave none. | rr-sweep-picks-1 |
@@ -118,7 +120,7 @@ missing reason. `owed/release-readiness/t13/183` needs no fault either, and
 | `owed/release-readiness/t9/155` | The CI jobs that build the attested proxd bundles, and the jobs that feed them, restore caches, so a poisoned cache entry could end up in an attested bundle, which `selfhost update --from latest` installs on a seat | Planting an entry takes code that already ran in a job on `main`, and these bundles are not the release files. | rr-ci-bundle-caches-1 |
 | `future/0336` | Whoever can serve the update manifest can withhold updates, and the app says something only when its own version is more than 90 days old | They cannot make the app install anything that the release key did not sign. A signed expiry would show it sooner, but needs a second key that is kept outside GitHub. | rr-operator-3286 |
 | `owed/release-readiness/t9/176` | The daily advisory check does not read the lockfile of `spikes/iroh-mesh`, from which the tools of the mesh ceremonies are built, so an advisory against a crate that only it holds can go unseen | The tools are not shipped. A one-off check on 2026-12-23 found 13 vulnerability findings in that lockfile; which of them the tools can reach was not checked. The phone shows what it signs, and the coordinator checks the signature of a published snapshot. | rr-posture-rows-15 |
-| `owed/release-readiness/t9/180` | The daily advisory check does not report an advisory until the RustSec database has given it a number | In the year to 2026-12-27 that took more than a day for 26 of 804 advisories, and 75 hours at most. Such advisories are checked by hand before each release. | rr-posture-t9-180-1 |
+| `owed/release-readiness/t9/180` | The daily advisory check does not report an advisory until the RustSec database has given it a number | In the year to 2026-12-27 that took more than a day for 26 of 804 advisories, and 75 hours at most. Such advisories are checked by hand before each release. | rr-posture-t9-180-1, rr-operator-3651 |
 
 ### Stated limits of the design and the approval screen
 
@@ -177,11 +179,12 @@ the repository goes public, the sweep runs again at the declared head of that ch
    ```
 
    The pathspec's trailing `/*` matters: without it the owed items do not match.
-2. Read whole every added or changed file whose `Status:` at the head is `Open` or `Owed`, and
-   class it: denial of service, address disclosure, outside both, or not a security item. A
-   change to a listed item is read for a changed worst effect.
-3. Read each item listed above at the head: an item whose `Status:` is no longer `Open` or `Owed`
-   leaves the list at its next edit; an item whose worst effect changed is read again.
+2. Read whole every added or changed file whose `Status:` at the head is `Open`, `Owed` or
+   `Accepted`, and class it: denial of service, address disclosure, outside both, or not a
+   security item. A change to a listed item is read for a changed worst effect.
+3. Read each item listed above at the head: an item whose `Status:` is no longer `Open`, `Owed`
+   or `Accepted` leaves the list at its next edit, unless its row names a limit that stays; an
+   item whose worst effect changed is read again.
 4. Read each item ruled fixed first (`future/0114`, `future/0120`, and
    `owed/release-readiness/t9/103`, `t11/09`, `t13/14` and `t13/92`) and the `cookie`
    advisory's alert at the head: each is closed, or it needs a new pick before the repository

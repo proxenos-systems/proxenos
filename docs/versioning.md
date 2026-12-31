@@ -49,8 +49,10 @@ Within `0.x`:
   merge on post-merge jobs, so the close is CHECKED, not recorded:
   `tools/release/verify-close.sh <version>` finds the bump's merge commit from git and
   its CI dispatch runs (a version closed before 2026-10-14: its push run), and exits 0
-  only when one of those runs has all three producers succeeded (a failed or cancelled producer: re-run it
-  on that run, `gh run rerun <id> --failed`, which rebuilds the same commit; a
+  only when one of those runs has all three producers succeeded (a failed or cancelled producer: delete
+  that run's artifacts, `docs/build/release.md` §3, then re-run all its jobs,
+  `gh run rerun <id>`, which rebuilds the same commit, and not with `--failed`, since
+  the bundle jobs refuse sources of an earlier attempt; a
   fix-forward commit is not the bump, so if the bump can no longer be built, the
   operator decides how the version closes). Each `main` commit has its own CI
   concurrency group per event, and a dispatch never cancels another, so neither a

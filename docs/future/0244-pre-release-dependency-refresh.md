@@ -5,6 +5,8 @@
 > dialog plugin) and the move to `ssh-key` 0.7.1. The masks were judged again on the updated tree: RUSTSEC-2023-0071 and
 > RUSTSEC-2026-0387 are out, RUSTSEC-2026-0620 and RUSTSEC-2026-0543 stay as accepted risks (the advisory table in
 > `docs/release-engineering-followups.md`). What is left of RUSTSEC-2026-0620 is `owed/release-readiness/t9/142`.
+> *(Note, 2026-12-31: the acceptance of RUSTSEC-2026-0620 ended on 2026-12-30, rr-operator-3628: the advisory names
+> `curve25519-dalek` 4.1.4 as fixed. `t9/142` keeps only the move to `ed25519-dalek` 3.)*
 > **Kind:** deferred-refinement
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md). Every pinned, vendored and

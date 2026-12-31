@@ -42,6 +42,13 @@ deadline, or re-check the cached voucher's expiry after a wake. Close with a tes
 cadence discriminates: under a clock that stops for a simulated sleep, the refresh still fires by the
 wall-clock deadline.
 
+Noted on 2026-12-31, by reading: the 10 minutes that a forced refresh and a rebind each keep since the
+last one are counted by the seat's own clock (`FORCED_REFRESH_MIN_INTERVAL_SECS`,
+`REBIND_MIN_INTERVAL_SECS`, `crates/proxenos-mesh/src/supervisor.rs`), as the distance between the two
+times (#1220). A clock that is set back by up to 10 minutes right after one of them holds the next one
+up longer by as much. One that is set back by more lets the next one through at once; if none comes, one
+is held up from when the clock is within 10 minutes of the old time until 10 minutes after it.
+
 ## Related
 
 - The deny-forced refresh (H7, `entitlement.rs:423-428`).

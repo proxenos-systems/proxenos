@@ -4424,7 +4424,7 @@ Field meanings:
 
 - **Date:** 2026-11-27
 - **Decided by:** operator, choosing the option recommended to them, which approves the sentence by name
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3288
 - **Question:** The security review found two transport behaviours of the QUIC library that the door cannot turn off at the pinned version. Rule 5 says what the door never does. Does it say these exist?
 - **Decision:** Rule 5 gains a sentence: the rule is about the door's own code, and at the pinned version of the library a peer that completed the handshake can make the endpoint send path probes to addresses it names, and is told the machine's interface addresses. Owed t9/100 records both behaviours on every endpoint, with the options. It does not block a relay running the door for testing; its Blocking for the public store release is set once the fix is sized.
 - **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: the rule as written could be read as a property of the endpoint; the library's behaviours are outside the door's code and have no off switch at the pinned version.
@@ -6070,7 +6070,7 @@ Field meanings:
 
 - **Date:** 2026-11-17
 - **Decided by:** operator, first-hand in the arbiter's tab
-- **Status:** partly superseded by rr-t13-10-gate-1; rr-t9-43-coordinator-cap-1; rr-t7-06-readonly-gate-1
+- **Status:** partly superseded by rr-t13-10-gate-1; rr-t9-43-coordinator-cap-1; rr-t7-06-readonly-gate-1; rr-operator-3277
 - **Question:** Approve the owed triage's "after 1.0" and "None" proposals, and the kept lines that already hold those values?
 - **Decision:** Approved, with two changes. Owed t9/43 becomes Gate RELEASE, closed by the per-source connection cap in the relay door's build (rr-join-r2b). Owed t13/99 is fixed before the next tester disk image.
 - **Why:** None given beyond the decision.

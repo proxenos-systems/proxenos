@@ -87,9 +87,11 @@ only production, consumer; the crate performs no I/O and holds no key.
   The envelope is parsed to its last byte: bytes after a `SIGN_REQUEST`'s
   `flags` word are refused (`process_sign_request2` never looks). The
   userauth `user` must be non-empty UTF-8 with no NUL (`sshbuf_get_cstring`
-  tolerates a terminal NUL and any bytes). The blob's `pkalg` must equal
-  the requested key's algorithm name byte for byte — OpenSSH compares key
-  TYPES, so there an ECDSA key signs a blob naming another curve. The
+  tolerates a terminal NUL and any bytes). The blob's `pkalg` must name
+  the requested key's own algorithm: an `ssh-rsa` key by `ssh-rsa`,
+  `rsa-sha2-256` or `rsa-sha2-512`, every other key by exactly its own
+  name — OpenSSH compares key TYPES, so there an ECDSA key signs a blob
+  naming another curve. The
   to-be-signed session id is capped at 128 bytes; OpenSSH bounds only the
   BIND ids it records (with the acknowledgement anomaly described below).
   On a bound connection an over-cap id also fails destination resolution;
@@ -193,9 +195,11 @@ counts seeds the way libFuzzer does — symlinks in, zero-length files and
 dot-directories out — so a committed 0-byte seed or a `.gitkeep` never turns
 a clean replay red.
 
-A finding lands in `fuzz/artifacts/<target>/` (gitignored): reproduce it with
+A finding lands in this crate's `fuzz/artifacts/<target>/` (gitignored):
+reproduce it from the repository's root with
 `cargo +<nightly> fuzz run --fuzz-dir crates/proxenos-ssh-agent-broker/fuzz
-<target> <artifact>`, minimize it into `corpus/` beside a twin table case.
+<target> crates/proxenos-ssh-agent-broker/fuzz/artifacts/<target>/<crash-…>`,
+minimize it into `corpus/` beside a twin table case.
 Explore runs write new inputs into `corpus/` — run them after staging and drop
 what they wrote. Under panoptest an instrument fault (the nightly not
 installed, a stale lock, an empty corpus, a build error) reads
