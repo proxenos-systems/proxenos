@@ -1376,6 +1376,9 @@ pub struct MeshCoordinatorConnView {
     pub origin: String,
     /// A live session exists (advisory).
     pub connected: bool,
+    /// Whether it holds the member list that is installed here, by its own
+    /// answer; `None` = not known, or proxd is an older version.
+    pub has_installed_list: Option<bool>,
 }
 
 /// One relay row of a compose draft (byzantion/6.4): the operator's

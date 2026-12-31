@@ -2213,6 +2213,7 @@ async fn query_mesh_status_gates_and_relays_the_report() {
                 endpoint_id: vec![0xcc; 32],
                 origin: "static".to_string(),
                 connected: true,
+                has_installed_list: Some(false),
             }],
         }),
     };

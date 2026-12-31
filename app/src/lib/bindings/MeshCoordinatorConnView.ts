@@ -15,4 +15,9 @@ origin: string,
 /**
  * A live session exists (advisory).
  */
-connected: boolean, };
+connected: boolean, 
+/**
+ * Whether it holds the member list that is installed here, by its own
+ * answer; `None` = not known, or proxd is an older version.
+ */
+has_installed_list: boolean | null, };
