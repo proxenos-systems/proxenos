@@ -5289,7 +5289,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   once in 2 minutes. An arrival is a relay connection that the gate lets in, a direct dial
   to the coordinator whose handshake finishes, is refused or fails, or a dial by relay
   whose handshake is refused, fails or finishes under another key than its relay
-  connection's; one that the handshake deadline cuts off does not count. The relay
+  connection's; one that the handshake deadline cuts off does not count. Of the arrivals
+  under a key that is proven, a machine's first since the last replacement counts one and
+  each further one a 64th; so does each further dial of its by relay that finishes under
+  its own key. One that is refused or fails counts one each time. The relay
   connections open at a replacement count again for the next one. The old endpoint leaves
   the box's relay before the new one
   binds; after two waits of 5 s the new one binds anyway, with a log line if the relay
@@ -5310,7 +5313,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `a_member_that_dials_by_relay_is_one_arrival`,
   `handshakes_under_other_keys_over_one_relay_connection_are_counted`,
   `a_handshake_the_deadline_ends_is_not_counted_as_resolved` and
-  `connections_open_at_a_replacement_count_for_the_next_one`; the order at the relay, by
+  `connections_open_at_a_replacement_count_for_the_next_one`; how much each counts, by
+  `a_machines_first_arrival_counts_one_and_each_further_one_a_64th_table`,
+  `a_new_endpoint_counts_the_open_relay_connections_and_all_others_anew_table`,
+  `a_machine_that_comes_again_counts_a_64th_each_time` and
+  `a_dial_over_anothers_relay_connection_counts_for_the_key_that_finished`; the order at the
+  relay, by
   `a_replacement_takes_the_old_endpoint_out_of_the_relay_first`,
   `a_stale_connection_that_comes_back_is_not_taken_for_gone` and
   `a_connection_whose_end_never_comes_holds_the_bind_for_two_waits_only`; that the slots

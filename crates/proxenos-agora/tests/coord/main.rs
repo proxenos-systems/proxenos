@@ -29,6 +29,8 @@ use proxenos_mesh::coord::{
 use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, SignedSnapshot, VerifierPolicy};
 use tokio_util::sync::CancellationToken;
 
+mod arrivals_proptest;
+mod arrivals_table;
 mod clock;
 /// The byzantion/10.5a local twin — a REAL entitlement-gated relay. Rides this
 /// binary rather than its own (the consolidation direction above) and reuses
