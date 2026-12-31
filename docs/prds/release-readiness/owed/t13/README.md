@@ -457,7 +457,7 @@
 
 **[227](./227-an-audit-read-with-a-filter-copies-its-rows-to-a-temporary-table-before-it-gives-the-first.md)** an audit read with a filter copies its rows to a temporary table before it gives the first — Owed · defect · minor · cost.
 
-**[228](./228-proxd-join-leaves-five-small-things-unsaid-or-unclear.md)** `proxd join` leaves five small things unsaid or unclear — Owed · defect · minor · second-opinion.
+**[228](./228-proxd-join-leaves-five-small-things-unsaid-or-unclear.md)** `proxd join` leaves five small things unsaid or unclear — Fixed · defect · minor · second-opinion. Fixed: 550b44bb8d59abf3ff5499ff331d0a12bd108368 (2026-12-30) — shipped crates/proxenos-daemon/src/join/config_lines.rs::only_if; deviation point 3's condition also stands before a pair that the person gave, but before neither pair where the join names no coordinator, since the printed lines are the way there, and beside an earlier join.toml a join that names this machine as the coordinator still says to run `proxd leave` and join again, and only that next join names the mix; pin crates/proxenos-daemon/src/join/join_tests.rs::a_rings_pair_is_conditional_where_the_next_join_would_save_it; run 20261231-065452Z-52663-000000 MET 0/1; applies when always
 
 <!-- owed/release-readiness/t13/229: unfiled -->
 
