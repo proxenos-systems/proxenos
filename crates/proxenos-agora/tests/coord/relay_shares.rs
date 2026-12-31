@@ -23,7 +23,7 @@ use proxenos_ipc::{
     ConnSide, IrohTransport, KeylessAnswer, MembershipView, MeshConn, MeshId, SourceCap,
 };
 use proxenos_mesh::COORD_ALPN;
-use proxenos_mesh::coord::coord_response;
+use proxenos_mesh::coord::{CoordResponse, coord_response, read_frame, write_frame};
 use proxenos_mesh_cert::MeshRoot;
 use tokio::net::UdpSocket;
 use tokio::task::JoinSet;
@@ -299,6 +299,10 @@ impl MembershipView for CountsAsked {
         self.slots.relayed_meshes(id)
     }
 
+    fn has_room(&self, relay_named: Option<&MeshId>) -> bool {
+        self.slots.has_room(relay_named)
+    }
+
     fn keyless_answer(
         &self,
         peer: &MeshId,
@@ -310,7 +314,7 @@ impl MembershipView for CountsAsked {
     }
 }
 
-/// A dial over its endpoint's share does not ask which meshes let the endpoint in:
+/// The question for an endpoint's share does not ask which meshes let the endpoint in:
 /// that walks every slot, and one endpoint chooses how many such dials there are.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dial_over_its_endpoints_share_does_not_walk_the_slots() {
@@ -590,6 +594,116 @@ async fn the_journal_says_that_relayed_dials_were_left_unanswered() {
     assert!(said[0].contains("count="), "{said:?}");
     let mesh = proxenos_mesh_cert::root_pub_hash(&rig.root.root_public_sec1());
     crate::assert_names_none(&said, &[&id(MEMBER_SEED), &id(COORD_SEED), &mesh]);
+    rig.stop().await;
+}
+
+/// A machine whose closed sessions are left waits with its next dial, which then gets
+/// in by itself. Its open session stands all the while, and the relay box's journal
+/// says so once, with a count and no name.
+#[tokio::test]
+async fn a_machine_with_many_closed_sessions_waits_for_them_to_go() {
+    let captured = crate::Captured::default();
+    let _guard = captured.install();
+    let (rig, other, honest) = two_meshes().await;
+    honest.close().await;
+    // Without IP sockets: once a direct path stood, its dials would come that way and
+    // name nobody.
+    let dialer = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .secret_key(secret(OTHER_SEED))
+        .relay_mode(relay_mode(Some(&rig.url), Some(&token_for(&other))))
+        .clear_ip_transports()
+        .bind()
+        .await
+        .expect("rig: the dialer binds");
+    let at = iroh::EndpointAddr::new(secret(COORD_SEED).public())
+        .with_relay_url(rig.url.parse().expect("relay url"));
+    let asks = async |conn: &iroh::endpoint::Connection| {
+        let (mut send, mut recv) = conn.open_bi().await.expect("a stream");
+        let request = fetch(&other.root_public_sec1(), 1);
+        write_frame(&mut send, &request).await.expect("asks");
+        let answer = tokio::time::timeout(PATIENCE, read_frame(&mut recv)).await;
+        let answer: CoordResponse = answer.expect("in time").expect("is answered");
+        assert!(answer.body.is_some(), "{answer:?}");
+    };
+    let session = async || {
+        let dial = dialer.connect(at.clone(), COORD_ALPN).await;
+        let conn = dial.expect("it gets in, if later");
+        asks(&conn).await;
+        conn
+    };
+    let first = session().await;
+    let machine = id(OTHER_SEED);
+    let said = || journal_lines(&captured, "too many closed sessions that still count");
+    // A closed one can be gone before the eighth is closed: a slow round shows nothing.
+    let mut rounds = 0;
+    while said().is_empty() {
+        rounds += 1;
+        assert!(rounds <= 20, "never: a dial is left unanswered");
+        // Beside the first, so that no session is one too many.
+        let mut seven = Vec::new();
+        for _ in 0..7 {
+            seven.push(session().await);
+        }
+        for conn in &seven {
+            conn.close(0u32.into(), b"");
+        }
+        session().await.close(0u32.into(), b"");
+        let full = async {
+            while rig.registry.has_room(Some(&machine)) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        if tokio::time::timeout(Duration::from_millis(200), full)
+            .await
+            .is_ok()
+        {
+            session().await.close(0u32.into(), b"");
+        }
+    }
+    println!("CLOSED|left unanswered in round {rounds}");
+    until("they are gone", || rig.registry.has_room(Some(&machine))).await;
+    // Its open session.
+    asks(&first).await;
+    let said = said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("count="), "{said:?}");
+    let mesh = proxenos_mesh_cert::root_pub_hash(&other.root_public_sec1());
+    crate::assert_names_none(&said, &[&machine, &id(COORD_SEED), &mesh]);
+    dialer.close().await;
+    rig.stop().await;
+}
+
+/// One relay connection carries dials under another key, of another mesh. They count for
+/// the machine whose relay connection it is, whose dials are let in, from their start
+/// until they are gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_other_keys_leave_counts_for_the_relays_own() {
+    let (rig, _other, _honest) = two_meshes().await;
+    let carrier = Carrier::start(&rig, MEMBER_SEED, &rig.token).await;
+    let at = iroh::EndpointAddr::new(secret(COORD_SEED).public()).with_ip_addr(carrier.at);
+    let has_room = |seed| rig.registry.has_room(Some(&id(seed)));
+    let (mut dialers, mut eight) = (Vec::new(), Vec::new());
+    for _ in 0..8 {
+        assert!(has_room(MEMBER_SEED));
+        // A dialer for each dial, as it knows the carrier's address alone. One that has
+        // dialed before may have found the coordinator's own address: a further dial
+        // would go there, past the relay, and count for its own key.
+        let dialer = direct_dialer(secret(OTHER_SEED)).await;
+        let dial = tokio::time::timeout(PATIENCE, dialer.connect(at.clone(), COORD_ALPN));
+        eight.push(dial.await.expect("the dial ends").expect("and is let in"));
+        dialers.push(dialer);
+    }
+    until("the eighth counts", || !has_room(MEMBER_SEED)).await;
+    assert!(has_room(OTHER_SEED), "whom no dial was let in for");
+    let open = eight.iter().all(|conn| conn.close_reason().is_none());
+    assert!(open, "none is closed");
+    for conn in &eight {
+        conn.close(0u32.into(), b"");
+    }
+    until("they are gone", || has_room(MEMBER_SEED)).await;
+    for dialer in dialers {
+        dialer.close().await;
+    }
     rig.stop().await;
 }
 

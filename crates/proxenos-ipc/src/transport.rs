@@ -436,6 +436,42 @@ pub struct Candidate {
     conn: Arc<dyn MeshConn>,
     side: ConnSide,
     bind: BindMark,
+    /// Of an accepted connection alone.
+    arrival: Option<Arrival>,
+}
+
+/// What counting an accepted connection takes, also after its end.
+#[derive(Clone, Debug)]
+pub struct Arrival {
+    /// Says how long the library has it.
+    pub remains: ConnRemains,
+    /// Whom its dial was let in for. `None` for one that came by no relay.
+    pub let_in: Option<LetIn>,
+}
+
+/// The endpoint id that the relay named for a dial, and the meshes that let it in
+/// then ([`MembershipView::relayed_meshes`]). The handshake can have finished under
+/// another key, and the meshes can have changed since.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LetIn {
+    /// The named id.
+    pub machine: MeshId,
+    /// By root key hash.
+    pub meshes: Vec<[u8; 32]>,
+}
+
+/// Says whether the QUIC library still has a connection, without keeping it: a
+/// closed one can still be there.
+#[derive(Clone, Debug)]
+pub struct ConnRemains(iroh::endpoint::WeakConnectionHandle);
+
+impl ConnRemains {
+    /// To be asked of a connection that is closed or that its user lets go: the
+    /// answer takes a handle for a moment, and a connection closes with its last
+    /// handle.
+    pub fn still_there(&self) -> bool {
+        self.0.upgrade().is_some()
+    }
 }
 
 impl Candidate {
@@ -528,6 +564,7 @@ impl Registrar {
             conn,
             side,
             bind: self.bind.clone(),
+            arrival: None,
         }
     }
 }
@@ -583,6 +620,14 @@ impl ExemptTransport {
     /// Accept the next admitted inbound connection, usable at once.
     pub async fn accept(&self) -> Result<Arc<dyn MeshConn>, MeshError> {
         Ok(self.transport.accept().await?.conn)
+    }
+
+    /// [`accept`](Self::accept), with what counting the connection takes.
+    pub async fn accept_with_arrival(
+        &self,
+    ) -> Result<(Arc<dyn MeshConn>, Option<Arrival>), MeshError> {
+        let Candidate { conn, arrival, .. } = self.transport.accept().await?;
+        Ok((conn, arrival))
     }
 }
 
@@ -719,6 +764,14 @@ pub trait MembershipView: Send + Sync + std::fmt::Debug {
     /// admits nobody. Required, with no default, as the keyless answer is.
     fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]>;
 
+    /// Whether a new dial may go on to its handshake: from the endpoint id that the
+    /// relay named for it, not verified yet, or `None` for a dial that came by no
+    /// relay. `false` leaves it unanswered, and its dialer sends again by itself.
+    /// The hosted relay's coordinator says so while too many closed sessions still
+    /// count; every other view has room always. It admits nobody. Required, with no
+    /// default, as the keyless answer is.
+    fn has_room(&self, relay_named: Option<&MeshId>) -> bool;
+
     /// The keyless rule's answer for a connection between `local` (the
     /// endpoint carrying the hook) and `peer`, on protocol `alpn`, opened from
     /// `side`. Asked after the handshake, and before an outgoing connect sends
@@ -782,6 +835,10 @@ impl MembershipView for RwLock<AuthorizedSet> {
     /// One mesh: there is nothing to share out between meshes.
     fn relayed_meshes(&self, _: &MeshId) -> Vec<[u8; 32]> {
         Vec::new()
+    }
+
+    fn has_room(&self, _: Option<&MeshId>) -> bool {
+        true
     }
 
     fn keyless_answer(
@@ -1240,14 +1297,18 @@ fn give_one_back<K: Eq + std::hash::Hash>(held: &mut HashMap<K, usize>, key: &K)
 struct HandshakePlace {
     counts: Arc<Mutex<HandshakeCounts>>,
     from: DialedFrom,
+    /// The mesh it is counted in.
     mesh: Option<[u8; 32]>,
+    /// Every mesh that let it in.
+    let_in_by: Vec<[u8; 32]>,
 }
 
 impl HandshakePlace {
     /// Counts a dial from `from`, or says why `shares`, the direct dials' part of
     /// the slots, or the share of one relayed endpoint id or of its mesh, turns it
     /// away. `meshes` is asked only once the id's share has room: on a hosted relay
-    /// it walks every slot, and a dial over its share must not cost that. A dial
+    /// it walks every slot, and a dial over its share must not cost that here
+    /// ([`MembershipView::has_room`], asked before, can walk them too). A dial
     /// that several of them let in is counted in the one that holds the fewest: so
     /// a mesh that lists another's machine takes nothing from that machine.
     fn take(
@@ -1259,6 +1320,7 @@ impl HandshakePlace {
     ) -> Result<Self, SourceGate> {
         let mut held = counts.lock().unwrap_or_else(PoisonError::into_inner);
         let mut mesh = None;
+        let mut let_in_by = Vec::new();
         let share = |of: fn(HandshakeShares) -> usize| shares.map_or(usize::MAX, of);
         // Asked before a direct dial's own share: a refusal would end the dial,
         // and a proof of its address would find no slot either.
@@ -1288,7 +1350,8 @@ impl HandshakePlace {
                     return Err(SourceGate::LeaveUnanswered);
                 }
                 let of = |mesh: &[u8; 32]| held.meshes.get(mesh).copied().unwrap_or(0);
-                mesh = meshes().into_iter().min_by_key(of);
+                let_in_by = meshes();
+                mesh = let_in_by.iter().copied().min_by_key(of);
                 if let Some(mesh) = mesh {
                     let few_left =
                         held.all() >= MAX_INFLIGHT_HANDSHAKES - LAST_SLOTS_FOR_NEW_MESHES;
@@ -1311,6 +1374,7 @@ impl HandshakePlace {
             counts: counts.clone(),
             from,
             mesh,
+            let_in_by,
         })
     }
 }
@@ -1438,9 +1502,9 @@ pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
 const SEAT_RELAYED_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
 
 /// The least time between two of one endpoint's lines that every handshake
-/// slot, or the direct dials' part of them, is held, and between two on relayed
-/// dials left unanswered: whoever fills the slots must not choose how fast the log
-/// grows.
+/// slot, or the direct dials' part of them, is held, between two on relayed
+/// dials left unanswered, and between two on dials that found no room: whoever
+/// fills the slots must not choose how fast the log grows.
 const FULL_SLOTS_LINE_EVERY: Duration = Duration::from_secs(60);
 
 /// Writes such a line where the endpoint's operator reads it: a seat's (one that
@@ -1464,17 +1528,36 @@ fn full_slots_line_due(last: Option<Instant>, now: Instant) -> bool {
 
 /// The handshakes in flight, the slots that ended ones still hold (in the order
 /// they come back), when the line that every slot, or the direct dials' part of
-/// them, is held was last written, and the same for the line on relayed dials left
-/// unanswered, with the number of attempts left so since: a dial counts again each
-/// time it sends again, and can count twice for one flight (see
-/// [`SourceCap::refused`]).
+/// them, is held was last written, and the lines on relayed dials left unanswered
+/// for a share of the slots and on dials that found no room.
 #[derive(Default)]
 struct Inflight {
     handshakes: FuturesUnordered<InflightHandshake>,
     held: VecDeque<HeldSlot>,
     full_line_at: Option<Instant>,
-    unanswered_line_at: Option<Instant>,
-    unanswered: u64,
+    over_share: UnansweredLine,
+    no_room: UnansweredLine,
+}
+
+/// When a line on dials left unanswered was last written, and the number of
+/// attempts left so since: a dial counts again each time it sends again, and can
+/// count twice for one flight (see [`SourceCap::refused`]).
+#[derive(Default)]
+struct UnansweredLine {
+    at: Option<Instant>,
+    count: u64,
+}
+
+impl UnansweredLine {
+    /// One more attempt. `Some`: the line is due, with the count since the last one.
+    fn one_more(&mut self) -> Option<u64> {
+        self.count += 1;
+        let now = Instant::now();
+        full_slots_line_due(self.at, now).then(|| {
+            self.at = Some(now);
+            std::mem::take(&mut self.count)
+        })
+    }
 }
 
 /// The slot of a handshake that ended, held until `until`. It is kept beside the
@@ -1491,6 +1574,8 @@ struct HeldSlot {
 enum Early {
     /// Leave the dial unanswered: no packet in reply and no handshake slot.
     Ignore,
+    /// The same, because the view has no room for it now.
+    NoRoom,
     /// Drive the handshake; the admission hook decides at `after_handshake`.
     Handshake,
 }
@@ -1527,14 +1612,19 @@ fn counts_apart(relay_named: Option<EndpointId>, completed_as: Option<EndpointId
 /// carries no id before the handshake, and neither does a custom transport's
 /// address, so both go to the handshake, as does any variant iroh adds later.
 /// A gate on `IncomingAddr::Ip` (a per-source cap) goes after this check.
+///
+/// Whoever is not refused is asked for room ([`MembershipView::has_room`]).
 fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
-    match addr {
-        IncomingAddr::Relay { endpoint_id, .. }
-            if hook.refuses_non_member(endpoint_id.as_bytes()) =>
-        {
-            Early::Ignore
-        }
-        _ => Early::Handshake,
+    let relay_named = match addr {
+        IncomingAddr::Relay { endpoint_id, .. } => Some(endpoint_id.as_bytes()),
+        _ => None,
+    };
+    if relay_named.is_some_and(|id| hook.refuses_non_member(id)) {
+        Early::Ignore
+    } else if !hook.view.has_room(relay_named) {
+        Early::NoRoom
+    } else {
+        Early::Handshake
     }
 }
 
@@ -1562,7 +1652,7 @@ pub const MESH_STREAM_WINDOW: u32 = 1_250_000;
 /// ones they hold cannot do it alone.
 pub const MESH_CONNECTION_WINDOW: u32 = 32 * 1024 * 1024;
 
-/// The QUIC limits of every mesh endpoint but the snapshot door's, for the
+/// The QUIC limits of every mesh endpoint but a hosted relay's two, for the
 /// connections it accepts and the ones it dials. No one-way stream and no
 /// datagram: nothing here uses them. The rest stays iroh's: the builder starts
 /// from its values, the keep-alive and the idle times among them.
@@ -1577,6 +1667,52 @@ pub fn mesh_transport_config() -> iroh::endpoint::QuicTransportConfig {
         .receive_window(MESH_CONNECTION_WINDOW.into())
         .datagram_receive_buffer_size(None)
         .build()
+}
+
+/// Bytes that wait on one connection of the hosted relay's coordinator, in each
+/// direction: sent by the peer and not read yet, all its streams together, and
+/// sent to the peer and not confirmed yet.
+pub const HOSTED_COORDINATOR_WINDOW: u32 = 64 * 1024;
+
+/// Streams that a peer of the hosted relay's coordinator may have open at once. A
+/// seat uses one at a time.
+pub const HOSTED_COORDINATOR_STREAMS: u32 = 4;
+
+/// The QUIC limits of the hosted relay's coordinator, which serves many meshes in
+/// one process: the mesh's, with less that waits. A list of 1 MiB takes about 20
+/// round trips, up or down.
+fn hosted_coordinator_transport_config() -> iroh::endpoint::QuicTransportConfig {
+    let window = HOSTED_COORDINATOR_WINDOW;
+    iroh::endpoint::QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(HOSTED_COORDINATOR_STREAMS.into())
+        .max_concurrent_uni_streams(0u32.into())
+        .stream_receive_window(window.into())
+        .receive_window(window.into())
+        .send_window(window.into())
+        .datagram_receive_buffer_size(None)
+        .build()
+}
+
+/// Whose QUIC limits an endpoint gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuicLimits {
+    Mesh,
+    HostedCoordinator,
+    /// The snapshot door's, for its largest request. It gets no port mapping
+    /// either.
+    Door {
+        request_cap: usize,
+    },
+}
+
+impl QuicLimits {
+    fn config(self) -> iroh::endpoint::QuicTransportConfig {
+        match self {
+            Self::Mesh => mesh_transport_config(),
+            Self::HostedCoordinator => hosted_coordinator_transport_config(),
+            Self::Door { request_cap } => door_transport_config(request_cap),
+        }
+    }
 }
 
 /// The snapshot door's QUIC limits, for a request of at most `request_cap`
@@ -1706,10 +1842,7 @@ struct BindRecipe {
     /// Handshake slots that one endpoint id may hold by relay; `None` on the
     /// snapshot door's endpoint, which is on no relay.
     relayed_per_id: Option<usize>,
-    /// The door's request cap: `Some` only for the snapshot door's
-    /// endpoint, which gets QUIC limits of its own ([`door_transport_config`])
-    /// and no port mapping.
-    door_request_cap: Option<usize>,
+    quic_limits: QuicLimits,
 }
 
 /// The iroh implementation of the seam (ADR 0015: QUIC/TLS 1.3,
@@ -1887,10 +2020,15 @@ impl IrohTransport {
         lan_discovery: Option<&str>,
         source_cap: SourceCap,
     ) -> Result<ExemptTransport, MeshError> {
-        let relayed_per_id = match exemption {
-            RegistrationExemption::SingleMeshCoordinator
-            | RegistrationExemption::HostedCoordinator => Some(COORDINATOR_RELAYED_PER_ID),
-            RegistrationExemption::SnapshotDoor => None,
+        let (relayed_per_id, quic_limits) = match exemption {
+            RegistrationExemption::SingleMeshCoordinator => {
+                (Some(COORDINATOR_RELAYED_PER_ID), QuicLimits::Mesh)
+            }
+            RegistrationExemption::HostedCoordinator => (
+                Some(COORDINATOR_RELAYED_PER_ID),
+                QuicLimits::HostedCoordinator,
+            ),
+            RegistrationExemption::SnapshotDoor => (None, QuicLimits::Mesh),
         };
         let recipe = BindRecipe {
             alpns: vec![exemption.alpn().to_vec()],
@@ -1900,7 +2038,7 @@ impl IrohTransport {
             source_cap,
             handshake_shares: None,
             relayed_per_id,
-            door_request_cap: None,
+            quic_limits,
         };
         let transport = Self::bind_recipe(secret, relay, recipe).await?;
         Ok(ExemptTransport {
@@ -1928,7 +2066,7 @@ impl IrohTransport {
             source_cap,
             handshake_shares,
             relayed_per_id: handshake_shares.map(|_| SEAT_RELAYED_PER_ID),
-            door_request_cap: None,
+            quic_limits: QuicLimits::Mesh,
         };
         Self::bind_recipe(secret, relay, recipe).await
     }
@@ -1959,7 +2097,7 @@ impl IrohTransport {
             source_cap,
             handshake_shares: None,
             relayed_per_id: None,
-            door_request_cap: Some(request_cap),
+            quic_limits: QuicLimits::Door { request_cap },
         };
         let transport = Self::bind_recipe(secret, RelayMode::Disabled, recipe).await?;
         Ok(ExemptTransport {
@@ -1979,7 +2117,7 @@ impl IrohTransport {
             recipe.admission.clone(),
             recipe.bind_addr,
             recipe.lan_source.as_ref(),
-            recipe.door_request_cap,
+            recipe.quic_limits,
         )
         .await?;
         Ok(Self {
@@ -2054,9 +2192,16 @@ impl IrohTransport {
         let EndedHandshake {
             outcome,
             relay_named,
-            place,
+            mut place,
             source,
         } = ended;
+        let let_in = relay_named.map(|id| LetIn {
+            machine: *id.as_bytes(),
+            meshes: place
+                .as_mut()
+                .map(|place| std::mem::take(&mut place.let_in_by))
+                .unwrap_or_default(),
+        });
         let completed_as = match &outcome {
             Ok(Ok(conn)) => Some(conn.remote_id()),
             _ => None,
@@ -2070,7 +2215,7 @@ impl IrohTransport {
             });
         }
         match outcome {
-            Ok(Ok(conn)) => return Some(self.candidate(conn, source)),
+            Ok(Ok(conn)) => return Some(self.candidate(conn, source, let_in)),
             // An intended H1 rejection and a systemic failure (ALPN
             // mismatch, clock skew rejecting every member) look the
             // same to a silent loop — keep the error visible.
@@ -2120,7 +2265,7 @@ impl IrohTransport {
         admission: AdmissionHook,
         bind_addr: BindAddr,
         lan_source: Option<&LanSource>,
-        door_request_cap: Option<usize>,
+        quic_limits: QuicLimits,
     ) -> Result<Endpoint, MeshError> {
         // The hook is bound to this key's id: the keyless rule's local half.
         // A rebind passes the same key, so the successor answers identically.
@@ -2144,12 +2289,9 @@ impl IrohTransport {
                     .build(),
             )
             .hooks(admission.for_endpoint(local))
-            .transport_config(mesh_transport_config());
-        // In place of the mesh's limits.
-        if let Some(request_cap) = door_request_cap {
-            builder = builder
-                .transport_config(door_transport_config(request_cap))
-                .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
+            .transport_config(quic_limits.config());
+        if let QuicLimits::Door { .. } = quic_limits {
+            builder = builder.portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
         }
         if let Some(source) = lan_source {
             let lookup = source
@@ -2232,7 +2374,7 @@ impl IrohTransport {
             self.recipe.admission.clone(),
             self.recipe.bind_addr,
             self.recipe.lan_source.as_ref(),
-            self.recipe.door_request_cap,
+            self.recipe.quic_limits,
         )
         .await?;
         let (old, generation) = {
@@ -2476,8 +2618,8 @@ impl MeshTransport for IrohTransport {
             handshakes: inflight,
             held,
             full_line_at,
-            unanswered_line_at,
-            unanswered,
+            over_share,
+            no_room,
         } = &mut *inflight;
         let (mut endpoint, mut generation) = self.current_with_generation();
         loop {
@@ -2511,6 +2653,17 @@ impl MeshTransport for IrohTransport {
                                     // `ignore`, not `refuse`: a refusal is a reply,
                                     // which would tell the dialer the seat is up.
                                     incoming.ignore();
+                                }
+                                Early::NoRoom => {
+                                    incoming.ignore();
+                                    if let Some(count) = no_room.one_more() {
+                                        // A count only: no peer id.
+                                        warn_on_slots!(
+                                            self.recipe.handshake_shares.is_some(),
+                                            count,
+                                            "dials left unanswered: their endpoint, their mesh or this relay has too many closed sessions that still count"
+                                        );
+                                    }
                                 }
                                 Early::Handshake => match self.gate(&addr, &incoming) {
                                     (place, SourceGate::Take(source)) => {
@@ -2612,12 +2765,8 @@ impl MeshTransport for IrohTransport {
                                     }
                                     (_, SourceGate::LeaveUnanswered) => {
                                         incoming.ignore();
-                                        *unanswered += 1;
-                                        let now = Instant::now();
-                                        if full_slots_line_due(*unanswered_line_at, now) {
-                                            *unanswered_line_at = Some(now);
+                                        if let Some(count) = over_share.one_more() {
                                             // A count only: no peer id.
-                                            let count = std::mem::take(unanswered);
                                             warn_on_slots!(
                                                 self.recipe.handshake_shares.is_some(),
                                                 count,
@@ -2667,8 +2816,17 @@ pub struct IrohConn {
 }
 
 impl IrohTransport {
-    fn candidate(&self, conn: Connection, slot: Option<Arc<SourceSlot>>) -> Candidate {
+    fn candidate(
+        &self,
+        conn: Connection,
+        slot: Option<Arc<SourceSlot>>,
+        let_in: Option<LetIn>,
+    ) -> Candidate {
         Candidate {
+            arrival: Some(Arrival {
+                remains: ConnRemains(conn.weak_handle()),
+                let_in,
+            }),
             conn: Arc::new(IrohConn::admitted(conn, slot)),
             side: ConnSide::Incoming,
             bind: self.bind.clone(),
@@ -2680,6 +2838,7 @@ impl IrohTransport {
             conn: Arc::new(IrohConn { conn }),
             side: ConnSide::Outgoing,
             bind: self.bind.clone(),
+            arrival: None,
         }
     }
 }
@@ -2851,6 +3010,10 @@ mod tests {
             Vec::new()
         }
 
+        fn has_room(&self, _: Option<&MeshId>) -> bool {
+            true
+        }
+
         fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
             KeylessAnswer::Exempt
         }
@@ -2916,6 +3079,9 @@ mod tests {
         assert!(poisoned.is_poisoned(), "the rig must poison the set");
         let poisoned = AdmissionHook::new(poisoned);
 
+        let full = Room::new(*member.as_bytes(), false);
+        let full = AdmissionHook::with_view(full);
+
         let url: RelayUrl = "https://relay.example.test".parse().unwrap();
         let relay = |endpoint_id| IncomingAddr::Relay {
             url: url.clone(),
@@ -2924,6 +3090,19 @@ mod tests {
         let ip = IncomingAddr::Ip("127.0.0.1:4433".parse().unwrap());
 
         let rows = [
+            (
+                "relay, member, no room",
+                relay(member),
+                &full,
+                Early::NoRoom,
+            ),
+            (
+                "relay, non-member, no room",
+                relay(stranger),
+                &full,
+                Early::Ignore,
+            ),
+            ("ip, no room", ip.clone(), &full, Early::NoRoom),
             (
                 "relay, member",
                 relay(member),
@@ -2952,6 +3131,47 @@ mod tests {
         ];
         for (row, addr, hook, want) in rows {
             assert_eq!(early_admission(&addr, hook), want, "{row}");
+        }
+    }
+
+    /// A view that admits one endpoint, and has room when the test says so.
+    #[derive(Debug)]
+    struct Room {
+        admits: AdmitsOnly,
+        has_room: std::sync::atomic::AtomicBool,
+        asked: Mutex<Vec<Option<MeshId>>>,
+    }
+
+    impl Room {
+        fn new(member: MeshId, has_room: bool) -> Arc<Self> {
+            Arc::new(Self {
+                admits: AdmitsOnly(member),
+                has_room: has_room.into(),
+                asked: Mutex::default(),
+            })
+        }
+    }
+
+    impl MembershipView for Room {
+        fn admits(&self, id: &MeshId) -> bool {
+            self.admits.admits(id)
+        }
+
+        fn is_member(&self, id: &MeshId) -> bool {
+            self.admits.is_member(id)
+        }
+
+        fn relayed_meshes(&self, id: &MeshId) -> Vec<[u8; 32]> {
+            self.admits.relayed_meshes(id)
+        }
+
+        fn has_room(&self, relay_named: Option<&MeshId>) -> bool {
+            self.asked.lock().unwrap().push(relay_named.copied());
+            self.has_room.load(Ordering::Relaxed)
+        }
+
+        fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
+            KeylessAnswer::Exempt
         }
     }
 
@@ -3995,7 +4215,7 @@ mod tests {
             source_cap: SourceCap::off(),
             handshake_shares: Some(SEAT_HANDSHAKE_SHARES),
             relayed_per_id: None,
-            door_request_cap: None,
+            quic_limits: QuicLimits::Mesh,
         };
         IrohTransport::bind_recipe(secret, relay, recipe)
             .await
@@ -4497,6 +4717,10 @@ mod tests {
             Vec::new()
         }
 
+        fn has_room(&self, _: Option<&MeshId>) -> bool {
+            true
+        }
+
         fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
             if self.asked.fetch_add(1, Ordering::SeqCst) == 0 {
                 KeylessAnswer::Allowed
@@ -4961,9 +5185,68 @@ mod tests {
             Vec::new()
         }
 
+        fn has_room(&self, _: Option<&MeshId>) -> bool {
+            true
+        }
+
         fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
             KeylessAnswer::Exempt
         }
+    }
+
+    /// A dial that finds no room starts no handshake, and the same dial gets in by
+    /// itself once there is some. The view hears no id for it, since it came by no
+    /// relay.
+    #[tokio::test]
+    async fn a_dial_that_finds_no_room_gets_in_once_there_is_some() {
+        let secret = random_secret();
+        let view = Room::new(*secret.public().as_bytes(), false);
+        let server = IrohTransport::bind_exempt(
+            RegistrationExemption::HostedCoordinator,
+            random_secret(),
+            RelayMode::Disabled,
+            view.clone(),
+            BindAddr::LoopbackOnly,
+            None,
+            SourceCap::off(),
+        )
+        .await
+        .unwrap();
+        let accepting = server.clone();
+        let accepted = tokio::spawn(async move { accepting.accept_with_arrival().await });
+        let at = server.transport().bound_sockets()[0];
+        let addr =
+            EndpointAddr::new(iroh::PublicKey::from_bytes(&server.transport().local_id()).unwrap())
+                .with_ip_addr(at);
+        let client = raw_stranger_endpoint(secret).await;
+        let dial = tokio::spawn(async move { (client.connect(addr, COORD_ALPN).await, client) });
+        until("the dial asked for room twice", || {
+            view.asked.lock().unwrap().len() >= 2
+        })
+        .await;
+        let started = &server.transport().handshakes_started;
+        assert_eq!(started.load(Ordering::Relaxed), 0);
+        assert!(!dial.is_finished(), "left unanswered, not refused");
+        view.has_room.store(true, Ordering::Relaxed);
+        let (conn, _client) = tokio::time::timeout(Duration::from_secs(15), dial)
+            .await
+            .expect("the dial sends again")
+            .unwrap();
+        let conn = conn.expect("and gets in");
+        assert_eq!(started.load(Ordering::Relaxed), 1);
+        let asked = view.asked.lock().unwrap().clone();
+        assert!(asked.iter().all(Option::is_none), "{asked:?}");
+
+        // What says how long the library has the accepted one.
+        let (held, arrival) = accepted.await.unwrap().unwrap();
+        let Arrival { remains, let_in } = arrival.expect("of an accepted connection");
+        assert_eq!(let_in, None, "it came by no relay");
+        assert!(remains.still_there());
+        conn.close(0u32.into(), b"");
+        held.closed().await;
+        drop(held);
+        assert!(remains.still_there(), "a closed one can still be there");
+        until("the library lets it go", || !remains.still_there()).await;
     }
 
     /// The snapshot door's endpoint holds what one stranger can make it
@@ -5017,7 +5300,10 @@ mod tests {
     fn the_door_endpoint_maps_no_port() {
         let code = include_str!("transport.rs");
         let start = code
-            .find(concat!("if let Some(request_cap) = door_", "request_cap {"))
+            .find(concat!(
+                "if let QuicLimits::Door { .. } = quic_",
+                "limits {"
+            ))
             .expect("the door's branch in build_endpoint");
         let branch = &code[start..];
         let branch = &branch[..branch.find("\n        }\n").expect("the branch closes")];
@@ -6876,15 +7162,25 @@ mod tests {
         let any_port = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let door =
             IrohTransport::bind_door(random_secret(), view(), any_port, SourceCap::off(), 16);
-        for (relays, relayed_per_id) in [
-            (hosted.await.unwrap(), Some(4)),
-            (single.await.unwrap(), Some(4)),
-            (door.await.unwrap(), None),
+        for (relays, relayed_per_id, quic_limits) in [
+            (
+                hosted.await.unwrap(),
+                Some(4),
+                QuicLimits::HostedCoordinator,
+            ),
+            (single.await.unwrap(), Some(4), QuicLimits::Mesh),
+            (
+                door.await.unwrap(),
+                None,
+                QuicLimits::Door { request_cap: 16 },
+            ),
         ] {
             let recipe = &relays.transport().recipe;
             assert_eq!(recipe.handshake_shares, None);
             assert_eq!(recipe.relayed_per_id, relayed_per_id);
+            assert_eq!(recipe.quic_limits, quic_limits);
         }
+        assert_eq!(seat.server.recipe.quic_limits, QuicLimits::Mesh);
     }
 
     #[test]
@@ -7142,6 +7438,36 @@ mod tests {
         ] {
             assert!(shown.contains(expected), "no `{expected}` in {shown}");
         }
+    }
+
+    /// The hosted coordinator's own limits, with everything else as the mesh's.
+    #[test]
+    fn the_hosted_coordinator_s_config_differs_from_the_mesh_s_in_four_limits() {
+        // Field for field, so that a new difference shows here.
+        let fields = |config| {
+            let shown = format!("{config:?}");
+            let inside = shown.split_once('{').unwrap().1.to_string();
+            inside
+                .split(", ")
+                .map(str::to_string)
+                .collect::<Vec<String>>()
+        };
+        let mesh = fields(mesh_transport_config());
+        let hosted = fields(hosted_coordinator_transport_config());
+        assert_eq!(mesh.len(), hosted.len());
+        let changed: Vec<_> = (mesh.iter().zip(&hosted))
+            .filter(|(mesh, hosted)| mesh != hosted)
+            .map(|(_, hosted)| hosted.trim())
+            .collect();
+        assert_eq!(
+            changed,
+            [
+                "max_concurrent_bidi_streams: 4",
+                "stream_receive_window: 65536",
+                "receive_window: 65536",
+                "send_window: 65536",
+            ]
+        );
     }
 
     /// The door's window is `request_cap + 1`, which overflows at the

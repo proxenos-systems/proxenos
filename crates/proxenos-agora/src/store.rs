@@ -56,6 +56,17 @@ use crate::slots::{MAX_LIST_BYTES, too_large};
 
 pub use proxenos_mesh::coord_server::FetchOutcome;
 
+/// The list in a fetch's finished answer.
+#[cfg(test)]
+pub(crate) fn list_in(frame: &[u8]) -> Vec<u8> {
+    use prost::Message as _;
+    use proxenos_mesh::coord::{CoordResponse, coord_response::Body};
+    match CoordResponse::decode(&frame[4..]).expect("an answer").body {
+        Some(Body::Newer(newer)) => newer.snapshot,
+        other => panic!("not a list: {other:?}"),
+    }
+}
+
 /// Where install bytes came from — log attribution only (the daemon-side
 /// audit discriminants are the seat's concern, not agora's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1315,8 +1326,9 @@ mod tests {
             // in separate critical sections a lower epoch's bytes could land
             // last, serving stale membership while gating on the newest.
             match state.fetch(&authority, 0) {
-                FetchOutcome::Newer { snapshot } => assert_eq!(
-                    snapshot, top_snap,
+                FetchOutcome::Newer { frame } => assert_eq!(
+                    list_in(&frame),
+                    top_snap,
                     "round {round}: served bytes must match the installed epoch"
                 ),
                 other => panic!("round {round}: expected newer, got {other:?}"),
@@ -1336,7 +1348,7 @@ mod tests {
         let authority = root.root_public_sec1();
         // Behind → the stored bytes come back verbatim.
         match state.fetch(&authority, 1) {
-            FetchOutcome::Newer { snapshot } => assert_eq!(snapshot, snap2),
+            FetchOutcome::Newer { frame } => assert_eq!(list_in(&frame), snap2),
             other => panic!("expected newer, got {other:?}"),
         }
         // Current → not-newer. Deny-all boot (0) → newer.

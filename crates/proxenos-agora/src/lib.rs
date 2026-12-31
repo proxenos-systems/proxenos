@@ -64,6 +64,8 @@ pub mod relay;
 #[cfg(feature = "mesh")]
 pub mod replace;
 #[cfg(feature = "mesh")]
+mod sessions;
+#[cfg(feature = "mesh")]
 pub mod slots;
 #[cfg(feature = "mesh")]
 pub mod store;
