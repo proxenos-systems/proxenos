@@ -51,7 +51,7 @@
 
 **[24](./24-opencode-and-hermes-get-a-broken-config-from-a-recipe-without-a-model.md)** OpenCode gets a broken config and Hermes's setup fails from a recipe without a model — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t4/25: unfiled -->
+**[25](./25-remove-and-launch-do-not-say-which-daemon-they-mean.md)** Remove and Launch in the app do not say which daemon they mean — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t4/26: unfiled -->
 
