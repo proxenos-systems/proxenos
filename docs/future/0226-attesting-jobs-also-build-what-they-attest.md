@@ -18,6 +18,11 @@ an `id-token` job). This item covers what that ruling does not.
 has run it yet. What follows holds for `ci.yml`;
 where it names `appimage-linux` it describes the time before.
 
+**2026-12-31, `release.yml`'s `sign-windows` (#1215):** it attests nothing, but it holds `id-token: write` to log
+in to Microsoft's signing service, and Microsoft's signing client, closed code, runs beside it. The client's version
+and sha256 are fixed, and the step takes the two variables that ask for a token away before it starts. That narrows
+the risk; it does not end it.
+
 Every job that runs `actions/attest-build-provenance` also builds what it
 attests, so code runs there while an OIDC token can be minted:
 

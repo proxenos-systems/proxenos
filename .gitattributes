@@ -5,6 +5,7 @@
 *.bin binary
 *.sec1 binary
 *.der binary
+*.crt binary
 
 # A unified-diff blank context line is a single space by definition. Treating
 # patch artifacts like source makes `git diff --check` report those required

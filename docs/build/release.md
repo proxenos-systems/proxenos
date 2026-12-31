@@ -6,11 +6,12 @@
 Publish a release at least every 60 days, even a small one: after 90 days the app tells its users
 that a newer one should exist.
 
-A `v*` tag starts `.github/workflows/release.yml`. Its two signing jobs (`release`, the macOS
-app and DMG, and `sign-appimage`, the AppImage's updater file) run in the `desktop-release`
-environment. They build nothing. They start when both builds and both rebuilds of the guests are
-done, wait for your approval, and only they can read the nine signing secrets. The run ends with
-a **draft** Release. No client sees anything until you publish it, because the updater endpoint
+A `v*` tag starts `.github/workflows/release.yml`. Its three signing jobs (`release`, the macOS
+app and DMG, `sign-appimage`, the AppImage's updater file, and `sign-windows`, the four Windows
+programs) run in the `desktop-release` environment. They build nothing. They start when every build
+and every rebuild of the guests is done, wait for your approval, and only they can read the nine
+signing secrets. `sign-windows` uses none of the nine: it logs in to Microsoft's signing service with
+a token that GitHub makes for that run. The run ends with a **draft** Release. No client sees anything until you publish it, because the updater endpoint
 (`releases/latest/download/latest.json`) resolves only a published release.
 
 Only you tag, approve the deployment and publish the draft. Agent sessions run as your GitHub
@@ -47,7 +48,7 @@ age (`tag-policy`), its check of our locks for advisories (the `advisories` job)
 (the `licence-texts` job, and the DMG and AppImage jobs that download its files), its one frontend
 build (the `app-frontend` job, whose files both building jobs ship), its downloads by artifact id, its
 source archives (below), its signing jobs, which are separate from the jobs that build, with the
-attestation of the DMG, the AppImage and the `proxd` bundle in a job of its own (`attest`), its two jobs that rebuild the
+attestation of the DMG, the AppImage and the `proxd` bundle in a job of its own (`attest`), its jobs that rebuild the
 guest images and compare them, its list of the guest images' hashes (`guest-images.sha256`), and the
 step in both building jobs that reads the release's date.
 Before publishing that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
@@ -60,10 +61,10 @@ When that rehearsal is over, try once to delete its tag: `! git push origin --de
 refuse, because the tag ruleset keeps every `v*` tag. If the tag goes, stop: no production tag before the rule holds.
 
 Every release carries the source of its guest images and bundled libraries, and of the crates under the
-MPL-2.0, in four archives. Each is uploaded before anything built from it: the guest image jobs and
-`appimage-linux` pack their own, and the job `source-runtimes`, which runs before both guest image jobs,
-packs what several files share. A source that cannot be fetched or proved stops
-its job, and no draft is made unless all four archives are there. The fetching reads
+MPL-2.0, in four archives, or five with Windows files. Each is uploaded before anything built from it: the
+guest image jobs and `appimage-linux` pack their own, and the job `source-runtimes`, which runs before every
+guest image job, packs what several files share. A source that cannot be fetched or proved stops
+its job, and no draft is made unless all of them are there. The fetching reads
 snapshot.debian.org, Launchpad and the upstream sites, so a failure there may pass: read the job's log,
 then follow §3. `tools/licences/README.md`, "The sources", says what is in each archive and what proves it.
 
@@ -80,6 +81,10 @@ days ago. Then run `scripts/rebuild-guest-image.sh linux` and
 The build then stops and prints the kernel's sum, and "A new kernel sum" in the same document says
 what to change.
 
+Before you tag, read `.github/release-windows.txt` on the commit that you tag. A production tag takes
+`leave-out` or `ship`. With `test` the run is refused, and the version number is used up, because a
+`v*` tag is final.
+
 At every tag, read the `licence-texts` job's summary. A "Lapsed licence clarifications" table
 lists the crates whose pinned licence file changed, so each shipped what cargo-about found unaided,
 often a generic text; re-pin or drop each entry (`tools/licences/README.md`). It never fails the run
@@ -93,8 +98,9 @@ that names another version is not expected: read it.
   job fails the run, before the review is requested and before any secret is read. Only a
   production tag is ever published.
 - **Pre-release, `vX.Y.Z-rc.N`:** a rehearsal, from `main` or from a release branch. CI checks
-  only the shape; its branch is your check in §1. Its draft is checked like any other (§2), then
-  left unpublished.
+  only the shape; its branch is your check in §1. Its draft is checked like any other (§2) and never
+  published. Delete it once the files that a later check needs are saved, so that none is published
+  by mistake.
 - Any other shape (build metadata, a two-part version) fails `tag-policy`.
 - Either kind must be exactly `v<the tagged tree's Cargo.toml version>`, or `tag-policy` fails
   it. So a pre-release tag needs that pre-release version (for example `0.32.0-rc.1`) committed
@@ -102,10 +108,39 @@ that names another version is not expected: read it.
 - Only a tag from v0.32 on can sign, pre-release tags such as `v0.32.0-rc.1` included: the
   `desktop-release` environment refuses older ones. That rule reads the tag's name and not its
   commit, so §1's check before the approval stays.
+- A `v*` tag is final. After a red rehearsal the next one needs a new number (`-rc.2`), with its
+  version commit.
 
 A later testing/production split adds a second environment and its own update feed (for example
 `desktop-beta`, admitting pre-release tags, with its own `latest.json` endpoint); neither check
 below changes.
+
+## Windows in a release
+
+`.github/release-windows.txt` holds one word. `tag-policy` refuses anything else.
+
+| Word | What the run does |
+|---|---|
+| `leave-out` | makes no Windows file, and the release says so |
+| `test` | builds the Windows files and signs them with the signing service's test certificate; refused on a production tag |
+| `ship` | builds them and signs them with our real certificate |
+
+Put `test` only into the version commit of a rehearsal on a release branch, never on `main`. `ship` comes
+to `main` by a reviewed PR. No review stands before `ship` on a release branch, so §1 has you read the word
+before you approve.
+
+After the first rehearsal with `test`, read the log of the signing step before anything else: signtool and
+Microsoft's client write into it, and it is public.
+
+A test signature ends with its certificate, after 72 hours at most, with or without a timestamp. So look at
+the files of a `test` rehearsal within that time.
+
+If this repository is renamed or moved, GitHub's token for the login changes its form, and the signing fails
+until Azure's side is changed to match.
+
+Microsoft's check of our company ends on a fixed day, which the signing portal shows. After it nothing can be
+signed. "Renew" can be pressed from 60 days before; press it in the first week, since the check can take 30
+business days. Then look whether the profile's number is still the one in `release.yml`.
 
 ## 0. Before the first tag: the hook in every checkout
 
@@ -129,6 +164,9 @@ secret or an organization secret shared with this repository.
 - Why: every workflow on any pushed ref can read a repository or shared organization secret. A
   leftover one would let a tag on a commit older than the release-env merge (whose
   `release.yml` has no `tag-policy` and no environment) sign, and publish a non-draft Release.
+- The two ids for the signing service, `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`, stand in the
+  `desktop-release` environment too, and nowhere else. They are no keys, but the same two commands show a
+  copy in the wrong place.
 
 And the tag ruleset, before the first tag: in the repository's settings, under Rules, Rulesets, an
 active ruleset must cover `refs/tags/v*`, restrict updates and deletions, and list no bypass. No tag
@@ -136,9 +174,12 @@ before it does.
 
 ## 1. Before approving the `desktop-release` deployment
 
-One review covers both signing jobs. It is asked for after the builds and the two
+One review covers all three signing jobs. It is asked for after the builds and the
 rebuilds of the guests, which hold no secret. Give it within a day of the end of `build-app-macos`:
-the unsigned macOS app is kept no longer (§3), and the other build can end hours later.
+the unsigned macOS app is kept no longer (§3), and another build can end hours later. With Windows
+files, give it sooner, so that `package-windows` starts within a day of the start of the run: it runs after
+the signing and needs the SBOM, the licence texts and the Windows guest, which earlier jobs uploaded and
+which are kept for one day too.
 
 `<sha>` is the run's commit: `gh run view <run-id> --json headSha --jq .headSha`.
 
@@ -164,6 +205,14 @@ Approve only if the last three lines print, and:
   there is no release branch.
 
 Otherwise reject the deployment in the run's "Review deployments" panel.
+
+Then the word for the Windows files, since the panel does not show it:
+
+    git show <sha>:.github/release-windows.txt
+
+It must be the word that this release or rehearsal was meant to have: `leave-out` or `ship` for a production
+tag, any of the three for a pre-release tag. `ship` signs with our real certificate on a pre-release tag too. If
+it is another word, reject the deployment.
 
 Check by hand that no advisory names `p9`, our vendored copy that the daily scan cannot see
 (`future/0172`): `gh api repos/RustSec/advisory-db/contents/crates/p9` must answer 404, and
@@ -208,6 +257,22 @@ A finding in any of the three that is left after this: reject the deployment, th
 made-up number cannot be accepted in a `deny.toml`, since that number means nothing a day later: fix it, or
 wait for the real one.
 
+**With Windows files,** before you approve:
+
+- Read <https://www.nuget.org/packages/Microsoft.ArtifactSigning.Client>: the version that `sign-windows`
+  names must be there, not withdrawn and without a warning. No check of our locks sees this package.
+- Let Defender scan the run's own four unsigned programs (the artifact `windows-programs-unsigned`), on a
+  Windows machine with its newest data, in a folder that no exclusion covers. If it names one, do not
+  approve: a signature on a file that Microsoft takes for malware can cost us the certificate. Note the
+  file's sha256, the name of the finding and the version of the data, and send the program in at
+  <https://www.microsoft.com/wdsi/filesubmission> as a software developer, "Incorrectly detected as
+  malware/malicious", with medium priority. For that Microsoft names a few days, and the run keeps these
+  files for one day. So the release then needs a new run, or a new version with `leave-out`.
+- Do the same scan about a week before a release, on the programs that CI built from that commit. Then an
+  answer can still come in time.
+- If a file is flagged after the release: sign nothing new, send it in, and do not revoke the certificate
+  before the cause is known. That cannot be undone, and it makes every file signed with it invalid.
+
 ## 2. Before publishing the draft
 
 In a new, empty directory:
@@ -217,12 +282,13 @@ In a new, empty directory:
 
 The first line must print exactly one release, with `isDraft` true.
 
-1. **The assets.** There are exactly these fourteen: `Proxenos.dmg`, `Proxenos.app.tar.gz`,
+1. **The assets.** Without Windows files there are exactly these fourteen: `Proxenos.dmg`, `Proxenos.app.tar.gz`,
    `Proxenos.app.tar.gz.sig`, `Proxenos_<X.Y.Z>_amd64.AppImage`,
    `Proxenos_<X.Y.Z>_amd64.AppImage.tar.gz` and its `.sig`, the proxd bundle `.tar.zst` and its
    `.sha256`, `latest.json`, the four source archives `source-linux-guests-<X.Y.Z>.tar`,
    `source-macos-guest-<X.Y.Z>.tar`, `source-runtimes-<X.Y.Z>.tar` and `source-appimage-<X.Y.Z>.tar`,
-   and `guest-images.sha256`.
+   and `guest-images.sha256`. With Windows files there are seventeen: these, the Windows proxd bundle
+   `.tar.zst` with its `.sha256`, and `source-windows-guest-<X.Y.Z>.tar`.
 2. **`latest.json`.** Check three things:
    - its `version` is `<X.Y.Z>`;
    - each platform's `signature` equals the matching `.sig` file, byte for byte;
@@ -307,13 +373,13 @@ The first line must print exactly one release, with `isDraft` true.
 
    Each must print `this app carries its release's date`.
 8. **The record of where the files come from.** The job `attest` leaves one with GitHub for the DMG, the
-   AppImage and the proxd bundle. In the download directory, with `gh` 2.102.0 or newer, signed in (an
+   AppImage and each proxd bundle. In the download directory, with `gh` 2.102.0 or newer, signed in (an
    older one compares the tag and the workflow less strictly):
 
        gh --version   # must say 2.102.0 or newer
        made-by-release() { gh attestation verify "$1" --repo proxenos-systems/proxenos --signer-workflow proxenos-systems/proxenos/.github/workflows/release.yml --source-ref "refs/tags/$2" --source-digest <sha>; }
 
-   Then, for each file `F` (`Proxenos.dmg`, `Proxenos_<X.Y.Z>_amd64.AppImage` and the proxd bundle's
+   Then, for each file `F` (`Proxenos.dmg`, `Proxenos_<X.Y.Z>_amd64.AppImage` and each proxd bundle's
    `.tar.zst`):
 
        made-by-release F v<X.Y.Z>   # must succeed
@@ -324,8 +390,13 @@ The first line must print exactly one release, with `isDraft` true.
    as one of the network or the login, shows nothing: run it again. The record is public and
    stays, a rehearsal's too. It says which workflow, tag and commit a file came from, not that the file
    has no faults or was ever published.
-9. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
-   draft stops here: it was the rehearsal.
+9. **The Windows files,** when there are any. On a Windows machine, unpack the Windows proxd bundle. For each
+   of the four programs, Properties, Digital Signatures must name the publisher that the release's text
+   names. With `test` it names a test certificate, which Windows does not trust: right for a rehearsal
+   only.
+10. **Production only.** Publish only a `vX.Y.Z` tag whose `<sha>` is on `main`. A pre-release
+    draft stops here: it was the rehearsal. Once the files that a later check needs are saved, delete it:
+    `! gh release delete v<X.Y.Z-rc.N> --yes`. The tag stays.
 
 Publish only if every check passes:
 
@@ -353,14 +424,15 @@ worked out from the download action's source and not tried yet:
   and delete each with `! gh api -X DELETE repos/<owner>/<repo>/actions/artifacts/<id>`.
 - Before **Re-run failed jobs**, delete none: the jobs that passed do not run again, and their files are
   still needed.
-- After a failed guest image job (`guest-image` or `guest-image-firecracker`) only **Re-run all jobs**
-  works, with the artifacts deleted first and a new approval: both jobs refuse sources of an earlier attempt.
+- After a failed guest image job (`guest-image`, `guest-image-firecracker` or `guest-image-windows`) only
+  **Re-run all jobs** works, with the artifacts deleted first and a new approval: each of them refuses
+  sources of an earlier attempt.
 
-A rebuild job (`guest-image-again` or `guest-image-firecracker-again`) that says `DOES NOT MATCH` is
+A rebuild job (`guest-image-again`, `guest-image-firecracker-again` or `guest-image-windows-again`) that says `DOES NOT MATCH` is
 no reason to re-run: two builds of one commit gave different bytes, so find out first which file
 differs. If it stopped at a download, **Re-run failed jobs** is enough if the rebuild ends
-and you approve within a day of the end of `build-app-macos`; otherwise use **Re-run all jobs**, as
-above.
+and you approve within a day of the end of `build-app-macos`, or with Windows files in the shorter time
+that §1 names; otherwise use **Re-run all jobs**, as above.
 
 A red `advisories` job stopped the run before any build. If its log names an advisory, or a yanked or
 unmaintained crate, fix it by a PR, or accept it in writing there: in the `deny.toml` that the step
@@ -368,6 +440,9 @@ names, or for `bun audit` with an `--ignore` in both workflows and in §1's comm
 version, since the tag's commit keeps its old locks. If the log names none and shows a failed download
 or a lost runner: **Re-run failed jobs**. Any other red (a missing `deny.toml`, a lock that does not fit
 its `Cargo.toml`, an advisory list that this `cargo-deny` cannot read) also takes a PR and a new version.
+
+If `sign-windows` fails at the signing and signtool says `No certificates were found that met all the given
+criteria`, look first at the signing client: signtool said this on a machine where its DLL was missing.
 
 A run of which all jobs are started again more than 14 days after the package day stops at
 `tag-policy`. The way on is a new version with a newer day.
@@ -378,7 +453,8 @@ A file of an earlier attempt keeps its record: if `attest` had ended then, the o
 both pass §2's check 8.
 The guest images, the frontend, the SBOM, the licence texts and the unsigned macOS app are kept for one
 day only (`retention-days: 1`), each from its own upload; a re-run of a later job does not renew it.
-What `release` signs is kept for 11 days and the Linux files for 12. The sources, uploaded first,
+What `release` signs is kept for 11 days and the Linux files for 12. The Windows files are kept for one day at
+every step, the signed ones too: a rehearsal's can carry our real signature, and nobody releases them. The sources, uploaded first,
 are kept for 14, so no file outlives its sources, even when each of those days is used to its end. If you
 approve the deployment, or re-run a job that needs one of the files kept for a day, later than that, the
 job stops at a download: use **Re-run all jobs**, as above, which builds everything again.
@@ -391,7 +467,9 @@ re-run it.
 
 ## 4. The check of the Windows signatures
 
-No release has a Windows build yet, and `release.yml` does not call this check yet.
+No release has a Windows build yet. `release.yml` runs this check in `sign-windows`, right after the signing,
+and once more in `package-windows`, on the programs that it unpacks from the finished bundle. Neither has run
+yet.
 
 `scripts/check-windows-signatures.ps1` looks at the four Windows programs (`proxd.exe`, `proxenos-hcs-helper.exe`,
 `proxenos-ssh.exe`, `proxenos-test-client.exe`) and refuses them all if one of these does not hold:
@@ -400,7 +478,7 @@ No release has a Windows build yet, and `release.yml` does not call this check y
 |---|---|
 | `files` | the folder holds exactly these four, and each differs from the hash given for its unsigned build |
 | `signature` | it is signed in the file itself, and what the signature covers was not changed afterwards |
-| `trust` | with `-Mode ship`, Windows trusts it; with `-Mode test`, Windows does not, and the only flag on its chain is the unknown root, which Windows must find, in the file or by itself (whether it was revoked is not looked at) |
+| `trust` | with `-Mode ship`, Windows trusts it; with `-Mode test`, Windows does not, and the only flag on its chain is the unknown root, which Windows must find, in the file, by itself or in the one given with `-TestRoot` (whether it was revoked is not looked at) |
 | `name` | the certificate's subject equals ours, whole |
 | `number` | the certificate carries our own profile's number, not only the general ones that other customers have too |
 | `timestamp` | it has a timestamp; a real signature then outlives its certificate, a test one does not |
@@ -412,14 +490,18 @@ pass**, never the exit code alone: a parameter that PowerShell itself refuses en
 It does not show which of our programs, or which build, stands under a name: two of ours swapped, or an older signed one,
 would pass. The hashes of the unsigned programs must come from the build's own output, right before signing.
 
+If a test signature does not carry its root, give the root: `-TestRoot <file>` with `-TestRootSha256 <its hash>`, with `-Mode test`
+only. The check compares the hash and uses the root to find the way up. It trusts nothing by that and puts nothing into a store of
+the machine: the unknown root must still be the only flag. The line `ends at:` names the certificate where the way up ends.
+
 **If it refuses, nothing is released.** Find the cause, mend it and sign again. Never make the check softer to get a release out.
 
 After a change to it, run its table on a Windows machine with the Windows SDK (CI does it too, `windows-signature-check.yml`,
-which does not block a merge yet):
+which does not block a merge):
 
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-check-windows-signatures.ps1 -SignTool <path of signtool.exe>
 
-It must end with `ALL ROWS PASSED`. It makes four throwaway certificates in your own store and, for a moment, puts a throwaway
+It must end with `ALL ROWS PASSED`. It makes five throwaway certificates in your own store and, for a moment, puts a throwaway
 root and authority without keys into your store for intermediates (`CurrentUser\CA`), never into one for roots. It removes them
 all again; the line `LEFT` must say 0 for both. A run that is killed leaves them there: look for `CN=Rig-` in both stores.
 Private keys of such a run can stay even then; nothing trusts them.

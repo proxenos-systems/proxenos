@@ -113,7 +113,7 @@ in v1.0 → just `darwin-aarch64`.)
 ## 5. How `release.yml` does it (as built)
 
 `release.yml` runs on a `v*` tag only. `build-app-macos` and `appimage-linux` build and
-hold no secret. Its two signing jobs, `release` (the macOS DMG and `Proxenos.app.tar.gz`)
+hold no secret. The two jobs that sign the app's files, `release` (the macOS DMG and `Proxenos.app.tar.gz`)
 and `sign-appimage` (the `.AppImage.tar.gz` that `appimage-linux` packed), run in the
 `desktop-release` environment, build nothing, sign with `--app-version`, and upload
 their outputs as workflow ARTIFACTS only: neither can write the Release

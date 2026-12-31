@@ -76,7 +76,7 @@ AppImageKit's `LICENSE` at `5735cc5b`; linuxdeploy's `LICENSE.txt` at `07333c6`;
 
 **The sources.** `source-archive.sh` makes one archive of the third-party sources behind what we build,
 and checks it. A release has four: `source-linux-guests`, `source-macos-guest`, `source-runtimes` and
-`source-appimage`. A build made on demand has `source-windows-guest` for its Windows bundle, and no
+`source-appimage`; one with Windows files has `source-windows-guest` too. A build made on demand has `source-windows-guest` for its Windows bundle, and no
 `source-appimage`. From a build's package lists it fetches every source package at the version used, and
 those that Debian's two Built-Using fields name, with `debsnap` from snapshot.debian.org or
 `pull-lp-source` from Launchpad. Either the uploader's signature or Debian's signed source index proves

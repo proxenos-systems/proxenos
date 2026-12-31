@@ -360,6 +360,6 @@ privileged verdict.
 
 Follow-ons, not M6: a reviewed narrow HCS elevation design + unforgeable
 recorded verdict, then the recurring live-HCS CI job (§5.1.4's "second job
-with stricter trust condition") · release.yml Windows bundle twin · scheduled runner-health ·
+with stricter trust condition") · scheduled runner-health ·
 iac disk-sweep timer · guest-image byte-honesty (three platforms) ·
 pwsh 7 if a step ever needs it.

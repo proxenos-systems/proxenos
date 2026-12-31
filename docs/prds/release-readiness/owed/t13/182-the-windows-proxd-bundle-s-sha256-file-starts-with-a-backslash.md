@@ -18,7 +18,7 @@ The cause: GNU `sha256sum` puts a backslash before the hash when the file's path
 - The hash after the backslash is the right one. A person or script that compares the whole file with a computed hash gets a mismatch on a good bundle.
 - Nothing in the repository reads the file to verify a bundle (`git grep`, 2026-12-21). It is printed in the job's log and summary, and uploaded with the bundle for whoever downloads it. The attestation in `ci.yml` is made from the bundle, not from this file.
 - `ci.yml`'s Windows bundle job packages the same way, so it should have the same fault; its log was not read.
-- `release.yml` publishes the Linux bundle only, so the first release tag does not carry the fault.
+- While `.github/release-windows.txt` says `leave-out`, `release.yml` publishes no Windows bundle, so a release made so does not carry the fault.
 - The `SHA256SUMS` inside the bundle is made from relative paths, so this cause does not reach it.
 
 ## Candidate fix

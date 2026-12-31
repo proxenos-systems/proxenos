@@ -25,9 +25,9 @@ We ship no file of Microsoft's. README's "Getting started" tells Windows users t
 
 ## Candidate fix
 
-Both are needed, and neither is done.
+Both are needed. The first is written and has not shipped; the second is not done.
 
-1. The first Windows build that we publish says README's words on its release page and in its bundle. The bundle holds no notes for its user today, and there is no Windows release page yet.
+1. The first Windows build that we publish says README's words on its release page and in its bundle. Since #1215 `release.yml` puts them into the Windows bundle (`scripts/README-Windows.txt`) and on the release page. No release has them yet: `.github/release-windows.txt` says `leave-out`.
 2. One check on a clean Windows 11: the programs do not start, the package is installed, then they do.
 
 Building the runtime into our programs is not taken (rr-windows-crt-1). An open request on Microsoft's developer site asks whether programs built that way may be distributed: [11178855](https://developercommunity.visualstudio.com/t/11178855). An answer can reopen this.
