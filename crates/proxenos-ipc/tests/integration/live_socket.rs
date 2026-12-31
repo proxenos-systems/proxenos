@@ -124,6 +124,27 @@ async fn what_is_not_a_socket_is_left_alone() {
     assert!(!nowhere.exists(), "no socket at the end of a link");
 }
 
+/// A connect that fails in a way that says nothing about a listener refuses at both
+/// looks, and the socket stays. Here its path is too long for a connect, which fails
+/// for every user; a socket of somebody else's would say "permission denied".
+#[tokio::test]
+async fn a_look_that_fails_refuses_at_once() {
+    let paths = Paths::new();
+    let short = paths.dir.path().join("short");
+    std::fs::create_dir(&short).unwrap();
+    let _live = std::os::unix::net::UnixListener::bind(short.join("daemon.sock")).unwrap();
+    let long = paths.dir.path().join("l".repeat(120));
+    std::fs::rename(&short, &long).unwrap();
+    let socket = long.join("daemon.sock");
+    let before = file(&socket);
+
+    let error = refuse_socket_in_use(&socket).await.unwrap_err();
+    assert!(matches!(error, IpcError::Bind { .. }), "early: {error}");
+    let error = refused(Listener::bind(socket.clone(), paths.discovery("daemon")).await);
+    assert!(matches!(error, IpcError::Bind { .. }), "{error}");
+    assert_eq!(file(&socket), before, "the socket is left as it is");
+}
+
 /// A daemon that is busy for a moment: its queue is full when the look begins, and
 /// it takes its connections 50 ms later. Linux names a full queue; macOS refuses
 /// as it does for a dead socket, so there only the later tries can tell.

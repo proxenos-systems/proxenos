@@ -307,9 +307,7 @@ fn socket_refusal(error: proxenos_ipc::IpcError, state_dir: &std::path::Path) ->
         proxenos_ipc::IpcError::SocketInUse { path } => anyhow::anyhow!(
             "another program listens on the daemon's socket {}. Most likely it is a Proxenos \
              daemon with another state directory; this one uses {}. This daemon does not start, \
-             because the other one would lose its clients. Stop the other one first, or give \
-             this one a runtime directory of its own (XDG_RUNTIME_DIR, or TMPDIR if that is \
-             not set).",
+             because the other one would lose its clients. Stop the other one first.",
             path.display(),
             state_dir.display()
         ),
@@ -3168,11 +3166,13 @@ mod main_rs_code_tests {
         for part in [
             "/run/proxenos-1.sock",
             "/state",
-            "Stop the other one first",
-            "XDG_RUNTIME_DIR",
+            "Stop the other one first.",
         ] {
             assert!(in_use.contains(part), "{part}: {in_use}");
         }
+        // On Linux two daemons with a runtime directory each hold two locks for the
+        // one slice their micro-VMs share, so that is no way out.
+        assert!(!in_use.contains("XDG_RUNTIME_DIR"), "{in_use}");
         let changed = words(IpcError::SocketChanged { path: path.clone() });
         assert!(
             changed.contains("/run/proxenos-1.sock changed while this daemon looked at it")

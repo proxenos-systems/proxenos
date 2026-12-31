@@ -27,6 +27,9 @@ async fn a_second_daemon_leaves_the_first_ones_socket() -> Result<()> {
     // At `info`, so that the start's own lines would show.
     let out = isolated_proxd(&second_state, &runtime_dir)
         .args(["--backend", "memory", "--log-level", "info"])
+        // A backtrace, where the developer's shell asks for one, is no part of the words.
+        .env_remove("RUST_BACKTRACE")
+        .env_remove("RUST_LIB_BACKTRACE")
         .output()
         .context("run the second proxd")?;
 

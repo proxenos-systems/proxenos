@@ -146,12 +146,13 @@ pub(crate) async fn clear_leftover(path: &Path) -> Result<(), IpcError> {
 }
 
 /// The early look, for a start that has changed nothing yet: one try. It refuses
-/// only where something listens at `path`, or where something other than a socket
-/// is. The rest is for [`crate::Listener::bind`] to decide, which looks again.
+/// where the bind would refuse too: something listens at `path`, something other
+/// than a socket is there, or the look itself fails. A socket that refuses once or
+/// changes is for [`crate::Listener::bind`] to decide, which looks again.
 pub async fn refuse_socket_in_use(path: &Path) -> Result<(), IpcError> {
     match leftover(path, 1).await {
-        Err(error @ (IpcError::SocketInUse { .. } | IpcError::NotASocket { .. })) => Err(error),
-        _ => Ok(()),
+        Ok(_) | Err(IpcError::SocketChanged { .. }) => Ok(()),
+        Err(error) => Err(error),
     }
 }
 

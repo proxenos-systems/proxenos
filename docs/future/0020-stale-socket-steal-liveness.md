@@ -122,8 +122,10 @@ clean-up that deleted a neighbour's agent door.
 
 **Not covered:** two daemons that start in the same instant over a leftover, a
 listener on macOS whose queue stays full for the whole look, and an older proxd,
-which still takes the socket. A lock beside the socket would cover the first two;
-an older proxd would not take it.
+which still takes the socket. If one of these takes the path between this daemon's
+bind and its look at which file it made, this daemon's end deletes the other's
+socket. A lock beside the socket would cover the first two; an older proxd would
+not take it.
 
 **Still open:** Settings has no line yet that says why nothing started: owed
 release-readiness/t13/231.
