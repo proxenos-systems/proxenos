@@ -43,6 +43,7 @@ proptest! {
         let policy = Policy {
             after_arrivals: after,
             min_gap: Duration::from_millis(gap_ms),
+            own_close_gap: Duration::ZERO,
             old_endpoint_out: Duration::from_secs(1),
             on_own_relay: None,
         };

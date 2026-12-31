@@ -54,7 +54,8 @@ only cross-cutting rules.
   named; at the snapshot door every one does.
 - A hosted relay replaces its coordinator's endpoint after 450,000 arrivals, at
   most every 2 minutes, the old one out of the relay first (two 5 s waits, then
-  anyway, logged if still held); slots, revocations and relay connections stay.
+  anyway, logged if still held); one that closed by itself at most every 30 s;
+  slots, revocations and relay connections stay.
 - A hosted coordinator serves 8 sessions of a machine in a mesh, 512 of a mesh,
   2,048 in all; past one the oldest ends. While 8, 64 or 256 closed ones are left,
   a new dial goes unanswered before its handshake. 4 streams, 64 KiB waiting each way; a

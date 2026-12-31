@@ -279,6 +279,7 @@ mod run_loop {
         let mut tick = tokio::time::interval(sweep_interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut relay_ended = false;
+        let mut coord_ended = false;
         loop {
             #[cfg(unix)]
             let hup = hangup.recv();
@@ -305,6 +306,17 @@ mod run_loop {
                     // not hide a relay that has already ended.
                     server.take();
                     relay_ended = true;
+                    break;
+                }
+                _ = async { coord_task.as_mut().expect("guarded by is_some").await },
+                    if coord_task.is_some() =>
+                {
+                    // Before a stop it ends when its endpoint has closed by
+                    // itself, or by a panic. Nothing replaces the endpoint of a
+                    // one-mesh relay. Its task is joined, as the relay's above.
+                    tracing::error!("the coordinator's task ended on its own");
+                    coord_task.take();
+                    coord_ended = true;
                     break;
                 }
                 _ = int => break,
@@ -374,6 +386,9 @@ mod run_loop {
         }
         if relay_ended {
             anyhow::bail!("the relay server task ended on its own; agora stopped");
+        }
+        if coord_ended {
+            anyhow::bail!("the coordinator's task ended on its own; agora stopped");
         }
         Ok(())
     }
@@ -684,7 +699,7 @@ mod run_loop {
             policy = ?policy,
             "agora coordinator up (hosted; slot-resolving router)"
         );
-        let coord_task = tokio::spawn(crate::replace::serve_hosted(
+        let mut coord_task = tokio::spawn(crate::replace::serve_hosted(
             registry.clone(),
             gate.clone(),
             relay_service.clients().clone(),
@@ -708,6 +723,7 @@ mod run_loop {
         crate::cert::spawn(relay_section, server.https_addr(), shutdown.child_token());
 
         let mut relay_ended = false;
+        let mut coord_ended = false;
         loop {
             #[cfg(unix)]
             let hup = hangup.recv();
@@ -735,6 +751,13 @@ mod run_loop {
                     // first, so a stop signal ready on the same poll does
                     // not hide a relay that has already ended.
                     relay_ended = true;
+                    break;
+                }
+                _ = &mut coord_task => {
+                    // `crate::replace` binds a new endpoint for one that closed,
+                    // so before a stop this task ends only by a panic there.
+                    tracing::error!("the coordinator's task ended on its own");
+                    coord_ended = true;
                     break;
                 }
                 _ = int => break,
@@ -822,11 +845,16 @@ mod run_loop {
         if let Some(running) = door {
             let _ = running.task.await;
         }
-        let _ = coord_task.await;
+        if !coord_ended {
+            let _ = coord_task.await;
+        }
         if relay_ended {
             anyhow::bail!("the relay server task ended on its own; agora stopped");
         }
         server.shutdown().await?;
+        if coord_ended {
+            anyhow::bail!("the coordinator's task ended on its own; agora stopped");
+        }
         Ok(())
     }
 
@@ -1417,6 +1445,26 @@ mod run_loop {
             );
         }
 
+        /// Only a count, because no test rig runs the loops: four texts of an end
+        /// with an error, when the coordinator's task has ended, stand twice each
+        /// in this file. That each mode has one of the two, the order of the arms
+        /// and what the stop then does are not pinned.
+        #[test]
+        fn both_modes_end_with_an_error_when_the_coordinators_task_ends() {
+            let code = include_str!("lib.rs");
+            for text in [
+                concat!("error!(\"the coordinator's task ended ", "on its own\")"),
+                concat!("coord_ended = ", "true;"),
+                concat!("if coord_", "ended {"),
+                concat!(
+                    "bail!(\"the coordinator's task ended ",
+                    "on its own; agora stopped\")"
+                ),
+            ] {
+                assert_eq!(code.matches(text).count(), 2, "{text}");
+            }
+        }
+
         /// A coordinator bind that fails after the relay serves shuts the
         /// relay down before it returns: the relay is not under the start-up
         /// token, so a client it admitted would outlive the error. Scraped,
@@ -1458,7 +1506,7 @@ mod run_loop {
         fn run_hosted_serves_its_coordinator_by_the_replacing_loop() {
             let text = include_str!("lib.rs").replace("\r\n", "\n");
             let task = concat!(
-                "        let coord_task = tokio::spawn(crate::replace::serve_hosted(\n",
+                "        let mut coord_task = tokio::spawn(crate::replace::serve_hosted(\n",
                 "            registry.clone(),\n",
                 "            gate.clone(),\n",
                 "            relay_service.clients().clone(),\n",

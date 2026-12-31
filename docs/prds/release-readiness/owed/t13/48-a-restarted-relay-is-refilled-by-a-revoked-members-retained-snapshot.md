@@ -47,6 +47,9 @@ again, with no attacker action. It lasts until an E2 holder re-feeds. Part B(ii)
 missing boot-file step loud at publish time (`coord-publish`'s revocation exit). It does not
 close the window.
 
+*2026-12-31: a single-mesh agora also ends with an error when its coordinator's endpoint closes
+by itself, and a service manager may then start it again: one more cause of such a restart.*
+
 Already recorded as a residual elsewhere:
 
 - `store.rs` `install_gated`: "after a relay restart the floors reset and an old validly-signed

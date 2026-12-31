@@ -41,6 +41,7 @@ use crate::{Captured, PATIENCE, secret, snapshot_bytes};
 const QUICK: Policy = Policy {
     after_arrivals: 4,
     min_gap: Duration::from_secs(4),
+    own_close_gap: Duration::from_secs(4),
     old_endpoint_out: Duration::from_secs(2),
     on_own_relay: None,
 };
@@ -516,6 +517,7 @@ async fn a_member_that_dials_by_relay_is_one_arrival() {
     const OUT_OF_REACH: Policy = Policy {
         after_arrivals: u64::MAX,
         min_gap: Duration::from_secs(4),
+        own_close_gap: Duration::from_secs(4),
         old_endpoint_out: Duration::from_secs(2),
         on_own_relay: None,
     };
@@ -627,6 +629,7 @@ async fn connections_open_at_a_replacement_count_for_the_next_one() {
     const SPACED: Policy = Policy {
         after_arrivals: 4,
         min_gap: Duration::from_secs(8),
+        own_close_gap: Duration::from_secs(4),
         old_endpoint_out: Duration::from_secs(2),
         on_own_relay: None,
     };
@@ -999,6 +1002,7 @@ async fn a_replacement_frees_every_handshake_place() {
     const SLOW: Policy = Policy {
         after_arrivals: 4,
         min_gap: Duration::from_secs(8),
+        own_close_gap: Duration::from_secs(4),
         old_endpoint_out: Duration::from_secs(2),
         on_own_relay: None,
     };
@@ -1104,6 +1108,7 @@ async fn a_stop_ends_a_replacement_that_waits_for_the_old_endpoint() {
     const PATIENT: Policy = Policy {
         after_arrivals: 4,
         min_gap: Duration::from_secs(4),
+        own_close_gap: Duration::from_secs(4),
         old_endpoint_out: Duration::from_secs(120),
         on_own_relay: None,
     };
@@ -1268,6 +1273,7 @@ const ON_RELAY_WITHIN: Duration = Duration::from_secs(8);
 const CHECKED: Policy = Policy {
     after_arrivals: 4,
     min_gap: Duration::from_secs(4),
+    own_close_gap: Duration::from_secs(4),
     old_endpoint_out: Duration::from_secs(2),
     on_own_relay: Some(OnOwnRelay {
         within: ON_RELAY_WITHIN,
@@ -1317,5 +1323,192 @@ async fn an_ordinary_replacement_writes_no_line_about_the_relay() {
     assert_eq!(served.binds(), 2, "rig: the second endpoint stays");
     let lines = journal_lines(&captured, "this box's relay");
     assert!(lines.is_empty(), "{lines:?}");
+    let lines = journal_lines(&captured, CLOSED_BY_ITSELF);
+    assert!(lines.is_empty(), "{lines:?}");
+    served.stop().await;
+}
+
+/// The error line for an endpoint that closed though nobody asked for it.
+const CLOSED_BY_ITSELF: &str = "the coordinator's endpoint closed by itself";
+
+/// No replacement is ever due: what comes is for an endpoint that closed by
+/// itself, `own_close_gap` after the last bind at the soonest.
+const fn never_due(own_close_gap: Duration) -> Policy {
+    Policy {
+        after_arrivals: u64::MAX,
+        min_gap: Duration::from_secs(4),
+        own_close_gap,
+        old_endpoint_out: Duration::from_secs(2),
+        on_own_relay: None,
+    }
+}
+
+/// The endpoint closes though nobody asked for it. A new one is bound and serves
+/// the member, whose relay connection and list stayed, and one error line says so
+/// that names no machine and no address.
+#[tokio::test]
+async fn an_endpoint_that_closes_by_itself_is_replaced_and_the_relay_goes_on() {
+    let captured = Captured::default();
+    let _guard = captured.install();
+    let served = Replacing::start(never_due(Duration::from_secs(1))).await;
+    let rig = &served.rig;
+    install(rig, &rig.snap2());
+    let joiner = seat_of(rig, JOINER_SEED, &rig.token).await;
+    assert_eq!(
+        fetch_by_relay(rig, &joiner, &rig.root).await,
+        Ok(2),
+        "rig: the first endpoint serves the member"
+    );
+    let arrivals = rig.gate.arrivals();
+    let (admitted, ended) = (arrivals.admitted(), arrivals.ended());
+
+    served.current().close().await;
+    assert!(served.has_bound(2).await, "no new endpoint was bound");
+    // The coordinator's own relay connection went and came back, and no other.
+    assert_eq!(
+        (arrivals.admitted() - admitted, arrivals.ended() - ended),
+        (1, 1),
+        "a machine's relay connection did not stay"
+    );
+    assert_eq!(rig.slot_epoch(), 2, "the slot's list");
+    assert!(
+        served_by_relay(rig, &joiner, 2).await,
+        "the new endpoint does not serve the member"
+    );
+    let lines = journal_lines(&captured, CLOSED_BY_ITSELF);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains(" ERROR "), "{lines:?}");
+    assert!(!lines[0].contains("127.0.0.1"), "{lines:?}");
+    crate::assert_names_none(&lines, &[&id(COORD_SEED), &id(JOINER_SEED)]);
+    served.stop().await;
+}
+
+/// Endpoints that close as soon as they are bound do not make a tight loop: the
+/// next bind waits for the gap after the last one. One that lived longer is
+/// replaced without that wait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn endpoints_that_close_at_once_are_bound_again_at_most_once_in_the_gap() {
+    const GAP: Duration = Duration::from_secs(6);
+    let served = Replacing::start(never_due(GAP)).await;
+    for n in 2..=3 {
+        served.current().close().await;
+        assert!(served.has_bound(n).await, "no endpoint {n}");
+    }
+    let tried = served.tried.lock().expect("tried lock").clone();
+    for pair in tried.windows(2) {
+        assert!(pair[1] - pair[0] >= GAP, "bound again too soon: {tried:?}");
+    }
+    tokio::time::sleep_until(tried[2] + GAP + Duration::from_secs(1)).await;
+    let closed = Instant::now();
+    served.current().close().await;
+    assert!(served.has_bound(4).await, "no endpoint 4");
+    let tried = served.tried.lock().expect("tried lock").clone();
+    assert!(
+        tried[3] - closed < GAP,
+        "it waited for a gap that had passed"
+    );
+    served.stop().await;
+}
+
+/// A stop ends the wait for that gap.
+#[tokio::test]
+async fn a_stop_ends_the_wait_after_an_endpoint_that_closed_by_itself() {
+    let captured = Captured::default();
+    let _guard = captured.install();
+    let served = Replacing::start(never_due(Duration::from_secs(600))).await;
+    served.current().close().await;
+    until("rig: the close was seen", || {
+        !journal_lines(&captured, CLOSED_BY_ITSELF).is_empty()
+    })
+    .await;
+    let tried = served.tried.clone();
+    let stopped = tokio::time::timeout(Duration::from_secs(5), served.stop()).await;
+    assert!(stopped.is_ok(), "the stop did not end the wait");
+    assert_eq!(tried.lock().expect("tried lock").len(), 1, "bound again");
+}
+
+/// A stop is no close of the endpoint's own: no line, and no new endpoint.
+#[tokio::test]
+async fn a_stop_binds_no_new_endpoint_and_says_nothing_of_a_close() {
+    let captured = Captured::default();
+    let _guard = captured.install();
+    let served = Replacing::start(never_due(Duration::ZERO)).await;
+    let tried = served.tried.clone();
+    served.stop().await;
+    let lines = journal_lines(&captured, CLOSED_BY_ITSELF);
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(tried.lock().expect("tried lock").len(), 1, "bound again");
+}
+
+/// The count begins anew after an endpoint that closed by itself, as after any
+/// other: connections that had ended do not bring the next replacement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn arrivals_before_an_endpoints_own_close_do_not_count_for_the_next_one() {
+    // 1: the coordinator's own. 2 and 3: two that end.
+    let served = Replacing::start(QUICK).await;
+    drop(arrive(&served.rig, MEMBER_SEED, 2).await);
+    let arrivals = served.rig.gate.arrivals();
+    until("rig: the relay reported both ends", || {
+        arrivals.ended() >= 2
+    })
+    .await;
+    served.current().close().await;
+    assert!(served.has_bound(2).await, "no new endpoint was bound");
+    // With the new endpoint's own connection they would be four.
+    tokio::time::sleep(QUICK.min_gap + Duration::from_secs(3)).await;
+    assert_eq!(served.binds(), 2, "the ended connections were counted");
+    served.stop().await;
+}
+
+/// Sessions that end with an endpoint that closed by itself do not keep their machine
+/// out: one that had eight, and eight closed ones before them, gets eight at the new
+/// endpoint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_gets_in_again_after_an_endpoint_that_closed_with_its_sessions() {
+    let served = Replacing::start(never_due(Duration::from_secs(1))).await;
+    let rig = &served.rig;
+    let member = relay_member(&rig.url, secret(MEMBER_SEED), &rig.token).await;
+    let at = iroh::EndpointAddr::new(secret(COORD_SEED).public())
+        .with_relay_url(rig.url.parse().expect("relay url"));
+    let asks = async |conn: &Connection| -> bool {
+        let answered = async {
+            let (mut send, mut recv) = conn.open_bi().await.ok()?;
+            let request = crate::fetch(&rig.root.root_public_sec1(), 1);
+            proxenos_mesh::coord::write_frame(&mut send, &request)
+                .await
+                .ok()?;
+            proxenos_mesh::coord::read_frame::<_, proxenos_mesh::coord::CoordResponse>(&mut recv)
+                .await
+                .ok()
+        };
+        let answered = tokio::time::timeout(DIAL_BOUND, answered).await;
+        answered.is_ok_and(|answer| answer.is_some())
+    };
+    let session = async || -> Connection {
+        tokio::time::timeout(2 * PATIENCE, async {
+            loop {
+                let dial = tokio::time::timeout(DIAL_BOUND, member.connect(at.clone(), COORD_ALPN));
+                if let Ok(Ok(conn)) = dial.await
+                    && asks(&conn).await
+                {
+                    return conn;
+                }
+            }
+        })
+        .await
+        .expect("the machine gets no session")
+    };
+    // The second eight close the first, the oldest one each time.
+    let mut open = Vec::new();
+    for _ in 0..16 {
+        open.push(session().await);
+    }
+    served.current().close().await;
+    assert!(served.has_bound(2).await, "no new endpoint was bound");
+    // Eight again: what the first sixteen left keeps none of them out.
+    for _ in 0..8 {
+        open.push(session().await);
+    }
+    member.close().await;
     served.stop().await;
 }

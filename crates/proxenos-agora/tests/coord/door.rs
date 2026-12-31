@@ -1077,6 +1077,42 @@ async fn a_door_key_equal_to_the_coordinators_refuses_start() {
     rig.stop().await;
 }
 
+/// A door whose endpoint closes though nobody asked for it says so in one error
+/// line that names no machine and no address. A stop says nothing.
+#[tokio::test]
+async fn a_door_that_closes_by_itself_is_said_once_and_a_stop_is_not() {
+    const SAID: &str = "the snapshot door closed by itself";
+    let captured = crate::Captured::default();
+    let _guard = captured.install();
+    let rig = Rig::start().await;
+    for (stops, lines) in [(true, 0), (false, 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let shutdown = CancellationToken::new();
+        let cap = proxenos_ipc::SourceCap::off();
+        let running = wired_door(&rig, dir.path(), cap, &shutdown).await;
+        // Time for the door to wait for a connection before its end comes.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if stops {
+            shutdown.cancel();
+        } else {
+            running.transport.close().await;
+        }
+        tokio::time::timeout(PATIENCE, running.task)
+            .await
+            .expect("the door's task ends")
+            .expect("and does not panic");
+        let said = crate::relay_shares::journal_lines(&captured, SAID);
+        assert_eq!(said.len(), lines, "a stop: {stops}, {said:?}");
+        assert!(said.iter().all(|line| line.contains(" ERROR ")), "{said:?}");
+        assert!(
+            !said.iter().any(|line| line.contains("127.0.0.1")),
+            "{said:?}"
+        );
+        crate::assert_names_none(&said, &[&id(DOOR_SEED), &id(COORD_SEED)]);
+    }
+    rig.stop().await;
+}
+
 /// How long a submission to a door not yet serving goes unanswered here.
 const UNSERVED_PATIENCE: Duration = Duration::from_secs(3);
 
