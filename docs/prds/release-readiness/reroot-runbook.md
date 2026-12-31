@@ -792,8 +792,9 @@ removal is one-way. Then:
    removal: a 200 there mints a fresh old-root voucher and moves the
    horizon.
 2. **Record** the cutoff = the removal time plus the longest in-flight
-   request. The service sets no request timeout of its own, so bound it from
-   the service's log where the build allows. A build from before
+   request. The service gives a request's content 30 seconds and the request
+   as a whole no limit, so bound it from the service's log where the build
+   allows. A build from before
    `future/0189`'s fix (production, until `future/0325`'s redeploy) names the
    root on each mint line: read on the box, count and time only, the time of
    the last old-root mint and that none follows the removal, with the new
