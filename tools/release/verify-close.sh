@@ -155,5 +155,5 @@ if [[ "$run_status" != completed ]]; then
 fi
 # Not "fix forward": a fix lands as a new commit, and only the bump's own
 # bundles close the version.
-echo "NOT CLOSED: re-run the failed or cancelled producer jobs on run ${run_id}: gh run rerun ${run_id} --failed rebuilds the same commit, ${bump:0:12}. If the bump can no longer be built, ask the operator how to close ${version}"
+echo "NOT CLOSED: a producer of run ${run_id} did not succeed. Delete the run's artifacts (docs/build/release.md, section 3), then re-run all its jobs: gh run rerun ${run_id} rebuilds the same commit, ${bump:0:12}. Not with --failed: the bundle jobs refuse sources of an earlier attempt. If the bump can no longer be built, ask the operator how to close ${version}"
 exit 1
