@@ -638,7 +638,7 @@ Shared operator-tunable defaults: an UNPINNED
 the harness into an image layer, removing the install) and `extra_env`
 pointing npm's global prefix into the Work mount
 (`npm_config_prefix=/harness/.npm-global`, with PATH carrying its bin dir) —
-the sandbox rootfs is read-only on both backends, so a global npm install must
+the sandbox rootfs is read-only on every backend, so a global npm install must
 land in a writable mount. The Work mount is the harness's **home**
 (`HOME=/harness`, `TMPDIR`, npm cache + global prefix, `~/.claude*` state):
 `/workspace` is the project the harness works *on*; `/harness` is the
@@ -684,6 +684,21 @@ the glob is named at startup (the WARN below). For any of them, upgrade through
 2026-09-24 from the `claude-code` base (`recipe register`, including
 `--interactive`) still allows `*.github.com` until it is removed and registered
 again.
+
+### Where each agent has answered
+
+The table shows the last run of each built-in agent that a file in this
+repository records: the agent ran in a sandbox and answered from a model through
+Proxenos's own endpoint. There can be later runs that no file here records.
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Claude Code | 2026-12-29, it wrote a file ([t4/22](../prds/release-readiness/owed/t4/22-the-app-opens-every-agent-in-the-root-folder.md); the local model: #1193) | 2026-12-29, opened from the app on a computer that was itself a virtual machine, with a local model (the ledger's `rr-operator-3290`) | 2026-07-22 ([byzantion/9.10](../prds/byzantion/phase-9-writable-workspace.md)) |
+| Pi | 2026-12-29, 1.10.0 ([t4/21](../prds/release-readiness/owed/t4/21-pi-and-opencode-answer-when-opened-from-the-app.md)) | 2026-12-29 (t4/21) | no answer recorded; it was installed there in October 2026 ([T4b](../prds/release-readiness/results/T4b.jsonl)) |
+| OpenCode | 2026-12-29, 2.5.1 (t4/21) | 2026-12-29 (t4/21) | no run recorded |
+
+The text of pull request #1158 names versions for Linux: OpenCode 2.5.1 answered
+in four of four launches and Pi 1.10.0 in its one, in Firecracker micro-VMs.
 
 ## Egress host groups (release-readiness F3, `future/0093`)
 
@@ -1391,10 +1406,10 @@ planted magic word), the sandbox-attributed `route.decided` to a local oMLX pool
 AND **egress containment end-to-end**: a CONNECT to a non-allowlisted cloud host
 (`api.openai.com`) through the in-guest proxy is DENIED at the policy gate
 (`network.connection_denied/destination_not_in_policy`) — so cloud inference is
-structurally impossible, not just absent from the policy. The Linux twin
-(`live_recipe_launch_pi_broker_flagship`, `recipes_live_e2e.rs`) is the deferred
-device milestone. Another Linux run is recorded, on **2026-07-16** with vLLM
-(`live_recipe_launch_pi_broker_vllm`, the close of `vllm/M3` in
+structurally impossible, not just absent from the policy. This one test's Linux
+twin (`live_recipe_launch_pi_broker_flagship`, `recipes_live_e2e.rs`) is the
+deferred device milestone. Another Linux run is recorded, on **2026-07-16** with
+vLLM (`live_recipe_launch_pi_broker_vllm`, the close of `vllm/M3` in
 `docs/prds/byzantion/vllm-backend.md`): a real tool call, and the same cloud host
 denied. It ran in the container sandbox, which has since been removed (ADR 0039).
 
@@ -1471,7 +1486,7 @@ capable models. So OpenCode is now seeded alongside Pi
 (`default-recipes-opencode.seeded`). **Caveat:** tool-calling quality is
 model-dependent — the research's failure cases were weaker models; the
 `proxenos/default` Any alias mitigates this by routing to the operator's *best*
-available model (the most tool-capable). The Linux twin
+available model (the most tool-capable). This one test's Linux twin
 (`live_recipe_launch_opencode_broker_flagship`) is the deferred device milestone.
 
 **Operator-registration runbook:**
@@ -2004,8 +2019,8 @@ The 4.7 live validation established:
   resolved-for-brokered at phase-7): for a plain-`http://` base URL claude
   speaks absolute-form proxying, which the CONNECT-only egress refuses (a
   bodyless 400). **The seeded brokered `claude-code` is the designed way
-  in** — its in-sandbox inference is live-proven on both backends
-  ([`endpoint.md`](endpoint.md)); this runbook's direct path stays the
+  in** — its in-sandbox inference is live-proven on all three backends
+  ("Where each agent has answered", above); this runbook's direct path stays the
   host-level / escape-hatch story.
 
 Operator steps (host-level inference, the validated v1.0 flagship path):
