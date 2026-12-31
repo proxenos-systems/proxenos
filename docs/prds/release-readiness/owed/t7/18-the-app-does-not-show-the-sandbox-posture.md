@@ -34,8 +34,8 @@ needs the plan template's Warrant line, and the field set is a design question.
 
 - `PingResponse.sandbox_unavailable_reason`: the text that proxd logs at its start and that a create's refusal
   carries. Absent means that a sandbox can start, or that this proxd does not say.
-- Setup shows it under "Connected" and says there that no agent can start yet. The Sandboxes page has one line that
-  points to Setup.
+- Setup shows it under "Connected", and its last step says that no agent can start yet. The Sandboxes page has one line
+  that points to Setup and opens it.
 
 ## Bounds
 

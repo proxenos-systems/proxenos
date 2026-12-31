@@ -600,7 +600,7 @@ describe("a computer that can't start a sandbox", () => {
     expect(NO_SANDBOX_REMEDY).toBe(
       "When you have fixed this, restart the computer: the daemon looks only when it starts.",
     );
-    expect(NO_SANDBOX_HERE).toBe("This computer can't start a sandbox. Setup says why (step 1).");
+    expect(NO_SANDBOX_HERE.join("")).toBe("This computer can't start a sandbox. Setup says why (step 1).");
   });
 
   it("starts no agent, whatever models there are and whatever was read", () => {

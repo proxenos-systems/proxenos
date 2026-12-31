@@ -86,8 +86,9 @@ export const noSandboxLine = (reason: string): string =>
   `This computer can't start a sandbox, and agents run only in one. The daemon says: ${reason}`;
 export const NO_SANDBOX_REMEDY =
   "When you have fixed this, restart the computer: the daemon looks only when it starts.";
-/** The same above the recipes, on the Sandboxes page. */
-export const NO_SANDBOX_HERE = "This computer can't start a sandbox. Setup says why (step 1).";
+/** The same above the recipes, on the Sandboxes page. The word in the middle is
+ * a button that opens Setup: the sidebar has none while the app is connected. */
+export const NO_SANDBOX_HERE = ["This computer can't start a sandbox. ", "Setup", " says why (step 1)."] as const;
 
 /** One of the three lists that the page reads: whether it was read on this
  * connection, and why the newest read of it failed. */
