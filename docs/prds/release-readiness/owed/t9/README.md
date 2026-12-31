@@ -384,9 +384,9 @@
 
 <!-- owed/release-readiness/t9/190: unfiled -->
 
-<!-- owed/release-readiness/t9/191: unfiled -->
+**[191](./191-on-linux-a-closed-password-prompt-comes-back-every-2-seconds.md)** On Linux a closed password prompt comes back every 2 seconds — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t9/192: unfiled -->
+**[192](./192-proxd-cannot-start-on-a-linux-desktop-whose-password-store-has-no-default-collection.md)** proxd cannot start on a Linux desktop whose password store has no default collection — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t9/193: unfiled -->
 
@@ -403,5 +403,25 @@
 <!-- owed/release-readiness/t9/199: unfiled -->
 
 <!-- owed/release-readiness/t9/200: unfiled -->
+
+<!-- owed/release-readiness/t9/201: unfiled -->
+
+<!-- owed/release-readiness/t9/202: unfiled -->
+
+<!-- owed/release-readiness/t9/203: unfiled -->
+
+<!-- owed/release-readiness/t9/204: unfiled -->
+
+<!-- owed/release-readiness/t9/205: unfiled -->
+
+<!-- owed/release-readiness/t9/206: unfiled -->
+
+<!-- owed/release-readiness/t9/207: unfiled -->
+
+<!-- owed/release-readiness/t9/208: unfiled -->
+
+<!-- owed/release-readiness/t9/209: unfiled -->
+
+<!-- owed/release-readiness/t9/210: unfiled -->
 
 <!-- tracker:index:end -->

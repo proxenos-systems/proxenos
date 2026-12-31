@@ -106,7 +106,7 @@ use proxenos_backends::{
 };
 use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
 use proxenos_credentials::backend::{KeyringBackend, StorageBackend};
-use proxenos_credentials::{Broker, BrokerImpl, CredentialResolver};
+use proxenos_credentials::{BackendError, Broker, BrokerImpl, CredentialResolver};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
 #[cfg(windows)]
 use proxenos_ipc::Listener;
@@ -2661,11 +2661,92 @@ fn raise_nofile_soft_limit_macos() {
     }
 }
 
+/// How long the boot probe waits for a password store that is not there yet.
+/// On Linux the service manager can start proxd at a login before the program
+/// that answers for the Secret Service is up (owed release-readiness t9/178).
+/// Zero elsewhere: the macOS and Windows stores belong to the login itself, and
+/// there the same error means something else.
+const STORE_WAIT: Duration = if cfg!(target_os = "linux") {
+    Duration::from_secs(10)
+} else {
+    Duration::ZERO
+};
+
+/// The pause between two tries within [`STORE_WAIT`].
+const STORE_RETRY: Duration = Duration::from_millis(500);
+
+/// The first answer of `attempt`, tried again while it is `Unavailable` and
+/// `wait` has not passed; with it, how long that took if there was a second try.
+/// Any other error is an answer and ends it at once. `wait` does not cut an
+/// attempt short.
+async fn first_store_answer<T, F>(
+    wait: Duration,
+    mut attempt: impl FnMut() -> F,
+) -> (Result<T, BackendError>, Option<Duration>)
+where
+    F: Future<Output = Result<T, BackendError>>,
+{
+    let start = tokio::time::Instant::now();
+    let mut waiting = false;
+    loop {
+        let answer = attempt().await;
+        let waited = start.elapsed();
+        match &answer {
+            Err(BackendError::Unavailable(reason)) if waited < wait => {
+                if !waiting {
+                    waiting = true;
+                    tracing::warn!(
+                        %reason,
+                        wait_secs = wait.as_secs(),
+                        "the password store does not answer yet; waiting for it"
+                    );
+                }
+                tokio::time::sleep(STORE_RETRY.min(wait - waited)).await;
+            }
+            _ => return (answer, waiting.then_some(waited)),
+        }
+    }
+}
+
+/// Writes the probe's entry ONCE, after a wait of up to `wait` for a store that
+/// is not there yet; with it, how long the wait took if there was one.
+///
+/// The wait asks with a read of the entry, which does not exist: `keyring` asks
+/// to unlock only an entry that it finds. Its write begins with the same search, so
+/// an error of the read is the write's too and ends the probe. The write is never
+/// tried again, because it can open the password prompt, and a closed prompt does
+/// not come back as `PermissionDenied` there: `keyring` drops that error, tries to
+/// write into the store that is still locked, and that failure arrives as
+/// `Unavailable`, like a store that is not there.
+async fn put_when_store_is_there(
+    wait: Duration,
+    backend: &dyn StorageBackend,
+    probe_id: &str,
+    secret: &proxenos_credentials::Secret,
+) -> (Result<String, BackendError>, Option<Duration>) {
+    let mut waited = None;
+    if !wait.is_zero() {
+        let (answer, took) = first_store_answer(wait, || backend.get(probe_id)).await;
+        waited = took;
+        match answer {
+            Ok(_) | Err(BackendError::NotFound) => {}
+            Err(refused) => return (Err(refused), waited),
+        }
+        if let Some(waited) = waited {
+            tracing::info!(
+                waited_ms = waited.as_millis() as u64,
+                "the password store answers now"
+            );
+        }
+    }
+    (backend.put(probe_id, secret).await, waited)
+}
+
 /// Synthetic probe of the configured storage backend: write a fresh
 /// UUID-suffixed entry, read it back, delete it. Used at daemon
-/// boot to refuse-to-start when the backend is unreachable. The
-/// `proxenos-doctor` CLI runs the same logic against the user's
-/// keychain.
+/// boot to refuse-to-start when the backend is unreachable, after
+/// [`STORE_WAIT`]. The `proxenos-doctor` CLI runs the same logic
+/// against the user's keychain, without a wait.
 async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
     use proxenos_credentials::Secret;
 
@@ -2673,15 +2754,17 @@ async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
     let payload = b"proxd-startup-probe";
 
     let backend = broker.backend_for_doctor();
-    let stored = backend
-        .put(&probe_id, &Secret::new(payload.to_vec()))
-        .await
-        .with_context(|| {
-            format!(
-                "backend doctor put failed (backend kind: {})",
-                broker.backend_kind()
-            )
-        })?;
+    let secret = Secret::new(payload.to_vec());
+    let (stored, waited) = put_when_store_is_there(STORE_WAIT, backend, &probe_id, &secret).await;
+    let stored = stored.with_context(|| {
+        let after = waited.map_or(String::new(), |waited| {
+            format!(" after {:.1} s of waiting for it", waited.as_secs_f64())
+        });
+        format!(
+            "backend doctor put failed (backend kind: {}){after}",
+            broker.backend_kind()
+        )
+    })?;
     let got = backend.get(&stored).await.with_context(|| {
         format!(
             "backend doctor get failed (backend kind: {})",
@@ -3541,6 +3624,178 @@ mod runtime_shutdown_tests {
             1,
             "the bounded run's block_on is the only one"
         );
+    }
+}
+
+/// Owed release-readiness t9/178: the boot probe's wait for the password store.
+#[cfg(test)]
+mod store_wait_tests {
+    use super::{
+        BackendError, Duration, StorageBackend, first_store_answer, put_when_store_is_there,
+    };
+    use proxenos_credentials::Secret;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// `BackendError` is not `Clone`, so a row holds the function that makes it.
+    type MakeError = fn() -> BackendError;
+
+    /// Answers `answers` in order, then the last one for good.
+    async fn run(
+        wait: Duration,
+        answers: &[Result<(), MakeError>],
+    ) -> (Result<(), BackendError>, Option<Duration>, usize) {
+        let mut tries = 0;
+        let (answer, waited) = first_store_answer(wait, || {
+            let answer = answers[tries.min(answers.len() - 1)];
+            tries += 1;
+            async move { answer.map_err(|make| make()) }
+        })
+        .await;
+        (answer, waited, tries)
+    }
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    fn absent() -> BackendError {
+        BackendError::Unavailable("The name is not activatable".into())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_store_that_is_there_is_asked_once() {
+        let (answer, waited, tries) = run(WAIT, &[Ok(())]).await;
+        assert!(answer.is_ok());
+        assert_eq!((waited, tries), (None, 1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_store_that_comes_late_is_waited_for() {
+        let (answer, waited, tries) = run(WAIT, &[Err(absent), Err(absent), Ok(())]).await;
+        assert!(answer.is_ok());
+        assert_eq!((waited, tries), (Some(Duration::from_secs(1)), 3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_store_that_never_comes_refuses_after_the_wait_and_not_before() {
+        let (answer, waited, tries) = run(WAIT, &[Err(absent)]).await;
+        assert!(matches!(answer, Err(BackendError::Unavailable(_))));
+        assert_eq!((waited, tries), (Some(WAIT), 21));
+    }
+
+    /// A locked store whose prompt a person closes at every write. No program
+    /// answers for it before `absent` reads have failed; `read` is the answer after
+    /// them.
+    #[derive(Debug)]
+    struct PromptClosed {
+        absent: usize,
+        read: MakeError,
+        reads: AtomicUsize,
+        writes: AtomicUsize,
+    }
+
+    impl PromptClosed {
+        fn new(absent: usize, read: MakeError) -> Self {
+            Self {
+                absent,
+                read,
+                reads: AtomicUsize::new(0),
+                writes: AtomicUsize::new(0),
+            }
+        }
+
+        fn asked(&self) -> (usize, usize) {
+            (
+                self.reads.load(Ordering::Relaxed),
+                self.writes.load(Ordering::Relaxed),
+            )
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl StorageBackend for PromptClosed {
+        /// What the keyring backend makes of a closed prompt on Linux.
+        async fn put(&self, _ref_hint: &str, _secret: &Secret) -> Result<String, BackendError> {
+            self.writes.fetch_add(1, Ordering::Relaxed);
+            Err(BackendError::Unavailable("the collection is locked".into()))
+        }
+
+        async fn get(&self, _reference: &str) -> Result<Secret, BackendError> {
+            if self.reads.fetch_add(1, Ordering::Relaxed) < self.absent {
+                Err(absent())
+            } else {
+                Err((self.read)())
+            }
+        }
+
+        async fn delete(&self, _reference: &str) -> Result<(), BackendError> {
+            Ok(())
+        }
+
+        fn kind(&self) -> &'static str {
+            "prompt-closed"
+        }
+    }
+
+    /// A second write would open the prompt again.
+    #[tokio::test(start_paused = true)]
+    async fn a_closed_prompt_is_not_opened_again() {
+        let secret = Secret::new(b"probe".to_vec());
+        let no_entry: MakeError = || BackendError::NotFound;
+
+        let store = PromptClosed::new(2, no_entry);
+        let (answer, waited) = put_when_store_is_there(WAIT, &store, "probe", &secret).await;
+        assert!(matches!(answer, Err(BackendError::Unavailable(_))));
+        assert_eq!(waited, Some(Duration::from_secs(1)));
+        assert_eq!(store.asked(), (3, 1));
+
+        // A store that never comes is not written to.
+        let store = PromptClosed::new(usize::MAX, no_entry);
+        let (answer, waited) = put_when_store_is_there(WAIT, &store, "probe", &secret).await;
+        assert!(matches!(answer, Err(BackendError::Unavailable(_))));
+        assert_eq!(waited, Some(WAIT));
+        assert_eq!(store.asked(), (21, 0));
+
+        // Nor one that refuses the read.
+        let store = PromptClosed::new(0, || BackendError::PermissionDenied);
+        let (answer, waited) = put_when_store_is_there(WAIT, &store, "probe", &secret).await;
+        assert!(matches!(answer, Err(BackendError::PermissionDenied)));
+        assert_eq!(waited, None);
+        assert_eq!(store.asked(), (1, 0));
+
+        // macOS and Windows: the one write, and no read before it.
+        let store = PromptClosed::new(0, no_entry);
+        let (_, waited) = put_when_store_is_there(Duration::ZERO, &store, "probe", &secret).await;
+        assert_eq!(waited, None);
+        assert_eq!(store.asked(), (0, 1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_ends_the_wait_at_once() {
+        let locked: MakeError = || BackendError::PermissionDenied;
+        let (answer, waited, tries) = run(WAIT, &[Err(locked), Ok(())]).await;
+        assert!(matches!(answer, Err(BackendError::PermissionDenied)));
+        assert_eq!((waited, tries), (None, 1));
+
+        // Also when the store came late.
+        let (answer, _, tries) = run(WAIT, &[Err(absent), Err(locked), Ok(())]).await;
+        assert!(matches!(answer, Err(BackendError::PermissionDenied)));
+        assert_eq!(tries, 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn any_other_error_refuses_at_once() {
+        let other: MakeError = || BackendError::Other("broken".into());
+        let (answer, waited, tries) = run(WAIT, &[Err(other), Ok(())]).await;
+        assert!(matches!(answer, Err(BackendError::Other(_))));
+        assert_eq!((waited, tries), (None, 1));
+    }
+
+    /// macOS and Windows: no wait, one try, as before.
+    #[tokio::test(start_paused = true)]
+    async fn without_a_wait_an_absent_store_refuses_at_once() {
+        let (answer, waited, tries) = run(Duration::ZERO, &[Err(absent), Ok(())]).await;
+        assert!(matches!(answer, Err(BackendError::Unavailable(_))));
+        assert_eq!((waited, tries), (None, 1));
+        assert_eq!(super::STORE_WAIT.is_zero(), !cfg!(target_os = "linux"));
     }
 }
 

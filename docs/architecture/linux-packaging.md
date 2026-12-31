@@ -75,9 +75,10 @@ implicit macOS-target pull.
 churn) — over a systemd **user** service:
 
 - Writes `~/.config/systemd/user/proxd.service` (`Type=simple`,
-  `Restart=on-failure`, `WantedBy=default.target`), then `systemctl --user
-  daemon-reload` + `enable --now` / `disable --now` / `is-active` for
-  install / remove / status.
+  `Restart=on-failure`, `StartLimitIntervalSec=0`,
+  `WantedBy=default.target`), then `systemctl --user daemon-reload` +
+  `enable --now` / `disable --now` / `is-active` for install / remove /
+  status.
 - The unit runs a **bare `proxd`**; its launch settings (above all
   `--http-listen`, on for the loopback inference endpoint) come from
   `<state_dir>/config.toml`, so enabling also writes a default config (endpoint

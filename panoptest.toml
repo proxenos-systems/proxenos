@@ -271,7 +271,7 @@ cmd = ["tools/selfhost/test-selfhost-plist.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "1m"
-description = "selfhost's LaunchAgent plist sets ExitTimeOut to integer 50"
+description = "selfhost's LaunchAgent plist sets ExitTimeOut to integer 50; its systemd unit sets no start limit"
 
 [suite.wave-preview-table]
 cmd = ["tools/fleet/test-wave-preview.sh"]

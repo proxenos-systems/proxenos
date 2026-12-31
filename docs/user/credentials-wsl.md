@@ -265,12 +265,21 @@ running, or it's not reachable on the session bus. Check
 `dbus-send --print-reply ... string:org.freedesktop.secrets`
 returns `boolean true`. If GNOME Keyring is running but the
 probe still fails, confirm `XDG_RUNTIME_DIR` is set and points
-at `/run/user/$UID`.
+at `/run/user/$UID`. The probe also says this if the keyring is
+locked and its password prompt is closed or cannot be shown. For
+GNOME Keyring, unlock it with the `gnome-keyring-daemon --unlock`
+invocation above. For KeePassXC, unlock the database in the GUI.
 
-**`proxenos-doctor probe` reports `permission denied`.** The
-keyring is locked. For GNOME Keyring, unlock it with the
-`gnome-keyring-daemon --unlock` invocation above. For KeePassXC,
-unlock the database in the GUI.
+**`proxenos-doctor probe` reports `backend refused write`, or the
+daemon `backend doctor put failed` with `permission denied`.** The
+Secret Service has no default collection. For GNOME Keyring, run
+both commands of the Path A first-run recipe. For KeePassXC, open a
+database and expose it, as in Path B.
+
+**The daemon reports `backend doctor get failed` with
+`permission denied`.** The test entry was written and could not be
+read back. With KeePassXC, that is what a denied access dialog leads
+to: allow it, or see "Confirmation prompts" above.
 
 **`proxenos-doctor probe` reports
 `Object does not exist at path "/org/freedesktop/secrets/collection/login"`.**

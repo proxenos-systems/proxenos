@@ -179,6 +179,37 @@ this when injecting credentials into container environments at
 spawn time. The convention reuses the `calling_sandbox` field name
 established by Phase 2's `CapabilityCheckedPayload`.
 
+## The probe at startup
+
+Before it listens, `proxd` writes, reads and deletes one test entry in the
+backend, and refuses to start when that fails (`run_backend_doctor`). On Linux
+a login can start `proxd` before the program that answers for the Secret
+Service is up, so `proxd` first reads the entry, which does not exist yet, and
+reads again for up to 10 seconds while the answer is
+`BackendError::Unavailable`. That is also the answer on a machine with no
+password store, which then refuses 10 seconds later than it could. Once the
+store says that there is no such entry, the write is tried once; any other error
+ends the start at once. The write is not repeated, because it can open the
+password prompt, and a closed prompt arrives as `Unavailable` too: `keyring`
+drops that error and then fails to write into the locked store. The login service
+then starts `proxd` again after 2 seconds, and that start can ask again. The
+service file sets no limit on these starts (`StartLimitIntervalSec=0`); one that
+was written before it had that line gets it when it is next written. The 10
+seconds do not cut off a prompt that the write opened. macOS and Windows do not
+wait: they write at once.
+
+KeePassXC with a locked database is different, by the source of its 2.7.9;
+nobody has seen it. There a search opens the unlock dialog itself
+(`UnlockBeforeSearch`, on by default) and answers when that closes, while
+`dbus-secret-service` waits 2 seconds for each answer. So a start can give up
+after about 12 seconds with the dialog open. If a person presses Cancel while a
+read waits, that reads as "no such entry", and the write follows, which opens
+the dialog again: for its own search, to unlock the database, and for the new
+entry. So a person who cancels each at once sees four in one start; without the
+read it would be three. After a Cancel in the half second between two reads the
+next read opens the dialog again, and one start has up to five such reads (owed
+`release-readiness/t9/191`).
+
 ## Startup reconciliation
 
 `Broker::reconcile()` runs at daemon boot, after the backend
