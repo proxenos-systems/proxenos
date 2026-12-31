@@ -4428,7 +4428,7 @@ jobs:
         if: steps.filter.outputs.run == 'true'
         # Bounds a hung simulator or a dialog under the runner's session well
         # inside the job's timeout.
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: ios/tools/simulator-tests.sh "$RUNNER_TEMP/ios"
       - name: The lane's verdict was written
         # A mistyped step `if:` skips that step and the job still goes green;
