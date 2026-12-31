@@ -42,6 +42,7 @@ pub mod basic_routes;
 pub mod basic_store;
 pub mod basic_totals;
 pub mod comp;
+pub mod in_time;
 pub mod notifications;
 pub mod pop;
 pub mod routes;

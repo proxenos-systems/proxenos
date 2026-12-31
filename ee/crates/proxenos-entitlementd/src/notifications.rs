@@ -45,6 +45,7 @@ use serde::{Deserialize, Serialize};
 use crate::appstore::fold::NotificationEvent;
 use crate::appstore::jws::verify_apple_jws;
 use crate::appstore::model::{NotificationPayload, TransactionPayload};
+use crate::in_time::InTime;
 use crate::routes::{AppState, client_ip, refusal, refusal_retry_after};
 
 /// The largest notification body accepted. Apple's V2 payloads run a few
@@ -82,7 +83,7 @@ pub async fn appstore_notification(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    body: axum::body::Bytes,
+    InTime(body): InTime<axum::body::Bytes>,
 ) -> Response {
     let now = crate::routes::now_unix();
     let ip = client_ip(&state, peer, &headers);

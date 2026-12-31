@@ -22,6 +22,9 @@ allowed edge direction (ADR 0010).
   65-byte SEC1 root key, never the bare hash; typed refusals `unknown_root` /
   `subscription_inactive` / `malformed_root_key` / `rate_limited`), with a
   per-source-IP fixed-window rate limit (the H4 tail).
+- **`in_time`** — a request's content must arrive within 30 seconds of its
+  headers. Otherwise the answer is `408 request_timeout`, and the connection is
+  closed. The service's own work, such as asking Apple, does not count.
 - **`comp`** — the on-box operator CLI semantics (`add | list | remove`),
   direct store writes, deliberately no admin HTTP endpoint.
 - **retention** — `store::retention` and the daily sweep `serve` runs, plus
@@ -251,6 +254,7 @@ A refusal's `error` is one of:
 |---|---|---|
 | `rate_limited` | 429 + `Retry-After` | over a limit below |
 | `unreadable_body` | 413 or 400 | over 1024 bytes, or the body broke off |
+| `request_timeout` | 408 | the body did not arrive within 30 seconds |
 | `malformed_request` | 400 | not the route's JSON, or a number or signature that is not hex |
 | `malformed_root_key` | 400 | not 65 bytes in hex |
 | `bad_nonce` | 401 | the number is unknown, used or older than 120 seconds |

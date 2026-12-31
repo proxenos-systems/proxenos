@@ -2,9 +2,9 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! A phone and a seat for the BASIC routes: the service on a temp store, driven
-//! in-process.
+//! in-process. And a connection in memory, for any router.
 
-// Compiled into two test binaries, and each uses only a part of it.
+// Compiled into three test binaries, and each uses only a part of it.
 #![allow(dead_code)]
 
 use std::net::{IpAddr, SocketAddr};
@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
+use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode};
 use p256::ecdsa::SigningKey;
 use p256::ecdsa::signature::Signer as _;
@@ -24,6 +25,8 @@ use proxenos_entitlementd::routes::{AppState, RateLimitConfig, router};
 use proxenos_entitlementd::signer::SoftwareVoucherSigner;
 use proxenos_entitlementd::store::{self, SqliteSubscriptionRepo};
 use proxenos_mesh_cert::{RelayRegistrationAction, VoucherIssuerKey, root_pub_hash};
+use tokio::io::DuplexStream;
+use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
 /// The routes in the order of [`ACTIONS`].
@@ -210,4 +213,36 @@ impl Root {
         })
         .to_string()
     }
+}
+
+/// Accepts one connection, and no other.
+struct OneConnection(Option<DuplexStream>);
+
+impl axum::serve::Listener for OneConnection {
+    type Io = DuplexStream;
+    type Addr = ();
+
+    async fn accept(&mut self) -> (DuplexStream, ()) {
+        match self.0.take() {
+            Some(io) => (io, ()),
+            None => std::future::pending().await,
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Serves the router over one connection in memory, as if it came from `peer`,
+/// and gives the caller's end.
+pub fn serve_one(
+    router: &Router,
+    peer: SocketAddr,
+) -> (DuplexStream, JoinHandle<std::io::Result<()>>) {
+    let (client, server) = tokio::io::duplex(256 * 1024);
+    let service = router.clone().layer(MockConnectInfo(peer));
+    let serving =
+        tokio::spawn(async move { axum::serve(OneConnection(Some(server)), service).await });
+    (client, serving)
 }
