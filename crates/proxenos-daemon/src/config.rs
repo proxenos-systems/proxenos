@@ -23,9 +23,9 @@
 //! the app needs the state dir to find it — chicken-and-egg).
 //!
 //! This file is the one sanctioned daemon-behaviour addition of the
-//! distribution milestone; the join's file came later, under a rule of its own
-//! (invariants.md) (design-notes decision 6; the recorded
-//! acceptance-#10 brush — a deliberate, planned-up-front decision).
+//! distribution milestone (design-notes decision 6; the recorded
+//! acceptance-#10 brush — a deliberate, planned-up-front decision). The join's
+//! file came later, under a rule of its own (invariants.md).
 
 use crate::cli::{Args, BackendChoice};
 use anyhow::Context;

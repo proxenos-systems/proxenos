@@ -34,6 +34,9 @@ pub const BOTH_RINGS: &str = "this machine uses managed beta relays and managed 
                               relays, and it can have only one entitlement address";
 pub const RING_BESIDE_OWN: &str =
     "the coordinator's relay is not a managed relay, but another selected relay is";
+pub const NONE_SELECTED: &str = "an entitlement address was given, but this machine uses no \
+                                 relay: relay_selection names none of the relays that the \
+                                 snapshot signs";
 
 /// The checked settings, for the join's file.
 #[derive(Debug, Default, PartialEq)]
@@ -85,9 +88,10 @@ pub fn resolve(
     if effective.is_empty() && hint.is_none() {
         return match given {
             None => Ok(Settings::default()),
-            Some(_) => {
+            Some(_) if set.relays().is_empty() => {
                 Err("an entitlement address was given, but this machine uses no relay".into())
             }
+            Some(_) => Err(NONE_SELECTED.into()),
         };
     }
     if set.relays().is_empty() {
@@ -99,11 +103,11 @@ pub fn resolve(
     }
     // Before the coordinator is judged: with both rings in use none is right, and the join
     // must not ask for one.
-    let rings = crate::entitlement::built_in_pairs();
-    let in_use = |ring: &Entitlement| effective.iter().any(|url| covers(ring, url));
-    if rings.iter().all(in_use) {
+    if both_rings_in_use(set, relay_selection) {
         return Err(BOTH_RINGS.into());
     }
+    let rings = crate::entitlement::built_in_pairs();
+    let in_use = |ring: &Entitlement| effective.iter().any(|url| covers(ring, url));
     let Some(hint) = hint else {
         return Err(NO_COORDINATOR.into());
     };
@@ -162,6 +166,14 @@ fn relays_in_use<'a>(set: &'a AuthorizedSet, relay_selection: Option<&[String]>)
         .filter(|r| relay_selection.is_none_or(|names| names.contains(&r.name)))
         .map(|r| r.url.as_str())
         .collect()
+}
+
+/// Whether this machine uses relays of both built-in rings, for which no one pair is right.
+pub fn both_rings_in_use(set: &AuthorizedSet, relay_selection: Option<&[String]>) -> bool {
+    let in_use = relays_in_use(set, relay_selection);
+    crate::entitlement::built_in_pairs()
+        .iter()
+        .all(|ring| in_use.iter().any(|url| covers(ring, url)))
 }
 
 /// What a join that writes no settings says of the pair that the person gave.
@@ -252,9 +264,7 @@ pub fn unsaved_pair(
     let in_use = relays_in_use(set, relay_selection);
     let rings = crate::entitlement::built_in_pairs();
     let on_a_ring = |url: &&str| rings.iter().any(|ring| covers(ring, url));
-    let both_rings = rings
-        .iter()
-        .all(|ring| in_use.iter().any(|url| covers(ring, url)));
+    let both_rings = both_rings_in_use(set, relay_selection);
     let ring_served = in_use
         .iter()
         .any(|url| on_a_ring(url) && serves(in_force, url));

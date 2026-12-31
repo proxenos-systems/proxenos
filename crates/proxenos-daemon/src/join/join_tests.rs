@@ -1464,6 +1464,118 @@ fn a_rings_pair_is_conditional_where_the_join_names_relay_selection() {
     }
 }
 
+/// Something in the block or the arguments is wrong, and the join says to put it right and
+/// join again. That join saves the ring's pair by itself; typed as well, the pair would win
+/// over later joins and outlive `proxd leave`. So it is only for a person who does not join
+/// again.
+#[test]
+fn a_rings_pair_is_conditional_where_the_next_join_would_save_it() {
+    const JOIN: &str = "Do the next step only if you do not join again. ";
+    const BOTH: &str = "Do the next step only if you do not join again and do not change \
+                        relay_selection. ";
+    let own_pair = Some("relay.example.org");
+    let beta = || vec![relay("usw1-1", BETA)];
+    let beside_own = || vec![relay("usw1-1", BETA), relay("own", OWN)];
+    let itself = |rig: &Rig| {
+        let me = proxenos_types::hex(&rig.me.endpoint_id);
+        format!("coordinator {me} {BETA}\n")
+    };
+    let gone = "https://gone.relay.beta.proxenos.systems/";
+    for (relays, hint, suffix, only_if) in [
+        (
+            beta(),
+            Some(format!("coordinator abcd {BETA}\n")),
+            None,
+            JOIN,
+        ),
+        (beta(), Some(coordinator(7, BETA)), None, JOIN),
+        (beta(), Some(coordinator(1, gone)), None, JOIN),
+        // The arguments are what is wrong.
+        (beta(), Some(coordinator(1, BETA)), own_pair, JOIN),
+        (beside_own(), Some(coordinator(7, BETA)), own_pair, BOTH),
+        // Nothing to put right: the two files name no coordinator.
+        (beta(), Some(String::new()), None, ""),
+        // This machine itself: no join saves the pair.
+        (beta(), None, None, ""),
+    ] {
+        for beside in [false, true] {
+            let rig = Rig::new();
+            let root = rig.root_pub();
+            let list = list(&rig, 1, &relays);
+            if beside {
+                rig.config("relay_selection = [\"none\"]\n");
+                join_list(&rig, &list, "").result.unwrap();
+            }
+            rig.config("");
+            let hint = hint.clone().unwrap_or_else(|| itself(&rig));
+            let fingerprint = fp(&root);
+            let given = Given {
+                root_fingerprint: Some(&fingerprint),
+                entitlement_url: suffix.map(|_| "https://entitlement.example.org"),
+                managed_suffix: suffix,
+                confirm_entitlement_host: None,
+            };
+            let run = run_given(&rig, &block(&root, &list, &hint), &given, None);
+            run.result.as_ref().unwrap();
+            let out = &run.all_output;
+            let case = format!("{hint:?}, {suffix:?}, {beside}");
+            assert_eq!(out.contains("stays as it was"), beside, "{case}: {out}");
+            let step = format!("This machine uses a managed beta relay. {only_if}Add these lines");
+            assert_eq!(out.matches(&step).count(), 1, "{case}: {out}");
+            if !only_if.starts_with("Do the next step only if you do not join again") {
+                continue;
+            }
+            let config = rig.state_dir.join("config.toml");
+            let typed = std::fs::read(&config).unwrap();
+            join_list(&rig, &list, &coordinator(1, BETA))
+                .result
+                .unwrap();
+            let saved = written(&rig).unwrap().entitlement.expect("the pair");
+            assert_eq!(saved.url, "https://entitlement.beta.proxenos.systems");
+            assert_eq!(std::fs::read(&config).unwrap(), typed, "{case}");
+        }
+    }
+}
+
+/// As for a ring's pair: the one that the person gave, which the corrected join saves.
+#[test]
+fn a_given_pair_to_set_is_conditional_where_the_next_join_would_save_it() {
+    let gone = "https://gone.relay.example.org/";
+    for hint in [
+        format!("coordinator abcd {OWN}\n"),
+        coordinator(7, OWN),
+        coordinator(1, gone),
+    ] {
+        for beside in [false, true] {
+            let rig = Rig::new();
+            let root = rig.root_pub();
+            let list = list(&rig, 1, &[relay("own", OWN)]);
+            if beside {
+                join_list(&rig, &list, &coordinator(1, OWN)).result.unwrap();
+            }
+            let fingerprint = fp(&root);
+            let given = Given {
+                root_fingerprint: Some(&fingerprint),
+                entitlement_url: Some("https://entitlement.example.org"),
+                managed_suffix: Some("relay.example.org"),
+                confirm_entitlement_host: Some("entitlement.example.org"),
+            };
+            let run = run_given(&rig, &block(&root, &list, &hint), &given, None);
+            run.result.as_ref().unwrap();
+            let out = &run.all_output;
+            assert_eq!(out.contains("stays as it was"), beside, "{hint:?}: {out}");
+            let step = "are not saved. Do the next step only if you do not join again. If this \
+                        mesh's relays need them, set them under [mesh.entitlement] in ";
+            assert_eq!(out.matches(step).count(), 1, "{hint:?}, {beside}: {out}");
+
+            let right = block(&root, &list, &coordinator(1, OWN));
+            run_given(&rig, &right, &given, None).result.unwrap();
+            let saved = written(&rig).unwrap().entitlement.expect("the pair");
+            assert_eq!(saved.url, "https://entitlement.example.org");
+        }
+    }
+}
+
 /// With relays of both rings in use, a coordinator set by hand would leave one ring
 /// without vouchers. So the join shows no form for one, whatever the block names, and says
 /// what to change first. The coordinator's own machine has its own line to add.
@@ -1508,6 +1620,44 @@ fn a_join_over_both_rings_shows_no_form_for_a_coordinator() {
     let out = &run.all_output;
     assert!(out.contains("serve_coordinator = true"), "{out}");
     assert!(!out.contains("[[mesh.coordinators]]"), "{out}");
+}
+
+/// On the coordinator's own machine too, no one pair is right for relays of both rings: the
+/// join says so after the line that serves the coordinator. Followed as printed, the next
+/// join says it no more, and prints the pair that the beta relays need.
+#[test]
+fn the_coordinators_own_machine_is_told_that_it_uses_relays_of_both_rings() {
+    let rig = Rig::new();
+    let me = proxenos_types::hex(&rig.me.endpoint_id);
+    let hint = format!("coordinator {me} {PROD}\n");
+    let list = list(&rig, 1, &[relay("eu1", PROD), relay("usw1-1", BETA)]);
+    let mix = format!(
+        "\nAlso, this machine uses managed beta relays and managed production relays, and it can \
+         have only one entitlement address. relay_selection, under [mesh] in {}, sets which \
+         relays this machine uses; if it is not there, the machine uses all of them. Set it and \
+         join again.\n",
+        rig.state_dir.join("config.toml").display()
+    );
+    for (config, mixed, beta_pair) in [
+        ("", true, false),
+        ("relay_selection = [\"usw1-1\"]\n", false, true),
+        ("relay_selection = [\"eu1\"]\n", false, false),
+    ] {
+        rig.config(config);
+        let run = join_list(&rig, &list, &hint);
+        run.result.as_ref().unwrap();
+        let out = &run.all_output;
+        let served = out.find("the line serve_coordinator = true").expect(out);
+        assert_eq!(out.matches(&mix).count(), usize::from(mixed), "{out}");
+        assert_eq!(out.contains("Also, "), mixed, "{out}");
+        assert!(!mixed || out.find(&mix) > Some(served), "{out}");
+        assert_eq!(
+            out.contains("url = \"https://entitlement.beta.proxenos.systems\"\n"),
+            beta_pair,
+            "{config:?}: {out}"
+        );
+        assert!(!settings_path(&rig).exists(), "{out}");
+    }
 }
 
 /// Refused settings write no file and say why; the trust files are installed, and
@@ -2212,6 +2362,72 @@ fn a_join_names_the_cause_that_keeps_a_given_pair_from_fitting() {
         assert!(out.contains(cause), "{cause}: {out}");
         assert!(!out.contains("set them under"), "{cause}: {out}");
         assert!(run.prompts.is_empty(), "{:?}", run.prompts);
+    }
+}
+
+/// Two mistakes at once: `relay_selection` names no signed relay, and the suffix given covers
+/// none. The join names the setting, and shows no form for a coordinator, which would not
+/// cure it. A list that signs no relay has nothing to select.
+#[test]
+fn a_pair_given_where_no_relay_is_selected_names_relay_selection() {
+    let none = "relay_selection = [\"none\"]\n";
+    let serves = "relay_selection = [\"none\"]\nserve_coordinator = true\n";
+    let own = || vec![relay("own", OWN)];
+    for (config, relays, named) in [
+        (none, own(), true),
+        ("relay_selection = []\n", own(), true),
+        (serves, own(), true),
+        (none, vec![], false),
+    ] {
+        for beside in [false, true] {
+            let rig = Rig::new();
+            let root = rig.root_pub();
+            let list = list(&rig, 1, &relays);
+            if beside {
+                let first = if relays.is_empty() {
+                    String::new()
+                } else {
+                    coordinator(1, OWN)
+                };
+                join_list(&rig, &list, &first).result.unwrap();
+            }
+            rig.config(config);
+            let fingerprint = fp(&root);
+            let given = Given {
+                root_fingerprint: Some(&fingerprint),
+                entitlement_url: Some("https://entitlement.example.org"),
+                managed_suffix: Some("realy.example.org"),
+                confirm_entitlement_host: None,
+            };
+            let run = run_given(&rig, &block(&root, &list, ""), &given, None);
+            run.result.as_ref().unwrap();
+            let out = &run.all_output;
+            let case = format!("{config:?}, {} relays, {beside}", relays.len());
+            let reason = "an entitlement address was given, but this machine uses no relay";
+            let why = if named {
+                ": relay_selection names none of the relays that the snapshot signs. "
+            } else {
+                "."
+            };
+            assert!(out.contains(&format!("{reason}{why}")), "{case}: {out}");
+            let step = format!(
+                "relay_selection, under [mesh] in {}, sets which relays this machine uses; if it is \
+                 not there, the machine uses all of them. Set it and join again.\n",
+                rig.state_dir.join("config.toml").display()
+            );
+            assert_eq!(
+                out.matches(&step).count(),
+                usize::from(named),
+                "{case}: {out}"
+            );
+            for form in [
+                "[[mesh.coordinators]]",
+                "will not learn of membership changes",
+            ] {
+                assert!(!out.contains(form), "{case}, {form}: {out}");
+            }
+            assert_eq!(out.contains("stays as it was"), beside, "{case}: {out}");
+        }
     }
 }
 

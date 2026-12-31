@@ -568,7 +568,13 @@ fn join_with(
                 write!(
                     out,
                     "{}",
-                    config_lines::refused(&reason, &config, typed, pair)
+                    config_lines::refused(
+                        &reason,
+                        &config,
+                        typed,
+                        settings::both_rings_in_use(&set, selection),
+                        pair
+                    )
                 )?;
             }
             if let Some(ring) = settings::ring_pair_to_set(&set, selection, &in_force) {
