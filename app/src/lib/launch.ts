@@ -35,11 +35,13 @@ export interface LaunchPress {
 }
 
 /** `over`: not launched, the host's memory budget is in the way. `error`: the
- * launch was refused, or its connection ended before it was sent. Neither: it
- * began, or the dialog was closed in time. */
+ * launch was refused, or its connection ended before it was sent. `elsewhere`:
+ * the daemon of an earlier session took it. None of them: it began, or the
+ * dialog was closed in time. */
 export interface LaunchOutcome {
   over?: MemoryOvercommit;
   error?: string;
+  elsewhere?: true;
 }
 
 /** Checks the host's memory budget first (Rust-side, `memory_budget_check`).
@@ -61,7 +63,7 @@ export async function checkAndLaunch(press: LaunchPress): Promise<LaunchOutcome>
 /** Asks the daemon. The page's lines from before the press (`clearEarlier`) go
  * only once the launch has begun. A dialog closed meanwhile cannot call it back:
  * it shows as running, opens no terminal, and its folder is not remembered. In
- * another session it does not show at all: nothing there would tell its end. */
+ * another session it has no row: nothing there would tell its end. */
 export async function launch(
   press: LaunchPress,
   clearEarlier = errors.standing(),
@@ -74,7 +76,7 @@ export async function launch(
     return { error: describeError(e) };
   }
   const now = connectedSession();
-  if (now !== null && now !== press.session) return {};
+  if (now !== null && now !== press.session) return { elsewhere: true };
   clearEarlier();
   const open = press.open();
   trackLaunch(jobId, id, name, open && press.thenAttach ? entrypoint : null, press.session);

@@ -725,7 +725,11 @@
   ) {
     launchBusy = true;
     launchError = null;
-    const { over, error } = await go(press);
+    const { over, error, elsewhere } = await go(press);
+    if (elsewhere) {
+      errors.page = `${press.recipe.name}: this launch was accepted by the daemon that the app was connected to before. It is not shown here.`;
+      return;
+    }
     if (!press.open()) {
       // The dialog closed because the connection changed: the person did not
       // turn away from this launch, and the daemon may have begun it.

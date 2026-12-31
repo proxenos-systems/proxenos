@@ -110,6 +110,18 @@ it("forgets an attempt that was made with another state folder", async () => {
   expect([daemon.error, daemon.connectFailure]).toEqual([null, null]);
 });
 
+it("forgets a failed attempt once it is connected again without one", async () => {
+  await connected();
+  ipc.daemonConnect.mockRejectedValueOnce(refused);
+  await connect();
+  // The app core kept the session of the daemon before.
+  ipc.daemonStatus.mockResolvedValueOnce(up);
+  await refresh();
+  expect([daemon.status.connected, daemon.connectFailure]).toEqual([true, null]);
+  await disconnect();
+  expect([daemon.status.connected, daemon.connectFailure]).toEqual([false, null]);
+});
+
 it("does not take a disconnect or a dropped session for a failed attempt", async () => {
   await connected();
   await disconnect();

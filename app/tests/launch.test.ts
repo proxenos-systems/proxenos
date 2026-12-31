@@ -93,7 +93,7 @@ it("shows a launch as running, no more, when the dialog is closed while the daem
   expect(ipc.prefsSetWorkspace).not.toHaveBeenCalled();
 });
 
-it("a launch belongs to the session it was pressed in, and does not show in another one", async () => {
+it("a launch belongs to the session it was pressed in, and has no row in another one", async () => {
   // While the daemon is asked: nothing, a connection that is lost, another daemon.
   for (const [now, tracked] of [["one", true], [null, true], ["two", false]] as const) {
     fresh();
@@ -102,7 +102,7 @@ it("a launch belongs to the session it was pressed in, and does not show in anot
       connected(now);
       return "j1";
     });
-    expect(await launch(pressed().press)).toEqual({});
+    expect(await launch(pressed().press)).toEqual(tracked ? {} : { elsewhere: true });
     expect(jobs.launchingRecipe["j1"]?.session).toBe(tracked ? "one" : undefined);
     expect(errors.page).toBe(tracked ? null : "sandbox not found");
     expect(ipc.prefsSetWorkspace).toHaveBeenCalledTimes(tracked ? 1 : 0);
