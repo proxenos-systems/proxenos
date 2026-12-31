@@ -4,7 +4,8 @@
 # Separate from ci.yml (which stays fast on every push/PR). This runs
 # only on a version tag (`v*`) and produces the Developer ID-signed,
 # notarized DMG with the REAL embedded AVF guest image, the AppImage, the
-# proxd bundle and latest.json, all on a DRAFT Release.
+# proxd bundle and latest.json, all on a DRAFT Release. With Windows files (below)
+# also the signed Windows proxd bundle.
 #
 # STRUCTURAL: guest-image, on Linux, builds the macOS guest image (the same
 # assets/macos-guest/build.sh that build.rs runs, but standalone — Linux
@@ -19,9 +20,17 @@
 # (assets/firecracker-vmm/fetch.sh). The empty-file escape hatch in ci.yml is
 # CI-TEST-ONLY and is never used here.
 #
+# ── Windows, by one word (owed release-readiness t9/05) ──
+# .github/release-windows.txt holds `leave-out`, `test` or `ship`, and tag-policy
+# refuses anything else. With `leave-out` every step of the Windows jobs is left
+# out and the jobs end green; the jobs themselves are never skipped, because GitHub
+# also skips what waits for a skipped job. `test` signs with the signing service's
+# test certificate and is refused on a production tag. `ship` signs with ours.
+#
 # ── Sources first (rr-source-archives-gate-1; owed release-readiness t13/72) ──
 # Every Release carries the source of the third-party software in its files, in
-# four archives that tools/licences/source-archive.sh makes and checks. The run of
+# four archives, or five with Windows files, that tools/licences/source-archive.sh
+# makes and checks. The run of
 # a public repository is public: whoever is signed in to GitHub can download an
 # artifact as soon as it is up, also when a later job fails. So the job that makes
 # a thing also packs its sources and uploads them first, and what several files
@@ -38,11 +47,11 @@
 #     `v0.[4-9][0-9].*`, `v0.[1-9][0-9][0-9].*` and `v[1-9]*`, so that no tag
 #     older than v0.32 can sign (rr-1039-tagrule-2);
 #   - required reviewer: the operator.
-# Only `release` and `sign-appimage` name it (scripts/ci-gate-table.py pins
-# that). They sign and build nothing: what they sign comes from `build-app-macos`
-# and `appimage-linux`, which hold no secret (rr-signing-split-2; owed
-# release-readiness t9/161). Both wait for both builds and both rebuilds of the
-# guests, so one review covers the two, and it comes after all four.
+# Only `release`, `sign-appimage` and `sign-windows` name it (scripts/ci-gate-table.py
+# pins that). They sign and build nothing: what they sign comes from
+# `build-app-macos`, `appimage-linux` and `build-windows`, which hold no secret
+# (rr-signing-split-2; owed release-readiness t9/161). All three wait for every build
+# and every rebuild of the guests, so one review covers them, and it comes last.
 # `tag-policy` runs first: a production tag (vX.Y.Z) must be on main, or the run
 # stops before any build. `advisories` is next: a known advisory in a lock that we
 # ship from stops the run there too.
@@ -60,13 +69,17 @@
 #       (signs the .app.tar.gz + .AppImage.tar.gz with --app-version → the
 #        both-platforms latest.json; the pinned pubkey, endpoint and
 #        requireSignedVersion are in tauri.conf.json — see docs/build/updater.md)
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID     who `sign-windows` is at the signing service.
+#       Two ids and no key: the login is a token that GitHub makes for that job.
 #
 # ── The Release is a DRAFT (operator ruling rr-w1-7) ──
 # One job, updater-manifest, writes the Release, once, as a draft. No client
 # sees it until the operator checks it and publishes it by hand:
 # docs/build/release.md is the procedure, both the check before approving the
-# deployment and the check before publishing. A pre-release tag
-# (vX.Y.Z-rc.N) from a release branch is a rehearsal and is never published.
+# deployment and the check before publishing. A pre-release tag (vX.Y.Z-rc.N),
+# from main or from a release branch, is a rehearsal: its draft is never published,
+# and the operator deletes it once the files that a later check needs are saved. A
+# `v*` tag is final: another commit needs another number.
 # Only the operator tags, approves and publishes: agent sessions act as the
 # operator's GitHub login, so .claude/hooks/git-destructive-guard.py refuses
 # those steps from them.
@@ -94,8 +107,8 @@ on:
   push:
     tags: ["v*"]
 
-# Read-only by default: the two jobs that hold signing secrets (`release`,
-# `sign-appimage`) cannot write the Release. Only `updater-manifest`, which
+# Read-only by default: the three jobs that sign (`release`, `sign-appimage`,
+# `sign-windows`) cannot write the Release. Only `updater-manifest`, which
 # holds no secret, gets contents:write, and it makes the ONE Release write: a
 # draft (scripts/ci-gate-table.py pins this split).
 permissions:
@@ -115,7 +128,7 @@ jobs:
   tag-policy:
     # Operator ruling rr-release-env-1 Q1 (2026-11-06): a production tag
     # (vX.Y.Z) must point at a commit on main; a pre-release tag
-    # (vX.Y.Z-<suffix>, e.g. -rc.1) may come from a release branch and is
+    # (vX.Y.Z-<suffix>, e.g. -rc.1) may come from a release branch; its draft is
     # never published (docs/build/release.md checks its branch by hand);
     # anything else fails. Either kind must be exactly v<root Cargo.toml
     # version> (operator ruling rr-release-env-4), the version latest.json
@@ -129,6 +142,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      windows: ${{ steps.windows.outputs.word }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -157,6 +172,24 @@ jobs:
             echo "::error::tag $TAG is neither vX.Y.Z nor vX.Y.Z-<pre-release> (build metadata and other shapes are refused)"
             exit 1
           fi
+      - name: Read the word on Windows (leave-out, test or ship)
+        id: windows
+        run: |
+          set -euo pipefail
+          word="$(cat .github/release-windows.txt)"
+          case "$word" in
+            leave-out|ship) ;;
+            test)
+              if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "::error::.github/release-windows.txt says test, and $GITHUB_REF_NAME is a production tag: a test signature is for a rehearsal only"
+                exit 1
+              fi ;;
+            *)
+              echo "::error::.github/release-windows.txt must hold leave-out, test or ship, and nothing else"
+              exit 1 ;;
+          esac
+          echo "Windows: $word"
+          echo "word=$word" >> "$GITHUB_OUTPUT"
       - name: Refuse guests whose Debian packages are more than 14 days old
         run: scripts/check-guest-snapshot-age.sh
 
@@ -439,9 +472,112 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # The two guests once more, on fresh machines, with the command that anybody can
-  # run. updater-manifest needs both, so there is no draft unless both give the same
-  # bytes. They have no `if`: a skipped rebuild would have compared nothing.
+  guest-image-windows:
+    # Every job waits on the tag policy, so a refused tag fails in seconds.
+    needs: [tag-policy, source-runtimes]
+    name: Build Windows guest image (Linux)
+    # The twin of guest-image-firecracker for the Windows bundle: a Windows machine
+    # cannot build a Linux kernel and its root disk. Nothing here is restored from a
+    # cache.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      # The doc-baseline bzImage sha-256 (docs/build/base-image.md, "A new kernel
+      # sum", says what a kernel repin moves in one commit).
+      WINGUEST_BZIMAGE_SHA256: a314069d06c263c1e476eb22d1a7185802b4f32e2f4d02aadb9304750483bba0
+    outputs:
+      disk-sha256: ${{ steps.sum.outputs.disk }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sources-artifact-id: ${{ steps.sources.outputs.artifact-id }}
+    steps:
+      - name: Refuse sources of an earlier attempt
+        # As in guest-image-firecracker, which says why.
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        env:
+          RUNTIMES: ${{ needs.source-runtimes.outputs.sources-attempt }}
+        run: |
+          [ "${RUNTIMES:?}" = "$GITHUB_RUN_ATTEMPT" ] || { echo "::error::the sources are of attempt ${RUNTIMES}, this is attempt ${GITHUB_RUN_ATTEMPT}: use Re-run all jobs"; exit 1; }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
+      - name: Register binfmt handlers (arm64 emulation)
+        # As in guest-image-firecracker.
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          cache-image: false
+      - name: Build the guest image
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        env:
+          PROXENOS_GUEST_RELEASE: "1"
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/windows-guest/build.sh
+      - name: Compare the built bzImage with the doc baseline
+        # Another kernel stops the release, as in guest-image-firecracker.
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          echo "${WINGUEST_BZIMAGE_SHA256}  ${OUT_DIR}/bzImage" | sha256sum -c \
+            || { echo "::error::built bzImage does not match WINGUEST_BZIMAGE_SHA256 (docs/build/base-image.md, \"A new kernel sum\")"; exit 1; }
+      - name: Hash the raw disk for the rebuild
+        # Not the archive: qemu-img writes random ids into the .vhdx, so two archives
+        # of one commit never match, and none stands in guest-images.sha256.
+        id: sum
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        run: |
+          set -euo pipefail
+          disk="$(sha256sum < "${RUNNER_TEMP}/guest/rootdisk.raw")"
+          echo "disk=${disk%% *}" >> "$GITHUB_OUTPUT"
+      - name: Fetch, pack and check the sources of the image
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        timeout-minutes: 30
+        run: |
+          mkdir "${RUNNER_TEMP}/sources"
+          tools/licences/source-archive.sh source-windows-guest "${RUNNER_TEMP}/sources" \
+            --manifest "${RUNNER_TEMP}/guest/proxenos-windows-guest-packages.jsonl" \
+            --image "${RUNNER_TEMP}/guest/proxenos-windows-guest.tar.zst" \
+            --build assets/windows-guest/build-kernel.sh \
+            --build assets/guest-release.sh \
+            --build assets/guest-apt-snapshot.sh \
+            --build assets/guest-snapshot \
+            --build "${RUNNER_TEMP}/guest/bzImage.config"
+      - name: Upload the sources, before anything built from them
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: sources
+        with:
+          name: source-windows-guest
+          path: ${{ runner.temp }}/sources/source-windows-guest.tar
+          retention-days: 14
+          if-no-files-found: error
+          # A tar of compressed files.
+          compression-level: 0
+      - name: Upload the image
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: windows-guest-image
+          path: |
+            ${{ runner.temp }}/guest/proxenos-windows-guest.tar.zst
+            ${{ runner.temp }}/guest/proxenos-windows-guest-LICENSES.txt
+            ${{ runner.temp }}/guest/proxenos-windows-guest-packages.jsonl
+          retention-days: 1
+          if-no-files-found: error
+
+  # The guests once more, on fresh machines, with the command that anybody can
+  # run. updater-manifest needs all of them, so there is no draft unless each gives
+  # the same bytes. The jobs have no `if`: a skipped rebuild would have compared nothing.
   guest-image-again:
     needs: [tag-policy, guest-image]
     name: Rebuild the AVF guest image and compare
@@ -481,6 +617,124 @@ jobs:
         env:
           EXPECT: ${{ needs.guest-image-firecracker.outputs.guest-sha256 }}
         run: scripts/rebuild-guest-image.sh linux --expect "${EXPECT:?}"
+
+  guest-image-windows-again:
+    needs: [tag-policy, guest-image-windows]
+    name: Rebuild the Windows guest image and compare
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
+      - name: Register binfmt handlers (arm64 emulation)
+        # As in guest-image-firecracker.
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          cache-image: false
+      - name: Rebuild and compare the raw disk
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        env:
+          EXPECT: ${{ needs.guest-image-windows.outputs.disk-sha256 }}
+        run: scripts/rebuild-guest-image.sh windows --expect "${EXPECT:?}"
+
+  build-windows:
+    # Builds and holds no secret and no id-token; `sign-windows` signs and builds
+    # nothing, as with the app.
+    name: Build the Windows programs, unsigned
+    needs: [tag-policy, guest-image-windows]
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      # Not beside the files: whoever changes a file in the artifact could change a
+      # hash in there too.
+      proxd: ${{ steps.sums.outputs.proxd }}
+      helper: ${{ steps.sums.outputs.helper }}
+      ssh: ${{ steps.sums.outputs.ssh }}
+      client: ${{ steps.sums.outputs.client }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
+      - name: Install protoc
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        with:
+          tool: protoc
+      - name: Refuse an empty artifact id (it would download every artifact)
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        env:
+          GUEST: ${{ needs.guest-image-windows.outputs.artifact-id }}
+        run: ': "${GUEST:?}"'
+      - name: Fetch the real Windows guest image
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.guest-image-windows.outputs.artifact-id }}
+          path: ${{ runner.temp }}/guest
+      - name: Point the prebuilt hatch at the image
+        # -s, not -f: an empty file would embed the placeholder and ship a proxd
+        # without its micro-VM tier.
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        run: |
+          img="${RUNNER_TEMP}/guest/proxenos-windows-guest.tar.zst"
+          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Build proxd + test client + proxenos-ssh + hcs helper (release, real guest image)
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        run: cargo build --release --locked -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh -p proxenos-hcs-helper
+      - name: Take the four, and their hashes as this job's outputs
+        id: sums
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "${RUNNER_TEMP}/unsigned"
+          take() { # <output> <program>
+            cp "target/release/$2" "${RUNNER_TEMP}/unsigned/$2"
+            sum="$(sha256sum < "${RUNNER_TEMP}/unsigned/$2")"
+            echo "$1=${sum%% *}" >> "$GITHUB_OUTPUT"
+            echo "${sum%% *}  $2"
+          }
+          take proxd proxd.exe
+          take helper proxenos-hcs-helper.exe
+          take ssh proxenos-ssh.exe
+          take client proxenos-test-client.exe
+      - name: Upload the unsigned programs
+        # The sources of what is in them are up already: source-runtimes and
+        # guest-image-windows come before this job.
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: windows-programs-unsigned
+          path: ${{ runner.temp }}/unsigned
+          # One day, like the unsigned app: `sign-windows` starts within it or stops
+          # at its download.
+          retention-days: 1
+          if-no-files-found: error
 
   build-app-macos:
     # Builds and holds no secret; `release` signs and builds nothing (owed
@@ -578,10 +832,10 @@ jobs:
 
   release:
     name: Sign + notarize the app and the DMG (macOS)
-    # Both building jobs and both rebuilds of the guests, as in sign-appimage: the two
-    # signing jobs then wait for the reviewer together, and nothing is signed when a
+    # Every building job and every rebuild of the guests, as in the other two signing
+    # jobs: the three then wait for the reviewer together, and nothing is signed when a
     # build failed or a guest did not come out equal again.
-    needs: [tag-policy, build-app-macos, appimage-linux, guest-image-again, guest-image-firecracker-again]
+    needs: [tag-policy, build-app-macos, appimage-linux, build-windows, guest-image-again, guest-image-firecracker-again, guest-image-windows-again]
     runs-on: macos-15
     # The signing secrets live only in this environment (tags from v0.32 on,
     # operator review): see the header.
@@ -699,7 +953,7 @@ jobs:
     # The SPDX document every proxd bundle carries, made HERE and nowhere else.
     # `cargo install` builds cargo-sbom and its whole dependency tree from
     # crates.io and runs their build scripts; a job that holds `id-token:
-    # write` (here only `attest`; in ci.yml the jobs that build the bundles)
+    # write` (here `attest` and `sign-windows`; in ci.yml the jobs that build the bundles)
     # must run none of that, or a compromised crate could sign provenance
     # under this repository's identity. So this job holds contents:read and nothing else, and the
     # producers only download its output and package it
@@ -782,7 +1036,7 @@ jobs:
   licence-texts:
     needs: [tag-policy, app-frontend]
     # The third-party licence texts the DMG, the AppImage and the standalone
-    # proxd bundle ship (owed release-readiness t13/59; rulings
+    # proxd bundles ship (owed release-readiness t13/59; rulings
     # rr-licence-texts-1 and -34), made HERE and nowhere else, with the
     # generator ci.yml's licence-texts checks. A separate job for bundle-sbom's
     # reason: `cargo install` builds cargo-about and its dependency tree from
@@ -850,8 +1104,10 @@ jobs:
           out="${RUNNER_TEMP}/licence-texts"
           crates="${RUNNER_TEMP}/crates"
           mkdir -p "$out" "$crates"
-          node tools/licences/licences.mjs generate --artifact proxd-linux --out "$out/proxd-linux.txt" \
-            --crates "$crates/proxd-linux"
+          for artifact in proxd-linux proxd-windows; do
+            node tools/licences/licences.mjs generate --artifact "$artifact" --out "$out/${artifact}.txt" \
+              --crates "$crates/$artifact"
+          done
           for artifact in dmg appimage; do
             node tools/licences/licences.mjs generate --artifact "$artifact" \
               --js-packages "${RUNNER_TEMP}/app-frontend/app-js-packages.json" --out "$out/${artifact}.txt" \
@@ -868,6 +1124,7 @@ jobs:
           name: licence-texts
           path: |
             ${{ runner.temp }}/licence-texts/proxd-linux.txt
+            ${{ runner.temp }}/licence-texts/proxd-windows.txt
             ${{ runner.temp }}/licence-texts/dmg.txt
             ${{ runner.temp }}/licence-texts/appimage.txt
             ${{ runner.temp }}/licence-texts/mpl-crates.jsonl
@@ -1102,8 +1359,8 @@ jobs:
     # Holds the updater key and builds nothing: it signs one file that
     # appimage-linux made, and uploads the signature alone.
     name: Sign the AppImage's updater file (Linux)
-    # The same jobs as in `release`: one review covers both signing jobs.
-    needs: [tag-policy, build-app-macos, appimage-linux, guest-image-again, guest-image-firecracker-again]
+    # The same jobs as in `release`: one review covers the three signing jobs.
+    needs: [tag-policy, build-app-macos, appimage-linux, build-windows, guest-image-again, guest-image-firecracker-again, guest-image-windows-again]
     runs-on: ubuntu-latest
     # The signing secrets live only in this environment (tags from v0.32 on,
     # operator review): see the header.
@@ -1164,14 +1421,354 @@ jobs:
           retention-days: 12
           if-no-files-found: error
 
+  sign-windows:
+    # Logs in to Microsoft's signing service, signs the four programs, and builds
+    # nothing and starts none of them. Its scripts come from the checkout, not from
+    # the build. Microsoft's client is foreign code that runs beside `id-token:
+    # write`; its version and sha256 are fixed below. signtool is the machine's own.
+    name: Sign the Windows programs
+    # The same jobs as in `release`: one review covers the three signing jobs.
+    needs: [tag-policy, build-app-macos, appimage-linux, build-windows, guest-image-again, guest-image-firecracker-again, guest-image-windows-again]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # The two ids live only in this environment, and the signing service takes a
+    # token of this environment and of nothing else.
+    environment: desktop-release
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      proxd: ${{ steps.sums.outputs.proxd }}
+      helper: ${{ steps.sums.outputs.helper }}
+      ssh: ${{ steps.sums.outputs.ssh }}
+      client: ${{ steps.sums.outputs.client }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        with:
+          persist-credentials: false
+      - name: Refuse an empty artifact id, and any word but test and ship
+        # The checks below run for these two words only.
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        env:
+          PROGRAMS: ${{ needs.build-windows.outputs.artifact-id }}
+          WORD: ${{ needs.tag-policy.outputs.windows }}
+        run: |
+          : "${PROGRAMS:?}"
+          [ "$WORD" = test ] || [ "$WORD" = ship ] || { echo "::error::the word on Windows is '$WORD'"; exit 1; }
+      - name: Fetch the unsigned programs
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-windows.outputs.artifact-id }}
+          path: ${{ runner.temp }}/programs
+      - name: Refuse anything but the four programs as they were built
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: pwsh
+        env:
+          PROXD: ${{ needs.build-windows.outputs.proxd }}
+          HELPER: ${{ needs.build-windows.outputs.helper }}
+          SSH: ${{ needs.build-windows.outputs.ssh }}
+          CLIENT: ${{ needs.build-windows.outputs.client }}
+        run: |
+          $built = @{
+            'proxd.exe' = $env:PROXD; 'proxenos-hcs-helper.exe' = $env:HELPER
+            'proxenos-ssh.exe' = $env:SSH; 'proxenos-test-client.exe' = $env:CLIENT
+          }
+          if (@(Get-ChildItem -Force -LiteralPath "$env:RUNNER_TEMP\programs").Count -ne 4) { throw 'the artifact must hold four files' }
+          foreach ($name in $built.Keys) {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$env:RUNNER_TEMP\programs\$name").Hash
+            if ($hash -ne $built[$name]) { throw "$name is not the file that build-windows made" }
+          }
+      - name: Fetch Microsoft's signing client from NuGet, by version and sha256
+        # Fetched in each run; it goes into no file of ours (its terms, 1a and 3e).
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\signing-client.zip"
+          Invoke-WebRequest -OutFile $zip -Uri 'https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg'
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
+          if ($hash -ne '35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a') { throw "the signing client is another file: $hash" }
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP\signing-client"
+          # It needs .NET 10. For the log, should the signing fail.
+          dotnet --list-runtimes
+      - name: Log in and sign the four
+        # The login is one file with a token that GitHub makes for this job, asked for
+        # right before the signing and deleted right after it, also when that fails.
+        # Every other way of logging in is excluded by name: this machine may have one
+        # of its own.
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_FEDERATED_TOKEN_FILE: ${{ runner.temp }}\signing-token
+          AZURE_TELEMETRY_DISABLED: "true"
+          PROFILE: ${{ needs.tag-policy.outputs.windows == 'ship' && 'proxenospublictrust' || 'proxenospublictrusttest' }}
+        run: |
+          if (-not $env:AZURE_CLIENT_ID -or -not $env:AZURE_TENANT_ID) { throw 'an id of the signing service is empty' }
+          $client = "$env:RUNNER_TEMP\signing-client"
+          function Read-Client {
+            Get-ChildItem -Recurse -Force -File -LiteralPath $client | Get-FileHash -Algorithm SHA256 |
+              ForEach-Object { "$($_.Hash) $($_.Path)" }
+          }
+          $before = Read-Client
+          @{
+            Endpoint = 'https://wus2.codesigning.azure.net'
+            CodeSigningAccountName = 'proxenos-signing'
+            CertificateProfileName = $env:PROFILE
+            ExcludeCredentials = @(
+              'EnvironmentCredential', 'ManagedIdentityCredential', 'SharedTokenCacheCredential'
+              'VisualStudioCredential', 'VisualStudioCodeCredential', 'AzureCliCredential'
+              'AzurePowerShellCredential', 'AzureDeveloperCliCredential', 'InteractiveBrowserCredential'
+            )
+          } | ConvertTo-Json | Set-Content -LiteralPath "$env:RUNNER_TEMP\signing.json"
+          $programs = 'proxd.exe', 'proxenos-hcs-helper.exe', 'proxenos-ssh.exe', 'proxenos-test-client.exe' |
+            ForEach-Object { "$env:RUNNER_TEMP\programs\$_" }
+          try {
+            $answer = Invoke-RestMethod -Uri "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" `
+              -Headers @{ Authorization = "bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" }
+            if (-not $answer.value) { throw 'GitHub gave no token' }
+            Write-Output "::add-mask::$($answer.value)"
+            [IO.File]::WriteAllText($env:AZURE_FEDERATED_TOKEN_FILE, $answer.value)
+            & 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe' sign /v /debug /fd SHA256 `
+              /tr http://timestamp.acs.microsoft.com /td SHA256 `
+              /dlib "$client\bin\x64\Azure.CodeSigning.Dlib.dll" /dmdf "$env:RUNNER_TEMP\signing.json" $programs
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign: exit $LASTEXITCODE" }
+          } finally {
+            if (Test-Path -LiteralPath $env:AZURE_FEDERATED_TOKEN_FILE) { Remove-Item -Force -LiteralPath $env:AZURE_FEDERATED_TOKEN_FILE }
+          }
+          # Its terms let it update itself.
+          if (Compare-Object $before (Read-Client)) { throw 'the signing client changed its own files' }
+      - name: Check the four signatures (ship)
+        if: needs.tag-policy.outputs.windows == 'ship'
+        shell: pwsh
+        env:
+          PROXD: ${{ needs.build-windows.outputs.proxd }}
+          HELPER: ${{ needs.build-windows.outputs.helper }}
+          SSH: ${{ needs.build-windows.outputs.ssh }}
+          CLIENT: ${{ needs.build-windows.outputs.client }}
+        run: |
+          $unsigned = @{
+            'proxd.exe' = $env:PROXD; 'proxenos-hcs-helper.exe' = $env:HELPER
+            'proxenos-ssh.exe' = $env:SSH; 'proxenos-test-client.exe' = $env:CLIENT
+          }
+          & scripts\check-windows-signatures.ps1 -Folder "$env:RUNNER_TEMP\programs" -Mode ship `
+              -Subject 'CN=Proxenos Systems PBC, O=Proxenos Systems PBC, L=Seattle, S=Washington, C=US' `
+              -ProfileNumber '1.3.6.1.4.1.311.97.84021682.822496788.497572675.85361608' `
+              -Unsigned $unsigned `
+              -SignTool 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe' |
+            Tee-Object -Variable said
+          if ($LASTEXITCODE -ne 0 -or $said[-1] -cne 'FAULTS: none') { throw 'the signatures were refused' }
+      - name: Check the four signatures (test)
+        if: needs.tag-policy.outputs.windows == 'test'
+        shell: pwsh
+        env:
+          PROXD: ${{ needs.build-windows.outputs.proxd }}
+          HELPER: ${{ needs.build-windows.outputs.helper }}
+          SSH: ${{ needs.build-windows.outputs.ssh }}
+          CLIENT: ${{ needs.build-windows.outputs.client }}
+        run: |
+          $unsigned = @{
+            'proxd.exe' = $env:PROXD; 'proxenos-hcs-helper.exe' = $env:HELPER
+            'proxenos-ssh.exe' = $env:SSH; 'proxenos-test-client.exe' = $env:CLIENT
+          }
+          & scripts\check-windows-signatures.ps1 -Folder "$env:RUNNER_TEMP\programs" -Mode test `
+              -Subject 'CN=Proxenos Systems PBC(TEST ONLY), O=Proxenos Systems PBC, L=Seattle, S=Washington, C=US' `
+              -ProfileNumber '1.3.6.1.4.1.311.97.1.2.19745551.127435126.481243686.822592941' `
+              -TestRoot scripts\microsoft-test-root-2020.crt `
+              -TestRootSha256 41c1fd9b83c54731c84375c07ec2585b61d032961d9c578c1784fca0e3c59f6e `
+              -Unsigned $unsigned `
+              -SignTool 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe' |
+            Tee-Object -Variable said
+          if ($LASTEXITCODE -ne 0 -or $said[-1] -cne 'FAULTS: none') { throw 'the signatures were refused' }
+      - name: Hash the signed four, as this job's outputs
+        id: sums
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        run: |
+          set -euo pipefail
+          put() { # <output> <program>
+            sum="$(sha256sum < "${RUNNER_TEMP}/programs/$2")"
+            echo "$1=${sum%% *}" >> "$GITHUB_OUTPUT"
+            echo "${sum%% *}  $2"
+          }
+          put proxd proxd.exe
+          put helper proxenos-hcs-helper.exe
+          put ssh proxenos-ssh.exe
+          put client proxenos-test-client.exe
+      - name: Upload the signed programs, from the folder that was checked
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: windows-programs-signed
+          path: ${{ runner.temp }}/programs
+          # One day: a rehearsal's files can carry our real signature, and nobody
+          # releases them.
+          retention-days: 1
+          if-no-files-found: error
+
+  package-windows:
+    # On Windows, since the bundle records the machine's Rust triple and the second
+    # look at the signatures needs Windows' own tools. Holds no secret.
+    name: Pack the Windows proxd bundle
+    needs: [tag-policy, build-windows, sign-windows, guest-image-windows, bundle-sbom, licence-texts]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        with:
+          # Build scripts run below: leave no token in .git/config.
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
+      - name: Look for zstd
+        # It packs the bundle, and unpacks it for the second look at the signatures.
+        # So it is the machine's own or none: an install here would have no pinned sum.
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        run: command -v zstd || { echo "::error::there is no zstd on this machine"; exit 1; }
+      - name: Refuse an empty artifact id (it would download every artifact)
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        env:
+          PROGRAMS: ${{ needs.sign-windows.outputs.artifact-id }}
+          GUEST: ${{ needs.guest-image-windows.outputs.artifact-id }}
+          SBOM: ${{ needs.bundle-sbom.outputs.artifact-id }}
+          LICENCES: ${{ needs.licence-texts.outputs.artifact-id }}
+        run: ': "${PROGRAMS:?}" "${GUEST:?}" "${SBOM:?}" "${LICENCES:?}"'
+      - name: Fetch the signed programs
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-windows.outputs.artifact-id }}
+          path: ${{ runner.temp }}/programs
+      - name: Fetch the guest image's licence texts and package list
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.guest-image-windows.outputs.artifact-id }}
+          path: ${{ runner.temp }}/guest
+      - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.bundle-sbom.outputs.artifact-id }}
+          path: ${{ runner.temp }}/bundle-sbom
+      - name: Fetch this commit's licence texts (made by licence-texts, which holds no secret)
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.licence-texts.outputs.artifact-id }}
+          path: ${{ runner.temp }}/licence-texts
+      - name: Package the bundle, and unpack its programs again
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        shell: bash
+        env:
+          PROXD: ${{ needs.sign-windows.outputs.proxd }}
+          HELPER: ${{ needs.sign-windows.outputs.helper }}
+          SSH: ${{ needs.sign-windows.outputs.ssh }}
+          CLIENT: ${{ needs.sign-windows.outputs.client }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/proxd-bundle"
+          PROXENOS_REQUIRE_LICENCES=1 \
+          PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
+            --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
+            --licences "${RUNNER_TEMP}/licence-texts/proxd-windows.txt" \
+            --guest "${RUNNER_TEMP}/guest/proxenos-windows-guest.tar.zst" \
+            --os windows --arch x86_64 \
+            --from "${RUNNER_TEMP}/programs" \
+            --binary proxd.exe --binary proxenos-test-client.exe \
+            --binary proxenos-ssh.exe --binary proxenos-hcs-helper.exe \
+            --extra scripts/README-Windows.txt \
+            --out "$out"
+          bundle="$(find "$out" -name '*.tar.zst' -type f)"
+          [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          scripts/check-bundle-sbom.sh "$bundle"
+          # Out of the finished bundle, so that what is looked at is what is shipped.
+          mkdir "${RUNNER_TEMP}/unpacked" "${RUNNER_TEMP}/shipped"
+          zstd -dc "$bundle" | tar -C "${RUNNER_TEMP}/unpacked" --strip-components=1 -xf -
+          (cd "${RUNNER_TEMP}/unpacked" && mv ./*.exe ../shipped/)
+          (cd "${RUNNER_TEMP}/shipped" && printf '%s  %s\n' "${PROXD:?}" proxd.exe "${HELPER:?}" proxenos-hcs-helper.exe \
+            "${SSH:?}" proxenos-ssh.exe "${CLIENT:?}" proxenos-test-client.exe | sha256sum -c -)
+      - name: Check the four signatures (ship)
+        if: needs.tag-policy.outputs.windows == 'ship'
+        shell: pwsh
+        env:
+          PROXD: ${{ needs.build-windows.outputs.proxd }}
+          HELPER: ${{ needs.build-windows.outputs.helper }}
+          SSH: ${{ needs.build-windows.outputs.ssh }}
+          CLIENT: ${{ needs.build-windows.outputs.client }}
+        run: |
+          $unsigned = @{
+            'proxd.exe' = $env:PROXD; 'proxenos-hcs-helper.exe' = $env:HELPER
+            'proxenos-ssh.exe' = $env:SSH; 'proxenos-test-client.exe' = $env:CLIENT
+          }
+          & scripts\check-windows-signatures.ps1 -Folder "$env:RUNNER_TEMP\shipped" -Mode ship `
+              -Subject 'CN=Proxenos Systems PBC, O=Proxenos Systems PBC, L=Seattle, S=Washington, C=US' `
+              -ProfileNumber '1.3.6.1.4.1.311.97.84021682.822496788.497572675.85361608' `
+              -Unsigned $unsigned `
+              -SignTool 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe' |
+            Tee-Object -Variable said
+          if ($LASTEXITCODE -ne 0 -or $said[-1] -cne 'FAULTS: none') { throw 'the signatures were refused' }
+      - name: Check the four signatures (test)
+        if: needs.tag-policy.outputs.windows == 'test'
+        shell: pwsh
+        env:
+          PROXD: ${{ needs.build-windows.outputs.proxd }}
+          HELPER: ${{ needs.build-windows.outputs.helper }}
+          SSH: ${{ needs.build-windows.outputs.ssh }}
+          CLIENT: ${{ needs.build-windows.outputs.client }}
+        run: |
+          $unsigned = @{
+            'proxd.exe' = $env:PROXD; 'proxenos-hcs-helper.exe' = $env:HELPER
+            'proxenos-ssh.exe' = $env:SSH; 'proxenos-test-client.exe' = $env:CLIENT
+          }
+          & scripts\check-windows-signatures.ps1 -Folder "$env:RUNNER_TEMP\shipped" -Mode test `
+              -Subject 'CN=Proxenos Systems PBC(TEST ONLY), O=Proxenos Systems PBC, L=Seattle, S=Washington, C=US' `
+              -ProfileNumber '1.3.6.1.4.1.311.97.1.2.19745551.127435126.481243686.822592941' `
+              -TestRoot scripts\microsoft-test-root-2020.crt `
+              -TestRootSha256 41c1fd9b83c54731c84375c07ec2585b61d032961d9c578c1784fca0e3c59f6e `
+              -Unsigned $unsigned `
+              -SignTool 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe' |
+            Tee-Object -Variable said
+          if ($LASTEXITCODE -ne 0 -or $said[-1] -cne 'FAULTS: none') { throw 'the signatures were refused' }
+      - name: Upload the Windows proxd bundle
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: proxd-bundle-windows
+          path: |
+            ${{ runner.temp }}/proxd-bundle/*.tar.zst
+            ${{ runner.temp }}/proxd-bundle/*.tar.zst.sha256
+          # One day, like the signed programs in it.
+          retention-days: 1
+          if-no-files-found: error
+
   attest:
     # The one job that can make an attestation, and it runs nothing else: no
-    # checkout, no build (docs/future/0226). After both signing jobs, so that nothing
+    # checkout, no build (docs/future/0226). After every signing job, so that nothing
     # is attested before the reviewer has approved. The DMG is final only in `release`,
     # which signs, notarizes and staples it. Each file comes by the artifact id that
     # updater-manifest takes it by, so what is attested is what the draft gets.
-    name: Attest the DMG, the AppImage and the proxd bundle
-    needs: [release, appimage-linux, sign-appimage]
+    name: Attest the DMG, the AppImage and the proxd bundles
+    needs: [tag-policy, release, appimage-linux, sign-appimage, package-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1226,10 +1823,37 @@ jobs:
             ${{ runner.temp }}/dmg/Proxenos.dmg
             ${{ runner.temp }}/appimage/*.AppImage
             ${{ runner.temp }}/proxd/*.tar.zst
+      - name: Refuse an empty artifact id of the Windows bundle
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        env:
+          WINDOWS: ${{ needs.package-windows.outputs.artifact-id }}
+        run: ': "${WINDOWS:?}"'
+      - name: Fetch the Windows proxd bundle
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package-windows.outputs.artifact-id }}
+          path: ${{ runner.temp }}/windows
+      - name: Refuse anything but one Windows bundle with its .sha256
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        run: |
+          set -euo pipefail
+          found="$(ls -A "$RUNNER_TEMP/windows")"
+          bundle="${found%%$'\n'*}"
+          if [[ "$bundle" != proxd-windows-*.tar.zst || "$found" != "$bundle"$'\n'"$bundle.sha256" ]] || [ ! -f "$RUNNER_TEMP/windows/$bundle" ]; then
+            echo "::error::the artifact must hold one proxd-windows-….tar.zst and its .sha256, got: $found"
+            exit 1
+          fi
+      - name: Attest the Windows proxd bundle
+        # A step of its own: the one above must find all three of its files.
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ runner.temp }}/windows/*.tar.zst
 
   updater-manifest:
     # The workflow's ONE Release write, as a draft: every asset goes up in a
-    # single call after both signing jobs and attest succeed. Not atomic: the
+    # single call after every signing job and attest succeed. Not atomic: the
     # action creates the draft, then uploads asset by asset, so a failed upload leaves
     # a partial draft, and the operator deletes it before "Re-run jobs"
     # (docs/build/release.md §3). One call
@@ -1239,7 +1863,7 @@ jobs:
     # environment. The operator checks the draft and publishes it by hand
     # (docs/build/release.md); until then no client sees latest.json.
     name: Assemble latest.json + create the draft Release
-    needs: [release, sign-appimage, attest, appimage-linux, source-runtimes, guest-image, guest-image-firecracker, guest-image-again, guest-image-firecracker-again]
+    needs: [tag-policy, release, sign-appimage, sign-windows, package-windows, attest, appimage-linux, source-runtimes, guest-image, guest-image-firecracker, guest-image-windows, guest-image-again, guest-image-firecracker-again, guest-image-windows-again]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -1261,6 +1885,17 @@ jobs:
         run: |
           : "${DMG:?}" "${PROXD:?}" "${UPDATER:?}" "${APPIMAGE:?}" "${LINUX_UPDATER:?}" "${LINUX_SIG:?}"
           : "${RUNTIMES:?}" "${MACOS_GUEST:?}" "${LINUX_GUESTS:?}" "${LIBRARIES:?}"
+      - name: Refuse Windows files that the word does not allow, or a missing one
+        env:
+          WORD: ${{ needs.tag-policy.outputs.windows }}
+          WINDOWS: ${{ needs.package-windows.outputs.artifact-id }}
+          WINDOWS_GUEST: ${{ needs.guest-image-windows.outputs.sources-artifact-id }}
+        run: |
+          case "$WORD" in
+            leave-out) [ -z "$WINDOWS$WINDOWS_GUEST" ] || { echo "::error::the word is leave-out, but a Windows job made a file"; exit 1; } ;;
+            test|ship) : "${WINDOWS:?}" "${WINDOWS_GUEST:?}" ;;
+            *) echo "::error::the word on Windows is '$WORD'"; exit 1 ;;
+          esac
       - name: List the guest images' hashes, and refuse a draft that would miss one
         env:
           MACOS: ${{ needs.guest-image.outputs.archive-sha256 }}
@@ -1286,12 +1921,22 @@ jobs:
         with:
           artifact-ids: ${{ needs.appimage-linux.outputs.sources-artifact-id }}
           path: dist/sources
-      - name: Refuse a Release without its four source archives, and name them after it
+      - name: Fetch the sources of the Windows guest
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.guest-image-windows.outputs.sources-artifact-id }}
+          path: dist/sources
+      - name: Refuse a Release without its source archives, and name them after it
+        env:
+          WORD: ${{ needs.tag-policy.outputs.windows }}
         run: |
           set -euo pipefail
           # tag-policy let only v<version> through.
           version="${GITHUB_REF_NAME#v}"
-          for archive in source-linux-guests source-macos-guest source-runtimes source-appimage; do
+          archives=(source-linux-guests source-macos-guest source-runtimes source-appimage)
+          [ "$WORD" = leave-out ] || archives+=(source-windows-guest)
+          for archive in "${archives[@]}"; do
             [ -s "dist/sources/${archive}.tar" ] || { echo "::error::no ${archive}.tar: no Release without the sources of what it carries"; exit 1; }
             mv "dist/sources/${archive}.tar" "dist/sources/${archive}-${version}.tar"
           done
@@ -1320,6 +1965,48 @@ jobs:
         with:
           artifact-ids: ${{ needs.sign-appimage.outputs.artifact-id }}
           path: dist/linux
+      - name: Fetch the Windows proxd bundle
+        if: needs.tag-policy.outputs.windows != 'leave-out'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package-windows.outputs.artifact-id }}
+          path: dist/windows
+      - name: Put together what the Release says of Windows, and its files
+        # The next step takes these by name. An empty line in its file list counts for
+        # nothing (the action's parseInputFiles, read at the pinned commit).
+        id: windows
+        env:
+          WORD: ${{ needs.tag-policy.outputs.windows }}
+        run: |
+          set -euo pipefail
+          if [ "$WORD" = leave-out ]; then
+            {
+              echo 'bundles=the Linux proxd bundle'
+              echo 'sources='
+              echo 'guest='
+              echo 'files='
+              echo 'notes=This release has no Windows build.'
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # shellcheck disable=SC2016 # the backticks are the Release's text
+          {
+            echo 'bundles=the proxd bundles for Linux and Windows'
+            echo 'sources=The Windows proxd bundle: `source-windows-guest` and `source-runtimes`.'
+            echo 'guest=The guest image in the Windows bundle is not in that list, because its file format holds random numbers: our release run builds it twice and compares the disk that goes into it.'
+            echo 'files<<END-OF-FILES'
+            echo 'dist/windows/*.tar.zst'
+            echo 'dist/windows/*.tar.zst.sha256'
+            echo 'dist/sources/source-windows-guest-*.tar'
+            echo 'END-OF-FILES'
+            echo 'notes<<END-OF-NOTES'
+            cat <<'NOTES'
+          **Windows may show a warning before it starts these files.** Few people have downloaded them yet, so Windows does not know them. If you see the warning, look at the publisher: it must be Proxenos Systems PBC. If it is another name, or if the publisher is unknown, do not start the file. You can also open a file's Properties and select Digital Signatures.
+          NOTES
+            echo
+            cat scripts/README-Windows.txt
+            echo 'END-OF-NOTES'
+          } >> "$GITHUB_OUTPUT"
       - name: Build latest.json (one file for both platforms)
         # The one latest.json that tauri-plugin-updater fetches. It is not signed
         # itself: it carries the signature of each platform's update file. The pinned
@@ -1346,11 +2033,13 @@ jobs:
           draft: true
           fail_on_unmatched_files: true
           body: |
-            **Source code of the third-party software in these files.** The macOS app: `source-macos-guest` and `source-runtimes`. The Linux proxd bundle: `source-linux-guests` and `source-runtimes`. The AppImage: those two and `source-appimage`. Proxenos's own source is this repository at the release's tag.
+            **Source code of the third-party software in these files.** The macOS app: `source-macos-guest` and `source-runtimes`. The Linux proxd bundle: `source-linux-guests` and `source-runtimes`. The AppImage: those two and `source-appimage`. ${{ steps.windows.outputs.sources }} Proxenos's own source is this repository at the release's tag.
 
-            **The guest images in these files** are listed by sha256 in `guest-images.sha256`. To rebuild one and compare, use an Apple Silicon Mac with Docker, check out this tag, and run `scripts/rebuild-guest-image.sh macos` for the guest in the macOS app, or `scripts/rebuild-guest-image.sh linux` for the Firecracker guest in the AppImage and the Linux proxd bundle. This works as long as Debian's snapshot archive and the other downloads are served. A match shows that our build machines added nothing to these images. It says nothing about the app, `proxd`, or the packages inside.
+            **The guest images in these files** are listed by sha256 in `guest-images.sha256`. To rebuild one and compare, use an Apple Silicon Mac with Docker, check out this tag, and run `scripts/rebuild-guest-image.sh macos` for the guest in the macOS app, or `scripts/rebuild-guest-image.sh linux` for the Firecracker guest in the AppImage and the Linux proxd bundle. This works as long as Debian's snapshot archive and the other downloads are served. A match shows that our build machines added nothing to these images. It says nothing about the app, `proxd`, or the packages inside. ${{ steps.windows.outputs.guest }}
 
-            **Where these files come from.** For `Proxenos.dmg`, the `.AppImage` and the Linux proxd bundle (`.tar.zst`), GitHub keeps a signed record of the workflow run and the commit that the file came from. To check a file, you need a GitHub account and GitHub's command line tool `gh`, version 2.102.0 or newer. Put the file's name in place of `<file>`: `gh attestation verify <file> --repo proxenos-systems/proxenos --signer-workflow proxenos-systems/proxenos/.github/workflows/release.yml --source-ref refs/tags/${{ github.ref_name }}`. The record says where a file was made. It does not say that the file has no faults, or that we ever published it.
+            **Where these files come from.** For `Proxenos.dmg`, the `.AppImage` and ${{ steps.windows.outputs.bundles }} (`.tar.zst`), GitHub keeps a signed record of the workflow run and the commit that the file came from. To check a file, you need a GitHub account and GitHub's command line tool `gh`, version 2.102.0 or newer. Put the file's name in place of `<file>`: `gh attestation verify <file> --repo proxenos-systems/proxenos --signer-workflow proxenos-systems/proxenos/.github/workflows/release.yml --source-ref refs/tags/${{ github.ref_name }}`. The record says where a file was made. It does not say that the file has no faults, or that we ever published it.
+
+            ${{ steps.windows.outputs.notes }}
           files: |
             dist/dmg/Proxenos.dmg
             dist/macos/Proxenos.app.tar.gz
@@ -1366,3 +2055,4 @@ jobs:
             dist/sources/source-appimage-*.tar
             guest-images.sha256
             latest.json
+            ${{ steps.windows.outputs.files }}

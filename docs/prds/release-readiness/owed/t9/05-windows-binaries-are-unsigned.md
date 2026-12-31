@@ -73,8 +73,8 @@ unsigned builds (operator ruling, 2026-10-22). `gortyn/results/M8.5-real-fleet.m
     cloud key storage.
 - **The check of the signatures exists** *(2026-12-28)*: `scripts/check-windows-signatures.ps1` refuses the four programs unless
   each is signed in the file, unchanged in what the signature covers, trusted, ours by name and by profile number, and
-  timestamped. No release calls it yet; this item stays open until one does. Its table
-  (`scripts/test-check-windows-signatures.ps1`, 51 rows) runs in `windows-signature-check.yml`, which does not block a merge yet.
+  timestamped. Its table
+  (`scripts/test-check-windows-signatures.ps1`, 51 rows) runs in `windows-signature-check.yml`, which does not block a merge.
   - Twenty-six copies of the check with one fault each were run against the table on a Windows 11 machine, by hand, in
     PowerShell 7 (no panoptest run): each time exactly the predicted rows turned red. Without a fault none did but the row
     in the next point, in PowerShell 7 and in Windows PowerShell 5.1. *(2026-12-29:)* with the nine rows added since, six of
@@ -105,6 +105,17 @@ unsigned builds (operator ruling, 2026-10-22). `gortyn/results/M8.5-real-fleet.m
     find the way up and is not trusted. Open until a release calls the check: whether the signing service puts its test root
     into the file, and which root its test certificates end at. signtool alone left out the root of a throwaway chain (Windows
     11, 2026-12-29).
+- **`release.yml` signs and checks** *(2026-12-30)*: `build-windows` builds the four, `sign-windows` signs them with Microsoft's
+  service and runs the check, `package-windows` packs them and runs the check again on what it unpacks from the bundle.
+  `.github/release-windows.txt` decides, and it says `leave-out`: no release has a Windows file yet. None of it has run: the
+  workflow runs on a tag only. A rehearsal with `test` shows the login, the tools on GitHub's machine and where the test
+  certificate ends. One with `ship` shows the publisher's name as Windows shows it, before any real release. This item stays
+  open until then.
+- **Before `main` says `ship`** *(2026-12-31)*: the release guide gets a check that the guest in the Windows bundle starts, as
+  it has for the other two. Texts that are right only until then change: that no release has a Windows build
+  (`docs/build/release.md`, section 4), that none carries the Windows guest (`docs/build/base-image.md`, "Rebuilding a guest
+  image", and the head of `guest-rebuild.yml`, with what the weekly rebuild covers), and that Windows programs are not signed
+  yet (`docs/threat-model.md`, `docs/release-engineering-followups.md`, `docs/security-posture.md`).
 - **False positives:** for a release that is flagged, submit it through Microsoft's security
   intelligence portal (the software developer form). Record the steps in the release runbook.
 - **Developers:** state in the Windows build-from-source notes that Defender may flag a local

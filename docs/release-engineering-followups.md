@@ -155,7 +155,9 @@ links here rather than carrying the detail inline.
   `docs/prds/v1.0/phase-12-windows-native-sandbox-prd.md` §Non-goals (L77–80:
   the Tauri Windows app, "Authenticode/EV signing + MSIX/WiX packaging")
   covers the app, not the daemon binary; this item is the daemon's and the
-  helper's.
+  helper's. *(2026-12-31: `release.yml` can make Windows files now, and then it
+  signs all four programs, or the release has none (`t9/05`). The bundles that CI
+  builds for our own machines stay unsigned.)*
 - **Licensing & legal go-public items (ADR 0009)**: the relicense to AGPL-3.0-only
   (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,
   commercial-license, and security docs as *scaffolds* (drafts, `<PLACEHOLDER>`
@@ -1620,9 +1622,9 @@ links here rather than carrying the detail inline.
        the final message, and the reviews stayed green without them
        (`owed/release-readiness/t9/159`).
      - **One action has three pins.** `taiki-e/install-action` is at
-       `b1bff72f` (v2.90.19) in the four steps that install protoc on a hosted
-       Windows runner, moved there on 2026-12-16 because that image no longer
-       has `unzip` on its PATH. The other lanes this pass pinned stay at
+       `b1bff72f` (v2.90.19) in the five steps that install protoc on a hosted
+       Windows runner. Four moved there on 2026-12-16 because that image no longer
+       has `unzip` on its PATH; the fifth is release.yml's `build-windows`. The other lanes this pass pinned stay at
        `ab689535`, and the older pin `a2a5f6e9` is unchanged.
      - **The pin freezes the tools that action installs.** The action
        carries its own tool manifest, so each pin also freezes the
@@ -1634,7 +1636,7 @@ links here rather than carrying the detail inline.
      branch-bundles.yml and release.yml installs cargo-sbom 0.10.0
      (`cargo install --locked`) and uploads the raw document. That job holds
      `contents: read` only. Every producer (ci.yml ×3, branch-bundles.yml ×3,
-     release.yml ×1) downloads the document and packages with
+     release.yml ×2) downloads the document and packages with
      `PROXENOS_REQUIRE_SPDX_SBOM=1 … --sbom <file>`. Under that flag the script
      refuses both the lockfile fallback and running cargo-sbom itself. The split
      is an operator ruling (2026-10-12): `cargo install` builds and runs a
@@ -1651,11 +1653,11 @@ links here rather than carrying the detail inline.
      [future/0226](future/0226-attesting-jobs-also-build-what-they-attest.md).
      In release.yml they are split (2026-12-23): `appimage-linux` builds without
      the token, and the job `attest` (`attest-proxd` until 2026-12-28) attests and builds
-     nothing. It attests the proxd bundle, the AppImage and the DMG.
+     nothing. It attests the proxd bundles, the AppImage and the DMG.
      cargo-sbom reads unfiltered `cargo metadata`, so one document per commit
      covers all three platforms. `scripts/check-bundle-sbom.sh` then
      reads the archive: the manifest must say `spdx-2.3` and
-     `sbom.spdx.json` must say `SPDX-2.3`. `ci-gate-table.py` holds all seven
+     `sbom.spdx.json` must say `SPDX-2.3`. `ci-gate-table.py` holds all eight
      producers to that. cargo-sbom's raw output differed on every run (a
      random-UUID namespace, the wall clock, hash-ordered arrays), so the
      script normalizes it with jq, and two pinned-epoch runs of one commit

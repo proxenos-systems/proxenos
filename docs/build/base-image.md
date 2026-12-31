@@ -168,7 +168,8 @@ image also packs the sources of its packages and its kernel, with
 
 - `source-linux-guests`: the Firecracker guest;
 - `source-macos-guest`;
-- `source-windows-guest`, on a dispatch only, because no release has a Windows file.
+- `source-windows-guest`, on a dispatch, and at a tag when the release has Windows files
+  (`.github/release-windows.txt`).
 
 `source-runtimes` holds what the images and the bundles share: Bun, Node.js and the
 crates under the MPL-2.0. It goes up before any image, from `licence-texts` on a
@@ -430,7 +431,8 @@ The macOS, the Firecracker and the Windows guest have a release mode, meant to
 give the same bytes from the same commit on another machine and another day.
 `release.yml` builds the macOS and the Firecracker guest in it, rebuilds both on fresh
 machines before there is a draft, and lists their hashes in the release's
-`guest-images.sha256`; no tag has run so yet (`owed/release-readiness/t9/163`). Each
+`guest-images.sha256`; no tag has run so yet (`owed/release-readiness/t9/163`). When a release has
+Windows files, it does the same for the Windows guest, but compares the disk that goes into it and lists no hash. Each
 Monday `guest-rebuild.yml` rebuilds those of the newest release, and main's Windows
 guest, which no release carries. Every other build, a dev bundle's included, is an
 ordinary one, so do not expect it to match.
@@ -443,7 +445,7 @@ scripts/rebuild-guest-image.sh macos --expect <sha256>
 ```
 
 At a release's tag, and without `--expect`, the command compares with that release's
-`guest-images.sha256`; not for `windows`, which no release has yet.
+`guest-images.sha256`; not for `windows`, whose archive never comes out the same twice (below).
 
 It needs git and Docker, on an Apple Silicon Mac or on Linux. podman is refused:
 podman 5.7.0 wrote images without what their last build step makes

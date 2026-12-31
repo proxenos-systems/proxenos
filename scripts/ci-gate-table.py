@@ -1058,7 +1058,7 @@ def firecracker_embed_rows(text, all_jobs, root):
 # many package steps each holds. A producer that stops requiring SPDX ships the
 # lockfile fallback silently (scripts/check-bundle-sbom.sh says why).
 BUNDLE_PRODUCERS = {".github/workflows/ci.yml": 3, ".github/workflows/branch-bundles.yml": 3,
-                    ".github/workflows/release.yml": 1}
+                    ".github/workflows/release.yml": 2}
 SBOM_JOB = "bundle-sbom"
 SBOM_INSTALL = "cargo install --locked cargo-sbom --version 0.10.0\n"
 SBOM_FETCH = "- name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)\n"
@@ -1123,16 +1123,21 @@ def job_permissions(block):
 
 RELEASE_WORKFLOW = Path(".github/workflows/release.yml")
 TAURI_CONF = Path("app/src-tauri/tauri.conf.json")
-# release.yml's nine signing secrets: environment secrets of `desktop-release`
-# (tags from v0.32 on, operator review; rr-w1-2, rr-1039-tagrule-2), never repo secrets.
-SIGNING_SECRETS = ("APPLE_CERTIFICATE_P12_BASE64", "APPLE_CERTIFICATE_PASSWORD", "KEYCHAIN_PASSWORD",
-                   "APPLE_SIGNING_IDENTITY", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID",
-                   "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
-SIGNING_JOBS = {"release", "sign-appimage"}
+# release.yml's signing jobs, each with the secrets that it alone may name (the updater
+# key is the first two's): environment secrets of `desktop-release` (tags from v0.32
+# on, operator review; rr-w1-2, rr-1039-tagrule-2), never repo secrets.
+UPDATER_KEY = {"TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"}
+SIGNING_SECRETS = {
+    "release": {"APPLE_CERTIFICATE_P12_BASE64", "APPLE_CERTIFICATE_PASSWORD", "KEYCHAIN_PASSWORD",
+                "APPLE_SIGNING_IDENTITY", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"} | UPDATER_KEY,
+    "sign-appimage": UPDATER_KEY,
+    "sign-windows": {"AZURE_CLIENT_ID", "AZURE_TENANT_ID"},
+}
+SIGNING_JOBS = set(SIGNING_SECRETS)
 
 
 def names_signing_secret(text):
-    return any(re.search(rf"secrets\.{name}\b", text) for name in SIGNING_SECRETS)
+    return any(re.search(rf"secrets\.{name}\b", text) for names in SIGNING_SECRETS.values() for name in names)
 
 
 def release_rows():
@@ -1154,6 +1159,13 @@ def release_rows():
         env = job_key(block, "environment")
         want = "desktop-release" if name in secret_jobs else None
         check(f"release-environment-{name}", env == want, f"environment: {env!r}, want {want!r}")
+        named = set(re.findall(r"\bsecrets\.(\w+)", code(block)))
+        check(f"release-secrets-{name}", named == SIGNING_SECRETS.get(name, set()), f"names {sorted(named)}")
+    lists = {name: sorted(needs_of(release_jobs[name])) for name in sorted(SIGNING_JOBS)}
+    check("release-signing-jobs-wait-for-the-same-jobs", len({tuple(needs) for needs in lists.values()}) == 1,
+          json.dumps(lists))
+    tokens = {name for name, block in release_jobs.items() if ID_TOKEN.search(code(block))}
+    check("release-id-token-jobs", tokens == {"attest", "sign-windows"}, f"id-token: write in {sorted(tokens)}")
     check("release-workflow-permissions-read",
           re.search(r"^permissions:\n  contents: read\n(?!  )", text, flags=re.M) is not None)
     writers = {name for name, block in release_jobs.items()
@@ -1209,6 +1221,54 @@ def release_rows():
     updater = json.loads(TAURI_CONF.read_text())["plugins"]["updater"]
     check("release-app-requires-signed-version",
           updater.get("requireSignedVersion") is True and "allowDowngrades" not in updater, json.dumps(updater))
+
+
+def windows_rows(root):
+    """release.yml's Windows files hang on one word (owed t9/05): tag-policy's step
+    takes the three words, refuses anything else, and refuses `test` on a production
+    tag. sign-windows builds nothing. It and package-windows check the signatures in
+    the same words, once for each of `test` and `ship`, with the mode written in."""
+    release_jobs = jobs(RELEASE_WORKFLOW.read_text())
+    script = run_script(step(release_jobs["tag-policy"], "- name: Read the word on Windows"))
+    work = root / "windows-word"
+    (work / ".github").mkdir(parents=True)
+    word_file = work / ".github" / "release-windows.txt"
+
+    def row(name, held, tag, want):
+        word_file.unlink(missing_ok=True)
+        if held is not None:
+            word_file.write_text(held)
+        output = work / "output"
+        output.write_text("")
+        result = subprocess.run(["bash", "-c", script], cwd=work, capture_output=True, text=True,
+                                env=dict(git_env(root), GITHUB_REF_NAME=tag, GITHUB_OUTPUT=str(output)))
+        got = output.read_text()
+        check(f"windows-word {name}", got == (f"word={want}\n" if want else "")
+              and (result.returncode == 0) == bool(want), f"exit {result.returncode}, output {got!r}\n{result.stderr}")
+
+    row("leave-out on a production tag passes", "leave-out\n", "v1.2.3", "leave-out")
+    row("ship on a production tag passes", "ship\n", "v1.2.3", "ship")
+    row("ship on a pre-release tag passes", "ship\n", "v1.2.3-rc.1", "ship")
+    row("test on a pre-release tag passes", "test\n", "v1.2.3-rc.1", "test")
+    row("test on a production tag fails", "test\n", "v1.2.3", None)
+    row("a fourth word fails", "yes\n", "v1.2.3-rc.1", None)
+    row("a word in capitals fails", "Ship\n", "v1.2.3-rc.1", None)
+    row("two words fail", "ship\ntest\n", "v1.2.3-rc.1", None)
+    row("an empty file fails", "", "v1.2.3-rc.1", None)
+    row("a missing file fails", None, "v1.2.3-rc.1", None)
+    row("this tree's own word passes on a pre-release tag", Path(".github/release-windows.txt").read_text(),
+        "v1.2.3-rc.1", Path(".github/release-windows.txt").read_text().strip())
+    sign, package = release_jobs["sign-windows"], release_jobs["package-windows"]
+    check("sign-windows-builds-nothing", "cargo" not in code(sign))
+    for mode in ("ship", "test"):
+        marker = f"- name: Check the four signatures ({mode})"
+        there = marker in sign and marker in package
+        first = step(sign, marker) if there else ""
+        second = step(package, marker) if there else ""
+        check(f"windows-signatures-checked-twice-{mode}",
+              there and '\\shipped" ' in second and first == second.replace("\\shipped", "\\programs")
+              and f"-Mode {mode} `" in first
+              and f"if: needs.tag-policy.outputs.windows == '{mode}'" in first, first)
 
 
 def local_build_rows():
@@ -1269,7 +1329,7 @@ def local_build_rows():
 
 def tag_policy_rows(root):
     """release.yml's tag-policy job (operator ruling rr-release-env-1 Q1): it
-    holds no secret, both signing jobs need it, and its step, run as written
+    holds no secret, every signing job needs it, and its step, run as written
     against a fixture origin, passes a production tag only on main's history,
     passes any well-formed pre-release tag, and fails every other shape. Every
     other job waits for it, and every build for the job `advisories` too."""
@@ -1732,6 +1792,7 @@ def main():
         directive_rows(all_jobs, Path(temp))
         firecracker_embed_rows(text, all_jobs, Path(temp))
         tag_policy_rows(Path(temp))
+        windows_rows(Path(temp))
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s)")
     return int(failures != 0)
 

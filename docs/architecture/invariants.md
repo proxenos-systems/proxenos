@@ -4729,15 +4729,16 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   is incompatible with the v3 family and is deliberately absent from the allow-list.
 
 - **Every release ships the licence texts and the source of its guest images and
-  bundled libraries (2026-12-22, rr-source-archives-gate-1).** The macOS app, the Linux
-  `proxd` bundle and the AppImage carry guest images, and the AppImage carries libraries
+  bundled libraries (2026-12-22, rr-source-archives-gate-1).** The macOS app, the
+  `proxd` bundles and the AppImage carry guest images, and the AppImage carries libraries
   of its build host too. Each ships `GUEST-LICENSES.txt` beside
   `THIRD-PARTY-LICENSES.txt`; the AppImage adds `APPIMAGE-LICENSES.txt` and its packages'
   copyright files. The source is in four archives on the same release
   (`source-linux-guests`, `source-macos-guest`, `source-runtimes`, `source-appimage`),
-  which the release page names; none is a link to an earlier release's. A public
+  and in a fifth, `source-windows-guest`, when the release has Windows files; the release
+  page names them, and none is a link to an earlier release's. A public
   repository's run is public, so `release.yml` uploads each archive before anything built
-  from it, and its last job makes no draft when one of the four is missing or empty. A
+  from it, and its last job makes no draft when one of them is missing or empty. A
   Debian source package counts only when its uploader's signature or Debian's signed
   source index proves it, an Ubuntu one only when each of its files has the sum Launchpad
   gives; otherwise the release stops (`tools/licences/README.md`, "The sources").

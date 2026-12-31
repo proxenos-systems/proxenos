@@ -13,7 +13,7 @@
 # --expect    the sha256 to compare with: of the archive, or for `windows` of the raw
 #             disk, because qemu-img writes random ids into the .vhdx it is packed as.
 #             Without it, at a release's tag, the hash comes from that release's
-#             guest-images.sha256; not for `windows`, which no release has yet
+#             guest-images.sha256; not for `windows`, which that list never names
 # --no-cache  take no layer that an earlier build left in Docker
 # --out       an empty or new folder for what is built (default: a new temporary one)
 #

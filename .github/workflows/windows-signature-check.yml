@@ -1,9 +1,10 @@
 # The table of scripts/check-windows-signatures.ps1, the check that refuses a
 # Windows program that is not signed by us, whole and timestamped.
 #
-# ADVISORY for now: not in ci.yml's ci-gate and not a required check, so a red
-# here does not stop a merge. No release calls the check yet. The change that
-# makes release.yml call it also settles whether this becomes a gate.
+# ADVISORY: not in ci.yml's ci-gate and not a required check, so a red here does
+# not stop a merge. It runs only when one of the files below changes, and a
+# required check that did not start would hold up every other PR. What stops a
+# release is release.yml, which runs the check itself on the signed programs.
 #
 # HOSTED on purpose, never the self-hosted Windows runner: the table makes
 # certificates in the account's own store, and a hosted machine is thrown away.
