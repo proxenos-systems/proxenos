@@ -145,6 +145,21 @@ async fn a_look_that_fails_refuses_at_once() {
     assert_eq!(file(&socket), before, "the socket is left as it is");
 }
 
+/// A runtime directory that does not exist holds no socket, so the early look lets the
+/// start go on, and only the bind fails. The release guide's check that boots the
+/// Linux guest rests on it: its `proxd` unpacks the guest between the two.
+#[tokio::test]
+async fn a_missing_directory_stops_only_the_bind() {
+    let paths = Paths::new();
+    let missing = paths.dir.path().join("none");
+    let socket = missing.join("daemon.sock");
+
+    refuse_socket_in_use(&socket).await.unwrap();
+    let error = refused(Listener::bind(socket, paths.discovery("daemon")).await);
+    assert!(matches!(error, IpcError::Bind { .. }), "{error}");
+    assert!(!missing.exists(), "nobody makes the directory");
+}
+
 /// A daemon that is busy for a moment: its queue is full when the look begins, and
 /// it takes its connections 50 ms later. Linux names a full queue; macOS refuses
 /// as it does for a dead socket, so there only the later tries can tell.
