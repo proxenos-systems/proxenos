@@ -5,6 +5,7 @@
 // (`RelaySales.offered`): its page shows the ways to connect without a
 // purchase, and nothing of the subscription.
 
+import Foundation
 import SwiftUI
 import Testing
 
@@ -37,6 +38,43 @@ struct RelaySalesTests {
     /// Starting the sale changes this line with the setting.
     @Test func productionDoesNotOfferTheSubscription() {
         #expect(!RelaySales.offered)
+    }
+
+    /// Apple's privacy file inside this app: only the sale collects data, and
+    /// both apps read the date of a file of their own (owed t14/08). No check
+    /// reads what the beta app's file says: whoever changes it reads it whole.
+    @Test func thePrivacyFileNamesCollectedDataOnlyWithTheSale() throws {
+        let url = try #require(
+            Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let file = try #require(
+            PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
+                as? [String: Any])
+        let types =
+            RelaySales.offered
+            ? [
+                "NSPrivacyCollectedDataTypePurchaseHistory",
+                "NSPrivacyCollectedDataTypeUserID",
+            ] : []
+        let wanted: [[String: Any]] = types.map {
+            [
+                "NSPrivacyCollectedDataType": $0,
+                "NSPrivacyCollectedDataTypeLinked": true,
+                "NSPrivacyCollectedDataTypeTracking": false,
+                "NSPrivacyCollectedDataTypePurposes": [
+                    "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+                ],
+            ]
+        }
+        let collected = try #require(file["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        #expect(collected as NSArray == wanted as NSArray)
+        let reasons = try #require(file["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        #expect(
+            reasons.map { $0["NSPrivacyAccessedAPIType"] as? String }
+                == ["NSPrivacyAccessedAPICategoryFileTimestamp"])
+        #expect(
+            reasons.map { $0["NSPrivacyAccessedAPITypeReasons"] as? [String] } == [["C617.1"]])
+        #expect(file["NSPrivacyTracking"] as? Bool == false)
+        #expect(file["NSPrivacyTrackingDomains"] as? [String] == [])
     }
 
     @Test func withoutTheSaleOnlyTheOtherWaysAreDrawn() {
