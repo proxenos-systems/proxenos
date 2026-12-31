@@ -1250,9 +1250,11 @@
   <div class="heading">
     <h2>Recipes</h2>
     {#if daemon.status.sandbox_unavailable_reason !== null}
-      <p class="muted">
-        {NO_SANDBOX_HERE[0]}<button class="link" onclick={() => (ui.active = "Setup")}>{NO_SANDBOX_HERE[1]}</button
-        >{NO_SANDBOX_HERE[2]}
+      <p class="muted no-sandbox">
+        <span class="cut">{NO_SANDBOX_HERE[0]}</span><span
+          ><button class="link" onclick={() => (ui.active = "Setup")}>{NO_SANDBOX_HERE[1]}</button
+          >{NO_SANDBOX_HERE[2]}</span
+        >
       </p>
     {/if}
   </div>
@@ -2069,6 +2071,19 @@
 
   .heading > * {
     margin: 0;
+  }
+
+  /* One row in every window, or the table would move. Too little room cuts the
+     first sentence, never the one with the button. */
+  .no-sandbox {
+    display: flex;
+    min-width: 0;
+    white-space: pre;
+  }
+
+  .no-sandbox .cut {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* As large as the sentence it stands in. */

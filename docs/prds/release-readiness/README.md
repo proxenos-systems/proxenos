@@ -2670,6 +2670,8 @@ recorded runs stand.*
     it is); the exact-label rule trusts any profile named `proxd` with
     `flags=(unconfined)`, so a user's own such profile without `userns`
     reads as the shipped one and the hint and caveat stay quiet.
+    *Note (2026-12-31): `t7/18` is fixed: the app shows in Setup why a Linux computer
+    cannot start a sandbox.*
 
 *Close texts (2026-10-21, release-readiness/T7i — the referenced form, as
 T9's block above: the item below is indexed by `results/T7i.jsonl`,
