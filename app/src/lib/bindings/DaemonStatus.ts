@@ -30,4 +30,9 @@ capabilities_issued: number | null,
 /**
  * The daemon socket the session is connected over.
  */
-socket_path: string | null, };
+socket_path: string | null, 
+/**
+ * Why no sandbox can start on this computer, in the daemon's words. `None` also
+ * where the daemon does not say.
+ */
+sandbox_unavailable_reason: string | null, };

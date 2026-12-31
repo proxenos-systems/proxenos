@@ -71,7 +71,7 @@
   import { relTime } from "../format";
   import { offersPrivateBox, setPrivateOptIn } from "../privateOptIn";
   import { argvField, clearedField, recipeToSave, type ArgvField } from "../recipeDraft";
-  import { builtInLine } from "../setup";
+  import { NO_SANDBOX_HERE, builtInLine } from "../setup";
   import { instructionsDraft, instructionsProblem, instructionsToSave } from "../agentInstructions";
   import AgentInstructionsPart from "../AgentInstructionsPart.svelte";
   import InstructionsMark from "../InstructionsMark.svelte";
@@ -1245,7 +1245,13 @@
   {/if}
   </div>
 
-  <h2>Recipes</h2>
+  <!-- Beside the heading, where it moves nothing. -->
+  <div class="heading">
+    <h2>Recipes</h2>
+    {#if daemon.status.sandbox_unavailable_reason !== null}
+      <p class="muted">{NO_SANDBOX_HERE}</p>
+    {/if}
+  </div>
   {#if recipes.length === 0}
     <p class="muted" class:unread={!lists.fresh}>
       No recipes. The built-in ones were removed, and they do not come back
@@ -2048,6 +2054,17 @@
     position: sticky;
     top: 0;
     background: var(--bg);
+  }
+
+  .heading {
+    display: flex;
+    gap: 14px;
+    align-items: baseline;
+    margin: 26px 0 10px;
+  }
+
+  .heading > * {
+    margin: 0;
   }
 
   /* Neither seen nor read out, but its space stays: the page does not move

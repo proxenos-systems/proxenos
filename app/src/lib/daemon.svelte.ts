@@ -29,6 +29,7 @@ const DISCONNECTED: DaemonStatus = {
   user_handle: null,
   capabilities_issued: null,
   socket_path: null,
+  sandbox_unavailable_reason: null,
 };
 
 /** Said when nobody listens in this app's folder, but somebody does on the
