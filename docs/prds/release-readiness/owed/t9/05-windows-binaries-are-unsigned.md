@@ -119,7 +119,7 @@ unsigned builds (operator ruling, 2026-10-22). `gortyn/results/M8.5-real-fleet.m
   (`docs/build/release.md`, section 4), that none carries the Windows guest (`docs/build/base-image.md`, "Rebuilding a guest
   image", and the head of `guest-rebuild.yml`, with what the weekly rebuild covers), and that Windows programs are not signed
   yet (`docs/threat-model.md`, `docs/release-engineering-followups.md`, `docs/security-posture.md`).
-  The bundle's manifest says `"signed": null`. Its one reader, `tools/selfhost` on macOS, takes the field for a macOS
+  The bundle's manifest says `"signed": null`. The field's one reader, `tools/selfhost` on macOS, takes the field for a macOS
   signature: say so where the field is written, or give it a value for Windows.
   Three more items wait before the first published Windows build: t13/182, t9/167 and t9/179. t9/79 waits before any release.
 - **False positives:** for a release that is flagged, submit it through Microsoft's security
