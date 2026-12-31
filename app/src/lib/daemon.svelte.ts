@@ -29,6 +29,7 @@ const DISCONNECTED: DaemonStatus = {
   user_handle: null,
   capabilities_issued: null,
   socket_path: null,
+  sandbox_unavailable_reason: null,
 };
 
 /** Said when nobody listens in this app's folder, but somebody does on the
@@ -45,8 +46,8 @@ export const daemon = $state({
   capabilities: [] as SessionCapability[],
   busy: false,
   error: null as string | null,
-  /** Why the last attempt to connect failed. `null` again once one has
-   * succeeded, so it is `null` after a disconnect or a dropped session: the
+  /** Why the last attempt to connect failed. `null` again once the app is
+   * connected, so it is `null` after a disconnect or a dropped session: the
    * daemon may well run then, and nobody has asked it. */
   connectFailure: null as ConnectFailure | null,
 });
@@ -61,6 +62,9 @@ async function transition(op: () => Promise<DaemonStatus>) {
   daemon.error = null;
   try {
     daemon.status = await op();
+    // Also after a refresh: the app core keeps the old session when a connect
+    // to another daemon fails.
+    if (daemon.status.connected) daemon.connectFailure = null;
     // Capability discovery rides every status transition: show what
     // the session holds, or nothing when there is no session.
     daemon.capabilities = daemon.status.connected
@@ -102,9 +106,9 @@ export async function connect(): Promise<void> {
       throw e;
     }
   });
-  daemon.connectFailure = daemon.status.connected
-    ? null
-    : { nobody, error: daemon.error ?? "" };
+  if (!daemon.status.connected) {
+    daemon.connectFailure = { nobody, error: daemon.error ?? "" };
+  }
 }
 
 /** Connect, and try again once a second up to `tries` times: a daemon that

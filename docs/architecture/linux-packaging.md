@@ -280,7 +280,8 @@ distinct-unit / shared-socket caveat above is unchanged.
 its VMM and guest. A host without the prerequisites (no `/dev/kvm`, VT-x off, a user
 outside the `kvm` group, not x86-64) refuses a create `unavailable`, naming what is missing
 and, where there is one, the fix, and the startup log says so in a WARN; the rest of
-`proxd` runs. `proxenos-doctor virtualization` checks the same facts.
+`proxd` runs. The app shows the same reason in Setup; `proxd` looks once, when it
+starts. `proxenos-doctor virtualization` checks the same facts.
 
 Both shipped units, the app's `proxd.service` and selfhost's
 `proxenos-dogfood.service`, are systemd **user** units, so `proxd` runs as the

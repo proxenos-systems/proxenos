@@ -64,6 +64,7 @@ async fn vsock_listener_accepts_connection_and_exchanges_frames() {
         assert!(req.is_some(), "expected a PingRequest from the client");
         conn.send(&PingResponse {
             daemon_version: "vsock-test".into(),
+            sandbox_unavailable_reason: None,
         })
         .await?;
         Ok::<_, proxenos_ipc::IpcError>(())

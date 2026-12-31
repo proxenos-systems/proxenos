@@ -81,6 +81,15 @@ export function stepOne(
   };
 }
 
+/** What step 1 adds where the daemon says why no sandbox can start (Linux). */
+export const noSandboxLine = (reason: string): string =>
+  `This computer can't start a sandbox, and agents run only in one. The daemon says: ${reason}`;
+export const NO_SANDBOX_REMEDY =
+  "When you have fixed this, restart the computer: the daemon looks only when it starts.";
+/** The same above the recipes, on the Sandboxes page. The word in the middle is
+ * a button that opens Setup: the sidebar has none while the app is connected. */
+export const NO_SANDBOX_HERE = ["This computer can't start a sandbox. ", "Setup", " says why (step 1)."] as const;
+
 /** One of the three lists that the page reads: whether it was read on this
  * connection, and why the newest read of it failed. */
 export type ListRead = { read: boolean; error: string | null };
@@ -300,16 +309,18 @@ export function withHosted(route: RouteAlias, allowed: boolean): RouteAlias {
   return { ...route, allow_hosted: allowed };
 }
 
-/** Step 4's line, and whether it may be said (`whatIsKnown`). */
+/** Step 4's line, and whether it may be said (`whatIsKnown`). `noSandbox`: the
+ * connected daemon says why none can start; no model changes that. */
 export const stepFour = (
   connected: boolean,
   known: boolean,
   localModel: boolean,
   hosted: boolean,
-): { text: string; said: boolean } => ({
-  text: launchLine(connected, localModel, hosted),
-  said: !connected || known,
-});
+  noSandbox: boolean,
+): { text: string; said: boolean } =>
+  noSandbox
+    ? { text: "No agent can start on this computer yet (step 1).", said: true }
+    : { text: launchLine(connected, localModel, hosted), said: !connected || known };
 
 export function launchLine(connected: boolean, localModel: boolean, hosted: boolean): string {
   if (!connected) return "Start the daemon first (step 1).";

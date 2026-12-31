@@ -71,11 +71,12 @@
   import { relTime } from "../format";
   import { offersPrivateBox, setPrivateOptIn } from "../privateOptIn";
   import { argvField, clearedField, recipeToSave, type ArgvField } from "../recipeDraft";
-  import { builtInLine } from "../setup";
+  import { NO_SANDBOX_HERE, builtInLine } from "../setup";
   import { instructionsDraft, instructionsProblem, instructionsToSave } from "../agentInstructions";
   import AgentInstructionsPart from "../AgentInstructionsPart.svelte";
   import InstructionsMark from "../InstructionsMark.svelte";
   import { launchInstructions } from "../launchInstructions.svelte";
+  import { ui } from "../ui.svelte";
 
   const session = $derived(connectedSession());
   const recipes = $derived(lists.current?.recipes ?? []);
@@ -725,7 +726,11 @@
   ) {
     launchBusy = true;
     launchError = null;
-    const { over, error } = await go(press);
+    const { over, error, elsewhere } = await go(press);
+    if (elsewhere) {
+      errors.page = `${press.recipe.name}: the app was connected anew while this launch was being sent. The daemon from before accepted it, or the one that is connected now. Its progress is not shown here.`;
+      return;
+    }
     if (!press.open()) {
       // The dialog closed because the connection changed: the person did not
       // turn away from this launch, and the daemon may have begun it.
@@ -1241,7 +1246,18 @@
   {/if}
   </div>
 
-  <h2>Recipes</h2>
+  <!-- Beside the heading, where it moves nothing. -->
+  <div class="heading">
+    <h2>Recipes</h2>
+    {#if daemon.status.sandbox_unavailable_reason !== null}
+      <p class="muted no-sandbox">
+        <span class="cut">{NO_SANDBOX_HERE[0]}</span><span
+          ><button class="link" onclick={() => (ui.active = "Setup")}>{NO_SANDBOX_HERE[1]}</button
+          >{NO_SANDBOX_HERE[2]}</span
+        >
+      </p>
+    {/if}
+  </div>
   {#if recipes.length === 0}
     <p class="muted" class:unread={!lists.fresh}>
       No recipes. The built-in ones were removed, and they do not come back
@@ -2044,6 +2060,35 @@
     position: sticky;
     top: 0;
     background: var(--bg);
+  }
+
+  .heading {
+    display: flex;
+    gap: 14px;
+    align-items: baseline;
+    margin: 26px 0 10px;
+  }
+
+  .heading > * {
+    margin: 0;
+  }
+
+  /* One row in every window, or the table would move. Too little room cuts the
+     first sentence, never the one with the button. */
+  .no-sandbox {
+    display: flex;
+    min-width: 0;
+    white-space: pre;
+  }
+
+  .no-sandbox .cut {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* As large as the sentence it stands in. */
+  .heading .link {
+    font-size: inherit;
   }
 
   /* Neither seen nor read out, but its space stays: the page does not move

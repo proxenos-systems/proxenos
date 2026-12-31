@@ -387,6 +387,11 @@ message Event {
 > that alone is too large for one answer; `payload` is empty then. The trait
 > `AuditLog` also has `query_page`, which returns such a page. No tag moved.
 
+> **Errata (release-readiness).** `PingResponse` carries `optional string
+> sandbox_unavailable_reason = 2`: why no sandbox can start on this computer,
+> as proxd found it when it started. Absent: one can start, or this proxd does
+> not say. No tag moved.
+
 ### Rust traits (`proxenos-identity`)
 
 ```rust

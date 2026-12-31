@@ -3317,6 +3317,7 @@ mod tests {
         );
         let ping = PingResponse {
             daemon_version: "raw-stranger".into(),
+            sandbox_unavailable_reason: None,
         };
         tokio::time::timeout(d, framed.send(&ping))
             .await
@@ -3350,6 +3351,7 @@ mod tests {
         let mut framed = IpcConnection::from_iroh_stream(stream, conn.peer_id());
         let ping = PingResponse {
             daemon_version: "mesh-graduation".into(),
+            sandbox_unavailable_reason: None,
         };
         tokio::time::timeout(d, framed.send(&ping))
             .await

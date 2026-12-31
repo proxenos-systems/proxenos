@@ -578,6 +578,7 @@ async fn run_dispatch(
             Some(proto::client_frame::Body::Ping(_)) => {
                 let resp = proto::PingResponse {
                     daemon_version: kernel.daemon_version.to_string(),
+                    sandbox_unavailable_reason: kernel.sandbox_unavailable_reason.get().cloned(),
                 };
                 conn.send(&proto::ServerFrame {
                     request_id,

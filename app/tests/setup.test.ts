@@ -11,6 +11,8 @@ import {
   type ActionErrors,
   CONTEXT_LINE,
   FIRST_MODELS_MS,
+  NO_SANDBOX_HERE,
+  NO_SANDBOX_REMEDY,
   type SetupLists,
   afterRead,
   builtInLine,
@@ -20,6 +22,7 @@ import {
   isAdded,
   isHosted,
   launchLine,
+  noSandboxLine,
   noServerLine,
   nothingSaid,
   providerLine,
@@ -546,7 +549,7 @@ describe("a read that fails after good ones", () => {
     const looks = [look(A, "mlx")];
     const old = { backends: lists.backends.error !== null, pools: lists.pools.error !== null };
     const rows = serverRows(backends, pools, old, looks, { [A]: added }, NOW);
-    const last = stepFour(true, known.launch, local, hasHostedModel(backends, pools));
+    const last = stepFour(true, known.launch, local, hasHostedModel(backends, pools), false);
     return {
       laidOut: [
         known.providers,
@@ -585,7 +588,30 @@ describe("a read that fails after good ones", () => {
 
   it("leaves step 4 without a connection as it is", () => {
     const first = { text: "Start the daemon first (step 1).", said: true };
-    expect(stepFour(false, false, false, false)).toEqual(first);
+    expect(stepFour(false, false, false, false, false)).toEqual(first);
+  });
+});
+
+describe("a computer that can't start a sandbox", () => {
+  it("is told so on both pages, with the daemon's reason whole", () => {
+    expect(noSandboxLine("/dev/kvm does not exist")).toBe(
+      "This computer can't start a sandbox, and agents run only in one. The daemon says: /dev/kvm does not exist",
+    );
+    expect(NO_SANDBOX_REMEDY).toBe(
+      "When you have fixed this, restart the computer: the daemon looks only when it starts.",
+    );
+    expect(NO_SANDBOX_HERE.join("")).toBe("This computer can't start a sandbox. Setup says why (step 1).");
+  });
+
+  it("starts no agent, whatever models there are and whatever was read", () => {
+    const none = { text: "No agent can start on this computer yet (step 1).", said: true };
+    for (const known of [false, true]) {
+      for (const local of [false, true]) {
+        for (const hosted of [false, true]) {
+          expect(stepFour(true, known, local, hosted, true)).toEqual(none);
+        }
+      }
+    }
   });
 });
 

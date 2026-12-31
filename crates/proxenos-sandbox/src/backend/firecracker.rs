@@ -131,9 +131,10 @@ pub const EMPTY_GUEST_IMAGE_REASON: &str = "embedded Firecracker guest image is 
      see assets/firecracker-guest/build.sh)";
 
 /// A host-probe failure — one reason the micro-VM tier is absent on this
-/// daemon. The `Display` text is what the daemon logs and what the
-/// registry's `TierUnavailable` refusal carries (ledger 4: the typed
-/// refusal names the missing prerequisite and the remedy).
+/// daemon. The `Display` text is what the daemon logs, what the registry's
+/// `TierUnavailable` refusal carries (ledger 4: the typed refusal names the
+/// missing prerequisite and the remedy) and what a ping's answer gives the app
+/// to show.
 #[derive(Debug, thiserror::Error)]
 pub enum FirecrackerProbeError {
     /// `/dev/kvm` does not exist: the host exposes no hardware
@@ -197,7 +198,8 @@ pub enum TierDecision {
 }
 
 /// The reason that takes the place of one whose path would show a key of the
-/// local model port: the reasons go into the log and into a refusal.
+/// local model port: the reasons go into the log, into a refusal and into the
+/// answer to a ping, which the app shows on the screen.
 const KEY_IN_A_PATH_REASON: &str = "the path of firecracker or of the state directory holds what \
     looks like a key, and is not shown: take the key out of firecracker_binary in config.toml, \
     PROXENOS_FIRECRACKER_BINARY or --state-dir";
