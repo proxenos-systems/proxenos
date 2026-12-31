@@ -6,7 +6,10 @@
 /// ways to connect without a purchase, and the policy links.
 ///
 /// To start selling in production, change `false` to `true` and ship a new
-/// version. Never change it back once a version has sold: a person with a
+/// version. The same change puts the two collected data types into
+/// `Privacy/Production/PrivacyInfo.xcprivacy` (a test compares them), and the
+/// privacy answers in App Store Connect change when that version goes live.
+/// Never change it back once a version has sold: a person with a
 /// running subscription would lose Restore, and the watch that binds their
 /// renewals. Ending a sale must hide the purchase button only.
 ///

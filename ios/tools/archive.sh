@@ -58,9 +58,11 @@
 #               not refused, and a dirty tree is allowed
 #        ios/tools/archive.sh --check-archive PATH
 #   only judges PATH, an .xcarchive or an .ipa: it must carry NOTICE and the
-#   licence texts, as files and in the app's Settings page. It compares with
-#   what ios/mesh-cert-ffi/target/ holds NOW, and refuses when that holds no
-#   texts, so a build since the archive can make a good one refuse. Builds
+#   licence texts, as files and in the app's Settings page, and the privacy
+#   file of its own app (by its bundle id). It compares the texts with what
+#   ios/mesh-cert-ffi/target/ holds NOW, and refuses when that holds none;
+#   NOTICE and the privacy file with this checkout's. So a build or another
+#   commit since the archive can make a good one refuse. Builds
 #   and signs nothing. An archive run makes the same check on its archive,
 #   before the export, and on the exported .ipa, before the record. The table
 #   over it is ios/tools/test-archive-licences.sh.
@@ -102,6 +104,17 @@ check_app() { # <app dir> <what holds it> <what to do about a refusal>
             || fail "$2 has no Settings page holding ${want##*/} whole (Settings.bundle/Licences.plist); $3"
         i=$((i + 1))
     done
+    # Its own privacy file (owed t14/08): each app names the data that it
+    # collects, so the other app's file would tell Apple something false.
+    # plutil brings both to one form, whatever form Xcode copies.
+    want="$REPO_ROOT/ios/ProxenosRoot/ProxenosRoot/Privacy"
+    case "$(plutil -extract CFBundleIdentifier raw -n -o - "$1/Info.plist" 2>/dev/null)" in
+        systems.proxenos.Root) want="$want/Production/PrivacyInfo.xcprivacy" ;;
+        systems.proxenos.Root.beta) want="$want/Beta/PrivacyInfo.xcprivacy" ;;
+        *) fail "$2 holds an app whose bundle id is neither the production app's nor the beta app's (Info.plist); $3" ;;
+    esac
+    plutil -convert xml1 -o - "$1/PrivacyInfo.xcprivacy" 2>/dev/null | cmp -s - <(plutil -convert xml1 -o - "$want") \
+        || fail "$2 does not carry this app's own privacy file (PrivacyInfo.xcprivacy is missing or differs from $want); $3"
 }
 check_archive() { # <.xcarchive or .ipa> <what to do about a refusal>
     local dir rc=0
@@ -122,7 +135,7 @@ if [ "${1:-}" = --check-archive ]; then
     [ $# -eq 2 ] || usage
     path="${2%/}" # tab completion ends an .xcarchive, a directory, in a slash
     check_archive "$path" "it must not leave the PBC"
-    echo "archive.sh: $path carries NOTICE and the licence texts, in its Settings page too (compared with what $TEXTS holds now)"
+    echo "archive.sh: $path carries NOTICE and the licence texts, in its Settings page too, and this checkout's privacy file for its app (compared with what $TEXTS holds now)"
     exit 0
 fi
 

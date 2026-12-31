@@ -1444,7 +1444,11 @@ ADR 0028 decision 21)*; App Review
 purchase path *(2026-12-27: only when relay access is sold. A release that
 sells nothing must offer customers no product and no way to buy one; ADR 0028
 decision 21. Its review notes say that the purchase code is in the app, unused,
-and that the product is not part of the submission)*); privacy nutrition labels; export compliance (H6: the
+and that the product is not part of the submission)*); privacy nutrition labels
+*(2026-12-31: each phone app has its own privacy file, and the production app's
+declares no collected data. When a sale starts there, the setting and that file
+change together, and the answers in App Store Connect when that version goes
+live; `owed/release-readiness/t14/08`)*; export compliance (H6: the
 operator's answers to App Store Connect's questions, before any tester gets a
 build; counsel only if documentation is required or in doubt); the DSA trader
 declaration; **AGPL and the App Store** — every
