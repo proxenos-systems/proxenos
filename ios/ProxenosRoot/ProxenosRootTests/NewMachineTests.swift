@@ -1036,11 +1036,11 @@ struct AddMachineCopyTests {
             ),
             (
                 copy.config("studio"),
-                "If studio prints lines for its config.toml, add them. Then start the Proxenos daemon."
+                "If proxd join tells you to do something else first, do that. If studio prints lines for its config.toml, add them. Then start the Proxenos daemon."
             ),
             (
                 copy.configWithRelay("studio"),
-                "If studio prints lines for its config.toml, add them. Take the values to fill in, and any subscription lines, from what your relay's operator gives you. Then start the Proxenos daemon."
+                "If proxd join tells you to do something else first, do that. If studio prints lines for its config.toml, add them. Take the values to fill in, and any subscription lines, from what your relay's operator gives you. Then start the Proxenos daemon."
             ),
             (
                 copy.configOnOthers("studio"),

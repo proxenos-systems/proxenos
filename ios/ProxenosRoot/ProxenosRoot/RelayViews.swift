@@ -77,7 +77,7 @@ enum RelayCopy {
     }
     /// `proxd join` can refuse, or leave the settings to the person: it says why,
     /// and what to do.
-    private static let somethingFirst =
+    static let somethingFirst =
         "If proxd join tells you to do something else first, do that."
     static let startOnEach =
         "\(somethingFirst) Then start the Proxenos daemon again. You do not need the join code "
