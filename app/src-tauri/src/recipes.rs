@@ -2692,10 +2692,7 @@ mod tests {
             rows,
             rpcs: Vec::new(),
         }));
-        let socket = dir.join("stub.sock");
-        let listener = proxenos_ipc::Listener::bind(socket.clone(), dir.join("socket-path"))
-            .await
-            .unwrap();
+        let (listener, socket) = crate::daemon::stub_listener(dir).await;
         let served = state.clone();
         tokio::spawn(async move {
             let _listener_lives_with_the_task = &listener;
@@ -2710,7 +2707,7 @@ mod tests {
                     .await;
             }
         });
-        let conn = proxenos_ipc::Connection::connect(&socket).await.unwrap();
+        let conn = crate::daemon::dial(&socket).await.unwrap();
         let session = crate::daemon::DaemonSession::over_stub(
             conn,
             "stub-session",

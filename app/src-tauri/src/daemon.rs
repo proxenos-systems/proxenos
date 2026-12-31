@@ -6,7 +6,7 @@
 //!
 //! The app is an ordinary IPC client of `proxd`: socket discovery via
 //! the state-dir `socket-path` file (the test-client's exact
-//! convention), one long-lived session per connection, every
+//! convention; on Windows the daemon's one pipe name), one long-lived session per connection, every
 //! consequential operation gated daemon-side by the session's
 //! capabilities. Nothing here adds authority — a failure to connect
 //! is a pane state, not an app error.
@@ -42,7 +42,8 @@ pub(crate) struct DaemonSession {
     /// The resolved state dir the socket was discovered in. The discovery
     /// convention (`socket-path` lives in the daemon's own state dir) makes
     /// this the CONNECTED daemon's state dir — the config.toml the 6.3
-    /// selection surface reads/writes, never the default dir blindly.
+    /// selection surface reads/writes, never the default dir blindly. On Windows
+    /// there is no such file, and nothing shows that the daemon uses this dir.
     state_dir: PathBuf,
     daemon_version: String,
     /// Why no sandbox can start on the daemon's computer. The daemon looks once, at
@@ -340,9 +341,12 @@ fn connect_code(kind: Option<ErrorKind>) -> &'static str {
 /// Resolve the daemon socket: explicit state dir if given, else the
 /// `PROXENOS_STATE_DIR` env var, else the canonical per-OS default, then
 /// the `socket-path` discovery file — byte-for-byte the test-client's
-/// convention. Returns `(state_dir, socket_path)`: the resolved state dir
-/// is the connected daemon's own (the discovery convention), kept on the
-/// session for the config-file surface.
+/// convention. On Windows the daemon listens on one pipe name, whatever its
+/// state dir, and writes no discovery file.
+///
+/// Returns `(state_dir, socket_path)`; the session keeps the state dir for the
+/// config-file surface. On Unix it is the connected daemon's own (the discovery
+/// convention). On Windows nothing shows that the daemon which answers uses it.
 pub(crate) fn resolve_state_and_socket(
     state_dir: Option<String>,
 ) -> Result<(PathBuf, PathBuf), AppError> {
@@ -351,17 +355,46 @@ pub(crate) fn resolve_state_and_socket(
         None => proxenos_store::default_state_dir()
             .map_err(|e| AppError::local("io", format!("resolve default state dir: {e}")))?,
     };
-    let discovery = state_dir.join("socket-path");
-    let raw = std::fs::read_to_string(&discovery).map_err(|e| {
-        AppError::local(
-            connect_code(Some(e.kind())),
-            format!(
-                "read discovery file {} (is the daemon running?): {e}",
-                discovery.display()
-            ),
-        )
-    })?;
-    Ok((state_dir, PathBuf::from(raw.trim())))
+    #[cfg(unix)]
+    let socket = {
+        let discovery = state_dir.join("socket-path");
+        let raw = std::fs::read_to_string(&discovery).map_err(|e| {
+            AppError::local(
+                connect_code(Some(e.kind())),
+                format!(
+                    "read discovery file {} (is the daemon running?): {e}",
+                    discovery.display()
+                ),
+            )
+        })?;
+        PathBuf::from(raw.trim())
+    };
+    #[cfg(windows)]
+    let socket = daemon_pipe()?;
+    Ok((state_dir, socket))
+}
+
+/// The pipe that every daemon on this machine listens on.
+#[cfg(windows)]
+fn daemon_pipe() -> Result<PathBuf, AppError> {
+    proxenos_ipc::host_pipe_name()
+        .map(PathBuf::from)
+        .map_err(|e| AppError::local("io", e.to_string()))
+}
+
+/// Open a connection to the daemon at `socket`: its Unix socket, or its pipe on
+/// Windows, where a pipe is refused unless this account or LocalSystem serves it.
+/// `connect_pipe` waits for a free instance without an end, so the wait gets one here.
+pub(crate) async fn dial(socket: &Path) -> Result<Connection, IpcError> {
+    #[cfg(unix)]
+    return Connection::connect(socket).await;
+    #[cfg(windows)]
+    return tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        Connection::connect_pipe(&socket.to_string_lossy()),
+    )
+    .await
+    .unwrap_or_else(|_| Err(IpcError::Io(ErrorKind::TimedOut.into())));
 }
 
 /// Connect, open a session, and INSTALL it into `slot`, closing whatever
@@ -384,8 +417,17 @@ async fn connect_into(
     slot: &mut Option<DaemonSession>,
     state_dir: Option<String>,
 ) -> Result<DaemonStatus, AppError> {
-    let (resolved_state_dir, socket_path) = resolve_state_and_socket(state_dir)?;
-    let conn = Connection::connect(&socket_path).await.map_err(|e| {
+    let (state_dir, socket) = resolve_state_and_socket(state_dir)?;
+    connect_at(slot, state_dir, socket).await
+}
+
+/// [`connect_into`] once the daemon's address is known.
+async fn connect_at(
+    slot: &mut Option<DaemonSession>,
+    resolved_state_dir: PathBuf,
+    socket_path: PathBuf,
+) -> Result<DaemonStatus, AppError> {
+    let conn = dial(&socket_path).await.map_err(|e| {
         let kind = match &e {
             IpcError::Io(source) => Some(source.kind()),
             _ => None,
@@ -467,13 +509,32 @@ pub async fn daemon_connect(
 /// one from before that refusal takes the path from the first (`future/0020`), so
 /// the app starts none. An error
 /// is no answer: the page then starts none either.
+///
+/// On Windows it is one pipe name for the machine, and a second daemon does not
+/// get it.
 #[tauri::command]
 pub async fn daemon_socket_taken() -> Result<bool, AppError> {
-    let uid = rustix::process::getuid().as_raw();
-    someone_listens(&proxenos_ipc::default_socket_path(uid)).await
+    #[cfg(unix)]
+    let socket = proxenos_ipc::default_socket_path(rustix::process::getuid().as_raw());
+    #[cfg(windows)]
+    let socket = daemon_pipe()?;
+    someone_listens(&socket).await
+}
+
+/// Whether a pipe of this name is there. It is not opened: that would take one of
+/// the daemon's instances.
+#[cfg(windows)]
+async fn someone_listens(pipe: &Path) -> Result<bool, AppError> {
+    proxenos_ipc::pipe_exists(pipe).map_err(|e| {
+        AppError::local(
+            "io",
+            format!("connect to daemon at {}: {e}", pipe.display()),
+        )
+    })
 }
 
 /// Whether anyone accepts a connection at `socket`.
+#[cfg(unix)]
 async fn someone_listens(socket: &Path) -> Result<bool, AppError> {
     match tokio::net::UnixStream::connect(socket).await {
         Ok(_) => Ok(true),
@@ -489,6 +550,7 @@ async fn someone_listens(socket: &Path) -> Result<bool, AppError> {
 /// Whether a connect that failed says that somebody listens, `None` where it
 /// does not say. `WouldBlock` is Linux's answer for a listener whose queue is
 /// full.
+#[cfg(unix)]
 fn refused_by_someone(kind: ErrorKind) -> Option<bool> {
     if kind == ErrorKind::WouldBlock {
         return Some(true);
@@ -524,6 +586,7 @@ pub(crate) struct ConnectedAt {
 }
 
 /// Which daemon the open session is on. No ping.
+#[cfg_attr(windows, allow(dead_code))] // read by the refresh, which Windows has not yet
 pub(crate) async fn connected_at(state: &DaemonState) -> Option<ConnectedAt> {
     state.lock().await.as_ref().map(DaemonSession::at)
 }
@@ -682,10 +745,36 @@ impl DaemonSession {
     }
 }
 
+/// An address in `dir` that nobody listens at: a socket's path, or on Windows a pipe
+/// name of its own, never the daemon's.
+#[cfg(test)]
+pub(crate) fn stub_address(dir: &Path) -> PathBuf {
+    #[cfg(unix)]
+    return dir.join("stub.sock");
+    #[cfg(windows)]
+    {
+        // A pipe is in no folder: the temp dir's own name makes this one unique.
+        let own = dir.file_name().unwrap().to_string_lossy();
+        PathBuf::from(format!(r"\\.\pipe\proxenos-app-test-{own}"))
+    }
+}
+
+/// A test's stand-in for the daemon, listening at `dir`'s [`stub_address`].
+#[cfg(test)]
+pub(crate) async fn stub_listener(dir: &Path) -> (proxenos_ipc::Listener, PathBuf) {
+    let address = stub_address(dir);
+    #[cfg(unix)]
+    let bound = proxenos_ipc::Listener::bind(address.clone(), dir.join("socket-path")).await;
+    #[cfg(windows)]
+    let bound = proxenos_ipc::Listener::bind_pipe(&address);
+    (bound.unwrap(), address)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)] // Windows has no discovery file.
     #[test]
     fn missing_discovery_file_means_not_running_and_names_the_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -695,6 +784,7 @@ mod tests {
         assert!(err.message.contains("is the daemon running?"));
     }
 
+    #[cfg(unix)] // Windows has no discovery file.
     #[test]
     fn discovery_file_contents_are_trimmed_and_the_state_dir_echoes() {
         let dir = tempfile::tempdir().unwrap();
@@ -709,6 +799,7 @@ mod tests {
 
     /// The code that a connect fails with when the discovery file in `dir`
     /// names `socket`.
+    #[cfg(unix)]
     async fn connect_code_at(dir: &Path, socket: &Path) -> String {
         std::fs::write(dir.join("socket-path"), socket.display().to_string()).unwrap();
         connect_into(&mut None, Some(dir.display().to_string()))
@@ -718,6 +809,7 @@ mod tests {
     }
 
     /// Setup offers to start a daemon only where nobody listens.
+    #[cfg(unix)] // The discovery file, and the file that a killed daemon leaves.
     #[tokio::test]
     async fn a_connect_says_not_running_only_where_nobody_listens() {
         let dir = tempfile::tempdir().unwrap();
@@ -741,19 +833,120 @@ mod tests {
         assert_eq!(connect_code(None), "io");
     }
 
+    /// Connect to `address`, the [`stub_address`] of `dir`: through the discovery file
+    /// in `dir` that names it, or on Windows, which has none, directly.
+    async fn connect_to_stub(
+        slot: &mut Option<DaemonSession>,
+        dir: &Path,
+        address: PathBuf,
+    ) -> Result<DaemonStatus, AppError> {
+        if cfg!(unix) {
+            return connect_into(slot, Some(dir.display().to_string())).await;
+        }
+        connect_at(slot, dir.to_path_buf(), address).await
+    }
+
     /// A daemon that runs and ends the connection before a session is open.
     #[tokio::test]
     async fn a_daemon_that_refuses_the_session_is_running() {
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("refuses.sock");
-        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let (listener, socket) = stub_listener(dir.path()).await;
         tokio::spawn(async move {
             let _ = listener.accept().await;
         });
-        assert_eq!(connect_code_at(dir.path(), &socket).await, "io");
+        let refused = connect_to_stub(&mut None, dir.path(), socket).await;
+        let error = refused.unwrap_err();
+        assert_eq!(error.code, "io");
+        // A dial that failed has the same code.
+        let message = error.message;
+        assert!(!message.starts_with("connect to daemon at"), "{message}");
+    }
+
+    /// Windows: the one pipe that every daemon listens on, whatever the state dir.
+    #[cfg(windows)]
+    #[test]
+    fn every_state_dir_leads_to_the_daemons_pipe() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = resolve_state_and_socket(Some(dir.path().display().to_string())).unwrap();
+        let pipe = PathBuf::from(r"\\.\pipe\proxenos");
+        assert_eq!(named, (dir.path().to_path_buf(), pipe));
+    }
+
+    /// Windows: no pipe is "not running", and a daemon's pipe is seen, takes a
+    /// session, and is gone with the daemon.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_daemon_is_found_by_its_pipe() {
+        use proto::client_frame::Body as Ask;
+        use proto::server_frame::Body as Answer;
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = stub_address(dir.path());
+        assert!(!someone_listens(&pipe).await.unwrap(), "no pipe");
+        let none = connect_at(&mut None, dir.path().to_path_buf(), pipe.clone()).await;
+        assert_eq!(none.unwrap_err().code, "not_running");
+
+        let (listener, pipe) = stub_listener(dir.path()).await;
+        assert!(someone_listens(&pipe).await.unwrap(), "a daemon listens");
+        let daemon = tokio::spawn(async move {
+            let (_peer, mut conn) = listener.accept().await.unwrap();
+            while let Ok(Some(frame)) = conn.recv::<proto::ClientFrame>().await {
+                let body = match frame.body {
+                    Some(Ask::OpenSession(_)) => {
+                        Answer::OpenSession(proto::OpenSessionResponse::default())
+                    }
+                    _ => Answer::Ping(proto::PingResponse {
+                        daemon_version: "0.0.0-stub".into(),
+                        sandbox_unavailable_reason: None,
+                    }),
+                };
+                let answer = proto::ServerFrame {
+                    request_id: frame.request_id,
+                    body: Some(body),
+                };
+                let _ = conn.send(&answer).await;
+            }
+        });
+        let state = DaemonState::default();
+        let status = connect_at(
+            &mut *state.lock().await,
+            dir.path().to_path_buf(),
+            pipe.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(status.connected);
+        assert_eq!(status.daemon_version.as_deref(), Some("0.0.0-stub"));
+
+        daemon.abort();
+        let _ = daemon.await;
+        assert!(!status_of(&state).await.unwrap().connected);
+        // A dropped pipe closes only once the I/O driver has seen its cancelled read.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while someone_listens(&pipe).await.unwrap() {
+            assert!(tokio::time::Instant::now() < deadline, "the daemon ended");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// The one instance of this daemon's pipe is taken, and it accepts nobody: a
+    /// second dial gives up instead of holding the session slot for good.
+    #[cfg(windows)]
+    #[tokio::test(start_paused = true)]
+    async fn a_dial_gives_up_where_no_pipe_instance_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_listener, pipe) = stub_listener(dir.path()).await;
+        let _first = dial(&pipe).await.unwrap();
+        let start = tokio::time::Instant::now();
+        let error = dial(&pipe).await.err().expect("no instance is free");
+        assert!(
+            matches!(&error, IpcError::Io(e) if e.kind() == ErrorKind::TimedOut),
+            "{error}"
+        );
+        assert!(start.elapsed() >= std::time::Duration::from_secs(10));
     }
 
     /// The guard before the login item is turned on: a real socket.
+    #[cfg(unix)] // The file that a killed daemon leaves; a pipe leaves nothing.
     #[tokio::test]
     async fn a_listening_daemon_holds_the_shared_socket_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -769,6 +962,7 @@ mod tests {
     }
 
     /// No start on an error that does not say whether somebody listens.
+    #[cfg(unix)] // What connect(2) answers; Windows asks for the pipe's name.
     #[tokio::test]
     async fn a_shared_socket_that_cannot_be_asked_is_not_free() {
         assert_eq!(refused_by_someone(ErrorKind::WouldBlock), Some(true));
@@ -786,21 +980,28 @@ mod tests {
     #[test]
     fn a_folder_is_the_default_one_under_any_spelling() {
         let home = tempfile::tempdir().unwrap();
-        let (default, link) = (home.path().join("state"), home.path().join("link"));
+        let default = home.path().join("state");
         assert!(is_default_dir(None, &default), "no folder is named");
         // Before the daemon's first start the folder is not there.
         assert!(is_default_dir(Some(&default), &default));
         std::fs::create_dir(&default).unwrap();
-        std::os::unix::fs::symlink(&default, &link).unwrap();
-        assert!(is_default_dir(Some(&link), &default));
+        // Not `state/.`: that compares equal to `state` without being resolved.
+        let spelled = default.join("..").join("state");
+        assert!(is_default_dir(Some(&spelled), &default));
+        // On Windows a link needs a right that a person's account does not have.
+        #[cfg(unix)]
+        {
+            let link = home.path().join("link");
+            std::os::unix::fs::symlink(&default, &link).unwrap();
+            assert!(is_default_dir(Some(&link), &default));
+        }
         assert!(!is_default_dir(Some(home.path()), &default));
         let missing = home.path().join("not-there");
         assert!(!is_default_dir(Some(&missing), &default));
     }
 
     /// A `DaemonSession` standing in for a live one: a real `Connection` to a
-    /// Unix socket. `Connection::connect` is handshake-free (a
-    /// `UnixStream::connect` plus a peer-cred read), so this is a genuine
+    /// [`stub_listener`]. [`dial`] is handshake-free, so this is a genuine
     /// session object — enough to prove whether the slot still holds it, which
     /// is all these tests ask.
     ///
@@ -811,12 +1012,11 @@ mod tests {
     /// and `round_trip` has no deadline — a stub that stayed silent would turn
     /// the regression into a 6-minute nextest hang instead of a failed assert.
     async fn live_session_stub(dir: &std::path::Path, id: &str) -> DaemonSession {
-        let socket = dir.join("stub.sock");
-        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let (listener, socket) = stub_listener(dir).await;
         tokio::spawn(async move {
             let _ = listener.accept().await;
         });
-        let conn = Connection::connect(&socket).await.unwrap();
+        let conn = dial(&socket).await.unwrap();
         DaemonSession::over_stub(conn, id, socket, dir.to_path_buf())
     }
 
@@ -824,6 +1024,7 @@ mod tests {
     /// the working session exactly where it was — the operator loses nothing
     /// by mistyping a state-dir override, and the Rust slot never diverges
     /// from what the frontend was told.
+    #[cfg(unix)] // On Windows there is no discovery file to miss.
     #[tokio::test]
     async fn a_connect_that_cannot_resolve_leaves_the_live_session_in_place() {
         let home = tempfile::tempdir().unwrap();
@@ -845,19 +1046,19 @@ mod tests {
         );
     }
 
-    /// The same guarantee one step later: the discovery file resolves, but
-    /// nothing is listening on the socket it names. `Connection::connect`
-    /// fails and the live session must still be there.
+    /// The same guarantee one step later: the address is known, but nothing is
+    /// listening there. The dial fails and the live session must still be there.
     #[tokio::test]
     async fn a_connect_that_cannot_dial_leaves_the_live_session_in_place() {
         let home = tempfile::tempdir().unwrap();
         let mut slot = Some(live_session_stub(home.path(), "live-session").await);
 
         let bad = tempfile::tempdir().unwrap();
-        let dead = bad.path().join("no-such.sock");
+        let dead = stub_address(bad.path());
+        #[cfg(unix)]
         std::fs::write(bad.path().join("socket-path"), dead.display().to_string()).unwrap();
 
-        let err = connect_into(&mut slot, Some(bad.path().display().to_string()))
+        let err = connect_to_stub(&mut slot, bad.path(), dead)
             .await
             .unwrap_err();
         assert_eq!(err.code, "not_running");
@@ -877,10 +1078,7 @@ mod tests {
         id: &str,
         body: Option<proto::server_frame::Body>,
     ) -> DaemonSession {
-        let socket = dir.join("stub.sock");
-        let listener = proxenos_ipc::Listener::bind(socket.clone(), dir.join("socket-path"))
-            .await
-            .unwrap();
+        let (listener, socket) = stub_listener(dir).await;
         tokio::spawn(async move {
             let (_peer, mut conn) = listener.accept().await.unwrap();
             while let Ok(Some(frame)) = conn.recv::<proto::ClientFrame>().await {
@@ -892,7 +1090,7 @@ mod tests {
                     .await;
             }
         });
-        let conn = Connection::connect(&socket).await.unwrap();
+        let conn = dial(&socket).await.unwrap();
         DaemonSession::over_stub(conn, id, socket, dir.to_path_buf())
     }
 
@@ -904,10 +1102,7 @@ mod tests {
         use proto::server_frame::Body as Answer;
         for reason in [None, Some("no /dev/kvm".to_string())] {
             let home = tempfile::tempdir().unwrap();
-            let discovery = home.path().join("socket-path");
-            let listener = proxenos_ipc::Listener::bind(home.path().join("s.sock"), discovery)
-                .await
-                .unwrap();
+            let (listener, address) = stub_listener(home.path()).await;
             let said = reason.clone();
             tokio::spawn(async move {
                 let (_peer, mut conn) = listener.accept().await.unwrap();
@@ -929,8 +1124,7 @@ mod tests {
                 }
             });
             let state = DaemonState::default();
-            let folder = Some(home.path().display().to_string());
-            let at_connect = connect_into(&mut *state.lock().await, folder)
+            let at_connect = connect_to_stub(&mut *state.lock().await, home.path(), address)
                 .await
                 .unwrap();
             let later = status_of(&state).await.unwrap();
@@ -1084,7 +1278,7 @@ mod tests {
         assert_eq!(warns.len(), 1, "exactly one WARN per drop: {text}");
         assert!(warns[0].contains("daemon connection lost"), "{text}");
         assert!(
-            warns[0].contains(&dead_home.path().join("stub.sock").display().to_string()),
+            warns[0].contains(&stub_address(dead_home.path()).display().to_string()),
             "the WARN names the socket: {text}"
         );
     }
@@ -1147,11 +1341,7 @@ mod tests {
     async fn the_drop_names_the_first_transport_error() {
         let (out, _default) = capture_warns();
         let home = tempfile::tempdir().unwrap();
-        let socket = home.path().join("stub.sock");
-        let listener =
-            proxenos_ipc::Listener::bind(socket.clone(), home.path().join("socket-path"))
-                .await
-                .unwrap();
+        let (listener, socket) = stub_listener(home.path()).await;
         let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
             let (_peer, mut conn) = listener.accept().await.unwrap();
@@ -1159,7 +1349,7 @@ mod tests {
             drop(conn);
             let _ = closed_tx.send(());
         });
-        let conn = Connection::connect(&socket).await.unwrap();
+        let conn = dial(&socket).await.unwrap();
         let state = DaemonState::default();
         *state.lock().await = Some(DaemonSession::over_stub(
             conn,
@@ -1222,6 +1412,7 @@ mod tests {
     /// refuses the header without consuming the body and ends the stream, so
     /// the session is dead from that first error and drops then — not one
     /// command later on a false "daemon closed the connection".
+    #[cfg(unix)] // The stub writes raw bytes. An elevated process's own pipe fails `dial`.
     #[tokio::test]
     async fn an_oversized_frame_drops_the_session() {
         use tokio::io::AsyncWriteExt;
@@ -1235,7 +1426,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             drop(stream);
         });
-        let conn = Connection::connect(&socket).await.unwrap();
+        let conn = dial(&socket).await.unwrap();
         let state = DaemonState::default();
         *state.lock().await = Some(DaemonSession::over_stub(
             conn,
@@ -1256,11 +1447,7 @@ mod tests {
     #[tokio::test]
     async fn the_daemons_shutdown_notice_drops_the_session() {
         let home = tempfile::tempdir().unwrap();
-        let socket = home.path().join("stub.sock");
-        let listener =
-            proxenos_ipc::Listener::bind(socket.clone(), home.path().join("socket-path"))
-                .await
-                .unwrap();
+        let (listener, socket) = stub_listener(home.path()).await;
         tokio::spawn(async move {
             let (_peer, mut conn) = listener.accept().await.unwrap();
             let _ = conn.recv::<proto::ClientFrame>().await;
@@ -1277,7 +1464,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             drop(conn);
         });
-        let conn = Connection::connect(&socket).await.unwrap();
+        let conn = dial(&socket).await.unwrap();
         let state = DaemonState::default();
         *state.lock().await = Some(DaemonSession::over_stub(
             conn,

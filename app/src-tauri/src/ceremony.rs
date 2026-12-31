@@ -1023,16 +1023,18 @@ mod tests {
             root_pub_path(dir.path()).unwrap(),
             dir.path().join("mesh").join("root-pub.sec1"),
         );
-        // Absolute override: honored verbatim.
+        // Absolute override: honored verbatim. On Windows that takes a drive.
+        let absolute = if cfg!(windows) {
+            "C:/keys/root-pub.sec1"
+        } else {
+            "/keys/root-pub.sec1"
+        };
         std::fs::write(
             dir.path().join("config.toml"),
-            "[mesh]\nroot_pub_path = \"/keys/root-pub.sec1\"\n",
+            format!("[mesh]\nroot_pub_path = \"{absolute}\"\n"),
         )
         .unwrap();
-        assert_eq!(
-            root_pub_path(dir.path()).unwrap(),
-            PathBuf::from("/keys/root-pub.sec1"),
-        );
+        assert_eq!(root_pub_path(dir.path()).unwrap(), PathBuf::from(absolute),);
         // Relative override: refused (daemon-cwd-relative — unknowable).
         std::fs::write(
             dir.path().join("config.toml"),
