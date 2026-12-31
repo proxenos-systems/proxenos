@@ -19449,8 +19449,9 @@ mod tests {
     /// noq version move that changes it (or an iroh that starts setting it)
     /// must move the constant too, or the after-sleep retirement cuts live
     /// connections (a longer timeout) or misses dead ones (a shorter one).
-    /// Read from the config that the endpoints bind with, which keeps iroh's
-    /// value.
+    /// Read from the limits of a peer that is let in, which keep iroh's value.
+    /// What an endpoint binds with differs from them in two limits only, and not
+    /// in this one.
     #[test]
     fn quic_max_idle_is_the_vendored_transport_default() {
         let config = format!("{:?}", proxenos_ipc::mesh_transport_config());

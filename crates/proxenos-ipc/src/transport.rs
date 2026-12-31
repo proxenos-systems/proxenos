@@ -19,7 +19,7 @@
 //! - **Admission is the one-way door (H1).** [`AdmissionHook`] rejects a peer
 //!   whose TLS-verified `EndpointId` is not in the phone-rooted
 //!   [`AuthorizedSet`] at iroh's `after_handshake` — before any application
-//!   stream can open (`app_bytes_from_unauthorized == 0`, recorded). Before
+//!   byte is read (`app_bytes_from_unauthorized == 0`, recorded). Before
 //!   that, the accept loop leaves unanswered a dial that a relay attributes
 //!   to a non-member, by the hook's own decision (`early_admission`).
 //! - **Presence is proxd's, not iroh's (H8).** iroh signals connection state
@@ -858,7 +858,7 @@ impl MembershipView for RwLock<AuthorizedSet> {
 /// The H1 one-way door: an `EndpointHooks` impl that admits a peer iff its
 /// TLS-verified `EndpointId` is in the validated, unrevoked [`AuthorizedSet`],
 /// and otherwise rejects at `after_handshake` — **before any application
-/// stream can open**. The set is behind an `RwLock` so a rebuilt set applies
+/// byte is read**. The set is behind an `RwLock` so a rebuilt set applies
 /// to every SUBSEQUENT handshake (H9's refuse half).
 ///
 /// **The hook alone does not tear down established connections.** A
@@ -1652,19 +1652,38 @@ pub const MESH_STREAM_WINDOW: u32 = 1_250_000;
 /// ones they hold cannot do it alone.
 pub const MESH_CONNECTION_WINDOW: u32 = 32 * 1024 * 1024;
 
-/// The QUIC limits of every mesh endpoint but a hosted relay's two, for the
-/// connections it accepts and the ones it dials. No one-way stream and no
-/// datagram: nothing here uses them. The rest stays iroh's: the builder starts
-/// from its values, the keep-alive and the idle times among them.
+/// Bytes that a peer may have sent on one mesh connection and nobody has read yet,
+/// for as long as the admission hook has not let it in; [`MESH_CONNECTION_WINDOW`]
+/// from then on. A choice, not a measurement: a sender's first congestion window is
+/// 12,000 bytes (noq-proto 1.7.0, `CubicConfig`), and it hears of the larger window
+/// one round trip after its handshake, so this leaves room for a lost packet.
+const MESH_WINDOW_UNTIL_LET_IN: u32 = 64 * 1024;
+
+/// Streams both ways that a peer may have open at once on one mesh connection, for
+/// as long as the admission hook has not let it in; [`MESH_CONNECTION_STREAMS`] from
+/// then on. A peer that opens two at once on a new connection waits for the second
+/// one until the first answer could be back, once in the connection's life.
+const MESH_STREAMS_UNTIL_LET_IN: u32 = 1;
+
+/// The QUIC limits of a peer that is let in, on every mesh endpoint but a hosted
+/// relay's two, for the connections it accepts and the ones it dials. No one-way
+/// stream and no datagram: nothing here uses them. The rest stays iroh's: the
+/// builder starts from its values, the keep-alive and the idle times among them.
 ///
-/// They are set when an endpoint binds because the first limits go out in the
-/// handshake, and QUIC cannot take back what a peer was once allowed.
+/// An endpoint of ours binds with less (`MESH_WINDOW_UNTIL_LET_IN`,
+/// `MESH_STREAMS_UNTIL_LET_IN`), because the first limits go out in the handshake,
+/// before the hook is asked, and QUIC cannot take back what a peer was once allowed.
+/// Each connection gets these once the hook has let its peer in.
 pub fn mesh_transport_config() -> iroh::endpoint::QuicTransportConfig {
+    mesh_config(MESH_CONNECTION_STREAMS, MESH_CONNECTION_WINDOW)
+}
+
+fn mesh_config(streams: u32, window: u32) -> iroh::endpoint::QuicTransportConfig {
     iroh::endpoint::QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams(MESH_CONNECTION_STREAMS.into())
+        .max_concurrent_bidi_streams(streams.into())
         .max_concurrent_uni_streams(0u32.into())
         .stream_receive_window(MESH_STREAM_WINDOW.into())
-        .receive_window(MESH_CONNECTION_WINDOW.into())
+        .receive_window(window.into())
         .datagram_receive_buffer_size(None)
         .build()
 }
@@ -1706,11 +1725,25 @@ enum QuicLimits {
 }
 
 impl QuicLimits {
+    /// What an endpoint binds with: the limits that go out in each handshake.
     fn config(self) -> iroh::endpoint::QuicTransportConfig {
         match self {
-            Self::Mesh => mesh_transport_config(),
+            Self::Mesh => mesh_config(MESH_STREAMS_UNTIL_LET_IN, MESH_WINDOW_UNTIL_LET_IN),
             Self::HostedCoordinator => hosted_coordinator_transport_config(),
             Self::Door { request_cap } => door_transport_config(request_cap),
+        }
+    }
+
+    /// The admission hook has let the peer of `conn` in: a mesh connection gets its
+    /// whole limits ([`mesh_transport_config`]). A hosted relay's two endpoints keep
+    /// the ones they bound with.
+    fn raise_for(self, conn: &Connection) {
+        match self {
+            Self::Mesh => {
+                conn.set_receive_window(MESH_CONNECTION_WINDOW.into());
+                conn.set_max_concurrent_bi_streams(MESH_CONNECTION_STREAMS.into());
+            }
+            Self::HostedCoordinator | Self::Door { .. } => {}
         }
     }
 }
@@ -2398,6 +2431,8 @@ impl IrohTransport {
     /// A clone of the CURRENT endpoint (an Arc-backed handle): a
     /// [`rebind`](Self::rebind) replaces the inner endpoint, so a held return
     /// value can go stale — re-call rather than retain.
+    /// Its connections keep the limits that a mesh endpoint binds with, one stream
+    /// and 64 KiB: only the seam raises them.
     #[cfg(feature = "raw-endpoint")]
     pub fn endpoint(&self) -> Endpoint {
         self.current()
@@ -2499,10 +2534,13 @@ impl IrohTransport {
         for hint in hints {
             addr = addr.with_ip_addr(*hint);
         }
-        self.current()
+        let conn = self
+            .current()
             .connect(addr, alpn)
             .await
-            .map_err(|e| dial_error(&e))
+            .map_err(|e| dial_error(&e))?;
+        self.recipe.quic_limits.raise_for(&conn);
+        Ok(conn)
     }
 
     /// Insert `url` into the endpoint's live relay map (byzantion/5.3),
@@ -2822,6 +2860,7 @@ impl IrohTransport {
         slot: Option<Arc<SourceSlot>>,
         let_in: Option<LetIn>,
     ) -> Candidate {
+        self.recipe.quic_limits.raise_for(&conn);
         Candidate {
             arrival: Some(Arrival {
                 remains: ConnRemains(conn.weak_handle()),
@@ -7235,25 +7274,30 @@ mod tests {
                 _peer: peer,
             }
         }
+    }
 
-        /// As many streams both ways, and one-way streams, as the seat allows,
-        /// up to `most` of each.
-        async fn open(&self, most: usize) -> (Vec<SendStream>, Vec<SendStream>, Vec<RecvStream>) {
-            let d = Duration::from_millis(500);
-            let (mut both_ways, mut one_way, mut answers) = (vec![], vec![], vec![]);
-            while both_ways.len() < most
-                && let Ok(Ok((send, recv))) = tokio::time::timeout(d, self.member.open_bi()).await
-            {
-                both_ways.push(send);
-                answers.push(recv);
-            }
-            while one_way.len() < most
-                && let Ok(Ok(send)) = tokio::time::timeout(d, self.member.open_uni()).await
-            {
-                one_way.push(send);
-            }
-            (both_ways, one_way, answers)
+    /// `expected` streams both ways, each of them waited for as long as 60 s: the
+    /// seat's word that there may be more can still be on its way. Fewer, if one of
+    /// them does not open.
+    async fn open(member: &Connection, expected: usize) -> (Vec<SendStream>, Vec<RecvStream>) {
+        let d = Duration::from_secs(60);
+        let (mut streams, mut answers) = (vec![], vec![]);
+        while streams.len() < expected
+            && let Ok(Ok((send, recv))) = tokio::time::timeout(d, member.open_bi()).await
+        {
+            streams.push(send);
+            answers.push(recv);
         }
+        (streams, answers)
+    }
+
+    /// Whether one more stream both ways opens within half a second, and whether a
+    /// one-way stream does.
+    async fn one_more(member: &Connection) -> (bool, bool) {
+        let d = Duration::from_millis(500);
+        let both_ways = tokio::time::timeout(d, member.open_bi()).await;
+        let one_way = tokio::time::timeout(d, member.open_uni()).await;
+        (both_ways.is_ok(), one_way.is_ok())
     }
 
     /// Write on every stream until `expected` bytes are out, for at most 60 s,
@@ -7296,11 +7340,112 @@ mod tests {
         const LIMIT: usize = 32 * 1024 * 1024;
         for rebound in [false, true] {
             let rig = UnreadRig::start(rebound).await;
-            let (mut streams, one_way, _answers) = rig.open(101).await;
-            let opened = (streams.len(), one_way.len());
-            streams.extend(one_way);
+            let (streams, _answers) = open(&rig.member, 100).await;
+            let opened = (streams.len(), one_more(&rig.member).await);
+            assert_eq!(opened, (100, (false, false)), "rebound: {rebound}");
             let (taken, _writers) = fill(streams, LIMIT).await;
-            assert_eq!((opened, taken), ((100, 0), LIMIT), "rebound: {rebound}");
+            assert_eq!(taken, LIMIT, "rebound: {rebound}");
+        }
+    }
+
+    /// Until the hook has let it in, a peer has one stream and 64 KiB; then the
+    /// whole limits. The seat's accept is dropped as soon as the handshake runs: the
+    /// library ends the handshake without it, and the hook is asked only when
+    /// somebody accepts again.
+    #[tokio::test]
+    async fn a_peer_has_one_stream_and_64_kib_until_it_is_let_in() {
+        use futures_util::FutureExt as _;
+        const FIRST: usize = 64 * 1024;
+        const LIMIT: usize = 32 * 1024 * 1024;
+        let (sk_seat, sk_peer) = (random_secret(), random_secret());
+        let set = rule_set(&[(id_of(&sk_seat), true), (id_of(&sk_peer), true)]);
+        let (mut seat, _registrar) =
+            IrohTransport::bind_local(sk_seat, vec![ALPN.to_vec()], AdmissionHook::new(set))
+                .await
+                .unwrap();
+        // Longer than all that this waits for before it accepts again.
+        seat.handshake_deadline = Duration::from_secs(600);
+        let peer = raw_stranger_endpoint(sk_peer).await;
+        let addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&seat.local_id()).unwrap())
+            .with_ip_addr(seat.bound_sockets()[0]);
+        let dial = tokio::spawn({
+            let peer = peer.clone();
+            async move { peer.connect(addr, ALPN).await }
+        });
+        let mut accepting = Box::pin(seat.accept());
+        until("the handshake runs", || {
+            assert!(
+                (&mut accepting).now_or_never().is_none(),
+                "let in too early"
+            );
+            seat.handshakes_started.load(Ordering::Relaxed) > 0
+        })
+        .await;
+        drop(accepting);
+
+        let member = tokio::time::timeout(Duration::from_secs(60), dial)
+            .await
+            .expect("the library ends the handshake by itself")
+            .unwrap()
+            .unwrap();
+        let (streams, _first_answers) = open(&member, 1).await;
+        let opened = (streams.len(), one_more(&member).await);
+        assert_eq!(opened, (1, (false, false)), "before the hook");
+        let (taken, writers) = fill(streams, FIRST).await;
+        assert_eq!(taken, FIRST, "before the hook");
+        // Ended, so that what it sends later is in no sum below.
+        drop(writers);
+
+        let _at_seat = tokio::time::timeout(Duration::from_secs(60), seat.accept())
+            .await
+            .expect("the hook lets a member in")
+            .unwrap();
+        let (streams, _answers) = open(&member, 99).await;
+        let opened = (streams.len(), one_more(&member).await);
+        assert_eq!(opened, (99, (false, false)), "beside the first");
+        let (taken, _writers) = fill(streams, LIMIT - FIRST).await;
+        assert_eq!(taken, LIMIT - FIRST, "beside what the first one holds");
+    }
+
+    /// The peer that a seat dialed has the whole limits too, whichever way it was
+    /// dialed.
+    #[tokio::test]
+    async fn the_peer_that_a_seat_dialed_gets_the_whole_limits() {
+        const LIMIT: usize = 32 * 1024 * 1024;
+        for coordination in [false, true] {
+            let (sk_seat, sk_peer) = (random_secret(), random_secret());
+            let set = rule_set(&[(id_of(&sk_seat), true), (id_of(&sk_peer), true)]);
+            let (seat, _registrar) =
+                IrohTransport::bind_local(sk_seat, vec![], AdmissionHook::new(set))
+                    .await
+                    .unwrap();
+            let peer = raw_stranger_endpoint(sk_peer).await;
+            peer.set_alpns(vec![ALPN.to_vec(), COORD_ALPN.to_vec()]);
+            let (id, hints) = (*peer.id().as_bytes(), peer.bound_sockets());
+            let dial = async {
+                if coordination {
+                    seat.dial_coordination(id, None, &hints)
+                        .await
+                        .map(Arc::from)
+                } else {
+                    seat.dial_for_test(id, &hints, ALPN).await
+                }
+            };
+            let (dialed, member) = tokio::time::timeout(Duration::from_secs(60), async {
+                tokio::join!(dial, async { peer.accept().await.unwrap().await.unwrap() })
+            })
+            .await
+            .expect("no connection in time");
+            let _dialed: Arc<dyn MeshConn> = dialed.unwrap();
+            let (streams, _answers) = open(&member, 100).await;
+            let opened = (streams.len(), one_more(&member).await);
+            assert_eq!(
+                opened,
+                (100, (false, false)),
+                "coordination: {coordination}"
+            );
+            let (taken, _writers) = fill(streams, LIMIT).await;
+            assert_eq!(taken, LIMIT, "coordination: {coordination}");
         }
     }
 
@@ -7312,7 +7457,7 @@ mod tests {
     async fn streams_that_nobody_reads_do_not_hold_up_the_next_one() {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let rig = UnreadRig::start(false).await;
-        let (streams, _, _answers) = rig.open(23).await;
+        let (streams, _answers) = open(&rig.member, 23).await;
         let full = 23 * 1_250_000;
         let (taken, _writers) = fill(streams, full).await;
         assert_eq!(taken, full, "23 full streams");
@@ -7352,7 +7497,7 @@ mod tests {
     async fn a_24th_full_stream_holds_up_the_others_until_one_is_read() {
         use tokio::io::AsyncReadExt as _;
         let rig = UnreadRig::start(false).await;
-        let (streams, _, _answers) = rig.open(24).await;
+        let (streams, _answers) = open(&rig.member, 24).await;
         let full = 24 * 1_250_000;
         let (taken, _writers) = fill(streams, full).await;
         assert_eq!(taken, full, "24 full streams");
@@ -7442,20 +7587,35 @@ mod tests {
         }
     }
 
+    /// A mesh endpoint binds with the limits of a peer that is let in, but for two of
+    /// them: the streams and the connection's window.
+    #[test]
+    fn a_mesh_endpoint_binds_with_one_stream_and_64_kib() {
+        let whole = config_fields(mesh_transport_config());
+        let first = config_fields(QuicLimits::Mesh.config());
+        assert_eq!(whole.len(), first.len());
+        let changed: Vec<_> = (whole.iter().zip(&first))
+            .filter(|(whole, first)| whole != first)
+            .map(|(_, first)| first.trim())
+            .collect();
+        assert_eq!(
+            changed,
+            ["max_concurrent_bidi_streams: 1", "receive_window: 65536"]
+        );
+    }
+
+    /// Field for field, so that a new difference shows.
+    fn config_fields(config: iroh::endpoint::QuicTransportConfig) -> Vec<String> {
+        let shown = format!("{config:?}");
+        let inside = shown.split_once('{').unwrap().1;
+        inside.split(", ").map(str::to_string).collect()
+    }
+
     /// The hosted coordinator's own limits, with everything else as the mesh's.
     #[test]
     fn the_hosted_coordinator_s_config_differs_from_the_mesh_s_in_four_limits() {
-        // Field for field, so that a new difference shows here.
-        let fields = |config| {
-            let shown = format!("{config:?}");
-            let inside = shown.split_once('{').unwrap().1.to_string();
-            inside
-                .split(", ")
-                .map(str::to_string)
-                .collect::<Vec<String>>()
-        };
-        let mesh = fields(mesh_transport_config());
-        let hosted = fields(hosted_coordinator_transport_config());
+        let mesh = config_fields(mesh_transport_config());
+        let hosted = config_fields(hosted_coordinator_transport_config());
         assert_eq!(mesh.len(), hosted.len());
         let changed: Vec<_> = (mesh.iter().zip(&hosted))
             .filter(|(mesh, hosted)| mesh != hosted)

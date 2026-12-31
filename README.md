@@ -531,9 +531,9 @@ what Proxenos builds — the parts that make a set of iroh endpoints *your* flee
   verifiers accept v3 only), and three keys are kept
   structurally distinct: the P-256 root, the Ed25519 transport identity, and the
   Ed25519 capability-envelope key.
-- **Symmetric admission, before any application byte** (`proxenos-ipc`). At iroh's
+- **Symmetric admission, before any application byte is read** (`proxenos-ipc`). At iroh's
   `after_handshake`, a peer whose `EndpointId` is not in the validated, unrevoked
-  `AuthorizedSet` is rejected before any application data flows — on *both* sides of
+  `AuthorizedSet` is rejected before any application data is read — on *both* sides of
   every connection, dial-side included. The enforcement is structural: the seam's
   constructors require the admission hook, so a hookless mesh endpoint cannot be built.
 - **Per-principal authority across machines.** Cross-node operations carry a signed,
@@ -630,7 +630,7 @@ sequenceDiagram
     Note over A,B: connect - iroh, relay-first for fast setup
     A->>R: dial B by EndpointId
     R->>B: QUIC handshake, relay-framed
-    Note over A,B: admission - Proxenos, both sides, before any application byte
+    Note over A,B: admission - Proxenos, both sides, before any application byte is read
     B->>B: AdmissionHook: is A in the AuthorizedSet?
     A->>A: AdmissionHook: is B in the AuthorizedSet?
     Note over A,B: supervision - Proxenos owns presence, iroh does no liveness

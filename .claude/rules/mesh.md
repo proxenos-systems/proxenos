@@ -62,7 +62,9 @@ only cross-cutting rules.
   request 2 KiB until a fetch has bound it, then 1 MiB and 2 KiB; room for large
   requests and directory answers: one a machine, 4 MiB a mesh, 32 MiB the box.
 - A mesh endpoint limits each connection, at every bind and rebind: 32 MiB sent
-  and not yet read, 100 streams both ways, no one-way stream, no datagram.
+  and not yet read, 100 streams both ways, no one-way stream, no datagram; 64 KiB
+  and one stream until the admission hook has let the peer in. The snapshot door
+  and a hosted coordinator have tighter limits.
 - One member's connections that a seat keeps at a time: 16 stoa, 288 inference
   (256 served), 4 each for SSH, SSH agent, presence, coordinator and keryx; one
   more is closed before it is registered, `<protocol>-connection-limit`.
