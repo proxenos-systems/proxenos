@@ -4081,7 +4081,8 @@ async fn the_wait_for_apple_does_not_count_against_the_content() {
     assert!(start.elapsed() >= Duration::from_secs(300));
 }
 
-/// The refusals of content that did arrive, route by route.
+/// The refusals of content that did arrive, route by route. The free routes word
+/// each of theirs themselves, so there the error is compared too.
 #[tokio::test]
 async fn content_that_cannot_be_read_keeps_its_own_refusals() {
     let h = rail_harness().await;
@@ -4089,7 +4090,7 @@ async fn content_that_cannot_be_read_keeps_its_own_refusals() {
     let jws_cap = proxenos_entitlementd::notifications::MAX_JWS_BODY_BYTES;
     let [voucher, subscribe, notifications, basic @ ..] = CONTENT_ROUTES;
     let json = "application/json";
-    let mut cases = vec![
+    let cases = [
         (voucher, json, " ".repeat(voucher_cap + 1), 413),
         (subscribe, json, " ".repeat(jws_cap + 1), 413),
         (notifications, json, " ".repeat(jws_cap + 1), 413),
@@ -4109,16 +4110,22 @@ async fn content_that_cannot_be_read_keeps_its_own_refusals() {
         (subscribe, json, "{}".to_string(), 422),
         (notifications, json, "{}".to_string(), 400),
     ];
+    let mut cases = Vec::from(cases.map(|(route, kind, content, status)| {
+        let error: Option<&str> = None;
+        (route, kind, content, status, error)
+    }));
     for route in basic {
-        cases.extend([
-            (route, json, " ".repeat(MAX_BODY_BYTES + 1), 413),
+        for (kind, content, status, error) in [
+            (json, " ".repeat(MAX_BODY_BYTES + 1), 413, "unreadable_body"),
             // Read whatever its content type, as Apple's delivery is.
-            (route, "text/plain", route.1.to_string(), 400),
-            (route, json, "{".to_string(), 400),
-            (route, json, "{}".to_string(), 400),
-        ]);
+            ("text/plain", route.1.to_string(), 400, "malformed_root_key"),
+            (json, "{".to_string(), 400, "malformed_request"),
+            (json, "{}".to_string(), 400, "malformed_request"),
+        ] {
+            cases.push((route, kind, content, status, Some(error)));
+        }
     }
-    for ((route, _), content_type, content, status) in cases {
+    for ((route, _), content_type, content, status, error) in cases {
         let length = content.len();
         let request = Request::builder()
             .method("POST")
@@ -4127,11 +4134,15 @@ async fn content_that_cannot_be_read_keeps_its_own_refusals() {
             .extension(ConnectInfo(SocketAddr::from(PEER)))
             .body(Body::from(content))
             .expect("request");
-        assert_eq!(
-            post_request(&h.router, request).await.as_u16(),
-            status,
-            "{route}, {content_type}, {length} bytes"
-        );
+        let response = h.router.clone().oneshot(request).await.expect("oneshot");
+        let case = format!("{route}, {content_type}, {length} bytes");
+        assert_eq!(response.status().as_u16(), status, "{case}");
+        if let Some(error) = error {
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body");
+            assert_eq!(body, format!(r#"{{"error":"{error}"}}"#), "{case}");
+        }
     }
 }
 
