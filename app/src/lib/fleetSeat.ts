@@ -8,6 +8,8 @@
 // Svelte-free, so `node --test` pins it (app/tests/).
 
 import type { KeyBindingState } from "./bindings/KeyBindingState";
+import type { MeshCoordinatorConnView } from "./bindings/MeshCoordinatorConnView";
+import type { MeshMemberView } from "./bindings/MeshMemberView";
 
 /** The visible line for a seat the daemon did not name. Only a state that
  * established a fact may claim one: an unavailable or absent key binding
@@ -22,6 +24,32 @@ export function unnamedSeatText(state: KeyBindingState | null | undefined): stri
     default:
       return "not named by the daemon";
   }
+}
+
+/** The longer of the two lines of {@link relayListText}; the pane keeps its place
+ * free, so that a line that comes or goes moves nothing. */
+export const RELAY_LACKS_LIST = "The relay does not have this list yet.";
+
+/** Whether the relay has the member list that is installed here, as it answered
+ * this machine (owed release-readiness/t9/99). A relay's coordinator normally has
+ * no capability key in the member list; one with a key is taken for a machine of
+ * the mesh, which has its line in the Grants pane. `fresh` = the last status read of
+ * this session succeeded; otherwise the pane shows an older frame, and the word in it
+ * is no longer known. `null` = no line: a coordinator with a key, or not known. */
+export function relayListText(
+  coordinator: MeshCoordinatorConnView,
+  members: MeshMemberView[],
+  fresh: boolean,
+): string | null {
+  const member = members.find((m) => m.endpoint_id === coordinator.endpoint_id);
+  if (!fresh || member?.capability_pubkey !== "" || !coordinator.connected) return null;
+  switch (coordinator.has_installed_list) {
+    case true:
+      return "The relay has this list.";
+    case false:
+      return RELAY_LACKS_LIST;
+  }
+  return null;
 }
 
 /** The row's hover title: the full uuid when named, else the same text as

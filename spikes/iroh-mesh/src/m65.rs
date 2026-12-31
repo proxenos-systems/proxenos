@@ -264,6 +264,11 @@ pub fn fold_offline(obs: &[PeerObs]) -> OfflineFold {
 /// sleep). A local, RAM-only read describing the answering seat; nothing
 /// about the fetcher. Red since that commit for the same reason: CI only
 /// `cargo check`s the spike (`docs/future/0204`).
+///
+/// Re-pinned for owed release-readiness/t9/99 (2026-12-30):
+/// `MeshCoordinatorConnProto` gained `has_installed_list`, whether that
+/// coordinator holds the member list installed here, by its own answer to this
+/// seat's last poll. Still the seat-as-CLIENT view; nothing about the fetcher.
 pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>> {
     BTreeMap::from([
         (
@@ -333,7 +338,7 @@ pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>
         ),
         (
             "MeshCoordinatorConnProto",
-            vec!["endpoint_id", "origin", "connected"],
+            vec!["endpoint_id", "origin", "connected", "has_installed_list"],
         ),
         (
             "MeshCoordinatorProto",

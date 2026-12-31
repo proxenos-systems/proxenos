@@ -669,6 +669,17 @@ impl OwnEntry {
     }
 }
 
+/// What a coordinator's last answer said about the member list it holds. A
+/// refused fetch and a newer list are neither: the newer one is not installed
+/// here yet, and the next poll asks with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListAtCoordinator {
+    /// It holds the list of this epoch, which this seat had installed then.
+    Holds(u64),
+    /// It is behind this seat, and has not taken this seat's list.
+    Behind,
+}
+
 /// One poll pass: fetch (+ the reconciliation answer) and the directory
 /// query. Returns the listing's row about this seat, if it has one; `None` where
 /// the fetch was refused. `Err` = the session ends (see [`Ended`]); the caller redials.
@@ -697,8 +708,17 @@ async fn poll_once(
     )
     .await?;
     let mut taken = true;
-    match resp.body {
+    let says = |list| Event::CoordinatorList {
+        id: coordinator,
+        list,
+    };
+    let list = match resp.body {
         Some(coord_response::Body::Newer(n)) => {
+            // Before the list itself: once that is installed, an older word
+            // would say that this coordinator does not have it.
+            if tx.send(says(None)).await.is_err() {
+                return Err(None);
+            }
             // Into the ONE gate — verification and the epoch door happen
             // there, never here.
             if tx
@@ -708,16 +728,19 @@ async fn poll_once(
             {
                 return Err(None);
             }
+            None
         }
         Some(coord_response::Body::SendMeYours(_)) => {
             // The coordinator is behind us — re-feed it (the artifact is
             // self-authenticating; the coordinator re-verifies on ingest).
-            let bytes = gate
-                .installed
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .bytes
-                .clone();
+            let (epoch, bytes) = {
+                let installed = gate
+                    .installed
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner);
+                (installed.epoch, installed.bytes.clone())
+            };
+            let mut list = Some(ListAtCoordinator::Behind);
             if let Some(snapshot) = bytes {
                 let resp = request(
                     conn,
@@ -727,17 +750,31 @@ async fn poll_once(
                     },
                 )
                 .await?;
-                if let Some(coord_response::Body::PublishRefused(r)) = resp.body {
-                    tracing::warn!(target: "mesh", reason = %r.reason, "reconciliation publish refused");
+                match resp.body {
+                    // Another epoch than the one sent says nothing about this
+                    // list. A coordinator that has a newer one by now refuses
+                    // this one instead, and the next poll learns of it.
+                    Some(coord_response::Body::Installed(r)) => {
+                        list = (r.epoch == epoch).then_some(ListAtCoordinator::Holds(epoch));
+                    }
+                    Some(coord_response::Body::PublishRefused(r)) => {
+                        tracing::warn!(target: "mesh", reason = %r.reason, "reconciliation publish refused");
+                    }
+                    _ => {}
                 }
             }
+            list
         }
-        Some(coord_response::Body::NotNewer(_)) => {}
+        Some(coord_response::Body::NotNewer(_)) => Some(ListAtCoordinator::Holds(claimed_epoch)),
         Some(coord_response::Body::FetchRefused(r)) => {
             tracing::warn!(target: "mesh", reason = %r.reason, "coordinator fetch refused");
             taken = false;
+            None
         }
         _ => return Err(None), // protocol error — drop the connection
+    };
+    if tx.send(says(list)).await.is_err() {
+        return Err(None);
     }
 
     // The directory ride-along (advisory; feeds derived dialing).
@@ -2246,6 +2283,79 @@ mod tests {
 
     fn nothing_newer() -> coord_response::Body {
         coord_response::Body::NotNewer(crate::coord::FetchNotNewer {})
+    }
+
+    /// What one poll reports of the coordinator's member list, by its answers.
+    /// This seat has list 5 installed.
+    #[tokio::test(start_paused = true)]
+    async fn a_poll_reports_what_the_coordinator_said_of_its_list_table() {
+        use crate::coord::{
+            DirectoryListing, FetchNewer, FetchRefused, FetchSendMeYours, PublishInstalled,
+            PublishRefused,
+        };
+        use coord_response::Body;
+        let behind = || Body::SendMeYours(FetchSendMeYours {});
+        let took = |epoch| Body::Installed(PublishInstalled { epoch });
+        let refused = Body::PublishRefused(PublishRefused {
+            reason: "busy".into(),
+        });
+        let newer = Body::Newer(FetchNewer { snapshot: vec![6] });
+        let no = Body::FetchRefused(FetchRefused {
+            reason: "unknown authority".into(),
+        });
+        let holds = Some(ListAtCoordinator::Holds(5));
+        for (row, answers, want) in [
+            ("the same", vec![nothing_newer()], vec![holds]),
+            ("behind, then took it", vec![behind(), took(5)], vec![holds]),
+            (
+                "behind, and refused it",
+                vec![behind(), refused],
+                vec![Some(ListAtCoordinator::Behind)],
+            ),
+            (
+                "behind, and answered with another number",
+                vec![behind(), took(6)],
+                vec![None],
+            ),
+            ("newer", vec![newer], vec![None, None]),
+            ("a refused fetch", vec![no], vec![None]),
+        ] {
+            let gate = Gate {
+                target: [7; 32],
+                installed: Arc::new(RwLock::new(InstalledSnapshot {
+                    bytes: Some(vec![5]),
+                    epoch: 5,
+                })),
+                authorized: Arc::new(RwLock::new(set_naming([7; 32]))),
+                ceiling: Arc::default(),
+            };
+            let mut script = answers;
+            script.push(Body::Listing(DirectoryListing { entries: vec![] }));
+            let conn: Arc<dyn MeshConn> = Arc::new(EndingConn::new(&script, None));
+            let (tx, mut events) = mpsc::channel(8);
+            poll_once(&conn, &gate, b"root", &NodeAddr::default(), &tx)
+                .await
+                .unwrap_or_else(|ended| panic!("{row}: the session ended: {ended:?}"));
+            drop(tx);
+            let mut said = Vec::new();
+            let mut cleared_first = None;
+            while let Some(event) = events.recv().await {
+                match event {
+                    Event::CoordinatorList { id, list } => {
+                        assert_eq!(id, [7; 32], "{row}");
+                        said.push(list);
+                    }
+                    Event::CoordinatorSnapshot { .. } => cleared_first = Some(said == [None]),
+                    _ => {}
+                }
+            }
+            assert_eq!(said, want, "{row}");
+            assert_eq!(
+                cleared_first,
+                (row == "newer").then_some(true),
+                "{row}: only a newer list is handed on, after the old word went"
+            );
+        }
     }
 
     /// owed/release-readiness/t13/164: a coordinator that closes every session

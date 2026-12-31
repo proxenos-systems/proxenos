@@ -6243,6 +6243,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   roster, no fetch counts (the ADR 0020 ZDR posture; the org-era
   durable-evidence trigger recorded there governs any revisit). A
   mesh-off daemon answers `enabled = false`, never an error.
+  **Each of the seat's own coordinator targets says whether it holds the
+  installed member list** (`has_installed_list`, owed release-readiness/t9/99):
+  the coordinator's own answer to the seat's last poll, which the daemon compares
+  by epoch, not by contents. Absent means not known: no session, no recent answer, a
+  newer list there, a refused fetch, or nothing installed here. Nothing in the
+  daemon branches on it.
   **byzantion/10.5a appends per-relay display health**: a four-field tail
   (`gated`/`gate_reason`/`tier`/`tier_expiry`) on every effective row, plus a
   separate `bootstrap` list (field 7) for the epoch-0 config relays the

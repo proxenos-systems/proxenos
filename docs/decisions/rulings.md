@@ -4435,7 +4435,7 @@ Field meanings:
 
 - **Date:** 2026-11-27
 - **Decided by:** operator, approving the recommended sentence by name; the direction and what the item does not block are the operator's own
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3638; rr-operator-3639; rr-operator-3691
 - **Question:** A relay that has not seen a later snapshot cannot tell an endpoint a snapshot adds from one a later snapshot revokes. Does rule 3 say so, and what is owed for the revocation's delivery?
 - **Decision:** Rule 3 gains a sentence: such an endpoint can bring the relay forward to the snapshot that names it, and that relay admits it until a current member's snapshot arrives, which evicts it and raises the floor against a repeat; seats refuse it throughout. Owed t9/99 records today's delivery (a person carries the file to a seat, and nothing confirms it) and the direction: the phone itself delivers the snapshot to the relay, retries, and shows pending, delivered or not delivered. It blocks the public store release, settled by then (built, or accepted with the limit stated to users), and not a relay running the door for testing.
 - **Why:** The operator's own points: delivering the revocation to the relay reliably is the critical piece, the phone delivers it, and the item does not block a relay running the door for testing. For the rest they picked the recommended options and gave no reason of their own. The reason shown with them: every form of the delivery changes the root app's egress rule and who the door accepts, so the item is sized, not designed.

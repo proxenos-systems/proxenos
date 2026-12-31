@@ -20,7 +20,7 @@
   import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import PrefsFault from "../PrefsFault.svelte";
-  import { seatTitle, unnamedSeatText } from "../fleetSeat";
+  import { RELAY_LACKS_LIST, relayListText, seatTitle, unnamedSeatText } from "../fleetSeat";
   import {
     RELAY_URL_PREFIX,
     composeDraftKey,
@@ -693,7 +693,18 @@
                   : "learned from the fleet directory"}
               >{c.origin}</span>
             </td>
-            <td>{c.connected ? "yes" : "—"}</td>
+            <td>
+              <div class="relay-list">
+                <span>{c.connected ? "yes" : "—"}</span>
+                <span class="line muted"
+                  >{relayListText(
+                    c,
+                    status.members,
+                    relayReload.fresh && relayReload.sessionId === sessionNow(),
+                  ) ?? ""}</span>
+                <span class="line keeps-place" aria-hidden="true">{RELAY_LACKS_LIST}</span>
+              </div>
+            </td>
           </tr>
         {/each}
       </tbody>
@@ -1067,6 +1078,25 @@
   .error-slot {
     margin: 2px 0 8px;
     font-size: 13px;
+  }
+
+  /* Reserved slot beside "yes": the line about the relay's list and an unseen
+     copy of the longer one share a cell, so the slot has that one's size also
+     where it wraps, and a line that comes or goes moves no row or column. The
+     first column holds "yes" and "—" alike. */
+  .relay-list {
+    display: grid;
+    grid-template-columns: 2.2em auto;
+    justify-content: start;
+    column-gap: 6px;
+  }
+
+  .relay-list .line {
+    grid-area: 1 / 2;
+  }
+
+  .relay-list .keeps-place {
+    visibility: hidden;
   }
 
   /* Reserved line for the fleet-merge refusal notice. Two lines tall:
