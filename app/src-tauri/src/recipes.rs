@@ -27,11 +27,11 @@
 use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
 use crate::types::{
-    AgentNoteView, AllowedDestinationView, AppError, CredentialHandleRefView,
+    AgentInstructionsView, AllowedDestinationView, AppError, CredentialHandleRefView,
     EgressGroupPresenceView, EgressGroupToggleView, EgressGroupView, EndpointConfigView,
     EnvVarView, LaunchMountArg, LaunchPlanView, LaunchRoleView, MemoryOvercommit,
-    RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView, RecipeWriteCheck,
-    RowMembershipView, SandboxView,
+    RecipeLaunchEvent, RecipeLimitsView, RecipeListView, RecipeMountView, RecipeView,
+    RecipeWriteCheck, RowMembershipView, SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{
@@ -43,7 +43,7 @@ use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_recipes::codec::{mount_role_to_proto, proto_to_recipe, recipe_to_proto};
 use proxenos_recipes::types::{
-    AgentNote, EndpointConfig, HarnessRecipe, MountRole, RecipeEnvEntry, RecipeMount,
+    AgentInstructions, EndpointConfig, HarnessRecipe, MountRole, RecipeEnvEntry, RecipeMount,
     api_flavor_from_str, api_flavor_str, lifetime_from_str, lifetime_str, mount_role_from_str,
     mount_role_str,
 };
@@ -154,10 +154,14 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
         agent_brokering: r.agent_brokering,
         agent_forward_target: r.agent_forward_target.clone(),
         agent_approval: r.agent_approval.as_str().to_owned(),
-        agent_note: r.agent_note.as_ref().map(|n| AgentNoteView {
-            command: n.command.clone(),
-            text: n.text.clone(),
-        }),
+        agent_instructions: r
+            .agent_instructions
+            .as_ref()
+            .map(|n| AgentInstructionsView {
+                command: n.command.clone(),
+                text: n.text.clone(),
+                off: n.off,
+            }),
         credential_handles: r
             .credential_handles
             .iter()
@@ -285,9 +289,10 @@ fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
         // malformed DTO, refused before any daemon mutation.
         agent_approval: AgentApproval::from_str_exact(&v.agent_approval)
             .ok_or_else(|| bad(format!("unknown agent approval rung: {}", v.agent_approval)))?,
-        agent_note: v.agent_note.as_ref().map(|n| AgentNote {
+        agent_instructions: v.agent_instructions.as_ref().map(|n| AgentInstructions {
             command: n.command.clone(),
             text: n.text.clone(),
+            off: n.off,
         }),
         credential_handles: v
             .credential_handles
@@ -417,11 +422,28 @@ async fn update_on(
 
 // ---- commands ---------------------------------------------------------------
 
-/// Every recipe, disabled included (the operator axis stays visible).
+fn recipe_list_view(r: proto::ListRecipesResponse) -> Result<RecipeListView, AppError> {
+    let recipes = r
+        .recipes
+        .into_iter()
+        .map(|p| {
+            let domain = proto_to_recipe(p)
+                .map_err(|e| AppError::local("io", format!("decode recipe: {e}")))?;
+            recipe_view(&domain)
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(RecipeListView {
+        recipes,
+        default_agent_instructions: r.agent_instructions_defaults.map(|d| d.text),
+    })
+}
+
+/// Every recipe, disabled included (the operator axis stays visible), and the
+/// daemon's default text for the agent instructions.
 #[tauri::command]
 pub async fn recipes_list(
     state: tauri::State<'_, DaemonState>,
-) -> Result<Vec<RecipeView>, AppError> {
+) -> Result<RecipeListView, AppError> {
     let mut slot = state.lock().await;
     let session = slot
         .as_mut()
@@ -438,14 +460,7 @@ pub async fn recipes_list(
     let proto::server_frame::Body::ListRecipes(r) = resp else {
         return Err(AppError::local("io", "unexpected response to ListRecipes"));
     };
-    r.recipes
-        .into_iter()
-        .map(|p| {
-            let domain = proto_to_recipe(p)
-                .map_err(|e| AppError::local("io", format!("decode recipe: {e}")))?;
-            recipe_view(&domain)
-        })
-        .collect()
+    recipe_list_view(r)
 }
 
 // ---- the write guard (PRD ux.md 0142 option C, ruled 2026-10-13) ----------
@@ -1148,6 +1163,21 @@ pub async fn sandbox_destroy(
     Ok(())
 }
 
+/// `None` for an entry whose payload does not decode.
+fn launch_event(e: &proto::AuditEntry) -> Option<RecipeLaunchEvent> {
+    let p = audit_proto::RecipeLaunchedPayload::decode(e.payload.as_slice()).ok()?;
+    Some(RecipeLaunchEvent {
+        sequence: e.sequence,
+        timestamp: e.timestamp.clone(),
+        recipe_id: p.recipe_id,
+        recipe_name: p.name,
+        sandbox_id: p.sandbox_id,
+        agent_instructions_result: (!p.agent_instructions_result.is_empty())
+            .then_some(p.agent_instructions_result),
+        agent_instructions_exit_code: p.agent_instructions_exit_code,
+    })
+}
+
 /// The full `recipe.launched` stream, sequence-ascending — the
 /// sandbox→recipe correlation (the payload links recipe id → name →
 /// sandbox id; only fully-provisioned launches emit it).
@@ -1160,19 +1190,7 @@ pub async fn recipe_launches_recent(
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
     let entries = query_all_of_kind(session, "recipe.launched").await?;
-    Ok(entries
-        .iter()
-        .filter_map(|e| {
-            let p = audit_proto::RecipeLaunchedPayload::decode(e.payload.as_slice()).ok()?;
-            Some(RecipeLaunchEvent {
-                sequence: e.sequence,
-                timestamp: e.timestamp.clone(),
-                recipe_id: p.recipe_id,
-                recipe_name: p.name,
-                sandbox_id: p.sandbox_id,
-            })
-        })
-        .collect())
+    Ok(entries.iter().filter_map(launch_event).collect())
 }
 
 // ---- egress groups (release-readiness F3) ----------------------------------
@@ -2353,27 +2371,83 @@ mod tests {
         );
     }
 
-    /// A save from the app keeps the note as it was, in each of its states, and
+    /// A save from the app keeps the instructions as they were, in each state, and
     /// with it the recipe's content hash (`future/0214`).
     #[test]
-    fn recipe_editor_keeps_the_agent_note_it_does_not_show() {
-        for text in [None, Some(""), Some("my own\ntext")] {
+    fn a_recipe_view_keeps_the_agent_instructions_in_each_state() {
+        let texts = [None, Some(""), Some("my own\ntext")];
+        for (text, off) in texts.into_iter().flat_map(|t| [(t, false), (t, true)]) {
             let mut recipe = proxenos_recipes::claude_code_broker_recipe();
-            recipe.agent_note = Some(AgentNote {
-                command: "printf '%s\\n' \"$PROXENOS_NOTE\" > note.md".into(),
+            recipe.agent_instructions = Some(AgentInstructions {
+                command: "printf '%s\\n' \"$PROXENOS_INSTRUCTIONS\" > instructions.md".into(),
                 text: text.map(Into::into),
+                off,
             });
             let returned = view_to_recipe(&recipe_view(&recipe).unwrap()).unwrap();
-            assert_eq!(returned.agent_note, recipe.agent_note);
+            assert_eq!(returned.agent_instructions, recipe.agent_instructions);
             assert_eq!(
                 proxenos_recipes::content_hash(&returned).unwrap(),
                 proxenos_recipes::content_hash(&recipe).unwrap(),
             );
         }
         let mut without = proxenos_recipes::claude_code_broker_recipe();
-        without.agent_note = None;
+        without.agent_instructions = None;
         let returned = view_to_recipe(&recipe_view(&without).unwrap()).unwrap();
-        assert_eq!(returned.agent_note, None);
+        assert_eq!(returned.agent_instructions, None);
+    }
+
+    /// The list brings the daemon's own text as it is, and says when a daemon
+    /// sends none.
+    #[test]
+    fn the_recipe_list_brings_the_daemons_default_instructions() {
+        let sent = |defaults| proto::ListRecipesResponse {
+            recipes: vec![recipe_to_proto(
+                &proxenos_recipes::claude_code_broker_recipe(),
+            )],
+            agent_instructions_defaults: defaults,
+        };
+        let list = recipe_list_view(sent(Some(proto::AgentInstructionsDefaultsProto {
+            text: "read this\nfirst".into(),
+            presets: Vec::new(),
+        })))
+        .unwrap();
+        assert_eq!(list.recipes.len(), 1);
+        assert_eq!(
+            list.default_agent_instructions.as_deref(),
+            Some("read this\nfirst")
+        );
+
+        let older = recipe_list_view(sent(None)).unwrap();
+        assert_eq!(older.recipes.len(), 1);
+        assert_eq!(older.default_agent_instructions, None);
+    }
+
+    /// A launch's row carries the install command's word and exit code; one without
+    /// says nothing, and exit code 0 is not the same as none.
+    #[test]
+    fn a_launch_row_says_how_its_install_command_ended() {
+        let row = |result: &str, exit_code| {
+            let payload = audit_proto::RecipeLaunchedPayload {
+                sandbox_id: "s1".into(),
+                agent_instructions_result: result.into(),
+                agent_instructions_exit_code: exit_code,
+                ..Default::default()
+            };
+            let event = launch_event(&proto::AuditEntry {
+                payload: payload.encode_to_vec(),
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(event.sandbox_id, "s1");
+            (
+                event.agent_instructions_result,
+                event.agent_instructions_exit_code,
+            )
+        };
+        assert_eq!(row("", None), (None, None));
+        assert_eq!(row("ran", Some(0)), (Some("ran".into()), Some(0)));
+        assert_eq!(row("failed", Some(3)), (Some("failed".into()), Some(3)));
+        assert_eq!(row("wall_clock", None), (Some("wall_clock".into()), None));
     }
 
     // ---- the editor's CPU ladder (operator ruling, 2026-10-01) ----

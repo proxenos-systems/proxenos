@@ -14,6 +14,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -24,6 +25,7 @@ use proxenos_entitlementd::appstore::jws::{JwsError, verify_apple_jws};
 use proxenos_entitlementd::appstore::model::TransactionPayload;
 
 mod common;
+mod support;
 
 use axum::Router;
 use axum::body::Body;
@@ -987,6 +989,8 @@ enum RailAnswer {
     ForeignApp,
     /// Apple could not be reached.
     Unavailable,
+    /// A live subscription, after five minutes on a clock that does not wait.
+    LiveAfterFiveMinutes,
 }
 
 impl FakeRail {
@@ -1022,6 +1026,13 @@ impl RailStatusSource for FakeRail {
         };
         match self.answer {
             RailAnswer::Live => Ok(vec![reported(BUNDLE_ID, None)]),
+            RailAnswer::LiveAfterFiveMinutes => {
+                // Paused only here: the store's own waits need the real clock.
+                tokio::time::pause();
+                tokio::time::sleep(Duration::from_secs(300)).await;
+                tokio::time::resume();
+                Ok(vec![reported(BUNDLE_ID, None)])
+            }
             RailAnswer::Revoked => Ok(vec![reported(BUNDLE_ID, Some(SIGNED_DATE_MS + 1))]),
             RailAnswer::Unknown => Ok(Vec::new()),
             RailAnswer::ForeignApp => Ok(vec![reported("systems.proxenos.Other", None)]),
@@ -1030,8 +1041,9 @@ impl RailStatusSource for FakeRail {
     }
 }
 
-/// A harness whose router has the App Store rail mounted, with a rail that
-/// reports every subscription live — the shape every pre-existing arm assumes.
+/// A harness whose router has every route: the App Store rail mounted, with a
+/// rail that reports every subscription live — the shape every pre-existing arm
+/// assumes — and the free relay registration.
 async fn rail_harness() -> Harness {
     rail_harness_with(RailAnswer::Live).await.0
 }
@@ -1047,8 +1059,9 @@ async fn rail_harness_with(answer: RailAnswer) -> (Harness, Arc<AtomicUsize>) {
         signer.issuer_pub_sec1()
     };
     let (rail, calls) = FakeRail::new(answer);
-    let state =
-        AppState::new(repo.clone(), Arc::new(signer), NO_LIMIT).with_app_store(AppStoreConfig {
+    let basic = SoftwareVoucherSigner::new(VoucherIssuerKey::generate());
+    let state = AppState::new(repo.clone(), Arc::new(signer), NO_LIMIT)
+        .with_app_store(AppStoreConfig {
             policy: AppStorePolicy {
                 bundle_id: BUNDLE_ID.to_string(),
                 product_ids: vec![PRODUCT_ID.to_string()],
@@ -1056,7 +1069,8 @@ async fn rail_harness_with(answer: RailAnswer) -> (Harness, Arc<AtomicUsize>) {
             },
             anchors: common::chain().anchors(),
             liveness: LivenessCheck::Rail(rail),
-        });
+        })
+        .with_basic_relays(Arc::new(BasicRelays::new(Arc::new(basic), &repo)));
     (
         Harness {
             _dir: dir,
@@ -3900,4 +3914,334 @@ async fn the_expiry_is_clamped_to_the_period_end_plus_grace() {
         (before + VOUCHER_VALIDITY_SECS..=before + VOUCHER_VALIDITY_SECS + 5).contains(&expires),
         "a far period end leaves the 7-day ceiling: {expires}"
     );
+}
+
+// =============================================================================
+// The time a request's content may take. Most of these arms speak HTTP over a
+// connection in memory, on a paused clock: it moves only when neither side has
+// anything left to do. The others call the router directly.
+// =============================================================================
+
+use proxenos_entitlementd::basic_routes::{BasicRelays, MAX_BODY_BYTES};
+use support::serve_one;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::time::Instant;
+
+/// Each route that reads content, with a small one it refuses for a reason of
+/// its own, before the store.
+const CONTENT_ROUTES: [(&str, &str); 7] = [
+    ("/v1/voucher", r#"{"root_pub_sec1":"00"}"#),
+    (
+        "/v1/subscribe",
+        r#"{"jws_representation":"x","root_pub_sec1":"00","nonce":"00","pop_sig":"00"}"#,
+    ),
+    ("/v1/appstore/notifications", r#"{"signedPayload":"x"}"#),
+    ("/v1/basic/register", BASIC_ACTION),
+    ("/v1/basic/renew", BASIC_ACTION),
+    ("/v1/basic/delete", BASIC_ACTION),
+    ("/v1/basic/voucher", r#"{"root_pub_sec1":"00"}"#),
+];
+
+const BASIC_ACTION: &str = r#"{"root_pub_sec1":"00","nonce":"00","pop_sig":"00"}"#;
+
+struct Answer {
+    status: u16,
+    head: String,
+    body: String,
+    /// When the connection was closed, from its start.
+    closed_after: Duration,
+}
+
+/// Sends `pieces` over one connection, each after its wait, and reads until the
+/// service has closed it. The clock must be paused.
+async fn exchange(router: &Router, pieces: &[(Duration, String)]) -> Answer {
+    let (client, serving) = serve_one(router, SocketAddr::from(PEER));
+    let start = Instant::now();
+    let (mut reader, mut writer) = tokio::io::split(client);
+    let send = async {
+        for (wait, piece) in pieces {
+            tokio::time::sleep(*wait).await;
+            if writer.write_all(piece.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    };
+    let receive = async {
+        let mut answer = Vec::new();
+        tokio::time::timeout(Duration::from_secs(3600), reader.read_to_end(&mut answer))
+            .await
+            .expect("the connection is closed within the hour")
+            .expect("read");
+        (String::from_utf8(answer).expect("text"), start.elapsed())
+    };
+    let ((), (answer, closed_after)) = tokio::join!(send, receive);
+    assert!(
+        writer.write_all(b" ").await.is_err(),
+        "the service let go of the connection"
+    );
+    serving.abort();
+
+    let (head, body) = answer.split_once("\r\n\r\n").expect("a whole head");
+    Answer {
+        status: head
+            .split(' ')
+            .nth(1)
+            .and_then(|status| status.parse().ok())
+            .expect("a status"),
+        head: head.to_ascii_lowercase(),
+        body: body.to_string(),
+        closed_after,
+    }
+}
+
+/// A request's head and the first byte of its content, `{`, in either framing.
+fn begun(method: &str, route: &str, chunked: bool) -> String {
+    let head = format!(
+        "{method} {route} HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n"
+    );
+    if chunked {
+        format!("{head}transfer-encoding: chunked\r\n\r\n1\r\n{{\r\n")
+    } else {
+        format!("{head}content-length: 1000\r\n\r\n{{")
+    }
+}
+
+/// The content has 30 seconds in all, however it is framed, and whether it
+/// stops or goes on byte by byte. Then the route answers and the connection is
+/// closed.
+#[tokio::test]
+async fn content_that_takes_longer_than_thirty_seconds_is_refused() {
+    let h = rail_harness().await;
+    tokio::time::pause();
+    for (route, _) in CONTENT_ROUTES {
+        for chunked in [false, true] {
+            for goes_on in [false, true] {
+                let mut pieces = vec![(Duration::ZERO, begun("POST", route, chunked))];
+                if goes_on {
+                    let byte = if chunked { "1\r\n \r\n" } else { " " };
+                    pieces.extend((0..60).map(|_| (Duration::from_secs(1), byte.to_string())));
+                }
+                let answer = exchange(&h.router, &pieces).await;
+                let case = format!("{route}, chunked: {chunked}, goes on: {goes_on}");
+                assert_eq!(answer.status, 408, "{case}");
+                assert_eq!(answer.body, r#"{"error":"request_timeout"}"#, "{case}");
+                assert!(answer.head.contains("\r\nconnection: close"), "{case}");
+                assert!(
+                    (Duration::from_secs(30)..Duration::from_secs(31))
+                        .contains(&answer.closed_after),
+                    "{case}: after {:?}",
+                    answer.closed_after
+                );
+            }
+        }
+    }
+}
+
+/// Content whose last part comes at 29 seconds gets the answer it would have got
+/// at once.
+#[tokio::test]
+async fn content_that_arrives_within_thirty_seconds_is_answered_as_ever() {
+    let h = rail_harness().await;
+    tokio::time::pause();
+    for (route, content) in CONTENT_ROUTES {
+        let head = format!(
+            "POST {route} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\
+             content-type: application/json\r\ncontent-length: {}\r\n\r\n",
+            content.len()
+        );
+        let at_once = exchange(&h.router, &[(Duration::ZERO, format!("{head}{content}"))]).await;
+        let (first, rest) = content.split_at(content.len() / 2);
+        let late = exchange(
+            &h.router,
+            &[
+                (Duration::ZERO, format!("{head}{first}")),
+                (Duration::from_secs(29), rest.to_string()),
+            ],
+        )
+        .await;
+        assert!(matches!(at_once.status, 400 | 401), "{route}");
+        assert_eq!(late.status, at_once.status, "{route}");
+        assert_eq!(late.body, at_once.body, "{route}");
+        assert!(at_once.closed_after < Duration::from_secs(1), "{route}");
+        assert!(late.closed_after >= Duration::from_secs(29), "{route}");
+    }
+}
+
+/// Only the content is timed: a purchase that waits five minutes for Apple is
+/// still bound.
+#[tokio::test]
+async fn the_wait_for_apple_does_not_count_against_the_content() {
+    let (h, calls) = rail_harness_with(RailAnswer::LiveAfterFiveMinutes).await;
+    let jws = transaction_jws("2000000000000901", SIGNED_DATE_MS, EXPIRES_MS);
+    let start = Instant::now();
+    let (status, body) = post_subscribe(&h.router, &mesh_root(0x91), &jws).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["outcome"], "created");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(start.elapsed() >= Duration::from_secs(300));
+}
+
+/// The refusals of content that did arrive, route by route. The free routes word
+/// each of theirs themselves, so there the error is compared too.
+#[tokio::test]
+async fn content_that_cannot_be_read_keeps_its_own_refusals() {
+    let h = rail_harness().await;
+    let voucher_cap = proxenos_entitlementd::routes::MAX_VOUCHER_BODY_BYTES;
+    let jws_cap = proxenos_entitlementd::notifications::MAX_JWS_BODY_BYTES;
+    let [voucher, subscribe, notifications, basic @ ..] = CONTENT_ROUTES;
+    let json = "application/json";
+    let cases = [
+        (voucher, json, " ".repeat(voucher_cap + 1), 413),
+        (subscribe, json, " ".repeat(jws_cap + 1), 413),
+        (notifications, json, " ".repeat(jws_cap + 1), 413),
+        (voucher, "text/plain", voucher.1.to_string(), 415),
+        (subscribe, "text/plain", subscribe.1.to_string(), 415),
+        // Apple's delivery is read whatever its content type.
+        (
+            notifications,
+            "text/plain",
+            notifications.1.to_string(),
+            401,
+        ),
+        (voucher, json, "{".to_string(), 400),
+        (subscribe, json, "{".to_string(), 400),
+        (notifications, json, "{".to_string(), 400),
+        (voucher, json, "{}".to_string(), 422),
+        (subscribe, json, "{}".to_string(), 422),
+        (notifications, json, "{}".to_string(), 400),
+    ];
+    let mut cases = Vec::from(cases.map(|(route, kind, content, status)| {
+        let error: Option<&str> = None;
+        (route, kind, content, status, error)
+    }));
+    for route in basic {
+        for (kind, content, status, error) in [
+            (json, " ".repeat(MAX_BODY_BYTES + 1), 413, "unreadable_body"),
+            // Read whatever its content type, as Apple's delivery is.
+            ("text/plain", route.1.to_string(), 400, "malformed_root_key"),
+            (json, "{".to_string(), 400, "malformed_request"),
+            (json, "{}".to_string(), 400, "malformed_request"),
+        ] {
+            cases.push((route, kind, content, status, Some(error)));
+        }
+    }
+    for ((route, _), content_type, content, status, error) in cases {
+        let length = content.len();
+        let request = Request::builder()
+            .method("POST")
+            .uri(route)
+            .header("content-type", content_type)
+            .extension(ConnectInfo(SocketAddr::from(PEER)))
+            .body(Body::from(content))
+            .expect("request");
+        let response = h.router.clone().oneshot(request).await.expect("oneshot");
+        let case = format!("{route}, {content_type}, {length} bytes");
+        assert_eq!(response.status().as_u16(), status, "{case}");
+        if let Some(error) = error {
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body");
+            assert_eq!(body, format!(r#"{{"error":"{error}"}}"#), "{case}");
+        }
+    }
+}
+
+/// Content that is refused by its cap or its type before all of it has come:
+/// the refusal does not wait for the rest, and the connection is closed.
+#[tokio::test]
+async fn content_refused_before_its_end_closes_the_connection() {
+    let h = rail_harness().await;
+    tokio::time::pause();
+    let voucher_cap = proxenos_entitlementd::routes::MAX_VOUCHER_BODY_BYTES;
+    let jws_cap = proxenos_entitlementd::notifications::MAX_JWS_BODY_BYTES;
+    let json = "application/json";
+    for (route, content_type, sent, status) in [
+        ("/v1/voucher", json, voucher_cap + 1, 413),
+        ("/v1/subscribe", json, jws_cap + 1, 413),
+        ("/v1/appstore/notifications", json, jws_cap + 1, 413),
+        ("/v1/basic/register", json, MAX_BODY_BYTES + 1, 413),
+        ("/v1/basic/renew", json, MAX_BODY_BYTES + 1, 413),
+        ("/v1/basic/delete", json, MAX_BODY_BYTES + 1, 413),
+        ("/v1/basic/voucher", json, MAX_BODY_BYTES + 1, 413),
+        ("/v1/voucher", "text/plain", 1, 415),
+        ("/v1/subscribe", "text/plain", 1, 415),
+    ] {
+        for chunked in [false, true] {
+            let head = format!(
+                "POST {route} HTTP/1.1\r\nhost: localhost\r\ncontent-type: {content_type}\r\n"
+            );
+            let part = " ".repeat(sent);
+            let begun = if chunked {
+                format!("{head}transfer-encoding: chunked\r\n\r\n{sent:x}\r\n{part}\r\n")
+            } else {
+                format!("{head}content-length: {}\r\n\r\n{part}", sent + 1000)
+            };
+            let answer = exchange(&h.router, &[(Duration::ZERO, begun)]).await;
+            let case = format!("{route}, {content_type}, {sent} bytes, chunked: {chunked}");
+            assert_eq!(answer.status, status, "{case}");
+            assert!(
+                answer.closed_after < Duration::from_secs(1),
+                "{case}: after {:?}",
+                answer.closed_after
+            );
+        }
+    }
+}
+
+/// A caller that ends its side in the middle of its content: the service lets go
+/// of the connection at once.
+#[tokio::test]
+async fn a_caller_that_leaves_in_the_middle_of_its_content_is_let_go() {
+    let h = rail_harness().await;
+    tokio::time::pause();
+    for (route, _) in CONTENT_ROUTES {
+        for chunked in [false, true] {
+            let (mut client, serving) = serve_one(&h.router, SocketAddr::from(PEER));
+            client
+                .write_all(begun("POST", route, chunked).as_bytes())
+                .await
+                .expect("write");
+            // The service is waiting for the rest when the caller leaves.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let left = Instant::now();
+            client.shutdown().await.expect("shutdown");
+            tokio::time::timeout(
+                Duration::from_secs(3600),
+                client.read_to_end(&mut Vec::new()),
+            )
+            .await
+            .expect("the connection is closed within the hour")
+            .expect("read");
+            assert!(
+                left.elapsed() < Duration::from_secs(1),
+                "{route}, chunked: {chunked}: after {:?}",
+                left.elapsed()
+            );
+            serving.abort();
+        }
+    }
+}
+
+/// The routes that read no content answer without waiting for it, and the
+/// connection is closed.
+#[tokio::test]
+async fn a_route_that_reads_no_content_does_not_wait_for_it() {
+    let h = rail_harness().await;
+    tokio::time::pause();
+    for (method, route) in [
+        ("GET", "/healthz"),
+        ("POST", "/v1/subscribe/nonce"),
+        ("POST", "/v1/basic/nonce"),
+    ] {
+        for chunked in [false, true] {
+            let pieces = [(Duration::ZERO, begun(method, route, chunked))];
+            let answer = exchange(&h.router, &pieces).await;
+            assert_eq!(answer.status, 200, "{route}, chunked: {chunked}");
+            assert!(
+                answer.closed_after < Duration::from_secs(1),
+                "{route}, chunked: {chunked}: after {:?}",
+                answer.closed_after
+            );
+        }
+    }
 }

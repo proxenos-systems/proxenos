@@ -10,6 +10,7 @@ import type { LaunchMountArg } from "./bindings/LaunchMountArg";
 import type { MemoryOvercommit } from "./bindings/MemoryOvercommit";
 import type { RecipeView } from "./bindings/RecipeView";
 import { openTerminal } from "./attach.svelte";
+import { connectedSession } from "./daemon.svelte";
 import {
   describeError,
   prefsSetWorkspace,
@@ -27,12 +28,15 @@ export interface LaunchPress {
    * `undefined` to leave it as it is. */
   remember: string | null | undefined;
   thenAttach: boolean;
+  /** The session that was connected at the press. */
+  session: string | null;
   /** Whether the dialog it was pressed in is still open. */
   open: () => boolean;
 }
 
 /** `over`: not launched, the host's memory budget is in the way. `error`: the
- * launch was refused. Neither: it began, or the dialog was closed in time. */
+ * launch was refused, or its connection ended before it was sent. Neither: it
+ * began, or the dialog was closed in time. */
 export interface LaunchOutcome {
   over?: MemoryOvercommit;
   error?: string;
@@ -46,13 +50,18 @@ export async function checkAndLaunch(press: LaunchPress): Promise<LaunchOutcome>
   const over = await recipeLaunchMemoryCheck(press.recipe.limits.memory_bytes).catch(
     () => null,
   );
-  if (!press.open()) return {};
+  if (!press.open()) {
+    return connectedSession() === press.session
+      ? {}
+      : { error: "the connection ended before it was sent" };
+  }
   return over ? { over } : launch(press, clearEarlier);
 }
 
 /** Asks the daemon. The page's lines from before the press (`clearEarlier`) go
  * only once the launch has begun. A dialog closed meanwhile cannot call it back:
- * it shows as running, opens no terminal, and its folder is not remembered. */
+ * it shows as running, opens no terminal, and its folder is not remembered. In
+ * another session it does not show at all: nothing there would tell its end. */
 export async function launch(
   press: LaunchPress,
   clearEarlier = errors.standing(),
@@ -64,9 +73,11 @@ export async function launch(
   } catch (e) {
     return { error: describeError(e) };
   }
+  const now = connectedSession();
+  if (now !== null && now !== press.session) return {};
   clearEarlier();
   const open = press.open();
-  trackLaunch(jobId, id, name, open && press.thenAttach ? entrypoint : null);
+  trackLaunch(jobId, id, name, open && press.thenAttach ? entrypoint : null, press.session);
   if (open && press.remember !== undefined) {
     const folder = press.remember;
     prefsSetWorkspace(id, folder).catch((e) => {

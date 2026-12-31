@@ -29,7 +29,7 @@ harness-specific bits:
 | `agent_brokering` (gortyn/3.2) | Explicit opt-in to the sandbox SSH-agent socket (recipe proto tag 25; old descriptors decode `false`). Existing recipes never opt in automatically. |
 | `agent_approval` (gortyn/phase-6) | The agent door's approval rung, `deny` or `prompt` (recipe proto field 27; absent = `deny`): whether the sandbox may ask the seat's operator (Touch ID on a Mac, posture `on`) for a signature only a human-in-loop allowance covers, each ask spending one use. `prompt` requires `agent_brokering` and is refused beside `agent_forward_target`; `recipe_launch` pre-issues tag 28 at exactly this rung. |
 | `setup_command` | Optional one-shot provisioning exec (the Claude Code default: `npm install -g @anthropic-ai/claude-code`). |
-| `agent_note` (`future/0214`) | The note to the agent (recipe proto field 28; absent = no note step): a `command` that puts a text where this agent reads standing notes, and an optional `text`. No `text` means the default text of the proxd that launches, `""` means none, anything else is the user's own. Command and text may have 16 KiB each. |
+| `agent_instructions` (`future/0214`) | The agent instructions (recipe proto field 28; absent = none): a `command` that puts a text where this agent reads standing instructions, and an optional `text`. No `text` means the default text of the proxd that launches, `""` means none, anything else is the user's own. `off` means that a launch runs no install command, and the recipe keeps both. Command and text may have 16 KiB each. |
 | `entrypoint` | The harness invocation, returned to the caller for a follow-up interactive exec — not persisted state. |
 | `endpoint_config` | `(base_url, api_flavor, model_override)` — resolved into injected env per flavor (`ANTHROPIC_*` / `OPENAI_*`). |
 | `credential_handles` | `CredentialHandleRef` entries (`credential_id`, `operation`, `env_name`): credentials the launch issues fresh session-bound handles for (v1.0/5.4). A recipe row names a credential's UUID — never key material; a `recipe get` dump never holds plaintext. |
@@ -329,40 +329,60 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
   - for a failed setup, `sandbox.created` and whichever later capability
     and exec rows were appended before the failure.
 
-### The note to the agent
+### The agent instructions
 
-After the setup, a launch runs the note's command as `/bin/sh -e -c <command>`,
-for at most 60 seconds, with the text in the variable `PROXENOS_NOTE` of that
-one exec. The text goes over the control channel and not over the kernel
-command line, so it may hold spaces, quotes and line breaks.
+After the setup, a launch runs the install command as `/bin/sh -e -c <command>`,
+for at most 60 seconds, with the sandbox's rights and no more. The text is in the
+variable `PROXENOS_INSTRUCTIONS` of that one exec. It goes over the control channel
+and not over the kernel command line, so it may hold spaces, quotes and line breaks.
 
-- **A failed note does not fail the launch.** The launch goes on after a
+- **A failed install command does not fail the launch.** The launch goes on after a
   non-zero exit code, a signal, the time limit, lost output, a fault of proxd's
   own store, or, in a recipe without a setup, a sandbox that is not ready within
-  30 seconds. After the time limit or lost output the note may be in place all the
+  30 seconds. After the time limit or lost output the text may be in place all the
   same. The launch ends, as in the setup, if the sandbox has ended, its control
   channel is lost, the exec capability no longer holds, the caller is gone or
   proxd stops. A sandbox that ends, or whose channel is lost, in the few seconds in
   which a command is stopped at its time limit can still be reported as launched
   (`future/0341`).
-  So can one whose end proxd does not see, such as a guest reset on macOS
-  and perhaps on Windows, at any time while the command runs.
+  So can a sandbox whose end stops the command with a signal before its row closes,
+  and one whose end proxd does not see, such as a guest reset on macOS and perhaps on
+  Windows, at any time while the command runs.
 - **Where it is reported.** `recipe.launched` holds a word (`ran`, `failed`,
   `wall_clock`) and the exit code. The launch's answer also has the last 1 KiB
   of the command's output, and `recipe launch` prints one line. The log and the
   audit row never hold the output, which can hold a secret.
+- **In the app.** The recipe editor has one section "Agent instructions", the same in
+  every recipe. It shows the text and the install command, and changes both.
+  - "Default" stores no text, "Custom" stores the user's. Both need a command. For a
+    recipe without one, copy it from a recipe for the same agent:
+    `recipe register --harness <agent> --name <name>` makes one.
+  - "Off" stores `off` and keeps the command and the custom text, which the editor shows
+    grayed out. One button clears both at the next save. The recipe then has no agent
+    instructions, and the app cannot bring the command back.
+  - With "Off", instructions from an earlier launch stay in the agent's folder. To clear
+    them with a shipped command, save an empty custom text, launch once, then select "Off".
+- **The sign "Agent instructions not installed".** A running sandbox whose install
+  command did not end well has this sign in the list and on its terminal's tab, also
+  after a restart of the app and for a launch by another client: the word and the exit
+  code come from `recipe.launched`. Only the app that launched shows the output, as plain
+  text, until its session ends.
 - **`ran` says that the command ended well.** It does not say that the agent
   reads the place.
 - **The default text is not stored in a recipe.** A later proxd's text reaches
   every recipe that uses the default, and the recipe's content hash stays the
   same. The command is stored: a later one reaches a stored recipe only by an
   edit.
+- **Hermes's command can be stopped at any step.** It puts the new text on the disk
+  in a second file before it sets Hermes's value. So a value that it set is always
+  one that a file of ours holds, and the next launch does not take it for the
+  user's.
 - **Windows.** A sandbox there has no `/run/proxenos`
   (`owed/release-readiness/t13/52`), and the default text's first line tells the
   agent to ignore the text then.
 - The default text and the shipped commands are in
-  `crates/proxenos-recipes/src/agent_note.rs`. `ListRecipes` sends both to
-  clients.
+  `crates/proxenos-recipes/src/agent_instructions.rs`. `ListRecipes` sends both to
+  clients; the app uses the text.
 
 ### Declaring a fleet seat (gortyn/phase-5)
 
@@ -638,7 +658,7 @@ Shared operator-tunable defaults: an UNPINNED
 the harness into an image layer, removing the install) and `extra_env`
 pointing npm's global prefix into the Work mount
 (`npm_config_prefix=/harness/.npm-global`, with PATH carrying its bin dir) —
-the sandbox rootfs is read-only on both backends, so a global npm install must
+the sandbox rootfs is read-only on every backend, so a global npm install must
 land in a writable mount. The Work mount is the harness's **home**
 (`HOME=/harness`, `TMPDIR`, npm cache + global prefix, `~/.claude*` state):
 `/workspace` is the project the harness works *on*; `/harness` is the
@@ -666,7 +686,7 @@ survives. The route-alias seeds follow the same pattern
 **A seeded row never changes after it is written.** `seed_recipes` is
 insert-only, so a changed builder reaches fresh installs and new
 registrations, never a stored row. So a recipe stored before `future/0214` has
-no note to its agent. Three reseed generations once flipped stock
+no agent instructions. Three reseed generations once flipped stock
 rows to the current builder (`default-recipes-vm-floor.seeded`, byzantion/8.3;
 `default-recipes-pi-enumerate.seeded`; `default-recipes-exact-github.seeded`,
 `future/0148`). They were removed on 2026-10-12 (release-readiness F3, operator
@@ -684,6 +704,24 @@ the glob is named at startup (the WARN below). For any of them, upgrade through
 2026-09-24 from the `claude-code` base (`recipe register`, including
 `--interactive`) still allows `*.github.com` until it is removed and registered
 again.
+
+### Where each agent has answered
+
+The table shows the last run of each built-in agent that a file in this
+repository records: the agent ran in a sandbox and answered from a model. The
+built-in recipes reach a model through Proxenos's own endpoint. For Claude Code
+on macOS, the file records only that the agent wrote a file; the text of pull
+request #1193 tells of such a run with a local model. There can be later runs
+that no file here records.
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Claude Code | 2026-12-29, it wrote a file ([t4/22](../prds/release-readiness/owed/t4/22-the-app-opens-every-agent-in-the-root-folder.md); the local model: #1193) | 2026-12-29, opened from the app on a computer that was itself a virtual machine, with a local model (the ledger's `rr-operator-3290`) | 2026-07-22 ([byzantion/9.10](../prds/byzantion/phase-9-writable-workspace.md)) |
+| Pi | 2026-12-29, 1.10.0 ([t4/21](../prds/release-readiness/owed/t4/21-pi-and-opencode-answer-when-opened-from-the-app.md)) | 2026-12-29 (t4/21) | no answer recorded; it was installed there in October 2026 ([T4b](../prds/release-readiness/results/T4b.jsonl)) |
+| OpenCode | 2026-12-29, 2.5.1 (t4/21) | 2026-12-29 (t4/21) | no run recorded |
+
+The text of pull request #1158 names versions for Linux: OpenCode 2.5.1 answered
+in four of four launches and Pi 1.10.0 in its one, in Firecracker micro-VMs.
 
 ## Egress host groups (release-readiness F3, `future/0093`)
 
@@ -969,8 +1007,9 @@ depends on how the tier realizes the `harness` role:
 | Linux Firecracker, Windows HCS | the recipe's harness image | persists across launches (recent writes may be lost if the host or proxd crashes) |
 | macOS AVF | a host folder (virtio-fs) | persists across launches |
 
-**The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25 — the
-recorded run below):
+**The dev-sandbox recipe** (validated live on mac-dev AVF, 2026-09-25, when it
+was registered from the Pi base — the recorded run below; from the `claude-code`
+base it has not been run live yet):
 
 - **`proxenos://broker` with `api_flavor: openai_compatible`.** The OpenAI
   flavor is the trick. A brokered recipe injects its flavor's three variables
@@ -1005,10 +1044,10 @@ recorded run below):
   kernel's 2,047-byte ceiling (1,952 on Firecracker, which appends 95; 1,917
   with a harness image, whose drive adds 35) is
   refused `bad_request` with the byte count (`future/0144`). This recipe's line
-  measured 1,364 bytes on macOS (AVF) with agent brokering on (2026-09-25,
-  without a harness image). The lines have grown since, and Firecracker's are
-  longer: there the longest one of a built-in recipe has 125 bytes to spare
-  with an image (2026-12-29).
+  measured 1,364 bytes on macOS (AVF) with agent brokering on (2026-09-25, from
+  the Pi base, without a harness image). The lines have grown since, and
+  Firecracker's are longer: there the longest one of a built-in recipe has 125
+  bytes to spare with an image (2026-12-29).
 - **Egress** (per Claude Code's network-config documentation, read
   2026-09-24; re-check when registering): required `api.anthropic.com`,
   `claude.ai`, `platform.claude.com` (OAuth token exchange and refresh;
@@ -1030,11 +1069,12 @@ recorded run below):
   Anthropic one the guest gets `ANTHROPIC_BASE_URL` and a placeholder
   `ANTHROPIC_AUTH_TOKEN`, and Claude Code talks to the broker, not to Anthropic.
   To check it, `env | grep ANTHROPIC` in the guest prints nothing. This base also
-  brings Claude Code's own note to the agent. The Pi base, which this runbook
-  named before, brings Pi's: its command fails here at every launch, because
+  brings the install command for Claude Code. The Pi base, which this runbook
+  named before, brings Pi's, which fails here at every launch, because
   Pi's setup makes the folder it writes to. Register first and edit then: a CLI
-  re-register discards the app's edits (`future/0142`), while an app save keeps
-  the recipe's id. After any CLI change, press **Refresh** in the app's Sandboxes
+  re-register discards the app's edits (`future/0142`), the flavor among them, so
+  change it again before the next launch. An app save keeps the recipe's id.
+  After any CLI change, press **Refresh** in the app's Sandboxes
   pane before editing — the pane does not reload on its own, and a save from a
   stale form is refused:
   `not_found` if the recipe was removed and registered again (it has a new id),
@@ -1231,14 +1271,14 @@ that resolves to "not yet":
   that triggered the review, so `setup_command` stays the mechanism. The second
   trigger, a config a `setup_command` genuinely can't express, has not fired.
 
-### A new agent needs a note, too
+### A new agent needs an install command, too
 
-Find the place where the agent reads standing notes, and add a command to
-`AGENT_NOTE_PRESETS` that writes a file or value of our own there. Never write
+Find the place where the agent reads standing instructions, and add a command to
+`AGENT_INSTRUCTIONS_PRESETS` that writes a file or value of our own there. Never write
 over the user's text or into the workspace. Run it for real and look at a
 recorded request: the model must get the text. The test that goes through every
 `recipe register --harness` value and every seeded recipe fails until the new
-agent has its note.
+agent has its command.
 
 ### Versions of Pi and OpenCode
 
@@ -1391,10 +1431,10 @@ planted magic word), the sandbox-attributed `route.decided` to a local oMLX pool
 AND **egress containment end-to-end**: a CONNECT to a non-allowlisted cloud host
 (`api.openai.com`) through the in-guest proxy is DENIED at the policy gate
 (`network.connection_denied/destination_not_in_policy`) — so cloud inference is
-structurally impossible, not just absent from the policy. The Linux twin
-(`live_recipe_launch_pi_broker_flagship`, `recipes_live_e2e.rs`) is the deferred
-device milestone. Another Linux run is recorded, on **2026-07-16** with vLLM
-(`live_recipe_launch_pi_broker_vllm`, the close of `vllm/M3` in
+structurally impossible, not just absent from the policy. This one test's Linux
+twin (`live_recipe_launch_pi_broker_flagship`, `recipes_live_e2e.rs`) is the
+deferred device milestone. Another Linux run is recorded, on **2026-07-16** with
+vLLM (`live_recipe_launch_pi_broker_vllm`, the close of `vllm/M3` in
 `docs/prds/byzantion/vllm-backend.md`): a real tool call, and the same cloud host
 denied. It ran in the container sandbox, which has since been removed (ADR 0039).
 
@@ -1471,7 +1511,7 @@ capable models. So OpenCode is now seeded alongside Pi
 (`default-recipes-opencode.seeded`). **Caveat:** tool-calling quality is
 model-dependent — the research's failure cases were weaker models; the
 `proxenos/default` Any alias mitigates this by routing to the operator's *best*
-available model (the most tool-capable). The Linux twin
+available model (the most tool-capable). This one test's Linux twin
 (`live_recipe_launch_opencode_broker_flagship`) is the deferred device milestone.
 
 **Operator-registration runbook:**
@@ -1962,8 +2002,8 @@ Three `recipe.*` kinds (registered audit total: **40** since v1.0/5.2 added
   capability ids and, since gortyn/3.2, the launch recipe's
   `recipe_content_hash` (field 8; the agent presence capability id is not in
   this row — it rides the spec's `AgentSocket` directive and `agent.request`'s
-  `presence_capability`). Since `future/0214` also how the note to the agent
-  ended (fields 10 and 11). Emitted only on full provision (see failure
+  `presence_capability`). Since `future/0214` also how the
+  install command for the agent instructions ended (fields 10 and 11). Emitted only on full provision (see failure
   semantics).
 
 All three are append-only (parity with `sandbox.*` / `network.*` /
@@ -2004,8 +2044,8 @@ The 4.7 live validation established:
   resolved-for-brokered at phase-7): for a plain-`http://` base URL claude
   speaks absolute-form proxying, which the CONNECT-only egress refuses (a
   bodyless 400). **The seeded brokered `claude-code` is the designed way
-  in** — its in-sandbox inference is live-proven on both backends
-  ([`endpoint.md`](endpoint.md)); this runbook's direct path stays the
+  in** — its in-sandbox inference is live-proven on all three backends
+  ("Where each agent has answered", above); this runbook's direct path stays the
   host-level / escape-hatch story.
 
 Operator steps (host-level inference, the validated v1.0 flagship path):

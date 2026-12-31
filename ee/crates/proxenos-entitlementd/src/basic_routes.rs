@@ -7,10 +7,11 @@
 //! configured.
 //!
 //! The three actions carry the root's own proof ([`crate::pop`]). Each clears,
-//! in this order: the body cap, the per-network limit, the decode, a live nonce
-//! (spent here, whatever follows), the proof for THIS route's action, then one
-//! at a time the store. So a limited caller costs nothing, and no signature is
-//! checked without a nonce that this service issued.
+//! in this order: the body cap and the body's 30 seconds ([`InTime`]), the
+//! per-network limit, the decode, a live nonce (spent here, whatever follows),
+//! the proof for THIS route's action, then one at a time the store. So a limited
+//! caller costs no work on the store, and no signature is checked without a
+//! nonce that this service issued.
 //!
 //! A voucher fetch carries no proof, as on `/v1/voucher`: the full root key is
 //! what it takes, so whoever holds that key can learn whether the mesh is
@@ -37,6 +38,7 @@ use tokio::sync::{Mutex, MutexGuard};
 use crate::basic::{BasicLimiter, NONCE_TTL_SECS};
 use crate::basic_store::BasicRegister;
 use crate::basic_totals::DailyTotals;
+use crate::in_time::InTime;
 use crate::routes::{AppState, VOUCHER_VALIDITY_SECS, client_ip, refusal, refusal_retry_after};
 use crate::signer::VoucherSigner;
 use crate::store::{RedemptionPolicy, SqliteSubscriptionRepo, StoreError};
@@ -318,7 +320,7 @@ async fn register(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    InTime(body): InTime<Result<Bytes, BytesRejection>>,
 ) -> Result<Response, Refusal> {
     let basic = configured(&state)?;
     let now = crate::routes::now_unix();
@@ -357,7 +359,7 @@ async fn renew(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    InTime(body): InTime<Result<Bytes, BytesRejection>>,
 ) -> Result<Response, Refusal> {
     let basic = configured(&state)?;
     let now = crate::routes::now_unix();
@@ -376,7 +378,7 @@ async fn delete(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    InTime(body): InTime<Result<Bytes, BytesRejection>>,
 ) -> Result<Response, Refusal> {
     let basic = configured(&state)?;
     let now = crate::routes::now_unix();
@@ -396,7 +398,7 @@ async fn voucher(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
+    InTime(body): InTime<Result<Bytes, BytesRejection>>,
 ) -> Result<Response, Refusal> {
     let basic = configured(&state)?;
     let now = crate::routes::now_unix();

@@ -22,7 +22,7 @@
 
 **[09](./09-the-desktop-app-must-name-the-way-to-subscribe-again-when-a-sale-starts.md)** the desktop app must name the way to subscribe again when a sale starts — Owed · deferred-feature · later-phase.
 
-**[10](./10-tester-builds-of-llm-root-still-sign-a-request-file-that-adds-a-machine-or-changes-a-machine-s-keys.md)** Tester builds of LLM Root still sign a request file that adds a machine or changes a machine's keys — Owed · deferred-feature · later-phase.
+**[10](./10-tester-builds-of-llm-root-still-sign-a-request-file-that-adds-a-machine-or-changes-a-machine-s-keys.md)** Tester builds of LLM Root still sign a request file that adds a machine or changes a machine's keys — Fixed · deferred-feature · later-phase. Fixed: 1c41ca172 (2026-12-30) — shipped ios/ProxenosRoot/ProxenosRoot/ContentView.swift::openFromFile; deviation the refusal follows the relay that a build offers and has no switch of its own, and a phone whose member list is missing or damaged still takes an all-new request from a file; pin ios/ProxenosRoot/ProxenosRootTests/NewMachineTests.swift::onlyABuildThatCanAddTheRelayRefuses; run 20261230-201420Z-72608-000000 MET 0/1; applies when the build can add the relay, today LLM Root Beta alone
 
 **[11](./11-llm-root-cuts-labels-outside-the-review-at-the-large-text-sizes.md)** LLM Root cuts labels outside the review at the large text sizes — Owed · defect · low · later-phase.
 

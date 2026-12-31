@@ -10,6 +10,7 @@
   import PaneLede from "../PaneLede.svelte";
   import "@xterm/xterm/css/xterm.css";
   import { attach, closeTerminal, terminalFor } from "../attach.svelte";
+  import InstructionsMark from "../InstructionsMark.svelte";
   import { ui } from "../ui.svelte";
 
   let host: HTMLDivElement | undefined = $state();
@@ -98,6 +99,9 @@
             </span>
           {/if}
         </button>
+        {#if s.status === "open"}
+          <InstructionsMark sandboxId={s.sandboxId} />
+        {/if}
         <button
           class="tab-close"
           class:danger={confirmClose === s.attachId}
@@ -138,6 +142,7 @@
   }
 
   .tab.active {
+    --instructions-mark: var(--term-fg);
     background: var(--term-bg);
     border-color: var(--term-bg);
   }

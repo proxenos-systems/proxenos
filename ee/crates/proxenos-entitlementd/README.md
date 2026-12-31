@@ -22,6 +22,9 @@ allowed edge direction (ADR 0010).
   65-byte SEC1 root key, never the bare hash; typed refusals `unknown_root` /
   `subscription_inactive` / `malformed_root_key` / `rate_limited`), with a
   per-source-IP fixed-window rate limit (the H4 tail).
+- **`in_time`** — a request's content must arrive within 30 seconds of its
+  headers. Otherwise the answer is `408 request_timeout`, and the connection is
+  closed. The service's own work, such as asking Apple, does not count.
 - **`comp`** — the on-box operator CLI semantics (`add | list | remove`),
   direct store writes, deliberately no admin HTTP endpoint.
 - **retention** — `store::retention` and the daily sweep `serve` runs, plus
@@ -251,6 +254,7 @@ A refusal's `error` is one of:
 |---|---|---|
 | `rate_limited` | 429 + `Retry-After` | over a limit below |
 | `unreadable_body` | 413 or 400 | over 1024 bytes, or the body broke off |
+| `request_timeout` | 408 | the body did not arrive within 30 seconds |
 | `malformed_request` | 400 | not the route's JSON, or a number or signature that is not hex |
 | `malformed_root_key` | 400 | not 65 bytes in hex |
 | `bad_nonce` | 401 | the number is unknown, used or older than 120 seconds |
@@ -778,9 +782,10 @@ Part A. It is written for the host of its own that the beta ring has had since
 W2 (2026-11-10). For a ring that does share a host, do not follow its A7 and
 A10 as written: A7 replaces the whole Caddyfile and A10 stops Caddy and deletes
 the host, which would take the other ring down. Add and remove only that ring's
-own site block there. On a shared host, too: copy the Caddyfile before each
-edit and run `caddy validate` before the reload; after each start, reload or
-removal check the other ring's `/healthz`; and remove only that ring's stored
+own two site blocks there; A7's first block holds for both rings and stands in
+the file once. On a shared host, too: copy the Caddyfile before each edit and
+run `caddy validate` before the reload; after each start, reload or removal
+check the other ring's `/healthz`; and remove only that ring's stored
 certificate, since the ACME account is shared. Three rules carry over to any
 later ring:
 

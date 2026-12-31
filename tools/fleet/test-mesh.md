@@ -87,6 +87,9 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
 
    Genesis can't carry grants, because a grant must name an `existing` seat.
    The first grant set comes at epoch 2 or later.
+
+   LLM Root Beta refuses this file from the build on that can add the managed
+   relay: see step 3 of the re-pair steps below.
 4. **Sign on the iPad.**
    - AirDrop the request over, then **Import**.
    - Check the review: the baseline epoch, one "Add machine" row per seat,
@@ -201,6 +204,15 @@ keys:
    for the same keys (ADR 0030). (Until 2026-10-11 this genesis was
    hand-built as in setup step 3; the house procedure is
    [`docs/prds/release-readiness/reroot-runbook.md`](../../docs/prds/release-readiness/reroot-runbook.md).)
+
+   **LLM Root Beta refuses this file** from the build on that can add the
+   managed relay, because the file adds machines. On such a build, make the new
+   mesh on the iPad: first **Add the managed relay**, then **Add a machine** for
+   each seat, with what `proxd identity` prints there. The seats keep their
+   keys. Each signing makes a new list, and the seats need the newest one:
+   step 6 then shows its epoch, not 1. The relay lets a new root's machines in
+   only with a comp grant for that root
+   ([`docs/beta/operator-runbook.md`](../../docs/beta/operator-runbook.md), A9).
 4. **Sign, share, and verify** with `verify_snapshot`.
 5. **On each seat:**
    1. stop proxd;

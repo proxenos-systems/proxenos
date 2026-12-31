@@ -114,12 +114,7 @@ extension MachineIdentity {
             throw AddMachineRefusal.inTheMesh(
                 baseline.petnames?[member.name] ?? MemberRow.identityDetail(member.name))
         }
-        // A new root has no list of relays because it has signed nothing.
-        // Any other record without one is from before relays.
-        let nothingSigned = baseline.lastSignedEpoch == 0 && baseline.members.isEmpty
-        guard let relays = baseline.relays ?? (nothingSigned ? [] : nil) else {
-            throw AddMachineRefusal.noRelayList
-        }
+        guard let relays = baseline.relaysToKeep else { throw AddMachineRefusal.noRelayList }
         return (baseline, relays)
     }
 }

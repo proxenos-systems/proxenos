@@ -43,8 +43,7 @@ the row states. `owed/release-readiness/t13/44` is a set of questions not yet me
 Most rows are a party the mesh trusts or once trusted keeping reach.
 `owed/release-readiness/t9/100` needs only a completed handshake; `future/0190` and
 `owed/release-readiness/t8/15` need only admission to the relay and a known endpoint id;
-`future/0056` is a set of gaps in the ceremony tooling, and `owed/release-readiness/t9/35` is one
-more.
+`future/0056` is a set of gaps in the ceremony tooling.
 
 | Item | What | Why accepted | Ruling |
 |---|---|---|---|
@@ -61,7 +60,6 @@ more.
 | `owed/release-readiness/t13/172` | After a person removes a machine on the phone because its keys may have leaked, the other machines of a mesh with no relay, and no coordinator other than that machine, keep trusting the old keys until the new member list is put on one of them and the others have taken it from there; one that cannot be reached, or runs an older version, keeps trusting them | The user guide states the limit and gives the by-hand step. | rr-src2-delta-picks-1 |
 | `owed/release-readiness/t13/216` | After a switch to a new mesh root that is rolled back, a machine that was removed shortly before can be accepted by a seat until that seat fetches the newer member list | Only a seat whose member list file was behind when the switch was prepared. The runbook gives the step that puts the newer list back by hand. | rr-posture-rows-17 |
 | `owed/release-readiness/t8/19` | Seats and relays still use relay protocol v2, under which a hostile relay could pass a seat's relay sign-in on to another relay | Once a seat holds its mesh's signed member list it dials only the relays that list authorizes, so the hostile relay would have to be one of those. Requiring v3 would lock out older seats and relays. | rr-src2-delta-picks-1 |
-| `owed/release-readiness/t9/35` | The request composer does not refuse a member that the installed member list shows as revoked when it is given as an existing one | No installed member list carries a revocation list today, and the runbook has a stop line. Due before the first revocation ceremony run from the phone. | rr-src2-delta-picks-1 |
 | Coordinator roles part 1, the part not yet built (`docs/prds/coordinator-roles/README.md`, no tracker id) | A machine whose capability key was removed still passes its own local grant checks | It reaches only that machine: every seat that has the new member list refuses its connections. The rest of the work is due before any outside tester gets a build (PRD DIST-18). | rr-src2-delta-picks-1 |
 
 ### Faults, races and closed sessions
@@ -120,8 +118,7 @@ missing reason. `owed/release-readiness/t13/183` needs no fault either, and
 | `owed/release-readiness/t9/155` | The CI jobs that build the attested proxd bundles, and the jobs that feed them, restore caches, so a poisoned cache entry could end up in an attested bundle, which `selfhost update --from latest` installs on a seat | Planting an entry takes code that already ran in a job on `main`, and these bundles are not the release files. | rr-ci-bundle-caches-1 |
 | `future/0336` | Whoever can serve the update manifest can withhold updates, and the app says something only when its own version is more than 90 days old | They cannot make the app install anything that the release key did not sign. A signed expiry would show it sooner, but needs a second key that is kept outside GitHub. | rr-operator-3286 |
 | `owed/release-readiness/t9/176` | The daily advisory check does not read the lockfile of `spikes/iroh-mesh`, from which the tools of the mesh ceremonies are built, so an advisory against a crate that only it holds can go unseen | The tools are not shipped. A one-off check on 2026-12-23 found 13 vulnerability findings in that lockfile; which of them the tools can reach was not checked. The phone shows what it signs, and the coordinator checks the signature of a published snapshot. | rr-posture-rows-15 |
-| `owed/release-readiness/t9/180` | The daily advisory check does not report an advisory until the RustSec database has given it a number | In the year to 2026-12-27 that took more than a day for 26 of 804 advisories, and 75 hours at most. | rr-posture-t9-180-1 |
-| `owed/release-readiness/t9/181` | The release workflow does not check the lockfiles for advisories, so a release could ship a crate or package with an advisory that came after the last daily check | The first release waits for this check. | rr-279-answer-1 |
+| `owed/release-readiness/t9/180` | The daily advisory check does not report an advisory until the RustSec database has given it a number | In the year to 2026-12-27 that took more than a day for 26 of 804 advisories, and 75 hours at most. Such advisories are checked by hand before each release. | rr-posture-t9-180-1 |
 
 ### Stated limits of the design and the approval screen
 
@@ -161,12 +158,6 @@ Most rows are limits the design states. Several have a change planned or propose
 | `future/0305` | The approval PIN can land in a stored crash core of a prompt program outside the helper's hardening | Ruled not a blocker of the source gate; it stays as filed. | rr-go-public-picks-2 |
 | `owed/release-readiness/t9/94` | An unexplained red in the PR review's permission probe on Linux is a possible gap in its deny posture; a call that read past a deny could carry the CI job's own tokens | Ruled not a blocker of the source gate; it stays as filed. Repository CI, not the product. | rr-go-public-picks-2 |
 | `future/0325` | A relay voucher issuer key that may have leaked timing information still signs | A gate on the first release, not on the source gate: no release ships until the key is replaced. | rr-go-public-picks-1 |
-
-### Dependency advisories
-
-| Item | What | Why accepted | Ruling |
-|---|---|---|---|
-| RUSTSEC-2026-0620 (`curve25519-dalek`; `owed/release-readiness/t9/142`) | Wrong results from curve arithmetic on one processor-specific backend | Our programs hold two versions, 4.1.4 and 5.1.0, and both have the fix. For 4.1.4 we know it from reading its source: the advisory names only 5.1.0 and later, so our check still lists 4.1.4. That backend also compiles in 4.x only under a nightly compiler, and Proxenos ships on pinned stable. A CI check refuses the affected 5.x releases in the main and the `ee/` lockfiles. | rr-advisories-dispositions-1, rr-posture-rows-17 |
 
 ### Named by the follow-ups list
 

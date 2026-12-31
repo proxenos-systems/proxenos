@@ -51,6 +51,7 @@ use std::sync::Arc;
 use crate::appstore::jws::verify_apple_jws;
 use crate::appstore::liveness::{LivenessCheck, NotLive, confirm_live};
 use crate::appstore::model::TransactionPayload;
+use crate::in_time::InTime;
 use crate::routes::{
     AppState, AppStoreConfig, RETRY_AFTER_MAX_SECS, client_ip, is_over, refusal,
     refusal_retry_after,
@@ -331,7 +332,7 @@ pub async fn subscribe(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(request): Json<SubscribeRequest>,
+    InTime(Json(request)): InTime<Json<SubscribeRequest>>,
 ) -> Response {
     let now = crate::routes::now_unix();
     let ip = client_ip(&state, peer, &headers);

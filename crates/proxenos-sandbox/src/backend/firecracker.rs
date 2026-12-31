@@ -1854,9 +1854,9 @@ impl FirecrackerBackend {
     ///   `classify_exit` and emits `super::supervisor_terminal_event`'s
     ///   event, an earlier destroy's own where the gate's rule names it).
     ///   Destroy returns while the supervisor may still be in its
-    ///   ungated reap/cgroup removal, so a `get_sandbox` can read an
-    ///   ACTIVE row for a sub-100 ms window, or up to 5 s longer when an
-    ///   accept loop does not end; it converges without operator action.
+    ///   ungated reap, so a `get_sandbox` can read an ACTIVE row for a
+    ///   sub-100 ms window, or up to 5 s longer when an accept loop does
+    ///   not end; it converges without operator action.
     /// - otherwise ⇒ `destroy_signalled` if the signal was sent, then
     ///   the pidfd's readability within `DESTROY_KILL_BOUND` (it fires
     ///   on exit, so a zombie made by this signal counts: the supervisor
@@ -3195,7 +3195,7 @@ mod tests {
         let dir = tmp.path().join("vm");
         std::fs::create_dir(&dir).unwrap();
         let gate = Arc::new(ExitGate::default());
-        let supervisor = super::super::fc_supervisor_task::spawn_with_backoff(
+        let supervisor = super::super::fc_supervisor_task::spawn_with(
             super::super::fc_supervisor_task::Context {
                 sandbox_id,
                 child,
@@ -3220,6 +3220,7 @@ mod tests {
                 harness_image_flush_ids: None,
             },
             crate::test_support::row_retry,
+            removal_in_its_folder,
         );
         let mut accept = super::super::AcceptTasks::new();
         accept.spawn(std::future::pending());
@@ -3249,6 +3250,87 @@ mod tests {
             dir,
             pidfd: weak_pidfd,
         }
+    }
+
+    /// Stands in for the removal of a VMM's cgroup, which asks the user's
+    /// systemd: waits while the folder of the count holds a file `hold`, then
+    /// adds a line to `removed` there. When a test ends early, its folder goes,
+    /// and `hold` with it, so nothing waits on.
+    fn removal_in_its_folder(cgroup: super::super::fc_cgroup::VmmCgroup) {
+        use std::io::Write as _;
+        let folder = cgroup.evidence_path;
+        while folder.join("hold").exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let removed = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(folder.join("removed"));
+        if let Ok(mut removed) = removed {
+            let _ = writeln!(removed, "removed");
+        }
+    }
+
+    /// Wait until [`removal_in_its_folder`] has run, and say how often it has.
+    async fn removals_in(folder: &Path) -> usize {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match std::fs::read_to_string(folder.join("removed")) {
+                    Ok(text) if text.ends_with('\n') => break text.lines().count(),
+                    _ => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        })
+        .await
+        .expect("the supervisor removes the cgroup")
+    }
+
+    /// A removal of the VMM's cgroup that hangs, as with a systemd that does not
+    /// answer, holds up nothing of the close: the policy goes, and with it the
+    /// sandbox's connections, and so do the entry and the row. The removal still
+    /// runs, once.
+    ///
+    /// Discrimination: with the removal before the close, the supervisor's
+    /// terminal event does not come while the removal hangs, and the wait for
+    /// it runs out.
+    #[tokio::test]
+    async fn a_cgroup_removal_that_hangs_does_not_hold_up_the_close() {
+        let slice = tempfile::TempDir::new().unwrap();
+        std::fs::write(slice.path().join("memory.events"), "oom_kill 0\n").unwrap();
+        std::fs::write(slice.path().join("hold"), "").unwrap();
+        let cgroup = super::super::fc_cgroup::tests::placed_at(slice.path().to_path_buf());
+        let fixture = destroy_fixture_in(true, Some(cgroup), Duration::from_secs(60), None).await;
+        fixture.wire().await;
+
+        fixture.sigkill_and_await_the_supervisor().await;
+        assert_eq!(fixture.wired().await, (false, false), "both released");
+        assert!(fixture.backend.active_vms.read().await.is_empty());
+        assert!(fixture.reason().await.is_some(), "the row is closed");
+
+        std::fs::remove_file(slice.path().join("hold")).unwrap();
+        assert_eq!(removals_in(slice.path()).await, 1);
+    }
+
+    /// The supervisor removes the VMM's cgroup also when a destroy has closed
+    /// the sandbox: nobody else does.
+    ///
+    /// Discrimination: with the removal at the end of the supervisor's own
+    /// close, a destroyed VM's cgroup stays.
+    #[tokio::test]
+    async fn a_destroyed_vms_cgroup_is_removed_by_the_supervisor() {
+        let slice = tempfile::TempDir::new().unwrap();
+        std::fs::write(slice.path().join("memory.events"), "oom_kill 0\n").unwrap();
+        let cgroup = super::super::fc_cgroup::tests::placed_at(slice.path().to_path_buf());
+        let mut fixture =
+            destroy_fixture_in(false, Some(cgroup), Duration::from_secs(60), None).await;
+        let pass = fixture.pass.take().unwrap();
+        fixture
+            .backend
+            .destroy(pass, fixture.id, "test".into())
+            .await
+            .unwrap();
+        assert!(fixture.gate.destroy_owns_cleanup.load(Ordering::Acquire));
+        assert_eq!(removals_in(slice.path()).await, 1);
     }
 
     /// The supervisor reads the count of out-of-memory kills before it waits for

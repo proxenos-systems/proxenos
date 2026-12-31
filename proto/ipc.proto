@@ -1327,19 +1327,19 @@ message ListRecipesRequest {
 }
 message ListRecipesResponse {
   repeated proxenos.recipes.v1.HarnessRecipeProto recipes = 1;
-  // future/0214: what this proxd puts in a note to the agent by default, so a
+  // future/0214: what this proxd ships as agent instructions by default, so a
   // client shows the text that a launch will use and not one of its own. A
   // proxd from before the field sends none.
-  AgentNoteDefaultsProto agent_note_defaults = 2;
+  AgentInstructionsDefaultsProto agent_instructions_defaults = 2;
 }
 
-message AgentNoteDefaultsProto {
+message AgentInstructionsDefaultsProto {
   string text = 1;
-  repeated AgentNotePresetProto presets = 2;
+  repeated AgentInstructionsPresetProto presets = 2;
 }
 
-// A note command that proxd ships, word for word as a recipe stores it.
-message AgentNotePresetProto {
+// An install command that proxd ships, word for word as a recipe stores it.
+message AgentInstructionsPresetProto {
   string agent = 1;                      // the agent's name, for a person to read
   string command = 2;
 }
@@ -1383,12 +1383,13 @@ message LaunchRecipeResponse {
   // prost-encoded proxenos.sandbox.v1.ExecutionReportProto for the setup
   // command; empty when the recipe declares no setup step.
   bytes setup_report_payload = 8;
-  // future/0214: how the recipe's note to the agent ended; absent when the
-  // recipe has none. A failed note is no failed launch.
-  AgentNoteReportProto agent_note_report = 9;
+  // future/0214: how the install command for the agent instructions ended; absent
+  // when the recipe has none or has them switched off. A failed one is no failed
+  // launch.
+  AgentInstructionsReportProto agent_instructions_report = 9;
 }
 
-message AgentNoteReportProto {
+message AgentInstructionsReportProto {
   // `recipe.launched`'s word and exit code (audit_events.proto).
   string result = 1;
   optional int32 exit_code = 2;

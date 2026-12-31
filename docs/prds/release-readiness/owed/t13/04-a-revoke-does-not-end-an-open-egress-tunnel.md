@@ -48,6 +48,8 @@ Nearby mechanisms that do cover their case, for contrast:
 
 - The tunnel ends when either side closes it, when the sandbox is destroyed
   or reaches its `wall_time`, or when the daemon stops.
+  *Later (2026-12-30): the sandbox's end itself now ends a tunnel, at the latest 5 s
+  after proxd has seen that end.*
 - Only connections admitted while the capability was live: nothing new is
   admitted after the revoke, and the open tunnel keeps its admitted host and
   port.

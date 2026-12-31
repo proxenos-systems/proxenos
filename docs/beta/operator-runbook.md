@@ -235,16 +235,34 @@ lasts.
 
 ### A7. The Caddy vhost
 
-Replace the package's default `/etc/caddy/Caddyfile` with this block. It is
-the only site on this host.
+Replace the package's default `/etc/caddy/Caddyfile` with these three blocks.
+It is the only site on this host.
 
 ```
+{
+        servers {
+                protocols h1
+                timeouts {
+                        read_header 20s
+                        read_body 90s
+                        idle 60s
+                }
+        }
+}
+
+http://entitlement.beta.proxenos.systems {
+        redir https://{host}{uri} permanent
+}
+
 entitlement.beta.proxenos.systems {
         reverse_proxy 127.0.0.1:8651 {
                 header_up X-Forwarded-For {remote_host}
         }
 }
 ```
+
+The first and second block limit how long a caller's connection may wait;
+`compose.yaml` says why.
 
 ```
 ! ssh root@<beta entitlement host> 'cp -a /etc/caddy/Caddyfile /root/Caddyfile.pre-beta'
@@ -474,6 +492,18 @@ R4's runbook lays it out:
 
    This step is for our own test mesh. For a tester's mesh, agora-beta gets no
    key of either kind here: see Part E.
+
+   **With LLM Root Beta on the iPad, the app takes the place of steps 2 and 3.**
+   From the build on that can add the managed relay, it refuses this request,
+   because the request adds a member. Tap **Add the managed relay** on the iPad and
+   sign: that adds the relay and agora-beta, which then holds no capability key.
+   Verify that list as step 3 says. After that, **Add a machine** adds each further
+   machine, and the count grows by one each time. The app has agora-beta's endpoint
+   id built in and no key is made here: use this way only for a relay that already
+   has the `transport.key` of that id, and leave out B4's first line. It does not
+   work in a mesh whose list already names agora-beta with a capability key, as
+   steps 2 and 3 make it: the phone says that the request repeats another member's
+   endpoint_id, and signs nothing. Make a new root for such a mesh first.
 3. **Sign on the iPad.** The review shows one "Add machine" row
    (agora-beta), the relay set changing from empty to `usw1-1`, and the grant
    plane untouched. The relay's row also says "If you only expected a
@@ -549,14 +579,15 @@ production binds the primary IPv4 (B0b) and agora-beta the second one.
 comes from this key. The member list of each tester's mesh names that id, and so
 do the settings of each machine. With another key, no machine reaches the
 coordinator until its mesh has a new member list and the machine has new
-settings. So the new host gets the key of the old one. The two relays must never
-run at the same time with it. Keep this order: stop and disable the relay on the
-old host, copy the key, and start the relay on the new host. Only when B6 shows
-agora-beta's endpoint id as the new relay's `coordinator_id`, delete the key on
-the old host and any copy made on the way. If the old host is lost, the key is
-lost too, since B6 deletes the other copies. The relay then needs a new key,
-each mesh a new member list, and each machine new settings. This page has no
-commands for these steps yet.
+settings. LLM Root Beta has the id built in too: with another key, it also needs
+a new build. So the new host gets the key of the old one. The two relays must
+never run at the same time with it. Keep this order: stop and disable the relay
+on the old host, copy the key, and start the relay on the new host. Only when B6
+shows agora-beta's endpoint id as the new relay's `coordinator_id`, delete the
+key on the old host and any copy made on the way. If the old host is lost, the
+key is lost too, since B6 deletes the other copies. The relay then needs a new
+key, LLM Root Beta a new build, each mesh a new member list, and each machine new
+settings. This page has no commands for these steps yet.
 
 ### B5. Retention, before the first start
 
@@ -775,86 +806,53 @@ notice's journal row to fsn1's retention before sending it.
 
 ## Part E — a tester's first mesh (the session with the tester)
 
-A tester's mesh is new. It has no member list yet, so `mesh-root` has nothing
-to compose from, and no download holds a tool that can. Its first request is
-written by hand from public values, on the tester's own machine, from
-[`first-request.example.json`](first-request.example.json).
+A tester's mesh is new. The tester makes it on the phone, in LLM Root Beta: the
+root, then the managed relay, then each machine. No request file is needed, and
+LLM Root Beta refuses one that adds a machine or a coordinator.
 
 In a tester's mesh agora-beta is a member with **no capability key**, from the
 first member list on. No key is made for it anywhere: never give it `--mint`
 or `--adopt`. B3's `--mint` is for our own test mesh only.
 
-The first tester's session is the first time that this request is signed on a
+The first tester's session is the first time that a tester's list is made on a
 real phone. If the phone or the relay refuses it, the session ends there: do
 step 7, and remove the comp grant (A9) if it was added. If `proxd join` has
 been run on a machine by then, undo the joins first (after step 6).
 
 **Before the session.** The tester's proxd and desktop app come from a build
 that holds coordinator roles part 1 whole (DIST-18) and whose `proxd join`
-knows the beta relays (step 6 needs the entitlement lines that it prints), and
-every other line of the list "Before outside distribution" in
+knows the managed beta relays (step 5 needs it), and every other line of the
+list "Before outside distribution" in
 `docs/prds/release-readiness/README.md` holds for what the tester gets,
-except what only this session can show (owed t13/85, point 4). Send the tester
-`first-request.example.json`, `seat-config.toml` and the relay's three
-values: the name `usw1-1`, the address
-`https://usw1-1.relay.beta.proxenos.systems` and the region `us-west`. Do not
-restart agora-beta from an hour before the session until its end, and hold no
-other session in that time: step 6 could not tell whether the relay has taken
-the tester's list. Just before the tester signs (step 4), look when it last
+except what only this session can show (owed t13/85, point 4). The phone app
+must have "Add the managed relay". Do not restart agora-beta from an hour
+before the session until its end, and hold no other session in that time:
+step 6 could not tell whether the relay has taken the tester's list. Just
+before the tester signs the first machine (step 4), look when agora-beta last
 started, with step 6's `systemctl show`. If that is less than half an hour
-ago, wait until it is more. Build the two tools that step 5 runs:
+ago, wait until it is more.
+Build the two tools that step 3 runs:
 
 ```
 ! cd ~/workspace/proxenos/spikes/iroh-mesh && cargo build --examples
 ```
 
-1. **The root.** The tester creates the root in LLM Root Beta, in a build
-   that has the shorter no-key line (owed t13/85, point 3). The phone writes
-   the root's public key, `root-pub.sec1`, only when it signs, so the comp
-   grant (A9) waits for step 5.
-
-**Where `proxd` is.** On a Mac it is inside the app:
-`/Applications/Proxenos.app/Contents/MacOS/proxd`. On Linux the app keeps a
-copy at `~/.local/share/proxenos/bin/proxd` once "Start the daemon at login"
-has been on in its Settings, and the copy stays when the switch is off. On
-both, the tester turns that switch on once first (it also writes the first
-`config.toml`), and types the full path wherever a step says `proxd`.
-`proxd identity` and `proxd join` need the daemon stopped: turn the switch
-off before step 2, and on again at the end of step 6.
-
-2. **Each machine's identity.** On each machine the tester runs
-   `proxd identity` ([`adding-a-machine.md`](../user/adding-a-machine.md),
-   step 1). It makes that machine's keys there and prints one line that holds
-   their public halves.
-3. **The request.** The tester copies the example and changes four things:
-   - `ceremony_id`: a new value;
-   - `new`: one entry for each machine, with the `endpoint_id` and the
-     `capability_pubkey` of its identity line, and a name;
-   - the entry named `relay-coordinator`: its `endpoint_id` is agora-beta's,
-     as the tester notice gives it. It has no `capability_pubkey` line. Do
-     not add one;
-   - `relays`: the beta relay, with the three values you sent.
-4. **Sign.** The tester puts the request file on the phone and imports it
-   with the app's file picker (it takes a `.json` file), then checks four
-   things before signing:
-   - the "Add machine" rows are the tester's machines plus one;
-   - each machine's row shows the first 16 characters of the `endpoint_id`
-     and of the `capability_pubkey` that machine printed;
-   - the remaining row reads "No capability key" and shows the first 16
-     characters of agora-beta's endpoint id;
+1. **The root.** The tester creates the root in LLM Root Beta. The phone writes
+   the root's public key, `root-pub.sec1`, only when it signs, so the comp grant
+   (A9) waits for step 3.
+2. **The relay.** The tester taps **Add the managed relay**, reads the page,
+   taps **Review and sign** and checks two rows before signing:
    - the relay's row reads `usw1-1 · Relay authorized` and
-     `https://usw1-1.relay.beta.proxenos.systems  (us-west)`.
+     `https://usw1-1.relay.beta.proxenos.systems  (us-west)`;
+   - "Add the relay's coordinator" shows agora-beta's whole endpoint id, in
+     groups of four, and "No capability key".
 
-   If one of them is not so, the tester closes without signing, corrects the
-   request and imports it again: nothing is saved before signing. The relay's
-   row says "If you only expected a renewal, check with the sender first.",
-   and "Close without signing" is highlighted: both are expected here, since
-   this request adds a relay.
-5. **Your two checks and the grant, before any machine joins.** The tester
-   sends you the two files the phone shares, `root-pub.sec1` and
-   `snapshot-1.bin` (the member list). A number above 1 means that the phone
-   had already recorded an earlier list: stop. The files hold public values
-   only, and the relay gets the same list from the tester's machines.
+   If one of them is not so, the tester closes without signing: that build has
+   other values than this runbook, and the session ends there.
+3. **Your two checks and the grant, before any machine joins.** The tester sends
+   you the two files the phone shares for this list, `root-pub.sec1` and
+   `snapshot-1.bin`. A number above 1 means that the phone had already recorded
+   an earlier list: stop. The files hold public values only.
 
    First the root. The tester taps "Show root key QR + fingerprint" on the
    phone and reads you the Fingerprint (four groups of four). It must equal
@@ -870,32 +868,38 @@ off before step 2, and on again at the end of step 6.
    ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/verify_snapshot <full path of snapshot-1.bin> <full path of root-pub.sec1> && target/debug/examples/dump_members <full path of snapshot-1.bin> | jq '.members[] | select(.endpoint_id == "7b430383ad6895d193f66ac4db41475e51c36ddd946819f8a93cc1f44b34823b") | .capability_pubkey'
    ```
 
-   Expect `"verified": true`, a `member_count` of the tester's machines plus
-   one, and as the last line `""` (an empty string). A "No such file" error
-   is a wrong path: fix the command and run it again. Anything else, or no
-   last line: stop. No machine joins with this member list, no grant is
-   added, and the session ends there (step 7). The phone has saved the list,
-   and the way on from that is not written yet.
+   Expect `"verified": true`, a `member_count` of 1, and as the last line `""`
+   (an empty string). A "No such file" error is a wrong path: fix the command
+   and run it again. Anything else, or no last line: stop. No grant is added,
+   and the session ends there (step 7).
 
    If both checks pass, add the comp grant (A9, on the beta entitlement host)
    for that `root-pub.sec1`.
-6. **Join.** On each machine the tester runs
-   `proxd join root-pub.sec1 snapshot-1.bin` with the phone's two files. It
-   asks for 16 characters: the tester types the Fingerprint from "Show root
-   key QR + fingerprint", not the "Public key" line of the phone's first
-   screen. With these two files `proxd join` writes no settings file, and
-   says so. Add the `[mesh]` line and the `[mesh.entitlement]` lines that it
-   prints to the machine's `config.toml`. Leave out the coordinator lines that
-   it prints: their values are not filled in. In their place, add the
-   `[[mesh.coordinators]]` lines of [`seat-config.toml`](seat-config.toml),
-   with agora-beta's endpoint id in place of the zeros.
-   Then turn the switch on again. The join code it shows at the end is not
-   needed: the phone asks for one only when the machine was added on the
-   phone. Then the tester opens the app's Fleet pane: under
-   Coordinator, the row that begins with the first 8 characters of
-   agora-beta's endpoint id must show Connected "yes". That says only that
-   the machine has reached the coordinator, not that the relay has taken the
-   member list. So look on the relay too, for the first machine that joins:
+
+**Where `proxd` is.** On a Mac it is inside the app:
+`/Applications/Proxenos.app/Contents/MacOS/proxd`. On Linux the app keeps a
+copy at `~/.local/share/proxenos/bin/proxd` once "Start the daemon at login"
+has been on in its Settings, and the copy stays when the switch is off. On
+both, the tester turns that switch on once first (it also writes the first
+`config.toml`), and types the full path wherever a step says `proxd`.
+`proxd identity` and `proxd join` need the daemon stopped: turn the switch
+off before step 4, and on again at the end of step 5.
+
+4. **Add the first machine.** On the machine the tester runs `proxd identity`
+   ([`adding-a-machine.md`](../user/adding-a-machine.md), step 1) and brings the
+   line or the file to the phone. There the tester taps **Add a machine**, enters
+   the eight words that the machine shows, and signs. This makes list 2.
+5. **Join.** The phone gives one file for the machine. Its name starts with
+   `mesh-join-2-`. On the machine the tester runs `proxd join` with that
+   file and types the 16 characters that the phone shows. `proxd join` must say
+   that this mesh's settings are in `join.toml`. If it prints lines for
+   `config.toml` instead, stop: the settings did not fit. Then the tester turns
+   the switch on again and enters the join code on the phone.
+6. **Check that the relay has the list.** The tester opens the app's Fleet pane:
+   under Coordinator, the row that begins with the first 8 characters of
+   agora-beta's endpoint id must show Connected "yes". That says only that the
+   machine has reached the coordinator, not that the relay has taken the member
+   list. So look on the relay too:
 
    ```
    ! ssh root@<beta relay IP> 'systemctl show proxenos-agora-beta -p ActiveEnterTimestamp; journalctl -u proxenos-agora-beta --since "-60 min" --no-pager -o cat | grep snapshot_installed'
@@ -906,13 +910,13 @@ off before step 2, and on again at the end of step 6.
    a longer time in place of `-60 min`. For all of it, three things must hold:
 
    - the relay's last start (the first line printed) is before it;
-   - exactly one line has `source=publish epoch=1` and `members=` the tester's
-     machines plus one, and its time (UTC, at the start of the line) is after
-     the tester first turned the switch on with this list;
+   - exactly one line has `source=publish epoch=2` and `members=2`, and its time
+     (UTC, at the start of the line) is after the tester first turned the switch
+     on with this list;
    - you have held no other session in it.
 
    The line names no machine and no mesh, and another mesh that is still on
-   its first list gives the same one when it hands that list in, also again
+   its second list gives the same one when it hands that list in, also again
    after a relay restart. The three together make that unlikely; they do not
    rule it out. The relay writes the line once for a list: if the switch goes
    off and on again, or a machine joins again with the same list, no new line
@@ -923,17 +927,22 @@ off before step 2, and on again at the end of step 6.
    "yes", the session ends there: undo the joins (below), then step 7, and
    remove the comp grant (A9).
 
+   Then the tester repeats steps 4 and 5 for each further machine. Each one
+   makes a new list, with a number one higher. The other machines get it through
+   the coordinator.
+
 **Undoing the joins.** If the session ends after `proxd join` has been run on
 any machine, whatever the reason (a join that stopped part-way, a daemon that
-does not start with the new lines, a machine that does not reach the
+does not start, a machine that does not reach the
 coordinator, a relay that refuses), the tester does this on each machine on
 which it was run, before step 7:
 
-- turns the "Start the daemon at login" switch off, as before step 2;
+- turns the "Start the daemon at login" switch off, as before step 4;
 - takes the whole `[mesh]` table out of `config.toml`, with everything under
   it: the `[mesh]` line, a relay choice made in the app's
   Fleet pane, and the `[mesh.entitlement]` and `[[mesh.coordinators]]`
-  tables. Where nothing was added yet, there is nothing to take out. This
+  tables. A join with the join file adds nothing there, so mostly there is
+  nothing to take out. This
   comes first because `proxd leave` reads `config.toml` and stops at a
   mistyped line;
 - runs `proxd leave` with the full path, on a Mac
@@ -962,8 +971,7 @@ days); the hash and the number of the mesh's newest list stay at most until
 the relay restarts. On the phone: the list it signed, and the way on from
 that is not written yet.
 
-7. **Clean up.** The tester deletes the request file, on the computer and on
-   the phone, and the copies of the two files given to `proxd join` (proxd
+7. **Clean up.** The tester deletes the copies of the join file (proxd
    installed its own). Delete your copies of `root-pub.sec1` and
-   `snapshot-1.bin`. Keep no copy of what step 5 printed. Do this step also
+   `snapshot-1.bin`. Keep no copy of what step 3 printed. Do this step also
    when the session ends early.

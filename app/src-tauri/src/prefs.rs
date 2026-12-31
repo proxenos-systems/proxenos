@@ -5,7 +5,7 @@
 //! Tauri app-data dir, per OS account, holding three conveniences — the
 //! Fleet pane's operator labels (0065, `device_uuid → label`), its
 //! words/UUID toggle (D7), and the Sandboxes pane's remembered workspace
-//! folder per recipe name (0141 A+).
+//! folder per recipe id (0141 A+).
 //!
 //! Disposable by design: none of it is a recipe field, a `config.toml` key,
 //! a wire value or part of the ceremony compose preview, and losing it never

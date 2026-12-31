@@ -1,11 +1,14 @@
 # owed/release-readiness/t9/180 — The daily advisory check does not report an advisory that has no number yet
 
-> **Status:** Owed
+> **Status:** Accepted
 > **Kind:** hardening
 > **Severity:** low
 > **Owed-because:** cost
-> **Blocking:** None by itself. The step before a release is `t9/181`, Gate RELEASE.
+> **Blocking:** None.
 > **Filed:** 2026-12-27 — the local review of `t9/175`
+> **Accepted:** `docs/security-posture.md`, the row for this item — the operator's decision, 2026-12-30
+> (rr-operator-3651): the daily check stays as it is, and before each release such advisories are checked by
+> hand (`docs/build/release.md` §1)
 
 ## The gap
 
@@ -27,7 +30,7 @@ cleared it.
   - `zbus` 4.4.0 (RUSTSEC-2026-0724) stands in the root lock as an optional dependency of `keyring` that we do not turn on.
     It is not built, and the root check passes with that advisory in the database (shown with a2b2d223).
   - `p9`, our vendored copy: `future/0172`. The lock of `spikes/iroh-mesh`: `t9/176`.
-- The release workflow checks no advisories at all: `t9/181`.
+- The release workflow's own check (`t9/181`) leaves such an entry out too. The step by hand is there for it.
 
 ## Candidate fix
 

@@ -55,7 +55,7 @@
 //!
 //! | code | meaning |
 //! |---|---|
-//! | 0 | `CLOSE_SHUTDOWN` — daemon shutdown |
+//! | 0 | `CLOSE_SHUTDOWN` — daemon shutdown; also a hosted relay's coordinator, on a session that makes room for a newer one |
 //! | 1 | `CLOSE_ADMISSION_REJECT` — the admission hook's reject (emitted in proxenos-ipc) |
 //! | 2 | `CLOSE_REVOKED` — epoch sweep teardown |
 //! | 3 | `CLOSE_KEEPALIVE_TIMEOUT` — presence verdict |
@@ -325,7 +325,8 @@ pub const INFERENCE_SERVICE: &str = "inference";
 #[cfg(feature = "mesh")]
 pub const COORD_SERVICE: &str = "coord";
 
-/// Application close code: daemon shutdown.
+/// Application close code: daemon shutdown. A hosted relay's coordinator also ends
+/// a session with it that makes room for a newer one.
 #[cfg(feature = "mesh")]
 pub const CLOSE_SHUTDOWN: u32 = 0;
 /// Application close code: admission reject. Emitted by proxenos-ipc's

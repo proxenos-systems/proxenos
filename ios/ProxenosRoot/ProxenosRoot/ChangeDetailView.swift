@@ -100,14 +100,21 @@ struct ChangeDetail: Equatable {
         switch change {
         case .newMember(let row):
             let prior = row.continuityOfUUID.map { model.distinctName($0) }
-            action = NewMemberSummary.heading(reenrollmentOf: prior, readdOf: row.readd.map { model.displayName($0) })
+            let isCoordinator = model.isRelayCoordinator(row)
+            action = NewMemberSummary.heading(
+                reenrollmentOf: prior, readdOf: row.readd.map { model.displayName($0) },
+                isRelayCoordinator: isCoordinator)
             if row.index < model.allocatedNewUUIDs.count {
                 facts += Self.identity(model.allocatedNewUUIDs[row.index])
             }
             facts += Self.keys(endpoint: row.endpointIDHex, capability: row.capabilityPubkeyHex)
-            explanations.append(
-                prior.map { "Re-enrollment of \($0) — same keys, fresh identity" }
-                    ?? NewMemberCopy.newMachineHeading(row, gap: gap))
+            if isCoordinator {
+                explanations += [RelayCopy.coordinatorMeans, RelayCopy.coordinatorIsKnown]
+            } else {
+                explanations.append(
+                    prior.map { "Re-enrollment of \($0) — same keys, fresh identity" }
+                        ?? NewMemberCopy.newMachineHeading(row, gap: gap))
+            }
             explanations += row.endpointHolders.map {
                 NewMemberCopy.holderLine(
                     model.displayName($0, withID: true), $0, in: .endpoint,
@@ -136,8 +143,11 @@ struct ChangeDetail: Equatable {
                     "Proposed name “\(bearer.petname)” is already borne by "
                         + (bearer.isTombstone ? "RETIRED member " : "current member ")
                         + MemberRow.identityDetail(bearer.uuid)
-                        + " — legitimate if intended (e.g. odin-old beside odin); "
-                        + "edit the name in the review otherwise.")
+                        // The review has no field for the coordinator's name.
+                        + (isCoordinator
+                            ? "."
+                            : " — legitimate if intended (e.g. odin-old beside odin); "
+                                + "edit the name in the review otherwise."))
             }
         case .removedMember(let member):
             action = ApprovalShortCopy.action(

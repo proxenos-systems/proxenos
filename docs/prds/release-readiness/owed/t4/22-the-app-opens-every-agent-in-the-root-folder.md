@@ -28,9 +28,9 @@ start, 2.1.358 asks "Trust this folder?" with "No, exit" preselected, so a new u
 - The question is the same in `/workspace`, empty or with files: "No, exit" stays preselected (2.1.358 in a macOS
   sandbox, 2026-12-29). The fix does not change it.
 - An agent now also reads the settings that a project keeps in its folder.
-- Run on macOS only: the app's tests, a shell in a sandbox that writes into the chosen folder when it starts in the
-  recorded one, and on 2026-12-29 the built app: Pi and Claude Code, opened from it, started in `/workspace` and wrote a
-  file there.
+- The app's tests ran on macOS and, in CI, on Linux. With this fix, recorded on macOS only: a shell in a sandbox that
+  writes into the chosen folder when it starts in the recorded one, and on 2026-12-29 the built app: Pi and Claude Code,
+  opened from it, started in `/workspace` and wrote a file there.
 - Three planted faults, each caught (MET), passed/failed: the app does not read the launches,
   `20261230-025332Z-26201-000000` 0/2; an entry that cannot be read counts as absent, `20261230-025338Z-26913-000000`
   0/1; such an entry also stops a sandbox that has its own, `20261230-025341Z-27345-000000` 0/1.

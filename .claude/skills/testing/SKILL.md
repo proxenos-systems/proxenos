@@ -43,9 +43,6 @@ Node is 22.18+ or 23.6+). ~6 s warm, and it does not thrash the workspace cache
 next `--workspace` clippy 1 s). The frontend half needs `bun` plus an installed `app/node_modules` — both
 missing is a loud `SKIP` line, never a silent pass and never a failure, so a
 host without bun still gets a usable gate. Run `cd app && bun install` once.
-Proven to discriminate both ways (2026-09-18): dropping the field from
-`view_to_recipe` reds `app (clippy desktop)` + `app (test desktop)`; dropping it
-from `RecipesPane.svelte`'s new-recipe literal reds `app (frontend check)`.
 
 ## nextest + serialization (load-bearing)
 - Runner is cargo-nextest (`cargo install cargo-nextest --locked`, or
@@ -102,9 +99,7 @@ manifests; a host without the toolchain gets a loud SKIP, never a silent pass.
 It is not the lane — msvc-only surfaces and the tests themselves still run in
 the `windows` CI job — so a multi-session branch also opens its PR as a DRAFT at the FIRST
 push (every lane runs on a draft; the Claude review runs only on a `/review`
-comment). Proven to
-discriminate on gortyn/3.3's two real defects (the `cfg(unix)` module gate,
-the `unused_imports` it uncovered), each red under the splice.
+comment).
 
 ## Always run the full crate, never just --lib
 `--lib` skips `tests/*.rs` integration tests (counts, seeds, e2e) and has bitten
@@ -122,8 +117,9 @@ discrimination proof is panoptest's `discriminate-doc` suite (below).
 `panoptest.toml` at the repo root registers the mutation suites and the named
 gates. These are **author-side**, run at code-complete on the surface you
 touched — deliberately NOT in `scripts/gate.sh` or CI (sweeps are
-minutes-to-hours and copy the tree). Needs `panoptest` ≥ 0.2.1 plus
-cargo-mutants on PATH.
+minutes-to-hours and copy the tree). Needs cargo-mutants on PATH and
+`panoptest` at `2ee99d61` or later: an older build refuses this registry
+("Metrics" below).
 
 ```
 panoptest list                                          # suites + gates
@@ -530,21 +526,22 @@ Rules that keep the evidence honest:
   `fuzz/.gitignore`: cargo-fuzz's template ignores `corpus`, which drops the
   seeds from `git add` silently.
 - **Reproduce in a fresh process** before calling a finding real:
-  `cargo +<nightly> fuzz run --fuzz-dir crates/proxenos-ssh-agent-broker/fuzz
-  <target> fuzz/artifacts/<target>/<crash-…>`. Fixture keys are seeded
+  `cargo +<nightly> fuzz run --fuzz-dir <package>/fuzz <target>
+  <package>/fuzz/artifacts/<target>/<crash-…>`, with the crate's folder as
+  `<package>` (`crates/proxenos-mesh-cert`). The broker's fixture keys are seeded
   (`TestKey::from_seed`), so an artifact replays byte-for-byte.
 - **CI replays the seeds, never explores on a PR.** ci.yml's `fuzz` job runs
-  the three replays (and rustfmt + nightly clippy on the fuzz package) only
-  when the crate, `scripts/fuzz.sh`, `scripts/fuzz-sh-table.sh`,
-  `panoptest.toml`, the shared `scripts/ci-change-filter.sh` or ci.yml itself
-  changed (`scripts/ci-change-filter-table.py` pins the list);
+  all six replays (and rustfmt + nightly clippy on both fuzz packages) only
+  when the packages' local crates, the inherited Cargo settings, the fuzz
+  scripts, `panoptest.toml`, the shared `scripts/ci-change-filter.sh`, ci.yml or
+  `fuzz-explore.yml` changed (`scripts/ci-change-filter-table.py` pins the list);
   `fuzz-explore.yml` explores weekly and on `workflow_dispatch`
   (inputs: target, seconds), uploading `fuzz/artifacts/` on a finding.
-- **Regenerate the fuzz lock on a dep-graph change or the phase-close version
-  bump** (`cargo +<nightly> generate-lockfile --manifest-path
-  crates/proxenos-ssh-agent-broker/fuzz/Cargo.toml`, or seed it from the
-  workspace lock and let `cargo metadata` prune) and commit it; `preflight`
-  refuses a stale one.
+- **Regenerate both packages' fuzz locks on a dep-graph change or the
+  phase-close version bump** (`cargo +<nightly> generate-lockfile
+  --manifest-path <package>/fuzz/Cargo.toml`, or seed each from the workspace
+  lock and let `cargo metadata` prune) and commit them; `preflight` refuses a
+  stale one.
 
 ## iOS lane (Proxenos Root + its FFI)
 
@@ -600,5 +597,7 @@ ios/tools/simulator-tests.sh --check-prereqs     # only judge the box: SDK, the 
   `scripts/codesign-proxd-macos.sh` (the daemon e2e harness signs proxd
   automatically; sign the standalone `native_macos_vm` binary yourself). CI points
   the env var at an empty file and doesn't set `PROXENOS_LIVE_AVF_TESTS`, so AVF
-  tests self-skip there. **A self-hosted Apple-Silicon runner (planned) is the only
-  way to give AVF a real CI lane** — see `docs/release-engineering-followups.md`.
+  tests self-skip there. **No recurring CI lane runs the AVF tests**: the
+  self-hosted Apple-Silicon runner (fulla) has proved it can, and the
+  `macos-avf` lane is still open — `docs/release-engineering-followups.md`,
+  "Self-hosted Apple-Silicon AVF CI".

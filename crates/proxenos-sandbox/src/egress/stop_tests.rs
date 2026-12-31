@@ -122,7 +122,7 @@ async fn stop(rig: Rig) -> TempDir {
 }
 
 /// How many `kind` events of `sandbox` are in `audit`.
-async fn events(audit: &dyn AuditLog, kind: &str, sandbox: SandboxId) -> usize {
+pub(super) async fn events(audit: &dyn AuditLog, kind: &str, sandbox: SandboxId) -> usize {
     audit
         .query(AuditQuery {
             event_kind: Some(kind.into()),
@@ -238,7 +238,7 @@ async fn a_closing_write_that_hangs_does_not_hold_the_stop() {
 
 /// Ask for a tunnel, and do not wait for the answer: the serving task and the
 /// client's end.
-async fn ask(
+pub(super) async fn ask(
     rig: &Rig,
     sandbox: SandboxId,
     host: &str,
@@ -248,7 +248,7 @@ async fn ask(
 }
 
 /// [`ask`], where the client holds at most `room` bytes it has not read.
-async fn ask_with_room(
+pub(super) async fn ask_with_room(
     rig: &Rig,
     sandbox: SandboxId,
     host: &str,
@@ -269,7 +269,7 @@ async fn ask_with_room(
 }
 
 /// Everything the client was sent before its connection ended.
-async fn answer_to(mut client: DuplexStream) -> String {
+pub(super) async fn answer_to(mut client: DuplexStream) -> String {
     let mut sent = String::new();
     tokio::time::timeout(PATIENCE, client.read_to_string(&mut sent))
         .await
@@ -280,7 +280,7 @@ async fn answer_to(mut client: DuplexStream) -> String {
 
 /// Wait until `sandbox`'s one connection is allowed: only its upstream is
 /// still to come.
-async fn allowed(rig: &Rig, sandbox: SandboxId) {
+pub(super) async fn allowed(rig: &Rig, sandbox: SandboxId) {
     tokio::time::timeout(PATIENCE, async {
         while events(rig.audit.as_ref(), "network.connection_allowed", sandbox).await == 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -293,7 +293,7 @@ async fn allowed(rig: &Rig, sandbox: SandboxId) {
 /// An address whose TCP connect never answers, and what keeps it so. The lo0 of
 /// macOS holds 127.0.0.1 alone, and a connect to a neighbour gets no answer.
 #[cfg(target_os = "macos")]
-async fn a_silent_address() -> (std::net::SocketAddr, ()) {
+pub(super) async fn a_silent_address() -> (std::net::SocketAddr, ()) {
     (([127, 0, 0, 2], 9).into(), ())
 }
 
@@ -301,7 +301,7 @@ async fn a_silent_address() -> (std::net::SocketAddr, ()) {
 /// drops a connect to a listener whose queue is full; macOS and Windows refuse
 /// it.
 #[cfg(target_os = "linux")]
-async fn a_silent_address() -> (
+pub(super) async fn a_silent_address() -> (
     std::net::SocketAddr,
     (tokio::net::TcpListener, Vec<tokio::net::TcpStream>),
 ) {

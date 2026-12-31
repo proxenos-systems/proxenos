@@ -1334,9 +1334,10 @@ impl NativeWindowsVmBackend {
     /// confirmation). A shutdown the helper does not confirm claims nothing:
     /// the row and entry stay ACTIVE until the wall clock closes them, a
     /// destroy, or the next start's reconcile (this tier's supervisor has no
-    /// spontaneous-exit arm). Unregistering egress refuses only NEW
-    /// connections: a tunnel spliced before the refused append, and the UVM's
-    /// control, egress and inference accept loops, stay up until then.
+    /// spontaneous-exit arm). Unregistering egress refuses new connections and
+    /// ends the open ones, a tunnel within a few seconds
+    /// (`EgressProxy::unregister_sandbox_policy`); the UVM's control, egress
+    /// and inference accept loops stay up until then.
     /// A confirmed shutdown whose row write then fails leaves the row ACTIVE
     /// with no entry until the next start's reconcile, and the caller reads
     /// the bare audit error (the T7a twins' shape). No terminal event: there is no `sandbox.created` for

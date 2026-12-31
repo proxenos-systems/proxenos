@@ -11,6 +11,7 @@ import type { JobView } from "./bindings/JobView";
 import type { SandboxView } from "./bindings/SandboxView";
 import { calibrateSubmit, describeError } from "./ipc";
 import { errors } from "./launchErrors.svelte";
+import { instructionsOfLaunch } from "./launchInstructions.svelte";
 
 // Keep in lockstep with JOB_CHANGED_EVENT in app/src-tauri/src/jobs.rs
 // (only the name can drift; the payload type is codegen'd).
@@ -22,12 +23,19 @@ export const jobs = $state({
   // carries no request): which pool a calibrate job belongs to.
   calibratingPool: {} as Record<string, string>,
   // Same for launches: which recipe (id + display name) a
-  // recipe_launch job was submitted for, and when. `attach` is the program
-  // to open in a terminal when it has started, `null` for a launch without
-  // one: kept here, because the page that asked may be gone by then.
+  // recipe_launch job was submitted for, when, and in which session.
+  // `attach` is the program to open in a terminal when it has started,
+  // `null` for a launch without one: kept here, because the page that asked
+  // may be gone by then.
   launchingRecipe: {} as Record<
     string,
-    { recipeId: string; name: string; startedAt: number; attach: string[] | null }
+    {
+      recipeId: string;
+      name: string;
+      startedAt: number;
+      attach: string[] | null;
+      session: string | null;
+    }
   >,
   /** Why the last calibration failed or was refused, until the next one or a
    * Refresh. */
@@ -78,8 +86,9 @@ export function trackLaunch(
   recipeId: string,
   name: string,
   attach: string[] | null,
+  session: string | null,
 ): void {
-  jobs.launchingRecipe[jobId] = { recipeId, name, startedAt: Date.now(), attach };
+  jobs.launchingRecipe[jobId] = { recipeId, name, startedAt: Date.now(), attach, session };
 }
 
 /** A launch that runs has no `reason`, one that failed keeps its row and says
@@ -154,6 +163,7 @@ export function launchesEnded(page: {
     }
     delete jobs.launchingRecipe[jobId];
     errors.launchEnded({ jobId, name: t.name, startedAt: t.startedAt }, job);
+    instructionsOfLaunch(t.recipeId, t.session, job);
     if (
       t.attach &&
       job.state !== "failed" &&

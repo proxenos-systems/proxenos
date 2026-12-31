@@ -20,7 +20,7 @@
 
 #![deny(missing_docs)]
 
-pub mod agent_note;
+pub mod agent_instructions;
 pub mod codec;
 pub mod defaults;
 pub mod diff;
@@ -32,8 +32,9 @@ pub mod registry_impl;
 mod store;
 pub mod types;
 
-pub use agent_note::{
-    AGENT_NOTE_ENV, AGENT_NOTE_PRESETS, AgentNotePreset, DEFAULT_AGENT_NOTE_TEXT,
+pub use agent_instructions::{
+    AGENT_INSTRUCTIONS_ENV, AGENT_INSTRUCTIONS_PRESETS, AgentInstructionsPreset,
+    DEFAULT_AGENT_INSTRUCTIONS_TEXT,
 };
 pub use defaults::{
     SeededRecipe, claude_code_broker_recipe, claude_code_interactive_broker_variant,
@@ -48,8 +49,9 @@ pub use launch::{
 pub use registry::RecipeRegistry;
 pub use registry_impl::{SqliteRecipeRegistry, refuse_unknown_kind};
 pub use types::{
-    AGENT_NOTE_MAX_BYTES, AgentNote, ApiFlavor, BROKER_BASE_URL, CredentialHandleRef,
-    EndpointConfig, HarnessRecipe, Lifetime, MountRole, RecipeEnvEntry, RecipeMount,
+    AGENT_INSTRUCTIONS_MAX_BYTES, AgentInstructions, ApiFlavor, BROKER_BASE_URL,
+    CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole, RecipeEnvEntry,
+    RecipeMount,
 };
 // Re-export the id newtypes the public API takes so downstream crates
 // import them from one place.

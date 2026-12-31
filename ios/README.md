@@ -39,7 +39,10 @@ runtime-settable entitlement origin is a phishing primitive
 Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
 one `#if` block in `EntitlementClient.swift` (the origin) and the one in
 `Subscription.swift` (the product id), turns the relay subscription's offer on
-(`RelaySales.swift`; off in Debug and Release), selects the `AppIconBeta` set, and
+(`RelaySales.swift`; off in Debug and Release), builds in the managed relay
+(`ProxenosRelay.swift`; a build with it refuses a request file that adds a machine
+or changes keys, and without a readable member list takes only an all-new one),
+selects the `AppIconBeta` set, and
 shows the beta ring banner on every screen and sheet, the system file picker
 excepted (`RingBanner.swift`). The Beta configuration names the app "LLM
 Root Beta" on the home screen (Debug and Release: "LLM Root"); its icon and
@@ -63,7 +66,7 @@ Connect sandbox. The shared schemes carry no StoreKit configuration, by design:
 for a local run set the production arm of `RelaySales.offered` to `true` and pick
 `Proxenos.storekit` in Edit Scheme ▸ Run ▸ Options, and keep both edits out of
 your commits. To switch rings, build the other scheme;
-never hand-edit the origin or the product ids in the `#if` arms (checks 4 and 5 fail). The ids must also match each ring's entitlementd
+never hand-edit the origin, the product ids or the relay in the `#if` arms (checks 4, 5 and 6 fail). The product ids must also match each ring's entitlementd
 (`ee/crates/proxenos-entitlementd/compose.yaml`, `compose.beta.yaml`); check
 5 of the egress script asserts that.
 

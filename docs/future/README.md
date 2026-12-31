@@ -713,15 +713,15 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0340](./0340-an-openssh-update-that-adds-a-server-key-reads-as-a-host-key-mismatch.md)** An OpenSSH update that adds a server key reads as a host key mismatch on every other machine — Open · hardening. None.
 
-**[0341](./0341-a-sandbox-that-ends-while-a-command-is-stopped-at-its-time-limit-reads-as-the-time-limit.md)** A sandbox that ends while a command is stopped at its time limit reads as the time limit — Open · limitation. Not blocking. A recipe launch can report a sandbox as launched that has just ended.
+**[0341](./0341-a-sandbox-that-ends-while-a-command-is-stopped-at-its-time-limit-reads-as-the-time-limit.md)** A sandbox that ends while a command is stopped, at its time limit or by a signal, is reported as if it still ran — Open · limitation. Not blocking. A recipe launch can report a sandbox as launched that has just ended.
 
 **[0342](./0342-joining-is-the-only-way-into-a-mesh.md)** Joining is the only way into a mesh — Open · deferred-feature. Not blocking. Planned for after the first testers. It is a breaking change for machines whose mesh is turned on by `config.toml` alone. A plan goes to the operator before any code.
 
 **[0343](./0343-claude-codes-context-window-is-one-fixed-number.md)** Claude Code's context window is one fixed number in the recipe — Open · deferred-refinement. Not blocking. A user whose model has another window has to know that and change the number. The operator asked for the item on 2026-12-29.
 
-**[0344](./0344-a-stored-recipe-does-not-get-a-later-version-of-the-built-in-recipe-it-came-from.md)** A stored recipe does not get a later version of the built-in recipe it came from — Open · deferred-feature. Not blocking. An installation keeps the built-in recipes that it was first given, with their setup command, hosts and note to the agent.
+**[0344](./0344-a-stored-recipe-does-not-get-a-later-version-of-the-built-in-recipe-it-came-from.md)** A stored recipe does not get a later version of the built-in recipe it came from — Open · deferred-feature. Not blocking. An installation keeps the built-in recipes that it was first given, with their setup command, hosts and agent instructions.
 
-<!-- future/0345: unfiled -->
+**[0345](./0345-running-sandboxes-and-recipes-share-one-page.md)** Running sandboxes and recipes share one page, so what runs has only a small area — Open · deferred-refinement. Not blocking. Everything can be reached; with many sandboxes a user scrolls in a small area. The operator asked for a design of two pages on 2026-12-30.
 
 <!-- future/0346: unfiled -->
 

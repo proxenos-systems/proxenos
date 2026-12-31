@@ -6,6 +6,9 @@
 //! The member list signed from it holds no capability key for the relay's
 //! coordinator, so no machine can hold a secret half of one.
 //!
+//! LLM Root Beta refuses such a file from the build on that can add the managed
+//! relay. This test holds that the decoder still reads it.
+//!
 //! A software root signs here where the phone signs with its own. Both mint
 //! through the certificate crate, whose rule for the slot is the same.
 

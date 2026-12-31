@@ -335,8 +335,9 @@ struct ApprovalRows: View {
                     + row.capabilityKeyHolders.map {
                         ApprovalShortCopy.holderLine(
                             model.displayName($0), $0, in: .capabilityKey)
-                    })
-            if row.index < model.editedPetnames.count {
+                    },
+                isRelayCoordinator: model.isRelayCoordinator(row))
+            if row.index < model.editedPetnames.count, !model.isRelayCoordinator(row) {
                 TextField(
                     "Petname (your local name — optional)" as String,
                     text: $model.editedPetnames[row.index]
@@ -439,20 +440,27 @@ extension CeremonyModel {
 
     /// Whether "Close without signing" is the prominent button: when the
     /// request carries a change a renewal would not. In a request made on this
-    /// phone a removal is not one, the person just asked for it. A new machine
+    /// phone a removal or a relay is not one, the person just asked for it. A new machine
     /// with a key that a member gave up is, in this request too: that member may
     /// have been removed because it was lost. No grant change is one, so the
     /// grant diff, recomputed at each read, is left out.
     var closeStandsOut: Bool {
         ApprovalChange.list(diff, nil).contains { change in
             switch (origin, change) {
-            case (.thisPhone, .removedMember): return false
+            case (.thisPhone, .removedMember), (.thisPhone, .relayAdded): return false
             case (.thisPhone, .newMember(let row)):
                 return row.continuityOfUUID != nil
                     || !(row.endpointHolders + row.capabilityKeyHolders).isEmpty
             default: return change.checkWithSender
             }
         }
+    }
+
+    /// The coordinator that this app has built in, wherever the request came
+    /// from.
+    func isRelayCoordinator(_ row: MembershipDiff.NewRow) -> Bool {
+        proxenosRelay?.isCoordinator(row.endpointIDHex, capabilityKey: row.capabilityPubkeyHex)
+            == true
     }
 
     /// The operator's local display name for an identity: the petname

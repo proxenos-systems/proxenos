@@ -39,9 +39,9 @@
 //! bare signal-9 exit. A destroy hint retains `Killed` but WARNs with the
 //! sandbox identity when that sample is unavailable. A failed spontaneous
 //! child wait records `BackendError` and exit code -1; it supplies no exit
-//! status. The task stops the slice on every exit path
-//! (after the sample); reconcile stops the slice of every surviving
-//! sandbox at startup.
+//! status. The task stops the slice on every exit path, after the sample
+//! and after the close, which does not wait for systemd; reconcile stops
+//! the slice of every surviving sandbox at startup.
 //!
 //! future/0088: a `destroy()` that signalled the group but could not
 //! observe the VMM dead within its bound returns `Err` without claiming;
@@ -53,6 +53,7 @@
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{PendingClientFiles, PendingCredentials};
+use crate::backend::fc_cgroup::VmmCgroup;
 use crate::backend::gate::{DESTROY_KILL_BOUND, ExitGate, wall_clock_retry_backoff};
 use crate::backend::oom_evidence::{
     OOM_EVIDENCE_UNAVAILABLE_SUFFIX, OomEvidence, exit_evidence, read_oom_kill_count,
@@ -114,9 +115,9 @@ pub(super) struct Context {
     /// to end.
     pub sandbox_dir: PathBuf,
     /// The placed per-VMM cgroup (byzantion/8.4) — the OOM
-    /// observation point, removed here on EVERY exit path. `None`
+    /// observation point, removed by [`run`] on EVERY exit path. `None`
     /// when placement degraded at create (no OOM classification).
-    pub vmm_cgroup: Option<super::fc_cgroup::VmmCgroup>,
+    pub vmm_cgroup: Option<VmmCgroup>,
     /// `Some` (the control host's flush-id allocator) iff the VM has the
     /// recipe's harness image attached: the wall-clock arm flushes it before
     /// its kill (R1).
@@ -138,17 +139,23 @@ impl std::fmt::Debug for Context {
 /// backend's `ActiveVm`; `destroy()` deliberately does NOT abort it —
 /// the task must survive to reap the killed VMM (module doc).
 pub(super) fn spawn(ctx: Context) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(run(ctx, wall_clock_retry_backoff))
+    tokio::spawn(run(
+        ctx,
+        wall_clock_retry_backoff,
+        VmmCgroup::remove_best_effort,
+    ))
 }
 
 /// [`spawn`] over an injected schedule for the terminal row's new tries, so
-/// the hermetic tests see them in milliseconds.
+/// the hermetic tests see them in milliseconds, and over an injected removal
+/// of the cgroup, so that they ask no systemd.
 #[cfg(test)]
-pub(super) fn spawn_with_backoff(
+pub(super) fn spawn_with(
     ctx: Context,
     backoff: fn(u32) -> Duration,
+    remove: fn(VmmCgroup),
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(run(ctx, backoff))
+    tokio::spawn(run(ctx, backoff, remove))
 }
 
 enum Outcome {
@@ -231,8 +238,22 @@ fn classify_outcome(
 
 /// `backoff` is the schedule of the terminal row's new tries. They run after
 /// [`run_to_close`] has returned, and with it given the exit gate back.
-async fn run(mut ctx: Context, backoff: fn(u32) -> Duration) {
-    if let Some(row) = run_to_close(&mut ctx).await {
+/// `remove` stops the units of the VMM's cgroup.
+async fn run(mut ctx: Context, backoff: fn(u32) -> Duration, remove: fn(VmmCgroup)) {
+    let unwritten = run_to_close(&mut ctx).await;
+    // byzantion/8.4: this task runs on EVERY exit path (spontaneous,
+    // wall-clock, destroy-killed), and `run_to_close` comes back here on each,
+    // so it owns the scope removal AND the slice stop (future/0085):
+    // best-effort, after the read (the scope self-GCs, the slice does not).
+    // `destroy()` never touches the cgroup, so this needs no gate. It comes
+    // after the close, since a systemd that does not answer can hold it for
+    // tens of seconds, and the sandbox's connections end only once the close
+    // has taken the policy out; and before the row's new tries, which can take
+    // about five minutes.
+    if let Some(cgroup) = ctx.vmm_cgroup.take() {
+        let _ = tokio::task::spawn_blocking(move || remove(cgroup)).await;
+    }
+    if let Some(row) = unwritten {
         row.retry(&ctx.store, &*ctx.audit, backoff).await;
     }
 }
@@ -258,7 +279,7 @@ async fn run_to_close(ctx: &mut Context) -> Option<super::UnwrittenRow> {
     // byzantion/8.4 (ledger 14) + future/0085: sample the EVIDENCE
     // path's `memory.events` before any other await — the slice
     // outlives the scope's GC, so this is no longer a race, but the
-    // sample still precedes the removal below and the gate. In the
+    // sample still precedes the gate, and the removal in `run`. In the
     // WallClock arm the child is still alive here and the value goes
     // unused (the wall-clock claimed the kill).
     let evidence = exit_evidence(
@@ -323,19 +344,10 @@ async fn run_to_close(ctx: &mut Context) -> Option<super::UnwrittenRow> {
         seen_to_end = wait_past_the_time_limit(ctx, stopping).await;
     }
 
-    // byzantion/8.4: this task runs on EVERY exit path (spontaneous,
-    // wall-clock, destroy-killed — the destroy-owned arm below returns
-    // AFTER this), so it owns the scope removal AND the slice stop
-    // (future/0085): best-effort, after the read (the scope self-GCs,
-    // the slice does not). `destroy()` never touches the cgroup, so
-    // this needs no gate either.
-    if let Some(cg) = ctx.vmm_cgroup.take() {
-        let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
-    }
-
     // Claim terminal row/audit ownership: the gate covers the claim, the
     // active-map take, the row update and the audit append. The potentially
-    // unbounded child reap and cgroup removal deliberately happened outside.
+    // unbounded child reap deliberately happened outside, and the cgroup's
+    // removal comes after it (`run`).
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     let destroy_owns_cleanup = ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire);
     let destroy_signalled = ctx.gate.destroy_signalled.load(Ordering::Acquire);

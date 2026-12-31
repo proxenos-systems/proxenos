@@ -72,7 +72,7 @@
 
 **[34](./34-a-swift-test-has-no-discriminate-suite-so-a-pin-cannot-cite-a-run-id.md)** a Swift test has no discriminate suite, so its pin cannot cite a run id — Fixed · hardening · cost. Fixed: PR #851 (2026-11-14) and PR #942 (2026-12-15) — shipped: #851 the `discriminate-ios` suite (`scripts/discriminate-ios.sh`, one `-only-testing:` identifier through `simulator-tests.sh`) and its table `discriminate-ios-table`; #942 its verdict's counts through panoptest's `declared` parser (e4a33136); deviation: an instrument fault exits 3 with no counts, which panoptest reads as `instrument_error`, instead of the candidate fix's self-kill; pins, one cited batch at b78287ca with its predictions frozen first: `ProxenosRootTests/PeriodTextTests/aPaidOfferGetsNoLineSoItIsNeverCalledFree()` under a splice that drops `PeriodText.introLine`'s free-trial guard, `20261215-103117Z-28820-000000` MET 1 run, 1 failed, and its control `20261215-103152Z-31078-000000` VIOLATED 1 run, 0 failed; the whole run `ios-simulator` `20261215-103226Z-32951-000000` MET 248 run, 0 failed
 
-**[35](./35-compose-request-does-not-refuse-a-revoked-existing-uuid.md)** `compose-request` does not refuse an `--existing` uuid the installed snapshot lists as revoked — Owed · hardening · later-phase.
+**[35](./35-compose-request-does-not-refuse-a-revoked-existing-uuid.md)** `compose-request` does not refuse an `--existing` uuid the installed snapshot lists as revoked — Fixed · hardening · later-phase. Fixed: 54868807e4f986374f0d63d395cffde705b7f64d (2026-12-30) — shipped spikes/iroh-mesh/src/ceremony.rs::resolve_existing; deviation none; pin spikes/iroh-mesh/tests/compose_mint.rs::an_existing_member_that_was_revoked_refuses_and_writes_no_request; run 20261231-084015Z-93977-000000 MET 1/2; applies when the installed snapshot carries a revocation list
 
 **[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Fixed · defect · medium · cost. Fixed: PR #1002 (2026-12-21) — merged 4aab038d; every bun install in the workflows, the disk-image script and the CI container is checked against `.bun-version.sha256` before it is unzipped; pinned by `scripts/test-install-bun.sh`, proved to discriminate at 52a81f01 (`20261222-060909Z-17765-000000` and `20261222-060910Z-18196-000000` MET, control `20261222-060907Z-17377-000000` VIOLATED). The text is under "Shipped" below.
 
@@ -286,7 +286,7 @@
 
 **[141](./141-the-release-jobs-take-each-other-s-files-by-artifact-name-and-a-name-can-be-uploaded-twice.md)** The release jobs take each other's files by artifact name, and a name can be uploaded twice — Fixed · hardening · medium · later-phase. Fixed: PR #1002 (2026-12-21) — shipped .github/workflows/release.yml::artifact-ids; deviation step 3's second measuring run was not made, because the one run held both forms, and two downloads that feed no bundle stay by name (ci.yml's linux job and advisories.yml's lockfile); pin none a check would be new rows in the hand-written scripts/ci-gate-table.py, which the operator declined to widen (rr-release-wiring-no-check-1); run none; applies when always
 
-**[142](./142-ed25519-dalek-2-keeps-a-curve25519-dalek-with-an-open-advisory.md)** ed25519-dalek 2 keeps a curve25519-dalek with an open advisory — Owed · limitation · later-phase.
+**[142](./142-ed25519-dalek-2-keeps-a-curve25519-dalek-with-an-open-advisory.md)** ed25519-dalek 2 keeps a second curve25519-dalek in the build — Owed · limitation · later-phase.
 
 **[143](./143-the-bundled-sqlite-waits-on-rust-1-94-and-sqlx-0-9.md)** The bundled SQLite waits on Rust 1.94 and sqlx 0.9 — Fixed · limitation · later-phase. Fixed: PR #1147 (2026-12-28) — shipped deny.toml::libsqlite3-sys; deviation no test reads the version of the bundled SQLite, cargo-deny refuses an older one instead, and the pin covers the port, that the checksums of existing migrations still match; pin proxenos-store::the_checksum_does_not_depend_on_line_endings; run 20261228-190336Z-66122-000000 MET 0/1; applies when always
 
@@ -362,9 +362,9 @@
 
 **[179](./179-the-shipped-windows-pair-has-not-run-a-sandbox-with-a-shared-folder.md)** The shipped Windows pair has not run a sandbox with a shared folder — Owed · hardening · cost.
 
-**[180](./180-the-daily-advisory-check-does-not-report-an-advisory-that-has-no-number-yet.md)** The daily advisory check does not report an advisory that has no number yet — Owed · hardening · low · cost.
+**[180](./180-the-daily-advisory-check-does-not-report-an-advisory-that-has-no-number-yet.md)** The daily advisory check does not report an advisory that has no number yet — Accepted · hardening · low · cost. Accepted: `docs/security-posture.md`, the row for this item — the operator's decision, 2026-12-30 (rr-operator-3651): the daily check stays as it is, and before each release such advisories are checked by hand (`docs/build/release.md` §1)
 
-**[181](./181-the-release-workflow-does-not-check-the-locks-for-advisories.md)** The release workflow does not check the locks for advisories — Owed · hardening · later-phase.
+**[181](./181-the-release-workflow-does-not-check-the-locks-for-advisories.md)** The release workflow does not check the locks for advisories — Fixed · hardening · later-phase. Fixed: 7b39afab14c5c89b4d3570572b68b7500580d551 (2026-12-30) — shipped .github/workflows/release.yml::advisories; deviation the job does not install the app's packages, since bun audit needs only the lock. The row holds that every build waits, not what the job checks. The job itself has not run yet: release.yml runs on a tag only; pin scripts/ci-gate-table.py::tag_policy_rows; run 20261231-063546Z-88026-000000 VIOLATED; applies when a release tag starts release.yml
 
 **[182](./182-the-snapshot-door-s-endpoint-is-not-rebuilt-and-t9-66-leaves-three-points-open.md)** the snapshot door's endpoint is not rebuilt, and t9/66 leaves three points open — Owed · hardening · later-phase.
 

@@ -8,11 +8,14 @@
 mod support;
 
 use std::io::Write;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::StatusCode;
-use support::{ACTIONS, Root, Service};
+use support::{ACTIONS, Root, Service, serve_one};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 #[derive(Clone, Default)]
 struct Lines(Arc<Mutex<Vec<u8>>>);
@@ -116,6 +119,29 @@ async fn the_free_routes_log_nothing_at_any_level() {
     };
     full("/v1/basic/nonce", "", 40_000, "nonce_capacity").await;
     full("/v1/basic/voucher", "junk", 100_000, "rate_limited").await;
+
+    // Content that stops, on a paused clock: nothing here waits for the database.
+    tokio::time::pause();
+    for path in ACTIONS
+        .map(|(path, _)| path)
+        .into_iter()
+        .chain(["/v1/basic/voucher"])
+    {
+        let (mut client, serving) = serve_one(&service.router, SocketAddr::new(peer, 40_000));
+        let begun =
+            format!("POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-length: 9\r\n\r\n{{");
+        client.write_all(begun.as_bytes()).await.expect("write");
+        let mut answer = String::new();
+        tokio::time::timeout(
+            Duration::from_secs(3600),
+            client.read_to_string(&mut answer),
+        )
+        .await
+        .expect("the connection is closed within the hour")
+        .expect("read");
+        assert!(answer.starts_with("HTTP/1.1 408 "), "{path}: {answer}");
+        serving.abort();
+    }
 
     let logged = String::from_utf8(lines.0.lock().expect("lines").clone()).expect("utf-8");
     for secret in &secrets {
