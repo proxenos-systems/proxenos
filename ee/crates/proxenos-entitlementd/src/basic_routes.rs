@@ -10,8 +10,8 @@
 //! in this order: the body cap and the body's 30 seconds ([`InTime`]), the
 //! per-network limit, the decode, a live nonce (spent here, whatever follows),
 //! the proof for THIS route's action, then one at a time the store. So a limited
-//! caller costs nothing, and no signature is checked without a nonce that this
-//! service issued.
+//! caller costs no work on the store, and no signature is checked without a
+//! nonce that this service issued.
 //!
 //! A voucher fetch carries no proof, as on `/v1/voucher`: the full root key is
 //! what it takes, so whoever holds that key can learn whether the mesh is
