@@ -155,7 +155,9 @@ In three cases you also add lines to `config.toml` before you start the daemon:
 machine,** the coordinator's included: a machine can have only one entitlement
 address. If your mesh has both kinds, name relays of only one of them in
 `relay_selection`, as shown below, before you join. If your mesh has a
-coordinator, its relay must be among the relays that you name.
+coordinator, its relay must be among the relays that you name. If the
+coordinator is another machine and its relay is not a managed one, `proxd join`
+writes `join.toml` only if this machine uses no managed relay.
 
 **A relay of your own with its own entitlement service.** For managed
 relays, beta and production, do not give these arguments: `proxd join` knows
@@ -251,7 +253,7 @@ coordinator, or when it uses managed beta relays and managed production relays
 together.
 It then says why, and an earlier `join.toml` stays as it was. Put that right and
 join again. If it says that this machine uses managed beta relays and managed
-production relays, name the relays of one kind in `relay_selection` first. If
+production relays, set `relay_selection` first, as [step 3](#3-join) says. If
 this machine is itself the coordinator and uses a relay, a join that names this
 machine, or no coordinator, writes no `join.toml`: the `[mesh]` table in
 `config.toml` must have the line `serve_coordinator = true`. If an earlier
