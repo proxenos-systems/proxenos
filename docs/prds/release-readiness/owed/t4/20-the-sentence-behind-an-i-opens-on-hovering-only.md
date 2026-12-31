@@ -24,3 +24,10 @@ sees the screen and uses only the keyboard cannot read it.
 
 Unverified: the component shows its sentence on focus and on a tap too, closes it with Escape, and
 moves nothing around it. A test holds the label, and somebody listens to it once with VoiceOver.
+
+**Update, 2026-12-31: the cure is in; VoiceOver is left.** With the change that adds this note, the
+sentence also opens in a bubble: when Tab reaches the glyph, on Enter or Space, and on a click or a
+tap. Escape or leaving the glyph closes it, and it lies over the page, so nothing moves. The label
+is as before, and `app/tests/infoBubble.test.ts` holds it, with what opens and closes the bubble. No
+test holds that the component uses that code. The item stays Owed for one thing: nobody has
+listened to a glyph with VoiceOver yet.
