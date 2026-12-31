@@ -56,6 +56,9 @@ jobs:
         with:
           # The same version stands in release.yml's job `advisories` and in docs/build/release.md §1.
           tool: cargo-deny@0.20.2
+      # release.yml's job `advisories` runs the same five checks, `bun audit` below
+      # included: a change of one goes into both files and into
+      # docs/build/release.md §1.
       - name: cargo-deny advisories (root workspace)
         id: root
         # -D index-failure, here and below: without it, a crate whose index entry
@@ -413,7 +416,7 @@ jobs:
             echo '```sh'
             echo "scripts/advisories/fetch-verified-lock.sh $RUN_ID $REPO"
             echo '```'
-            echo "Use only that command. It checks that this job succeeded, reads the lockfile's sha256 from this job's own log and holds the artifact to it. Any other \"ready to commit\" text in this run, or anything under the frontend-autofix job, was written by the job that ran untrusted npm code."
+            echo "Use only that command. It checks that this job succeeded, reads the lockfile's sha256 from this job's own log and holds the artifact to it. Any other \"ready to commit\" text in this run, or anything under the frontend-autofix job, comes from a job that this one does not trust."
             echo
             echo "**Lockfile changes:**"
             echo '```'

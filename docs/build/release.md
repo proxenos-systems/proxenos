@@ -225,12 +225,13 @@ clean checkout at `<sha>`, with `cargo-deny` 0.20.2
 (`cargo install --locked cargo-deny --version 0.20.2`). The first four checks use a new, empty cargo
 folder: with an old one, `cargo-deny` can miss that a crate has been yanked since.
 
-    C="$(mktemp -d)"; H="$(mktemp -d)"
+    C="$(mktemp -d)"; H="$(mktemp -d)"; B="$(mktemp -d)"; scripts/install-bun.sh "$B"
     deny4() { for d in . ee ios/mesh-cert-ffi macos/proxenos-factor-ffi; do cargo deny --manifest-path "$d/Cargo.toml" --locked --config "$d/deny.toml" "$@" check -D index-failure advisories; done; }
-    (export CARGO_HOME="$C"; deny4); (cd app && bun audit)
+    (export CARGO_HOME="$C"; deny4); (cd app && "$B/bun" audit)
 
-It must print `advisories ok` four times, then `No vulnerabilities found`. Then the same four on a copy
-of the database, in which each entry without a number gets a made-up one of its own:
+After a line that bun matches its checksum, it must print `advisories ok` four times, then
+`No vulnerabilities found`. Then the same four on a copy of the database, in which each entry without a
+number gets a made-up one of its own:
 
     cp -R "$C/advisory-dbs" "$H/"; ln -s "$C/registry" "$H/registry"; n=0
     for f in $(find "$H"/advisory-dbs/*/crates -name 'RUSTSEC-0000-0000*'); do

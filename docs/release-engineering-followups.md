@@ -1188,8 +1188,9 @@ links here rather than carrying the detail inline.
   loans that clear at the release.** Split 2026-08-07 (the DOMPurify
   GHSA-55q2-fjhq-7xh7 red-wall across every open PR was the forcing case):
   upstream advisories are time-triggered facts, not tree facts, so PR CI keeps
-  only the deterministic dependency gates (`cargo deny check licenses` in the
-  `license`/`ee` jobs; bans stay warn-informational) and
+  only the deterministic dependency gates (`cargo deny check licenses sources
+  bans` in the `license`/`ee` jobs; a `deny` entry under `[bans]` stops a
+  PR, a second version of a crate only warns) and
   `.github/workflows/advisories.yml` owns the advisory feeds — daily cron +
   `workflow_dispatch`, `contents: read`, failing runs email the owner via
   default Actions notifications (no hand-filed issues; ADR 0025 makes issues a
@@ -1218,8 +1219,8 @@ links here rather than carrying the detail inline.
   `scripts/advisories/autofix-table.sh`); `bun audit fix` runs none; and
   svelte-check and the build run only in the PR that commits the lock.
   Code running in a main-ref job could take the Actions runtime token and
-  save main-scope cache entries that other jobs, self-hosted ones
-  included, restore (`owed/release-readiness/t9/18` for jobs outside this
+  save main-scope cache entries that other jobs on hosted runners
+  restore (`owed/release-readiness/t9/18` for jobs outside this
   lane), so bun is not restored from a cache here either. A second job,
   `frontend-autofix-verify`, re-checks the fix job's lockfile from its own
   checkout: the advisory delta; the
@@ -1230,8 +1231,8 @@ links here rather than carrying the detail inline.
   lockfile as the `bun-autofix-verified` artifact and logs its sha256 in
   its own job log. A person takes it with
   `scripts/advisories/fetch-verified-lock.sh <run-id>`, which trusts only
-  that job's conclusion and log, never the run summary (the fix job's npm
-  code can write there; #717's review), and commits it, signed, as a
+  that job's conclusion and log, never the run summary (whatever runs in
+  the fix job can write there; #717's review), and commits it, signed, as a
   normal PR. The checks verify scope, registry provenance and age, not
   which in-range version or placement `bun audit fix` chose (bun's frozen
   install enforces no ranges; `owed/release-readiness/t9/17`), so the
@@ -1258,9 +1259,10 @@ links here rather than carrying the detail inline.
   `scripts/check-lockfiles.sh` fails a tracked `Cargo.lock` that is in
   neither cargo entry or in both). From 2026-08-08 the ignore-all entry
   covered only `/`, so every other standalone lockfile quietly got PRs
-  (#531/#532). Since 2026-10-08 the root, `ios/mesh-cert-ffi`,
-  `spikes/context-delta`, `spikes/iroh-mesh` and `third_party/*` are
-  excluded, and `ee/` and the broker fuzz package get grouped security PRs
+  (#531/#532). Since 2026-10-08 directories are excluded by name, today the
+  root, `ios/mesh-cert-ffi`, `spikes/context-delta`, `spikes/iroh-mesh`,
+  `spikes/piv-approval` and `tools/release/updater-verify`; `ee/`, the two
+  fuzz packages and `macos/proxenos-factor-ffi` get grouped security PRs
   (the seccomp-probe fixture did too, until it went with the container
   backend). For the root: Dependabot, plain `cargo update`
   and a targeted `cargo update -p` all re-roll wide-range lock edges (one z3
@@ -1358,10 +1360,10 @@ links here rather than carrying the detail inline.
   0.31.7 → 0.31.11 drops quick-xml 0.37.5 (RUSTSEC-2026-0194/0195), and,
   on the operator's ruling (2026-10-12: fix, not accept), `tauri-utils`
   2.9.2 → 2.10.1 drops urlpattern 0.3 and the five rust-unic crates
-  (RUSTSEC-2025-{0075,0080,0081,0098,0100}). The four accepted masks'
-  `deny.toml` reasons keep the advisory, its route, at most a one-clause exposure and the revisit
-  trigger, and point here for the evidence; change a reason together with
-  its row. The operator ruled every row on 2026-10-12 (the **Ruling**
+  (RUSTSEC-2025-{0075,0080,0081,0098,0100}). An accepted mask's
+  `deny.toml` reason keeps the advisory, its route, at most a one-clause
+  exposure and the revisit trigger, and points here for the evidence;
+  change a reason together with its row. The operator ruled every row on 2026-10-12 (the **Ruling**
   column). Three earlier reasons stated wrong facts and
   were corrected: `paste` also enters through iroh, so the youki bump does
   not clear it; rust-unic was a RUNTIME dependency of the app, not
@@ -1371,7 +1373,8 @@ links here rather than carrying the detail inline.
   lockfiles no lane scans are listed with the reasons in
   `.github/dependabot.yml`.
   The advisories lane was off from 2026-10-01 to 2026-10-12 (workflow
-  state `disabled_manually`; nothing recorded why). The operator re-enabled
+  state `disabled_manually`; #537 names why: the autofix job's handling of
+  its token). The operator re-enabled
   it on 2026-10-12 (T9 Q5; state `active`). Its stale-mask warning, which
   this posture relies on, fires only when it runs. Nothing alerts while the
   lane is disabled: its only alarm is the failure email a run sends, so its
@@ -1628,9 +1631,9 @@ links here rather than carrying the detail inline.
        `ab689535`, and the older pin `a2a5f6e9` is unchanged.
      - **The pin freezes the tools that action installs.** The action
        carries its own tool manifest, so each pin also freezes the
-       `cargo-nextest`, `protoc` and `cargo-deny` versions it installs.
-       Those tools stay at the pinned manifest's versions until the pin is
-       bumped.
+       `cargo-nextest` and `protoc` versions it installs. Those two stay at
+       the pinned manifest's versions until the pin is bumped; `cargo-deny`
+       and `cargo-semver-checks` are named with their versions.
   2. **Install `cargo-sbom` in the bundle jobs — DONE (release-readiness
      T9b, 2026-10-12).** A `bundle-sbom` job in each of ci.yml,
      branch-bundles.yml and release.yml installs cargo-sbom 0.10.0
