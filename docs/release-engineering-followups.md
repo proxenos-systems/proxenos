@@ -1193,8 +1193,10 @@ links here rather than carrying the detail inline.
   default Actions notifications (no hand-filed issues; ADR 0025 makes issues a
   generated mirror). The lane runs `cargo deny check advisories` on the root
   and `ee/` workspaces, `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`,
-  plus `bun audit` (moved wholly out of the `app` job),
-  and on failure a zero-authority **remediation probe** runs a conservative
+  plus `bun audit` (moved wholly out of the `app` job). The release workflow
+  runs the same checks before any build, and there they block
+  (`release.yml`, job `advisories`). In the daily lane,
+  on failure a zero-authority **remediation probe** runs a conservative
   `cargo update` in the runner's throwaway checkout and answers "is the fix a
   plain lockfile update?" in the run summary — the Rust side gets no auto-PR
   and no write token. The bun side goes one step further but stays

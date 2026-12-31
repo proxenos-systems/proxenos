@@ -1282,12 +1282,14 @@ def tag_policy_rows(root):
         check(f"tag-policy-gates-{name}", "tag-policy" in needs_of(release_jobs[name]),
               f"needs {needs_of(release_jobs[name])}")
 
-    def reaches(name, seen=()):
+    def reaches(name, gate, seen=()):
         deps = needs_of(release_jobs.get(name, ""))
-        return "tag-policy" in deps or any(reaches(d, seen + (name,)) for d in deps if d not in seen)
+        return gate in deps or any(reaches(d, gate, seen + (name,)) for d in deps if d not in seen)
 
-    unreached = [name for name in release_jobs if name != "tag-policy" and not reaches(name)]
-    check("tag-policy-gates-every-job", not unreached, f"no path to tag-policy: {unreached}")
+    # The advisory check (owed t9/181) waits on the tag policy alone; the rest waits on both.
+    for gate, before in (("tag-policy", {"tag-policy"}), ("advisories", {"tag-policy", "advisories"})):
+        unreached = [name for name in release_jobs if name not in before and not reaches(name, gate)]
+        check(f"{gate}-gates-every-job", gate in release_jobs and not unreached, f"no path to {gate}: {unreached}")
     script = run_script(step(policy, "- name: Check the tag against the release policy"))
     env = git_env(root)
     origin, work = root / "tag-origin", root / "tag-work"

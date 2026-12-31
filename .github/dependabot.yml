@@ -100,7 +100,9 @@ updates:
   #
   # Whether the daily advisories lane (.github/workflows/advisories.yml) scans a
   # lock is decided here too (future/0240). Say it for each new one. A lock we
-  # ship from is scanned:
+  # ship from is scanned, there and before each release (release.yml's
+  # `advisories` job), so a new one goes into both workflows and
+  # into the checks by hand (docs/build/release.md §1):
   # - "/", "/ee", "/ios/mesh-cert-ffi", "/macos/proxenos-factor-ffi".
   # Not scanned:
   # - the two fuzz packages: test only.

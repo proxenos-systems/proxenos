@@ -44,7 +44,8 @@
 # release-readiness t9/161). Both wait for both builds and both rebuilds of the
 # guests, so one review covers the two, and it comes after all four.
 # `tag-policy` runs first: a production tag (vX.Y.Z) must be on main, or the run
-# stops before any build.
+# stops before any build. `advisories` is next: a known advisory in a lock that we
+# ship from stops the run there too.
 # Set each secret with `gh secret set --env desktop-release <NAME>`:
 #   APPLE_CERTIFICATE_P12_BASE64   base64 of the Developer ID Application .p12
 #       gh secret set --env desktop-release APPLE_CERTIFICATE_P12_BASE64 < <(base64 -i DeveloperID.p12)
@@ -158,6 +159,67 @@ jobs:
           fi
       - name: Refuse guests whose Debian packages are more than 14 days old
         run: scripts/check-guest-snapshot-age.sh
+
+  advisories:
+    # No build starts while a lock that we ship from names a crate or a package with
+    # a known advisory (owed release-readiness t9/181). The checks are the daily
+    # lane's (advisories.yml says why each flag is there), so a change of one goes
+    # into both files. `bundle-sbom` and `app-frontend` need this job, and every
+    # other job needs one of those two. A finding is fixed, or accepted in writing: in
+    # the deny.toml that its step names, or for bun with an `--ignore` in both files
+    # and in docs/build/release.md §1. Either takes a new version (§3 there). Not seen
+    # here: an advisory without a number, for a crate that stands in a lock but is in
+    # no graph that cargo-deny reads, or for our vendored `p9`. Those are the checks by
+    # hand in §1.
+    needs: tag-policy
+    name: Refuse locks with a known advisory
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Needs no git after the checkout, so its token does not stay behind.
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
+        with:
+          tool: cargo-deny@0.20.2
+      # Every check runs, also after a red one: one run names all findings.
+      - name: cargo-deny advisories (root workspace)
+        if: ${{ !cancelled() }}
+        run: cargo deny --locked check -D index-failure advisories
+      - name: cargo-deny advisories (ee/)
+        if: ${{ !cancelled() }}
+        run: |
+          test -f ee/deny.toml || { echo "::error::ee/deny.toml is missing, so this lock was not checked"; exit 1; }
+          cargo deny --manifest-path ee/Cargo.toml --locked --config ee/deny.toml check -D index-failure advisories
+      - name: cargo-deny advisories (ios/mesh-cert-ffi)
+        if: ${{ !cancelled() }}
+        run: |
+          test -f ios/mesh-cert-ffi/deny.toml || { echo "::error::ios/mesh-cert-ffi/deny.toml is missing, so this lock was not checked"; exit 1; }
+          cargo deny --manifest-path ios/mesh-cert-ffi/Cargo.toml --locked --config ios/mesh-cert-ffi/deny.toml check -D index-failure advisories
+      - name: cargo-deny advisories (macos/proxenos-factor-ffi)
+        if: ${{ !cancelled() }}
+        run: |
+          test -f macos/proxenos-factor-ffi/deny.toml || { echo "::error::macos/proxenos-factor-ffi/deny.toml is missing, so this lock was not checked"; exit 1; }
+          cargo deny --manifest-path macos/proxenos-factor-ffi/Cargo.toml --locked --config macos/proxenos-factor-ffi/deny.toml check -D index-failure advisories
+      - name: Install bun (the .bun-version pin, checked against its sha256)
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir "${RUNNER_TEMP}/bun"
+          scripts/install-bun.sh "${RUNNER_TEMP}/bun"
+          echo "${RUNNER_TEMP}/bun" >> "$GITHUB_PATH"
+      - name: bun audit (app/bun.lock; installs nothing)
+        if: ${{ !cancelled() }}
+        working-directory: app
+        run: bun audit
 
   source-runtimes:
     # The sources that every file of the release shares: Bun, Node.js and the
@@ -631,8 +693,9 @@ jobs:
           if-no-files-found: error
 
   bundle-sbom:
-    # Every job waits on the tag policy, so a refused tag fails in seconds.
-    needs: tag-policy
+    # Every job waits on the tag policy, so a refused tag fails in seconds, and every
+    # build on the advisory check.
+    needs: [tag-policy, advisories]
     # The SPDX document every proxd bundle carries, made HERE and nowhere else.
     # `cargo install` builds cargo-sbom and its whole dependency tree from
     # crates.io and runs their build scripts; a job that holds `id-token:
@@ -674,8 +737,9 @@ jobs:
           retention-days: 1
 
   app-frontend:
-    # Every job waits on the tag policy, so a refused tag fails in seconds.
-    needs: tag-policy
+    # Every job waits on the tag policy, so a refused tag fails in seconds, and every
+    # build on the advisory check.
+    needs: [tag-policy, advisories]
     # The app's one frontend build (owed release-readiness t13/78). The DMG and
     # the AppImage ship this very build, and licence-texts names the npm packages
     # it bundled, so the shipped texts cannot be another build's. Not in
