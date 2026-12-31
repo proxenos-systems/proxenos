@@ -5,6 +5,7 @@
 //! grant-plane Part A): the key source is stated per seat, and a run that
 //! refuses for ANY reason leaves no minted key behind. The decision tables live
 //! in `compose_keys`; this pins the composer's ordering, which they cannot see.
+//! The last test is `--existing`'s: a revoked member refuses at the binary too.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -256,5 +257,69 @@ fn adopting_copied_secrets_back_fills_the_public_files() {
             std::fs::read_to_string(minted.join(file)).unwrap(),
             "{file} back-filled from the adopted secrets"
         );
+    }
+}
+
+/// `--existing` names a member that the installed snapshot lists as revoked,
+/// whose cert that snapshot still carries (`provision --revoke`'s epoch 2):
+/// the run refuses and writes no request. Its neighbour composes. This pins
+/// that the composer hands the snapshot's revocation list to the check
+/// (release-readiness owed t9/35).
+#[test]
+fn an_existing_member_that_was_revoked_refuses_and_writes_no_request() {
+    let scratch = Scratch::new("revoked");
+    let kept = "00000000-0000-4000-8000-0000000000a1";
+    let revoked = "00000000-0000-4000-8000-0000000000b2";
+    let provisioned = scratch.0.join("provisioned");
+    let run = mesh_root(&[
+        "provision",
+        "--out",
+        provisioned.to_str().unwrap(),
+        "--device",
+        kept,
+        "--device",
+        revoked,
+        "--revoke",
+        revoked,
+    ]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let compose = |snapshot: &str, uuid: &str, out: &Path| {
+        mesh_root(&[
+            "compose-request",
+            "--installed",
+            provisioned.join(snapshot).to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--lan-only",
+            "--grants-none",
+            "--existing",
+            uuid,
+        ])
+    };
+
+    let out = scratch.0.join("revoked.json");
+    let refused = compose("snapshot-2.bin", revoked, &out);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "a revoked member must refuse");
+    assert!(
+        stderr.contains(revoked) && stderr.contains("REVOKED"),
+        "{stderr}"
+    );
+    assert!(!out.exists());
+
+    // The neighbour, and the same uuid before its revocation: both compose.
+    for (snapshot, uuid) in [("snapshot-2.bin", kept), ("snapshot-1.bin", revoked)] {
+        let out = scratch.0.join(format!("{snapshot}.json"));
+        let run = compose(snapshot, uuid, &out);
+        assert!(
+            run.status.success(),
+            "{snapshot} {uuid}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(out.exists());
     }
 }

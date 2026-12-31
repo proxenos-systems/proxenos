@@ -24,8 +24,9 @@
 //! the gate). The REQUIRED `installed_epoch` anti-rollback floor comes
 //! from that artifact. Members split structurally: `--existing <uuid>`
 //! carries an installed member forward (canonical shape + installed
-//! membership checked compose-side as a convenience; keys verbatim from
-//! the installed cert), `--new <petname>` enrolls a fresh seat (the
+//! membership, and not on the snapshot's revocation list, checked
+//! compose-side as a convenience; keys verbatim from the installed
+//! cert), `--new <petname>` enrolls a fresh seat (the
 //! phone allocates the UUID) whose key source is STATED, `--adopt` the
 //! keys already in `--artifacts` or `--mint` them there for a throwaway
 //! seat, never inferred from what the dir holds (future/0056 item 1,
@@ -52,7 +53,8 @@
 //!
 //! `--new-root` (release-readiness R4) is the re-root genesis: the
 //! `--transition` roster (every installed member as `new`, keys verbatim,
-//! the retiring uuid as the proposed petname) with `installed_epoch: 0`, so
+//! the retiring uuid as the proposed petname), less the members on the
+//! snapshot's revocation list, with `installed_epoch: 0`, so
 //! a FRESH phone can sign it as its epoch 1. It refuses `--grants` for the
 //! same reason (a grant names an existing seat; the standing grants ride a
 //! second ceremony at epoch 2), and it prints the root being LEFT so that
@@ -134,8 +136,8 @@ fn usage() -> ! {
          compose-request writes a VERSION-5 ceremony request (fresh ceremony_id;\n\
          installed_epoch read from --installed, the anti-rollback floor) against\n\
          the INSTALLED snapshot, structurally decoded — the phone is the gate.\n\
-         --existing carries an installed member forward (uuid must be canonical\n\
-         and installed; keys verbatim from its cert). --new enrolls a fresh seat\n\
+         --existing carries an installed member forward (uuid must be canonical,\n\
+         installed, not revoked; its cert's keys verbatim). --new enrolls a fresh seat\n\
          under a proposed petname (the phone allocates the UUID), and each --new\n\
          states where its keys come from: --adopt <petname> uses the keys already\n\
          in --artifacts (all must be there), --mint <petname> generates them\n\
@@ -145,9 +147,9 @@ fn usage() -> ! {
          every installed member re-enrolls as new, keys verbatim, its retiring\n\
          name as the proposed petname (grants compose only with --grants-none\n\
          there — a transition's seats are all new). --new-root is the same\n\
-         roster with installed_epoch 0: the genesis a NEW root's fresh phone\n\
-         signs as epoch 1 (--grants-none only; it prints the old root's\n\
-         fingerprint — import it on the NEW phone only). The ceiling must be\n\
+         roster less any revoked member, at installed_epoch 0: the genesis a NEW\n\
+         root's fresh phone signs as epoch 1 (--grants-none only; it prints the old\n\
+         root's fingerprint — import it on the NEW phone only). The ceiling must be\n\
          explicit: repeat --relay per entry, or pass --lan-only for the\n\
          deliberate empty set — neither refuses. In --relay the first `|`\n\
          marks the region, so an address whose path holds `|` cannot be\n\
@@ -450,7 +452,7 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         }
         (Vec::new(), new)
     } else {
-        let existing = resolve_existing(installed, &args.existing)?;
+        let existing = resolve_existing(installed, &snapshot.revoked, &args.existing)?;
         for (uuid, ..) in &existing {
             println!("existing: {uuid} (keys verbatim from the installed cert)");
         }
