@@ -18,6 +18,7 @@ use std::sync::atomic::AtomicBool;
 use proxenos_capabilities::NetworkPolicy;
 use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
 use tokio::sync::{RwLock, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 /// A sandbox's registered egress policy plus everything the proxy needs
 /// to re-check authority on every connection.
@@ -69,6 +70,12 @@ pub struct RegisteredPolicy {
     /// drops the VM tiers' slot sender once no CONNECT still holds a clone,
     /// which retires the control channel's tag-21 arm.
     pub(crate) notice: super::EgressNotice,
+    /// Cancelled when this entry leaves the registry: the sandbox has ended,
+    /// its create failed, or another entry took this one's place. It is a
+    /// child of the proxy's `shutdown`, so proxd's stop cancels it too. Every
+    /// clone shares it, so a connection that took its clone before the entry
+    /// left still hears of it.
+    pub(crate) ended: CancellationToken,
 }
 
 /// Concurrent sandbox → [`RegisteredPolicy`] map. A tokio `RwLock` lets
@@ -85,9 +92,13 @@ impl PolicyRegistry {
         Self::default()
     }
 
-    /// Register (or replace) the policy for `sandbox`.
+    /// Register (or replace) the policy for `sandbox`. The connections of a
+    /// replaced entry end as after [`Self::unregister`].
     pub async fn register(&self, sandbox: SandboxId, entry: RegisteredPolicy) {
-        self.inner.write().await.insert(sandbox, entry);
+        let replaced = self.inner.write().await.insert(sandbox, entry);
+        if let Some(replaced) = replaced {
+            replaced.ended.cancel();
+        }
     }
 
     /// Hold the map, so that a test can park a `create` at its registration.
@@ -96,10 +107,13 @@ impl PolicyRegistry {
         self.inner.write().await
     }
 
-    /// Drop the policy for `sandbox` and return it. Idempotent on absent
+    /// Drop the policy for `sandbox`, tell its connections that it has ended
+    /// (`RegisteredPolicy::ended`), and return it. Idempotent on absent
     /// entries.
     pub async fn unregister(&self, sandbox: SandboxId) -> Option<RegisteredPolicy> {
-        self.inner.write().await.remove(&sandbox)
+        let removed = self.inner.write().await.remove(&sandbox)?;
+        removed.ended.cancel();
+        Some(removed)
     }
 
     /// Fetch a clone of the policy for `sandbox`, or `None` if the

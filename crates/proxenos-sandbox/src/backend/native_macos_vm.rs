@@ -1733,10 +1733,11 @@ impl NativeMacOsVmBackend {
     /// the pending handshake. Then `destroy()`'s own gated close. An
     /// Unconfirmed stop claims nothing: the row and entry stay ACTIVE for the
     /// supervisor, the wall clock and destroy. Unregistering egress refuses
-    /// only NEW connections: a tunnel spliced in the window before the
-    /// refused append, and the VM's control, egress, inference and agent
-    /// accept loops, stay up until one of them observes the stop. A confirmed
-    /// stop whose row write then fails leaves the row ACTIVE with no entry
+    /// new connections and ends the open ones, a tunnel within a few seconds
+    /// (`EgressProxy::unregister_sandbox_policy`); the VM's control, egress,
+    /// inference and agent accept loops stay up until one of them observes the
+    /// stop. A confirmed stop whose row write then fails leaves the row ACTIVE
+    /// with no entry
     /// (the close released it) until the next start's reconcile, and the
     /// caller reads the bare audit error (the T7a twins' shape). This
     /// function appends no terminal event: the store just refused one, and

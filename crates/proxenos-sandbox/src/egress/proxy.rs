@@ -390,12 +390,14 @@ pub(super) async fn serve<S>(
     // Counted first, then the stop is looked at. The accept loops still serve
     // while proxd stops: a connection its wait does not see has seen the stop,
     // and ends here with no `allowed` row that nothing would close. Held until
-    // the closing records are written.
+    // the closing records are written. A sandbox that has ended meanwhile is
+    // allowed nothing more either.
     let _work = proxy.work.token();
-    if proxy.shutdown.is_cancelled() {
+    if reg.ended.is_cancelled() {
         tracing::info!(
             sandbox_id = %sandbox_id.0,
-            "egress connection ended before it was allowed: proxd is stopping"
+            "egress connection ended before it was allowed: {}",
+            what_ended(proxy)
         );
         return;
     }
@@ -429,7 +431,7 @@ pub(super) async fn serve<S>(
             // The slot moves into the dial: its work, then the stream, hold it.
             let dialed = tokio::select! {
                 dialed = leg.seam.dial(&leg.seat, actor, leg.slot) => dialed,
-                () = proxy.shutdown.cancelled() => {
+                () = reg.ended.cancelled() => {
                     stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started_wall)
                         .await;
                     return;
@@ -484,7 +486,7 @@ pub(super) async fn serve<S>(
                 connected = TcpStream::connect(upstream.as_deref().unwrap_or_default()) => {
                     connected
                 }
-                () = proxy.shutdown.cancelled() => {
+                () = reg.ended.cancelled() => {
                     stopped_while_opening(proxy, sandbox_id, &reg, &event_id, client, started_wall)
                         .await;
                     return;
@@ -756,23 +758,32 @@ fn mesh_dial_status_line(failure: &MeshDialFailure) -> String {
 }
 
 /// Write `status` to the client of an allowed connection; `true` once all of
-/// it is written. proxd's stop gives up on a client that does not read, so the
-/// closing records behind this write are not held; a line the client has room
-/// for is still written during the stop (`biased`).
-async fn answer<C>(proxy: &EgressProxy, client: &mut C, status: &[u8]) -> bool
+/// it is written. proxd's stop, and the sandbox's end, give up on a client that
+/// does not read, so the closing records behind this write are not held; a line
+/// the client has room for is still written then (`biased`).
+async fn answer<C>(reg: &RegisteredPolicy, client: &mut C, status: &[u8]) -> bool
 where
     C: AsyncWrite + Unpin,
 {
     tokio::select! {
         biased;
         written = client.write_all(status) => written.is_ok(),
-        () = proxy.shutdown.cancelled() => false,
+        () = reg.ended.cancelled() => false,
     }
 }
 
-/// proxd's stop while step 8 opens the upstream, one for both upstreams: the
-/// close of a failed upstream, but no status line and no WARN, because the
-/// upstream did not fail.
+/// Why a connection's `ended` token is cancelled, for a log line.
+fn what_ended(proxy: &EgressProxy) -> &'static str {
+    if proxy.shutdown.is_cancelled() {
+        "proxd is stopping"
+    } else {
+        "its sandbox has ended"
+    }
+}
+
+/// proxd's stop, or the sandbox's end, while step 8 opens the upstream, one
+/// for both upstreams: the close of a failed upstream, but no status line and
+/// no WARN, because the upstream did not fail.
 async fn stopped_while_opening<C>(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
@@ -783,7 +794,8 @@ async fn stopped_while_opening<C>(
 ) {
     tracing::info!(
         sandbox_id = %sandbox_id.0,
-        "egress connection ended at daemon shutdown, before its upstream was open"
+        "egress connection ended before its upstream was open: {}",
+        what_ended(proxy)
     );
     close_unopened(proxy, sandbox_id, reg, event_id, client, started_at).await;
 }
@@ -817,7 +829,7 @@ async fn upstream_failed<C>(
 ) where
     C: AsyncWrite + Unpin,
 {
-    answer(proxy, &mut client, status).await;
+    answer(reg, &mut client, status).await;
     close_unopened(proxy, sandbox_id, reg, event_id, client, started_at).await;
 }
 
@@ -826,10 +838,12 @@ async fn upstream_failed<C>(
 ///    half-close crosses in either direction (P5-8 for the mesh branch: the
 ///    dialed stream's guard forwards it as a QUIC FIN). The proxy's
 ///    `shutdown` ends the tunnel early as an unclean close, and drops the
-///    upstream, when proxd stops. `judge` ends it the same way once the
-///    authority it was admitted under is refused
-///    (owed/release-readiness/t13/04), the cut that the
-///    `MAX_INFLIGHT_EGRESS` permit and the mesh slot are released on.
+///    upstream, when proxd stops. The sandbox's end does the same, but only
+///    once `sandbox_end_grace` has passed: until then the ordinary end, where
+///    the server closes after the sandbox did, still counts. `judge` ends it
+///    the same way once the authority it was admitted under is refused
+///    (owed/release-readiness/t13/04). Each of these cuts releases the
+///    `MAX_INFLIGHT_EGRESS` permit and the mesh slot.
 #[allow(clippy::too_many_arguments)]
 async fn splice<C, U>(
     proxy: &EgressProxy,
@@ -860,11 +874,11 @@ async fn splice<C, U>(
         // After `allowed`, so no denied row and no notice line: the phrase
         // names the reason but points at no file (`future/0214`, Q9).
         let status = refusal_status_line(Refused::Final, refusal.reason, false);
-        answer(proxy, &mut client, status.as_bytes()).await;
+        answer(reg, &mut client, status.as_bytes()).await;
         Ending::Cut(refusal)
     } else {
         if !answer(
-            proxy,
+            reg,
             &mut client,
             b"HTTP/1.1 200 Connection established\r\n\r\n",
         )
@@ -879,12 +893,17 @@ async fn splice<C, U>(
         // `copy_bidirectional` returns (client→upstream, upstream→client):
         // the first is bytes uploaded, the second bytes downloaded. On an
         // I/O error mid-stream the counts are not recoverable from this
-        // primitive, nor when the shutdown or the cut drops the copy; each
-        // reports a non-clean close with zeroed counters
+        // primitive, nor when the shutdown, the sandbox's end or the cut drops
+        // the copy; each reports a non-clean close with zeroed counters
         // (owed/release-readiness/t13/13).
+        let outlived_its_sandbox = async {
+            reg.ended.cancelled().await;
+            tokio::time::sleep(proxy.sandbox_end_grace).await;
+        };
         tokio::select! {
             copied = copy_bidirectional(&mut client, &mut upstream) => Ending::Copied(copied),
             () = proxy.shutdown.cancelled() => Ending::Shutdown,
+            () = outlived_its_sandbox => Ending::SandboxEnded,
             refusal = tunnel_refusal(proxy, sandbox_id, reg, judge) => Ending::Cut(refusal),
         }
     };
@@ -902,6 +921,13 @@ async fn splice<C, U>(
             tracing::info!(
                 sandbox_id = %sandbox_id.0,
                 "egress tunnel ended at daemon shutdown"
+            );
+            (0, 0, false)
+        }
+        Ending::SandboxEnded => {
+            tracing::info!(
+                sandbox_id = %sandbox_id.0,
+                "egress tunnel cut: still open after its sandbox ended"
             );
             (0, 0, false)
         }
@@ -936,6 +962,7 @@ async fn splice<C, U>(
 enum Ending {
     Copied(std::io::Result<(u64, u64)>),
     Shutdown,
+    SandboxEnded,
     Cut(TunnelRefusal),
 }
 

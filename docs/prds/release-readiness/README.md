@@ -3858,6 +3858,8 @@ records what shipped and the evidence.)*
       egress tunnel spliced before the refused append stays open, and so do
       the accept loops the entry holds (AVF: control, egress, inference,
       agent; HCS: control, egress, inference), until the stop is observed.
+      (Later, 2026-12-31: unregistering egress now ends the sandbox's open
+      tunnels too, at the latest 5 s after it.)
 
     An observed stop whose row write then fails leaves the row ACTIVE with
     no entry until the next start's reconcile, and the caller reads the bare

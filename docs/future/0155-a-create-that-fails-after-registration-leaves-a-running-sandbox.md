@@ -116,6 +116,8 @@ How the stop maps:
   window between the egress registration and the refused append stays open,
   and so do the VM's control, egress, inference and agent accept loops, until
   one of the supervisor, the wall clock or destroy observes the stop.
+  *Later (2026-12-30): unregistering now ends the sandbox's open tunnels too, at the
+  latest 5 s after it. This holds for all three places in this file that say otherwise.*
 - **An observed stop whose row write then fails** (two faults: the audit log
   refuses the append, then the sandbox store refuses the row write):
   the close has already released the entry, so the row stays ACTIVE with no

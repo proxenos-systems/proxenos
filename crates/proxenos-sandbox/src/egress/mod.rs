@@ -40,6 +40,8 @@ mod notice_tests;
 pub mod policy_registry;
 mod proxy;
 #[cfg(test)]
+mod sandbox_end_tests;
+#[cfg(test)]
 mod stop_tests;
 
 /// The egress refusal notice's file name inside a sandbox's `/run/proxenos`
@@ -106,6 +108,15 @@ const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
 /// threads. The value is `HEAD_READ_DEADLINE`'s (the #786 review's F6; the
 /// operator's ruling rr-main-findings-2).
 const RESOLVE_DEADLINE: Duration = Duration::from_secs(30);
+
+/// How long a tunnel may go on once its sandbox has ended.
+///
+/// The sandbox's side has closed by then, except after a failed create, which
+/// takes the policy out before it stops the VM. A server that closes its side
+/// too within this time ends the tunnel by itself, as a rule with a clean close
+/// and its byte counts. One that stays silent, or is gone without a word, does
+/// not, and the tunnel is cut. A choice.
+const SANDBOX_END_GRACE: Duration = Duration::from_secs(5);
 
 /// Upper bound on egress connections served concurrently across every
 /// sandbox on this daemon.
@@ -181,6 +192,10 @@ pub struct EgressProxy {
     /// same reason as `head_read_deadline`; production always gets
     /// [`RESOLVE_DEADLINE`].
     pub(super) resolve_deadline: Duration,
+    /// How long a tunnel may go on once its sandbox has ended. A field for the
+    /// same reason as `head_read_deadline`; production always gets
+    /// [`SANDBOX_END_GRACE`].
+    pub(super) sandbox_end_grace: Duration,
     /// Permits for concurrently-served connections (`MAX_INFLIGHT_EGRESS`).
     /// Acquired by each transport immediately after `accept`, before
     /// stream wrapping or task spawn, and held through the
@@ -192,11 +207,11 @@ pub struct EgressProxy {
     pub(super) mesh_dial: MeshDialSlot,
     /// Ends every live tunnel, and every connect, dial or status line still in
     /// progress, when cancelled: proxd's stop. They run on detached
-    /// per-connection tasks nothing else stops. Without it a plain tunnel would
-    /// never write its close, and an open ssh session from a sandbox would hold
-    /// proxd's exit forever: a `.mesh` stream's dialed guard is a producer on
-    /// the daemon's flow-audit pump, which shutdown drains only once every
-    /// producer is gone.
+    /// per-connection tasks nothing else in that stop ends. Without it a plain
+    /// tunnel would never write its close, and an open ssh session from a
+    /// sandbox would hold proxd's exit forever: a `.mesh` stream's dialed guard
+    /// is a producer on the daemon's flow-audit pump, which shutdown drains
+    /// only once every producer is gone.
     pub(super) shutdown: CancellationToken,
     /// Counts each connection from just before its `allowed` row until its
     /// closing records are written, so proxd's stop can wait for them
@@ -247,6 +262,7 @@ impl EgressProxy {
             store,
             head_read_deadline: HEAD_READ_DEADLINE,
             resolve_deadline: RESOLVE_DEADLINE,
+            sandbox_end_grace: SANDBOX_END_GRACE,
             inflight: Arc::new(Semaphore::new(MAX_INFLIGHT_EGRESS)),
             mesh_dial: MeshDialSlot::default(),
             shutdown: CancellationToken::new(),
@@ -377,6 +393,7 @@ impl EgressProxy {
                     policy_revoked_warned: Arc::default(),
                     ssh_dial_revoked_warned: Arc::default(),
                     notice,
+                    ended: self.shutdown.child_token(),
                 },
             )
             .await;
@@ -395,7 +412,10 @@ impl EgressProxy {
         self.registry.get(sandbox_id).await
     }
 
-    /// Drop a sandbox's egress policy at destroy time. Idempotent.
+    /// Drop a sandbox's egress policy at destroy time. Its open connections
+    /// end with it: one that waits for its server at once, a tunnel within
+    /// `SANDBOX_END_GRACE`, one that is not allowed yet where it would be
+    /// allowed. Does not wait for them. Idempotent.
     pub async fn unregister_sandbox_policy(&self, sandbox_id: SandboxId) {
         self.registry.unregister(sandbox_id).await;
     }
