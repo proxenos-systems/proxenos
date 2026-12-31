@@ -71,6 +71,9 @@ Already recorded as a residual elsewhere:
   - About 1-3 s after a short downtime.
   - Up to about 105 s once the downtime exceeds a minute or two.
   - Unbounded with no online member of E1 ∩ E2.
+  - *2026-12-31: up to about 75 s more if the relay has refused that member's list for minutes, for
+    example because it was busy: the member then sends the same list again only after a wait that
+    grows to about a minute (t9/189).*
 - **Preconditions:** a relay restart (or a self-hosted restart on a stale boot file), R's
   retained snapshot, and R's endpoint key. On the hosted relay, R also needs the root's public
   key to obtain a voucher. Seats that already installed E2 keep refusing R, because install is

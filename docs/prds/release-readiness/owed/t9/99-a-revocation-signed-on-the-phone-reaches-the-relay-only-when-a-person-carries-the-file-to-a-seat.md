@@ -23,8 +23,9 @@ How the revoking snapshot reaches a relay today:
   The phone's side was not read for this item; it is stated as the item was filed.
 - A seat that holds a snapshot newer than the relay's is told so on its next poll of the
   coordinator, and sends it (`SendMeYours`, then a `Publish`: the poll's reconciliation arm in
-  `crates/proxenos-mesh/src/coordinator.rs`). It does so on every poll while the relay stays
-  behind, without a limit.
+  `crates/proxenos-mesh/src/coordinator.rs`). While the relay stays behind and refuses the
+  list, the seat sends it again after a wait that grows to about a minute, for as long as
+  the session lasts.
 - The app's Fleet pane says whether the relay has the member list that is installed on
   that machine, by the relay's own answer to the last poll. It shows this for a relay
   whose coordinator is in the member list without a capability key. The phone shows

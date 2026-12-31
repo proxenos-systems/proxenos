@@ -1,11 +1,19 @@
 # owed/release-readiness/t13/190 — a coordinator's refusal reasons reach the seat's log unescaped and uncut
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** cost
 > **Blocking:** None (operator, 2026-12-22)
 > **Filed:** 2026-12-22 — mesh-client, the local review of the PR for t13/116; read in the code, not run
+> **Fixed:** 07b2fe238d7c808a3190608630bc16af9b301685 (2026-12-31) — shipped
+> crates/proxenos-mesh/src/coordinator.rs::shown; deviation the cut is at 128 characters and not at
+> the 64 bytes of `cause`, because a hosted relay's longest fixed reason has 77, and
+> 56a917fd004a7bc57a9aa53087252d48e04b1fc3 adds two things that the item does not name: the relay
+> address in "relay_hint_stripped" goes through the same function, and a refused fetch is a warning
+> once for each reason and no longer at every poll; pin
+> proxenos-mesh::the_reason_of_a_refused_fetch_and_of_a_refused_list_is_cut_and_escaped; run
+> 20261231-141656Z-31701-000000 MET 0/1; applies when always
 
 ## The gap
 
@@ -35,3 +43,13 @@ time). The other two lines are as described.
 
 Unverified: write the three reasons as `cause` is written, escaped and cut, with one test over a reason that holds a
 line break and a terminal code and is too long.
+
+**Proof runs** (2026-12-31, macOS, at 56a917fd004a7bc57a9aa53087252d48e04b1fc3; each fault is one patch, and every
+test chosen for it failed). Control `20261231-141633Z-30843-000000` VIOLATED, 9 passed. A fetch's reason as it came,
+the close line's run. By the same test: a list's reason as it came, `20261231-141650Z-31526-000000` MET 0/1, and, with
+`a_hosted_relays_longest_reason_is_shown_whole`, the cut at 64, `20261231-141702Z-31867-000000` MET 0/2.
+By `a_fetch_refused_for_good_is_one_warning_until_one_is_taken`: each refused fetch is a warning,
+`20261231-141707Z-32045-000000` MET 0/1, and the end of the refusals unsaid where a list is asked for,
+`20261231-141713Z-32219-000000` MET 0/1. By `a_relay_address_that_is_left_out_reaches_the_log_cut_and_escaped`: a
+coordinator's address as it came, `20261231-141719Z-32388-000000` MET 0/1, and another peer's,
+`20261231-141726Z-32583-000000` MET 0/1.

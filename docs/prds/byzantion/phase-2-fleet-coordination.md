@@ -270,6 +270,8 @@ section is the checkable contract for the Zero-Data-Retention posture.
    updates — a freshly-revoked peer stays admitted at seats until the update
    arrives by another channel; the reconciliation + poll bound this window to
    ~one poll interval. Stated, not implied.
+   *2026-12-31: up to about 75 s more after a coordinator has refused the list
+   for minutes (owed t9/189).*
 2. **The NodeAddr directory.** `{endpoint_id, services, relay_url,
    published_at_unix}` — deliberately NO member IPs (the `direct_hints` field
    was dropped from the schema at ratification; the most sensitive candidate
