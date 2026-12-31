@@ -616,6 +616,93 @@ struct JoinFileTests {
     }
 }
 
+/// What the review of a request made here says of earlier signings. A drawn text is
+/// known by its length and width, so the numbers in a test differ in length.
+@MainActor
+struct EarlierSigningTests {
+    /// Files as an earlier signing left them in the list.
+    private func leave(
+        _ epoch: UInt64, grantSet: String? = nil, root: Data?, on phone: Phone
+    ) throws {
+        let folder = phone.files.folder(epoch: epoch)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["snapshot-\(epoch).bin", grantSet].compactMap({ $0 }) {
+            try Data(name.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        try root?.write(to: folder.appendingPathComponent("root-pub.sec1"))
+    }
+
+    /// The review of a renewal draws `lines` and nothing else about them. The
+    /// renderer draws a text more than once and in an order of its own.
+    private func expectReview(
+        on phone: Phone, draws lines: [String], sourceLocation: SourceLocation = #_sourceLocation
+    ) throws {
+        let model = phone.start()
+        model.start(.renewal)
+        try #require(model.screens == [.review] && model.lastError == nil)
+        let expected = lines.flatMap { drawnTexts(of: Text(verbatim: $0).font(.footnote)) }
+        #expect(
+            Set(drawnTexts(of: EarlierSigningRows(model: model))) == Set(expected),
+            sourceLocation: sourceLocation)
+    }
+
+    private let list13 = ApprovalShortCopy.replaces(13)
+
+    @Test func withoutAGrantSetThereIsNoLineAboutOne() throws {
+        let phone = Phone(record(epoch: 12))
+        try leave(12, root: phone.signer.publicKeyX963, on: phone)
+        try expectReview(on: phone, draws: [list13])
+    }
+
+    @Test func aGrantSetIsNamedWithTheListItWasSignedWith() throws {
+        let phone = Phone(record(epoch: 12))
+        let root = phone.signer.publicKeyX963
+        try leave(9, grantSet: "grant-set-7.bin", root: root, on: phone)
+        try leave(12, root: root, on: phone)
+        try expectReview(
+            on: phone, draws: [list13, ApprovalShortCopy.grantSet("grant-set-7.bin", list: 9)])
+    }
+
+    /// A grant set replaces the whole set before it.
+    @Test func onlyTheNewestGrantSetIsNamed() throws {
+        let phone = Phone(record(epoch: 12))
+        let root = phone.signer.publicKeyX963
+        try leave(9, grantSet: "grant-set-7.bin", root: root, on: phone)
+        try leave(11, grantSet: "grant-set-10.bin", root: root, on: phone)
+        try expectReview(
+            on: phone, draws: [list13, ApprovalShortCopy.grantSet("grant-set-10.bin", list: 11)])
+    }
+
+    /// A new phone can hold the files of the phone it was restored from.
+    @Test func anotherRootsGrantSetIsNotNamed() throws {
+        let phone = Phone(record(epoch: 12))
+        try leave(12, grantSet: "grant-set-10.bin", root: SoftwareSigner().publicKeyX963, on: phone)
+        try expectReview(on: phone, draws: [list13])
+        try leave(9, grantSet: "grant-set-7.bin", root: phone.signer.publicKeyX963, on: phone)
+        try expectReview(
+            on: phone, draws: [list13, ApprovalShortCopy.grantSet("grant-set-7.bin", list: 9)])
+    }
+
+    @Test func aGrantSetWithoutAReadableRootKeyIsNotNamed() throws {
+        let phone = Phone(record(epoch: 12))
+        try leave(12, grantSet: "grant-set-10.bin", root: nil, on: phone)
+        try expectReview(on: phone, draws: [list13])
+    }
+
+    /// A file from a computer can bring a grant set of its own.
+    @Test func aRequestFromAFileHasNoLineAboutEarlierSignings() throws {
+        let phone = Phone(record(epoch: 12))
+        try leave(12, grantSet: "grant-set-10.bin", root: phone.signer.publicKeyX963, on: phone)
+        let model = phone.start()
+        model.start(.renewal)
+        let request = try #require(model.request)
+        #expect(!drawnTexts(of: EarlierSigningRows(model: model)).isEmpty)
+        model.openFromFile(request)
+        try #require(model.origin == .file && model.screens == [.review])
+        #expect(drawnTexts(of: EarlierSigningRows(model: model)).isEmpty)
+    }
+}
+
 /// The sentences as the operator is asked for them: a quiet edit fails here.
 @MainActor
 struct RelayCopyTests {
@@ -696,7 +783,7 @@ struct RelayCopyTests {
             ),
             (
                 copy.startOnEach,
-                "Start the Proxenos daemon again. You do not need the join code that the machine shows."
+                "If proxd join tells you to do something else first, do that. Then start the Proxenos daemon again. You do not need the join code that the machine shows."
             ),
             (
                 copy.olderWaits,
@@ -719,7 +806,10 @@ struct RelayCopyTests {
                 copy.neverSend,
                 "Read them from this screen. Never send them: they prove to the machine that the file came from you."
             ),
-            (copy.start("studio"), "Start the Proxenos daemon on studio."),
+            (
+                copy.start("studio"),
+                "If proxd join tells you to do something else first, do that. Then start the Proxenos daemon on studio."
+            ),
             (
                 copy.others,
                 "If one of your other machines does not use the relay yet, tap \"Connect your machines\" on the first screen."
@@ -743,6 +833,10 @@ struct RelayCopyTests {
             (
                 ApprovalShortCopy.replaces(6),
                 "This makes list 6. Your machines need only the newest list. It does not matter if list 5 never reached them."
+            ),
+            (
+                ApprovalShortCopy.grantSet("grant-set-3.bin", list: 4),
+                "With list 4 you also signed a new grant set, grant-set-3.bin. The new list does not contain it. If your machines never got that file, put it on one of them too."
             ),
         ] {
             #expect(shown == written)

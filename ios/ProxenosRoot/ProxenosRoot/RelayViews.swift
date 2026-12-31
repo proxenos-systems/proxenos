@@ -75,8 +75,13 @@ enum RelayCopy {
             .words("On each machine, stop the Proxenos daemon. Then run "),
             .code("proxd join \(file)"), .words("."))
     }
+    /// `proxd join` can refuse, or leave the settings to the person: it says why,
+    /// and what to do.
+    private static let somethingFirst =
+        "If proxd join tells you to do something else first, do that."
     static let startOnEach =
-        "Start the Proxenos daemon again. You do not need the join code that the machine shows."
+        "\(somethingFirst) Then start the Proxenos daemon again. You do not need the join code "
+        + "that the machine shows."
     static let olderWaits =
         "A machine that still waits for its join code has its own steps. Tap it on the first "
         + "screen."
@@ -97,7 +102,9 @@ enum RelayCopy {
     static let neverSend =
         "Read them from this screen. Never send them: they prove to the machine that the file "
         + "came from you."
-    static func start(_ name: String) -> String { "Start the Proxenos daemon on \(name)." }
+    static func start(_ name: String) -> String {
+        "\(somethingFirst) Then start the Proxenos daemon on \(name)."
+    }
     static let others =
         "If one of your other machines does not use the relay yet, tap \"\(connect)\" on the "
         + "first screen."

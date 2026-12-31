@@ -238,6 +238,25 @@ struct RenewRows: View {
     }
 }
 
+/// What a request made here means for the files of earlier signings that never
+/// reached a machine.
+struct EarlierSigningRows: View {
+    let model: CeremonyModel
+
+    var body: some View {
+        if model.origin == .thisPhone, let epoch = model.pendingEpoch, epoch > 1 {
+            Group {
+                Text(verbatim: ApprovalShortCopy.replaces(epoch))
+                if let signed = model.signedGrantSet {
+                    Text(verbatim: ApprovalShortCopy.grantSet(signed.file, list: signed.list))
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// The review of a request, on its own screen: where it came from, this
 /// phone's records, every change, and signing last. Closing it
 /// signs nothing and keeps the request loaded.
@@ -256,11 +275,7 @@ struct ReviewView: View {
             if model.request != nil {
                 Section {
                     ReviewHeader(origin: model.origin, pendingEpoch: model.pendingEpoch)
-                    if model.origin == .thisPhone, let epoch = model.pendingEpoch, epoch > 1 {
-                        Text(verbatim: ApprovalShortCopy.replaces(epoch))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
+                    EarlierSigningRows(model: model)
                     baselineStatus
                     ApprovalRows(
                         model: model,
@@ -693,6 +708,21 @@ final class CeremonyModel {
     func startNewWaitingList() {
         do { try adds.startOver() } catch { lastError = PresentedError(error) }
         settleAdds()
+    }
+
+    /// The newest grant set that this phone's own root signed, and the list it was
+    /// signed with. Another root's files can be in the list too. Whether a machine
+    /// has the file is not known here.
+    var signedGrantSet: (file: String, list: UInt64)? {
+        guard let key = rootPublicKeyHex.flatMap({ Data(hexString: $0) }) else { return nil }
+        for export in signedExports {
+            let names = export.urls.map(\.lastPathComponent)
+            guard let file = names.first(where: { $0.hasPrefix("grant-set-") }),
+                JoinFiles(export)?.rootPublicKey == key
+            else { continue }
+            return (file, export.epoch)
+        }
+        return nil
     }
 
     private func readRootKey() {
