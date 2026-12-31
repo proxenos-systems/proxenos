@@ -1,5 +1,5 @@
 section: Fixed
 
-- **A coordinator's reason for a refusal can no longer start a line of its own in
-  proxd's log.** It is escaped and cut to 128 characters, for a refused fetch and a
-  refused member list too.
+- **A coordinator's reason for a refusal, or a relay address from it, can no longer
+  start a line of its own in proxd's log.** Both are escaped and cut to 128 characters.
+  A reason that stays the same is one warning, not one at every poll.

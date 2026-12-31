@@ -2937,7 +2937,7 @@ impl SupervisorCore {
             c.epoch
         };
         if self.stripped_hint_warned.insert((peer, epoch)) {
-            tracing::warn!(target: "mesh", peer = %hex(&peer), url = %hint, "relay_hint_stripped");
+            tracing::warn!(target: "mesh", peer = %hex(&peer), url = %crate::coordinator::shown(&hint), "relay_hint_stripped");
             #[cfg(test)]
             self.tap(TapEvent::RelayHintStripped { peer, url: hint });
         }

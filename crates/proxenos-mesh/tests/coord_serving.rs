@@ -1386,3 +1386,87 @@ async fn a_coordinator_that_loses_its_key_keeps_the_session_the_seat_dialled() {
     );
     s.stop().await;
 }
+
+/// Keeps the peer and the address of every line that has an address.
+#[derive(Clone, Default)]
+struct Addresses(Arc<Mutex<BTreeMap<String, String>>>);
+
+impl tracing::Subscriber for Addresses {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        #[derive(Default)]
+        struct Fields(BTreeMap<&'static str, String>);
+        impl tracing::field::Visit for Fields {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.insert(field.name(), format!("{value:?}"));
+            }
+        }
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        if fields.0.get("message").map(String::as_str) == Some("relay_hint_stripped") {
+            let mut take = |name| fields.0.remove(name).expect("the line names it");
+            self.0.lock().unwrap().insert(take("peer"), take("url"));
+        }
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// A relay address that this seat leaves out can come from a coordinator's directory.
+/// It reaches the log cut, and with nothing in it that a terminal or a log reader would
+/// follow, whether it was a coordinator's address or another peer's.
+#[tokio::test]
+async fn a_relay_address_that_is_left_out_reaches_the_log_cut_and_escaped() {
+    let log = Addresses::default();
+    let _logged = tracing::subscriber::set_default(log.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_m = seat_id(&dir.path().join("m"));
+    let (id_c, id_p) = (
+        *secret(4).public().as_bytes(),
+        *secret(5).public().as_bytes(),
+    );
+    // No relay is signed, so every relay address is left out.
+    let members = [
+        (id_m, "00000000-0000-4000-8000-0000000000a1"),
+        (id_c, "00000000-0000-4000-8000-0000000000a2"),
+        (id_p, "00000000-0000-4000-8000-0000000000a3"),
+    ];
+    let boot = snapshot_bytes(&root, 1, &members, &[]);
+    let address = format!("https://x\n\u{1b}[31m{}", "y".repeat(200));
+    let spec = SeatSpec {
+        serve_coordinator: false,
+        coordinators: vec![CoordinatorPeer {
+            id: id_c,
+            relay_url: Some(address.clone()),
+            hints: vec![],
+        }],
+        static_peers: vec![StaticPeer {
+            id: id_p,
+            relay_url: Some(address),
+            hints: vec![],
+        }],
+        poll: NEVER_POLLS,
+    };
+    let m = seat(&dir.path().join("m"), &root, &boot, spec).await;
+    let both = async {
+        while log.0.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, both)
+        .await
+        .expect("a line for each of the two");
+    m.stop().await;
+    let hex = |id: [u8; 32]| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let shown = format!(r"https://x\n\u{{1b}}[31m{}", "y".repeat(113));
+    let want = BTreeMap::from([(hex(id_c), shown.clone()), (hex(id_p), shown)]);
+    assert_eq!(*log.0.lock().unwrap(), want);
+}

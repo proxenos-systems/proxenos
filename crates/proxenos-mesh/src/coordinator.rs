@@ -207,9 +207,10 @@ const REASON_SHOWN: usize = 64;
 /// longest one fits, whose end says the limit that a list is over.
 const REFUSAL_SHOWN: usize = 128;
 
-/// A refusal's reason for the log. It is the coordinator's own text: cut, and
-/// escaped, so that it starts no line and no terminal follows it.
-fn shown(reason: &str) -> String {
+/// A refusal's reason for the log, or a relay address out of a directory. It is the
+/// coordinator's own text: cut, and escaped, so that it starts no line and no
+/// terminal follows it.
+pub(crate) fn shown(reason: &str) -> String {
     let start: String = reason.chars().take(REFUSAL_SHOWN).collect();
     start.escape_debug().to_string()
 }
@@ -322,6 +323,9 @@ async fn run(
         ceiling,
     };
     let mut attempt: u32 = 0;
+    // Why a fetch was refused, as the log said it last. Kept over redials: a hosted
+    // relay soon ends a session whose fetches it refuses.
+    let mut fetch_refused = None;
     let mut parked = false;
     // The relay_hint_stripped dedup — once per epoch (this task's local
     // slice of the supervisor's once-per-(peer, epoch) contract).
@@ -370,7 +374,7 @@ async fn run(
                 } else {
                     if stripped_at_epoch != Some(epoch) {
                         stripped_at_epoch = Some(epoch);
-                        tracing::warn!(target: "mesh", peer = %hex(&target.id), url = %url, "relay_hint_stripped");
+                        tracing::warn!(target: "mesh", peer = %hex(&target.id), url = %shown(url), "relay_hint_stripped");
                     }
                     None
                 }
@@ -425,6 +429,7 @@ async fn run(
             &tx,
             &shutdown,
             &mut passed,
+            &mut fetch_refused,
         )
         .await;
         let _ = tx
@@ -499,6 +504,7 @@ async fn session(
     tx: &mpsc::Sender<Event>,
     shutdown: &CancellationToken,
     passed: &mut bool,
+    fetch_refused: &mut Option<String>,
 ) -> Ended {
     let mut own = OwnEntry::default();
     let mut refused = RefusedList::default();
@@ -514,7 +520,8 @@ async fn session(
             let res: Result<(), Ended> = tokio::select! {
                 biased;
                 _ = tick.tick() => {
-                    let polled = poll_once(conn, gate, authority, self_addr, &mut refused, tx);
+                    let (list, fetch) = (&mut refused, &mut *fetch_refused);
+                    let polled = poll_once(conn, gate, authority, self_addr, list, fetch, tx);
                     if let Some(row) = polled.await? {
                         own.keep(conn, gate, self_addr, row).await?;
                     }
@@ -534,7 +541,8 @@ async fn session(
                     };
                     let n = framed.map_err(|_| None)?;
                     tracing::debug!(target: "mesh", epoch = n.epoch, "coordinator_notify");
-                    poll_once(conn, gate, authority, self_addr, &mut refused, tx).await?;
+                    let (list, fetch) = (&mut refused, &mut *fetch_refused);
+                    poll_once(conn, gate, authority, self_addr, list, fetch, tx).await?;
                     Ok(())
                 }
             };
@@ -735,15 +743,18 @@ impl RefusedList {
 
 /// One poll pass: fetch (+ the reconciliation answer) and the directory
 /// query. Returns the listing's row about this seat, if it has one; `None` where
-/// the fetch was refused. `Err` = the session ends (see [`Ended`]); the caller redials.
+/// the fetch was refused, and `fetch_refused` holds the reason as the log said it
+/// last. `Err` = the session ends (see [`Ended`]); the caller redials.
 async fn poll_once(
     conn: &Arc<dyn MeshConn>,
     gate: &Gate,
     authority: &[u8],
     self_addr: &NodeAddr,
     refused: &mut RefusedList,
+    fetch_refused: &mut Option<String>,
     tx: &mpsc::Sender<Event>,
 ) -> Result<Option<Option<NodeAddr>>, Ended> {
+    use coord_response::Body::{Newer, NotNewer, SendMeYours};
     let coordinator = gate.target;
     let claimed_epoch = gate
         .installed
@@ -761,7 +772,11 @@ async fn poll_once(
         },
     )
     .await?;
-    let mut taken = true;
+    let taken = matches!(&resp.body, Some(Newer(_) | SendMeYours(_) | NotNewer(_)));
+    // Before a list is sent: the session can end on that, and a refusal is over then too.
+    if taken && fetch_refused.take().is_some() {
+        tracing::info!(target: "mesh", coordinator = %hex(&coordinator), "the coordinator answers this seat's fetches again");
+    }
     let says = |list| Event::CoordinatorList {
         id: coordinator,
         list,
@@ -834,8 +849,13 @@ async fn poll_once(
         }
         Some(coord_response::Body::NotNewer(_)) => Some(ListAtCoordinator::Holds(claimed_epoch)),
         Some(coord_response::Body::FetchRefused(r)) => {
-            tracing::warn!(target: "mesh", coordinator = %hex(&coordinator), reason = %shown(&r.reason), "coordinator fetch refused");
-            taken = false;
+            let reason = shown(&r.reason);
+            // Once for each reason, as for a refused list. The next poll asks again.
+            if fetch_refused.replace(reason.clone()).as_ref() == Some(&reason) {
+                tracing::debug!(target: "mesh", coordinator = %hex(&coordinator), %reason, "coordinator fetch refused again");
+            } else {
+                tracing::warn!(target: "mesh", coordinator = %hex(&coordinator), %reason, "coordinator fetch refused");
+            }
             None
         }
         _ => return Err(None), // protocol error — drop the connection
@@ -1628,6 +1648,10 @@ mod tests {
         /// How many more fetches are refused, and how many more publishes.
         refuse_fetches: usize,
         refuse_publishes: usize,
+        /// Why a fetch is refused, if not for the bad reason.
+        no_fetch: Option<&'static str>,
+        /// The next request gets no answer and its stream ends, so the client redials.
+        hang_up: bool,
         /// Keeps an entry without its services, as an older build would a field
         /// that it does not know.
         drops_a_field: bool,
@@ -1637,6 +1661,8 @@ mod tests {
         refuse_lists: usize,
         /// How many of those are refused as busy first.
         busy: usize,
+        /// A member list gets no answer and its stream ends, so the client redials.
+        cut_lists: bool,
         /// When each member list came, and its epoch.
         lists: Vec<(tokio::time::Instant, u8)>,
         /// When each fetch came, and each directory query.
@@ -1664,6 +1690,9 @@ mod tests {
             while let Ok(far) = tokio::time::timeout_at(end, rig.far_rx.recv()).await {
                 let mut far = far.expect("conn alive");
                 let asked: CoordRequest = read_frame(&mut far).await.expect("a request frame");
+                if std::mem::take(&mut self.hang_up) {
+                    continue;
+                }
                 let refused = |reason: &str| {
                     Answer::DirRefused(crate::coord::DirectoryRefused {
                         reason: reason.into(),
@@ -1679,9 +1708,8 @@ mod tests {
                 let answer = match asked {
                     Asked::Fetch(_) if self.refuse_fetches > 0 => {
                         self.refuse_fetches -= 1;
-                        Answer::FetchRefused(crate::coord::FetchRefused {
-                            reason: a_bad_reason(),
-                        })
+                        let reason = self.no_fetch.map_or_else(a_bad_reason, str::to_owned);
+                        Answer::FetchRefused(crate::coord::FetchRefused { reason })
                     }
                     Asked::Fetch(_) => {
                         self.bound = true;
@@ -1722,6 +1750,9 @@ mod tests {
                     Asked::Publish(p) => {
                         let epoch = p.snapshot[0];
                         self.lists.push((now, epoch));
+                        if self.cut_lists {
+                            continue;
+                        }
                         if self.refuse_lists > 0 {
                             self.refuse_lists -= 1;
                             let reason = if self.busy > 0 {
@@ -1979,6 +2010,56 @@ mod tests {
             assert!(asked.len() >= 18, "{}", asked.len());
             assert!(asked.iter().all(|wait| *wait == poll), "{asked:?}");
         }
+        rig.stop().await;
+    }
+
+    /// A coordinator that refuses each fetch is one warning for each reason, however
+    /// many polls and sessions hear it. The log says once that it is over, also where the
+    /// session ends right after, and a refusal after that is a warning again.
+    #[tokio::test(start_paused = true)]
+    async fn a_fetch_refused_for_good_is_one_warning_until_one_is_taken() {
+        let log = crate::carrier::testing::Warns::default();
+        let _logged = tracing::subscriber::set_default(log.clone());
+        let mut rig = PipeRig::start(Duration::from_secs(5));
+        let mut directory = Directory {
+            refuse_fetches: usize::MAX,
+            ..Directory::default()
+        };
+        directory.serve(&mut rig, Duration::from_secs(47)).await;
+        assert_eq!(directory.fetches.len(), 10, "every poll asks");
+        directory.hang_up = true;
+        directory.serve(&mut rig, Duration::from_secs(30)).await;
+        assert_eq!(
+            rig.dials(),
+            2,
+            "the session ended, and the next one asks too"
+        );
+        assert!(directory.fetches.len() >= 13, "{}", directory.fetches.len());
+        // Each step is longer than a poll. Another reason, then fetches that are taken,
+        // then the same reason again.
+        let step = Duration::from_secs(12);
+        directory.no_fetch = Some("unknown authority");
+        directory.serve(&mut rig, step).await;
+        directory.refuse_fetches = 0;
+        directory.serve(&mut rig, step).await;
+        directory.refuse_fetches = usize::MAX;
+        directory.serve(&mut rig, step).await;
+        // Fetches are taken, and each session ends on the list that this seat sends.
+        rig.installs(5);
+        (directory.behind, directory.cut_lists) = (true, true);
+        directory.refuse_fetches = 0;
+        directory.serve(&mut rig, step).await;
+        assert!(directory.lists.len() >= 2, "{:?}", directory.lists);
+        directory.refuse_fetches = usize::MAX;
+        directory.serve(&mut rig, step).await;
+        let warned: Vec<_> = log.logged().into_iter().map(|(_, reason)| reason).collect();
+        let other = || "unknown authority".to_string();
+        assert_eq!(warned, [a_bad_reason_shown(), other(), other(), other()]);
+        let said = log.said();
+        let over = said
+            .iter()
+            .filter(|line| *line == "the coordinator answers this seat's fetches again");
+        assert_eq!(over.count(), 2, "{said:?}");
         rig.stop().await;
     }
 
@@ -2643,7 +2724,7 @@ mod tests {
                 refused.refused(5, "busy");
             }
             let own = NodeAddr::default();
-            poll_once(&conn, &gate, b"root", &own, &mut refused, &tx)
+            poll_once(&conn, &gate, b"root", &own, &mut refused, &mut None, &tx)
                 .await
                 .unwrap_or_else(|ended| panic!("{row}: the session ended: {ended:?}"));
             drop(tx);
