@@ -254,12 +254,15 @@ pub fn refused_beside(
 
 /// The pair's values are not repeated: nobody has confirmed the address's host. `reason` and
 /// `typed`: as in [`ring_pair`], they say when a pair to set is not to be set. Beside a typed
-/// pair that wins, the step's own words are enough: if this mesh's relays need it.
+/// pair that wins, a change of `relay_selection` can leave only relays that the typed one is
+/// right for.
 pub fn pair_not_saved(reason: &str, pair: UnsavedPair, config: &Path, typed: TypedPair) -> String {
-    let only_if = if typed.wins() {
-        ""
-    } else {
+    let only_if = if !typed.wins() {
         only_if(reason, false)
+    } else if by_relays(reason) {
+        "Do the next step only if this machine is to use a relay that the suffix covers. "
+    } else {
+        ""
     };
     let what = match pair {
         UnsavedPair::NoRelay => ": this machine uses no relay.".to_string(),
@@ -337,7 +340,13 @@ pub fn ring_pair(
     let only_if = if !typed.wins() {
         only_if(reason, by_given).to_string()
     } else if by_relays(reason) || by_given {
-        format!("Do the next step only if this machine is to use {relay}. ")
+        // Named in full: a beta relay is a managed relay too.
+        let ring = if *pair == production {
+            "production"
+        } else {
+            "beta"
+        };
+        format!("Do the next step only if this machine is to use a managed {ring} relay. ")
     } else {
         String::new()
     };

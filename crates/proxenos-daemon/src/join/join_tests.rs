@@ -1490,7 +1490,7 @@ fn a_rings_pair_is_conditional_where_the_join_names_relay_selection() {
 /// join again. That join saves the ring's pair by itself; typed as well, the pair would win
 /// over later joins and outlive `proxd leave`. So it is only for a person who does not join
 /// again. Where config.toml has a pair that wins already, that join does not cure it, and the
-/// step is for everyone.
+/// step does not hang on that join.
 #[test]
 fn a_rings_pair_is_conditional_where_the_next_join_would_save_it() {
     const JOIN: &str = "Do the next step only if you do not join again. ";
@@ -1669,6 +1669,8 @@ fn a_given_pair_to_set_is_conditional_where_the_next_join_would_save_it() {
 fn a_pair_to_set_is_right_too_for_a_person_who_changes_relay_selection() {
     const ONLY_IF: &str = "Do the next step only if you do not change relay_selection. ";
     const USED: &str = "Do the next step only if this machine is to use a managed beta relay. ";
+    const COVERED: &str =
+        "Do the next step only if this machine is to use a relay that the suffix covers. ";
     const OWN_2: &str = "https://two.relay.example.org/";
     const BETA_2: &str = "https://usw1-2.relay.beta.proxenos.systems/";
     let beta = [relay("one", BETA), relay("two", BETA_2)];
@@ -1690,7 +1692,7 @@ fn a_pair_to_set_is_right_too_for_a_person_who_changes_relay_selection() {
             "relay.example.org",
             true,
             "are not saved. ",
-            "",
+            COVERED,
         ),
     ];
     for (relays, url, suffix, give, before, beside_typed) in rows {
@@ -1754,6 +1756,65 @@ fn a_pair_to_set_is_right_too_for_a_person_who_changes_relay_selection() {
                 assert_eq!(asked(), service, "{case}: the lines");
             }
         }
+    }
+}
+
+/// config.toml has the right pair for the coordinator's relay, which is not selected. A person
+/// who selects that relay alone and joins again must not put another pair in its place, so the
+/// condition names the relays that the printed pair is for.
+#[test]
+fn a_pair_to_set_is_not_for_a_person_who_selects_only_relays_that_the_typed_one_serves() {
+    const BETA_PAIR: &str = "[mesh.entitlement]\n\
+                             url = \"https://entitlement.beta.proxenos.systems\"\n\
+                             managed_suffixes = [\"relay.beta.proxenos.systems\"]\n";
+    // The relay in use, the service and the suffix of the pair to set, whether the person gives
+    // it, and the words up to the step.
+    for (in_use, url, suffix, give, words) in [
+        (
+            PROD,
+            "https://entitlement.proxenos.systems",
+            "relay.proxenos.systems",
+            false,
+            "This machine uses a managed relay. Do the next step only if this machine is to use \
+             a managed production relay. In ",
+        ),
+        (
+            OWN,
+            "https://entitlement.example.org",
+            "relay.example.org",
+            true,
+            "are not saved. Do the next step only if this machine is to use a relay that the \
+             suffix covers. If this mesh's relays need them, set them under ",
+        ),
+    ] {
+        let rig = Rig::new();
+        let root = rig.root_pub();
+        let list = list(&rig, 1, &[relay("one", in_use), relay("two", BETA)]);
+        rig.config(&format!("relay_selection = [\"one\"]\n{BETA_PAIR}"));
+        let fingerprint = fp(&root);
+        let given = Given {
+            root_fingerprint: Some(&fingerprint),
+            entitlement_url: give.then_some(url),
+            managed_suffix: give.then_some(suffix),
+            confirm_entitlement_host: None,
+        };
+        let hint = coordinator(1, BETA);
+        let run = run_given(&rig, &block(&root, &list, &hint), &given, None);
+        run.result.as_ref().unwrap();
+        let out = &run.all_output;
+        assert!(out.contains("relay is not selected"), "{url}: {out}");
+        assert_eq!(out.matches(words).count(), 1, "{url}: {out}");
+
+        let two = "relay_selection = [\"two\"]\n";
+        rig.config(&format!("{two}{BETA_PAIR}"));
+        join_list(&rig, &list, &hint).result.unwrap();
+        assert!(settings_path(&rig).exists(), "{url}");
+        let service = Some("https://entitlement.beta.proxenos.systems".to_string());
+        assert_eq!(voucher_service(&rig, BETA), service, "{url}");
+        rig.config(&format!(
+            "{two}[mesh.entitlement]\nurl = \"{url}\"\nmanaged_suffixes = [\"{suffix}\"]\n"
+        ));
+        assert_ne!(voucher_service(&rig, BETA), service, "{url}: the lines");
     }
 }
 
