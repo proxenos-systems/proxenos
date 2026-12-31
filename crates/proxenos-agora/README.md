@@ -261,7 +261,8 @@ one, or that its check broke off, as when the relay stops. A mesh can have one l
 waiting, and it keeps its place in the queue unless a newer one takes it.
 
 **Sessions with the coordinator.** A hosted relay serves 8 of one machine in a
-mesh, 512 of one mesh and 2,048 in all. A new one is always served. Past a number the
+mesh, 512 of one mesh and 2,048 in all. A new one is always served once its connection
+is answered (the next paragraph says when it is not). Past a number the
 relay closes the oldest one of the same machine in that mesh, of the machine with the
 most in that mesh, or of the mesh with the most on the relay. That machine connects
 again by itself if it is still there; its own journal calls the close a shutdown of
