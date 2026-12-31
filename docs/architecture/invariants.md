@@ -1745,7 +1745,7 @@ See also `docs/architecture/sandboxing.md`,
     `DESTROY_KILL_BOUND`; a timeout or a watch error is unconfirmed (`Err`, the
     row ACTIVE, the entry and its pidfd kept for the retry). On either loser
     shape (`ESRCH` or the peek), destroy may return while the supervisor is
-    still in its ungated reap/cgroup removal, so a `get_sandbox` can read an
+    still in its ungated reap, so a `get_sandbox` can read an
     ACTIVE row for a sub-100 ms window, or up to 5 s longer when an accept loop
     does not end; the row converges without operator action. The tier probes for pidfd
     support at startup (`probe_pidfd`: `pidfd_open` with `PIDFD_NONBLOCK`,
@@ -2092,8 +2092,20 @@ See also `docs/architecture/sandboxing.md`,
   primitive, so the bound cannot drift per backend. The permit is held for the connection's WHOLE life,
   tunnel included, because `copy_bidirectional` is unbounded in time too; a connection
   past the cap is dropped without a status line rather than queued, since queueing would
-  leave the queued connections holding the descriptors the cap exists to bound. The
-  semaphore is shared by every sandbox, so this is a cross-sandbox bound.
+  leave the queued connections holding the descriptors the cap exists to bound. A tunnel
+  ends with its sandbox: every backend takes the sandbox's policy out once it has seen the
+  sandbox end, or when its create fails, and a tunnel that is still open 5 s later
+  (`SANDBOX_END_GRACE = 5s`, `egress/mod.rs`) is cut, one to a silent server too. A
+  Windows VM that stops by itself is seen only at its wall clock or a destroy
+  (`owed/release-readiness/t7/16`). Pinned by
+  `a_tunnel_may_outlive_its_sandbox_by_five_seconds`,
+  `a_tunnel_to_a_silent_server_ends_with_its_sandbox`,
+  `a_tunnel_whose_client_is_gone_ends_with_its_sandbox`,
+  `a_tunnel_whose_server_closes_after_the_sandbox_ends_clean`,
+  `a_mesh_tunnel_ends_with_its_sandbox`,
+  `a_replaced_policy_ends_the_tunnels_of_the_old_one` and
+  `another_sandboxs_tunnel_goes_on`. The semaphore is shared by every sandbox, so this is
+  a cross-sandbox bound.
   A `.mesh` CONNECT is bounded a third time, per SANDBOX (gortyn/5.3 P5-7): at most
   `MESH_STREAM_LIMIT = 4` concurrent `.mesh` streams, one `Arc<Semaphore>` on the
   sandbox's `RegisteredPolicy` shared by every clone. The slot is taken LAST of the

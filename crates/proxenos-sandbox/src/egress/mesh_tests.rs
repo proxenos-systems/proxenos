@@ -97,7 +97,7 @@ impl ScriptedSeam {
         self.dials.lock().unwrap().clone()
     }
 
-    fn take_far_end(&self) -> DuplexStream {
+    pub(super) fn take_far_end(&self) -> DuplexStream {
         self.far_ends
             .lock()
             .unwrap()
@@ -462,7 +462,7 @@ pub(super) async fn connect(
     (client, status, task)
 }
 
-async fn connect_seat(
+pub(super) async fn connect_seat(
     rig: &Rig,
     sandbox: SandboxId,
 ) -> (DuplexStream, String, tokio::task::JoinHandle<()>) {
@@ -1296,7 +1296,7 @@ pub(super) async fn echoes(client: &mut DuplexStream) {
 }
 
 /// A cut tunnel: the client reads EOF, and the close is recorded unclean.
-async fn cut(
+pub(super) async fn cut(
     rig: &Rig,
     sandbox: SandboxId,
     mut client: DuplexStream,
@@ -1327,7 +1327,7 @@ async fn capability_denials(rig: &Rig, sandbox: SandboxId) -> Vec<String> {
         .collect()
 }
 
-fn free_inflight(rig: &Rig) -> usize {
+pub(super) fn free_inflight(rig: &Rig) -> usize {
     rig.proxy.inflight.available_permits()
 }
 

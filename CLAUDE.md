@@ -314,7 +314,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   sandbox- or peer-chosen byte; not MITM (`future/0214`).
 - Egress is bounded in time before the decision: `HEAD_READ_DEADLINE` on the CONNECT
   head and `RESOLVE_DEADLINE` on the name's resolution (its lookup keeps the
-  connection's permit until the OS resolver gives up).
+  connection's permit until the OS resolver gives up). After it, an open tunnel ends at
+  the latest 5 s after proxd has seen its sandbox end (`SANDBOX_END_GRACE`).
 - Egress is bounded in count: one daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken
   in every accept loop (all three backends), held for the connection's whole life; a
   `.mesh` CONNECT also per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1) and
