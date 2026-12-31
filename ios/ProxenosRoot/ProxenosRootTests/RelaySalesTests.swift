@@ -41,8 +41,8 @@ struct RelaySalesTests {
     }
 
     /// Apple's privacy file inside this app: only the sale collects data, and
-    /// both apps read the date of a file of their own (owed t14/08). No test
-    /// reads the beta app's file: whoever changes it reads it whole.
+    /// both apps read the date of a file of their own (owed t14/08). No check
+    /// reads what the beta app's file says: whoever changes it reads it whole.
     @Test func thePrivacyFileNamesCollectedDataOnlyWithTheSale() throws {
         let url = try #require(
             Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))

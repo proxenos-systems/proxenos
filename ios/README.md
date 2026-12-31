@@ -66,9 +66,9 @@ needs. If a configuration loses that line, the build stops, since both files
 want one place (seen for Release). A unit test compares the production app's
 file with `RelaySales.offered`. No check reads what the beta app's file says:
 `archive.sh` only makes sure that the beta app holds that file. Whoever changes
-it reads it whole. To start a sale in production, change the setting and that
-file together, and the privacy answers in App Store Connect when that version
-goes live.
+it reads it whole. To start a sale in production, change the setting and the
+production app's file together, and the privacy answers in App Store Connect
+when that version goes live.
 
 Product ids are yearly only: `systems.proxenos.relay.yearly` (production)
 and `systems.proxenos.beta.relay.yearly` (beta). The monthly plan is retired
