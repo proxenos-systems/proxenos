@@ -6,7 +6,7 @@
 > **Owed-because:** second-opinion
 > **Blocking:** None. The join saves nothing wrong and refuses what it must; these are words that a person misses.
 > **Filed:** 2026-12-29 — the review of #1186 (its run 52665041038), points 1, 2, 3, 6 and 8
-> **Fixed:** 550b44bb8d59abf3ff5499ff331d0a12bd108368 (2026-12-30) — shipped crates/proxenos-daemon/src/join/config_lines.rs::only_if; deviation point 3's condition also stands before a pair that the person gave, but before neither pair where the join names no coordinator, since the printed lines are the way there, and beside an earlier join.toml a join that names this machine as the coordinator still says to run `proxd leave` and join again, and only that next join names the mix; pin crates/proxenos-daemon/src/join/join_tests.rs::a_rings_pair_is_conditional_where_the_next_join_would_save_it; run 20261231-065452Z-52663-000000 MET 0/1; applies when always
+> **Fixed:** PR #1204 (2026-12-31) — shipped crates/proxenos-daemon/src/join/config_lines.rs::only_if; deviation point 3's condition also stands before a pair that the person gave, but before neither pair where the join names no coordinator, since the printed lines are the way there, nor where config.toml sets a pair of its own, since that one wins over the pair of the next join, and beside an earlier join.toml a join that names this machine as the coordinator still says to run `proxd leave` and join again, and only that next join names the mix; pin crates/proxenos-daemon/src/join/join_tests.rs::a_rings_pair_is_conditional_where_the_next_join_would_save_it; run 20261231-081326Z-82045-000000 MET 0/1; applies when always
 
 ## The gap
 
@@ -42,10 +42,10 @@
 
 Done is: a test for each of 1 to 3, red before the change; 4 and 5 are text. No refusal and no saved setting changes.
 
-The other tests, each red with its part of the fix taken out (MET 0/1); all four passed with nothing taken out, run 20261231-065429Z-32339-000000:
+The other tests, each red with its part of the fix taken out (MET 0/1); all four passed with nothing taken out, run 20261231-081304Z-66203-000000:
 
-- 1: `the_coordinators_own_machine_is_told_that_it_uses_relays_of_both_rings`, run 20261231-065433Z-34450-000000.
-- 2: `a_pair_given_where_no_relay_is_selected_names_relay_selection`, run 20261231-065443Z-40078-000000.
-- 3, a pair given: `a_given_pair_to_set_is_conditional_where_the_next_join_would_save_it`, run 20261231-065458Z-57391-000000.
+- 1: `the_coordinators_own_machine_is_told_that_it_uses_relays_of_both_rings`, run 20261231-081312Z-71002-000000.
+- 2: `a_pair_given_where_no_relay_is_selected_names_relay_selection`, run 20261231-081320Z-76867-000000.
+- 3, a pair given: `a_given_pair_to_set_is_conditional_where_the_next_join_would_save_it`, run 20261231-081333Z-87835-000000. Both tests of 3 are red too with only the part on `config.toml`'s own pair taken out: runs 20261231-081334Z-88511-000000 (the closing test) and 20261231-081340Z-94507-000000 (a pair given).
 
-4 is in `docs/user/adding-a-machine.md`, in a paragraph of its own and not in the first case, and under "What `proxd join` refuses", changed in the commit that closes this item. 5 is in `config.rs`.
+4 is in `docs/user/adding-a-machine.md`, in a paragraph of its own and not in the first case, and under "What `proxd join` refuses", changed in the same PR. 5 is in `config.rs`.
