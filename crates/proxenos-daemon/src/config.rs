@@ -1031,11 +1031,13 @@ pub struct ResolvedLaunchDefaults {
 /// `door_path` is the sibling of the IPC socket this daemon has ALREADY bound
 /// (`proxenos_ipc::agent_door_socket_path` over the listener's actual path),
 /// and the call comes after that bind on purpose: a daemon that fails before
-/// owning the runtime directory's name never touches a neighbour's door. What
-/// the bind proves is that this daemon now owns the name — NOT that a previous
-/// holder is dead (`Listener::bind` replaces a stale socket without a liveness
-/// check, `docs/future/0020`); the door follows the IPC listener under the
-/// same one-daemon-per-runtime-directory model, and no lock covers the path.
+/// owning the runtime directory's name never touches a neighbour's door.
+/// `Listener::bind` refuses while another daemon answers on the IPC socket
+/// (`docs/future/0020`), so a daemon that gets here has no live neighbour whose
+/// door this could be, bar one whose IPC socket somebody deleted, one that starts
+/// in the same instant or, on macOS, one too busy to answer; the door follows the
+/// IPC listener under the same one-daemon-per-runtime-directory model, and no lock
+/// covers the path.
 ///
 /// It NEVER fails startup: the whole point is that an unset key means no door,
 /// and a stale socket is the shape that makes a dangling `IdentityAgent` line

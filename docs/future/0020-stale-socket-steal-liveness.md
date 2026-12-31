@@ -1,12 +1,17 @@
 # future/0020 — Stale-socket recovery steals a live daemon's socket
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** low
+> **Resolved:** release-readiness (2026-12-30) — a starting daemon refuses while
+> something answers on the socket, and at its end deletes only the socket that it
+> made. See "The fix, as built".
 > **Blocking:** Not blocking; dev-loop footgun, the common trigger fixed at
 > v1.0/8.4.
 > **Note:** Dev-loop footgun; the common trigger is fixed — recorded at
 > v1.0/8.4.
+
+_The parts up to "The fix, as built" stand as they were written before the fix._
 
 ## What
 
@@ -93,3 +98,32 @@ listens (`enable` in the app's `launchd.rs` and `systemd.rs`; read in the code, 
 another daemon runs from another state folder, one click is enough; nobody has to start a daemon by
 hand. Setup's button looks first since PR #1193 (`daemon_socket_taken`). The liveness probe above
 cures the switch too; Settings then needs a line that says why nothing started.
+
+## The fix, as built (2026-12-30)
+
+`proxenos-ipc`'s `socket_look` asks the socket before a bind takes its path:
+
+- **Something accepts, its queue is full, or it does not answer in 2 s:** the
+  start refuses and names the socket and this daemon's state directory.
+- **It refuses five times within half a second, the same file each time:** it is
+  left over and is replaced. One refusal is not enough, as this note first had
+  it: macOS refuses for a live listener with a full queue exactly as for a dead
+  socket.
+- **It becomes another file meanwhile,** or somebody takes the path before the
+  bind: the start refuses and says to try again. If the file only goes away, the
+  path is free.
+- **A file, a folder or a link** is refused and never deleted. macOS's `bind(2)`
+  follows a link.
+
+The daemon looks twice: once with a single try before its log is up and its store
+opens, and at the bind, which decides. A daemon that ends deletes the socket only
+if the name still leads to the one it made. A refused daemon never reaches the
+clean-up that deleted a neighbour's agent door.
+
+**Not covered:** two daemons that start in the same instant over a leftover, a
+listener on macOS whose queue stays full for the whole look, and an older proxd,
+which still takes the socket. A lock beside the socket would cover the first two;
+an older proxd would not take it.
+
+**Still open:** Settings has no line yet that says why nothing started: owed
+release-readiness/t13/231.

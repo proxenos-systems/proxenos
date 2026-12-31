@@ -71,7 +71,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0019](./0019-pty-reattach-after-disconnect.md)** PTY reattach after client disconnect — Open · deferred-feature · low. Not blocking v1.0 (deliberate scope cut, v1.0/8.1); client disconnect = SIGHUP hangup, no daemon-side reattach. Since #459 (2026-10-01) `sandbox attach --tmux` keeps a session guest-side on the macOS AVF, Linux container and Linux micro-VM tiers; the Windows HCS guest has no tmux. Trigger (daemon-side reattach) = an operator-facing reattach need tmux cannot meet (the app's pane, scrollback, a guest without tmux).
 
-**[0020](./0020-stale-socket-steal-liveness.md)** Stale-socket recovery steals a live daemon's socket — Open · defect · low. Not blocking; dev-loop footgun, the common trigger fixed at v1.0/8.4.
+**[0020](./0020-stale-socket-steal-liveness.md)** Stale-socket recovery steals a live daemon's socket — Resolved · defect · low. Not blocking; dev-loop footgun, the common trigger fixed at v1.0/8.4.
 
 **[0021](./0021-host-listener-disclosure-and-non-loopback.md)** Host inference listener: disclosure + the non-loopback / multi-tenant triggers — Open · hardening · low. Not blocking; the DNS-rebinding-via-browser vector is closed at v1.0/8r (Origin/Host guard). Tracks the non-loopback/TLS + multi-tenant-propagation revisit triggers, and records why a token per caller is the wrong primitive.
 

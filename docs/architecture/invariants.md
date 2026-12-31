@@ -3597,6 +3597,29 @@ Capabilities above; this section covers the app + the distribution build.)
   require their own explicit design before deletion ships. With no such
   evidence, the fallback is refusal and printed by-hand handling. Impl:
   `proxenos-daemon/src/config.rs`.
+- **A starting daemon never takes a Unix socket that answers** (`future/0020`).
+  Two daemons of one user with different state directories share the socket's
+  path and no lock. So the start looks before it binds: once under the early
+  lock, before its log is up and its store opens, and again at the bind, which
+  decides. Something that accepts, whose queue is full or that does not answer
+  in 2 s refuses the start. A socket that refuses five times within half a
+  second, the same file each time, is left over and is replaced; one refusal
+  proves nothing, because macOS refuses for a live listener with a full queue
+  too. If the file becomes another one meanwhile, or somebody takes the path
+  before the bind, the start refuses; if it only goes away, the path is free. A
+  file, a folder or a link at the path refuses and is never deleted. At its end a
+  daemon deletes only the socket that it made. Not covered: two daemons that
+  start in the same instant over a leftover, a listener on macOS whose queue
+  stays full for the whole look, and a proxd older than this rule, which still
+  takes the socket. The host agent door beside the socket keeps its own rule. On
+  Windows a pipe name that is held refuses the start. Pinned by
+  `a_live_listener_keeps_its_socket`,
+  `a_live_listener_with_a_full_queue_keeps_its_socket`,
+  `a_socket_that_changes_during_the_look_is_left_alone`,
+  `a_socket_that_goes_away_during_the_look_leaves_the_path_free`,
+  `what_is_not_a_socket_is_left_alone`,
+  `a_listener_leaves_its_successors_socket` and
+  `a_second_daemon_leaves_the_first_ones_socket`.
 - **Updater trust model: pinned pubkey, signed update files, unsigned static
   manifest, downloads in the Rust core (v1.0/8.6).** `tauri-plugin-updater`
   verifies each update against the public key pinned in `tauri.conf.json`

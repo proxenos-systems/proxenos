@@ -163,6 +163,11 @@ The daemon binds a UDS at the per-UID default path
 Clients read that file to find the socket. Both the socket and the
 discovery file are unlinked on graceful shutdown.
 
+A socket that a killed daemon left there is replaced. If a program still
+answers on it, the daemon refuses to start and leaves it: most likely that
+is a daemon with another state directory. A file, a folder or a link at the
+path is refused too, and never deleted.
+
 See [`proxenos-test-client`][test-client] for a worked client example.
 
 ## Shutdown contract

@@ -83,6 +83,10 @@ mod rename_new;
 // system's own.
 #[cfg(any(unix, windows))]
 mod shared_path;
+// Unix-only: whether something still listens on a socket file, before a bind takes
+// its path (`docs/future/0020`).
+#[cfg(unix)]
+mod socket_look;
 // Windows-only (owed release-readiness/t9/156 and t9/168): the system folder,
 // here and not in `proxenos-hcs`, which the doctor must not depend on.
 #[cfg(windows)]
@@ -189,6 +193,8 @@ pub use rename_new::rename_new;
 pub use shared_path::{
     SHARED_PATH_LIMIT, SHARED_PATH_PLACES, SharedPathError, resolve_shared_path,
 };
+#[cfg(unix)]
+pub use socket_look::{connect_once, refuse_socket_in_use};
 #[cfg(windows)]
 pub use system_dir::system_dir;
 pub use tcp_table::TcpRow;

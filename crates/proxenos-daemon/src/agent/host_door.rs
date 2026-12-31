@@ -322,13 +322,6 @@ fn oldest<'a>(mut candidates: impl Iterator<Item = &'a Capability>) -> Option<Ca
 #[cfg(unix)]
 const DOOR_SOCKET_MODE: u32 = 0o600;
 
-/// How long the stale-socket probe waits for an answer before concluding that
-/// nothing is listening. The broker's `UPSTREAM_PROBE_DEADLINE` mould: a live
-/// local socket answers `connect(2)` in microseconds, and a path whose peer
-/// never answers must not hold startup.
-#[cfg(unix)]
-const STALE_PROBE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
-
 /// A bound host-door socket, and the identity it will check before unlinking.
 ///
 /// Dropping it unlinks the path — but ONLY if the path still names the inode
@@ -691,14 +684,12 @@ pub(super) fn unlink_stale_socket(path: &Path) -> anyhow::Result<()> {
     }
 }
 
-/// One real `connect(2)` to the socket at `path`, classified by
-/// [`stale_probe`] for THIS platform.
+/// One real `connect(2)` to the socket at `path` ([`proxenos_ipc::connect_once`],
+/// which has the deadline), classified by [`stale_probe`] for THIS platform.
 #[cfg(unix)]
 pub(super) async fn probe_stale_socket(path: &Path) -> StaleProbe {
     stale_probe(
-        tokio::time::timeout(STALE_PROBE_DEADLINE, tokio::net::UnixStream::connect(path))
-            .await
-            .map(|connect| connect.map(drop)),
+        proxenos_ipc::connect_once(path).await,
         cfg!(any(target_os = "macos", target_os = "ios")),
     )
 }
