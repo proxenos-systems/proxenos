@@ -265,15 +265,16 @@ The first line must print exactly one release, with `isDraft` true.
 6. **The Linux guest boots.** On a Linux machine with `/dev/kvm`, in the download directory, with a checkout at `<sha>` in
    `$CHECKOUT`:
 
-       mkdir -m 700 guest guest/bundle guest/home guest/state guest/run && zstd -dc proxd-linux-*.tar.zst | tar -C guest/bundle --strip-components=1 -xf -
+       mkdir -m 700 guest guest/bundle guest/home guest/state && zstd -dc proxd-linux-*.tar.zst | tar -C guest/bundle --strip-components=1 -xf -
        G="$PWD/guest"
-       env -i PATH=/usr/bin:/bin HOME="$G/home" XDG_RUNTIME_DIR="$G/run" DBUS_SESSION_BUS_ADDRESS="unix:path=$G/run/no-bus" \
-         "$G/bundle/proxd" --state-dir "$G/state" --node-name guest-check
+       env -i PATH=/usr/bin:/bin HOME="$G/home" XDG_RUNTIME_DIR="$G/none" DBUS_SESSION_BUS_ADDRESS="unix:path=$G/none/bus" \
+         PROXENOS_SKIP_BACKEND_DOCTOR=1 "$G/bundle/proxd" --state-dir "$G/state" --node-name guest-check
 
-   It must stop with `backend doctor probe failed`. That is meant: the bus address leads nowhere, so this `proxd`
-   unpacks its guest and ends before it can touch a seat on the same machine. `cat "$G/state/firecracker-guest/.hash"`
-   must print the sha256 that `guest-images.sha256` gives for `proxenos-firecracker-guest.tar.zst`. Then, in
-   `$CHECKOUT`:
+   It must stop by itself with `bind IPC listener`. That is meant: the folder `$G/none` does not exist, so this `proxd`
+   unpacks its guest and then ends, because it cannot make its socket there. A seat on the same machine is left alone:
+   this `proxd` skips the password store, and it can reach no units, because the bus address leads nowhere. Do not make
+   `$G/none`: this `proxd` would then run on. `cat "$G/state/firecracker-guest/.hash"` must print the sha256 that
+   `guest-images.sha256` gives for `proxenos-firecracker-guest.tar.zst`. Then, in `$CHECKOUT`:
 
        PROXENOS_LIVE_FIRECRACKER_TESTS=1 PROXENOS_REQUIRE_LIVE_SANDBOX=1 PROXENOS_LIVE_INTERNET_TESTS=1 \
        PROXENOS_FIRECRACKER_BINARY="$G/bundle/firecracker" \
