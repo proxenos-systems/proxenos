@@ -18,9 +18,12 @@
 > the first signing records to serve a sandbox under the epoch-27 / seq-9
 > ceremony, then phase 6's first human-in-loop allowances — a Touch ID touch
 > at the seat spending a phone-signed budget — under the epoch-29 / seq-11
-> ceremony, then phase 7's YubiKey allowances and phase 8's records for the
-> Windows seat under the epoch-31 / seq-13 ceremony. The full live factor channel (phone approvals; YubiKey-held
-> factor keys became phase 7) stays the candidate after it, additive to phase-6; its ADR
+> ceremony, then phase 8's first two records, for the key that the Windows
+> seat holds and for the admission to that seat, under the epoch-30 / seq-12
+> ceremony, then phase 7's two allowances and phase 8's other two records, for
+> connections from the Windows seat, under the epoch-31 / seq-13 ceremony. The
+> full live factor channel (phone approvals; YubiKey-held factor keys became
+> phase 7) stays the candidate after it, additive to phase-6; its ADR
 > takes gortyn/phase-4's as-built requester model and counted-budget evidence
 > as inputs, and gortyn/phase-5's sandbox requester shape.
 > **The track is open-ended**: later phases append as they earn a number (the

@@ -688,8 +688,11 @@ again.
 ### Where each agent has answered
 
 The table shows the last run of each built-in agent that a file in this
-repository records: the agent ran in a sandbox and answered from a model through
-Proxenos's own endpoint. There can be later runs that no file here records.
+repository records: the agent ran in a sandbox and answered from a model. The
+built-in recipes reach a model through Proxenos's own endpoint. For Claude Code
+on macOS, the file records only that the agent wrote a file; the text of pull
+request #1193 tells of such a run with a local model. There can be later runs
+that no file here records.
 
 | | macOS | Linux | Windows |
 |---|---|---|---|

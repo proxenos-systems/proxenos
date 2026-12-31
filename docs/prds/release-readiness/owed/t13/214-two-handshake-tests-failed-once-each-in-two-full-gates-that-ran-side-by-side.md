@@ -39,8 +39,8 @@ lost one test of `crates/proxenos-ipc/src/transport.rs`:
 
 ## Candidate fix
 
-- First a measurement: both tests alone, under load, and beside other iroh tests, with the accept loop's debug lines on.
-  Not on a developer's Mac: each raw test endpoint also asks the local router for a port (t8/21).
+- First a measurement (made in part on 2026-12-28, see the next point): both tests alone, under load, and beside other iroh
+  tests, with the accept loop's debug lines on. Not on a developer's Mac: each raw test endpoint also asks the local router for a port (t8/21).
 - Measured on 2026-12-28 on a Mac: main's code at ab94860de72850e77fb5d9c6026db9fcb0d7ee5a, with recording added for this
   run and no port asked for. The three tests ran 102 rounds alone, 15 beside the other tests of three crates that open
   mesh endpoints, and 13 more so under load. No test failed, and none of 35,408 forwarders got a datagram from a
