@@ -28,9 +28,9 @@ Maintainer notes (stripped from agent context; visible on Read):
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Open: none** — gortyn phases 1–8 CLOSED (`0.24.0`–`0.31.0`;
-`docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity (verdict MET with
-stated deviations, `M8.5.jsonl`). Release readiness (PR #519) is next.
+**Open: release readiness** (its state: `docs/prds/release-readiness/README.md`).
+gortyn phases 1–8 are CLOSED (`0.24.0`–`0.31.0`; `docs/prds/gortyn/`); phase-8 =
+Windows fleet-SSH parity (verdict MET with stated deviations, `M8.5.jsonl`).
 
 Registered audit kinds total **63**; workspace version **0.31.1** (a
 patch after the gortyn/phase-8 close). Closed phases:
