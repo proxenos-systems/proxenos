@@ -43,7 +43,7 @@
 
 **[20](./20-the-sentence-behind-an-i-opens-on-hovering-only.md)** The sentence behind an (i) in the desktop app opens on hovering only — Owed · defect · low · later-phase.
 
-**[21](./21-pi-and-opencode-answer-when-opened-from-the-app.md)** Pi and OpenCode answer when opened from the app — Owed · defect · medium · later-phase.
+**[21](./21-pi-and-opencode-answer-when-opened-from-the-app.md)** Pi and OpenCode answer when opened from the app — Fixed · defect · medium · later-phase. Fixed: PR #1158 (2026-12-28) — shipped crates/proxenos-recipes/src/defaults.rs::opencode_broker_recipe; deviation OpenCode has not been opened from the app on a Mac, and neither agent from the app on Windows; pin proxenos-recipes::the_default_model_is_one_the_setup_declares; run 20261229-030539Z-8811-000000 MET 0/1; applies when a recipe is seeded or registered after the change
 
 **[22](./22-the-app-opens-every-agent-in-the-root-folder.md)** The app opens every agent in `/` — Fixed · defect · medium · later-phase. Fixed: dcf8c65661916c409edd93a291f605cd1b427ff8 (2026-12-29) — shipped app/src-tauri/src/attach.rs::workspace_folder; deviation a terminal opened while the launch's setup still runs, or after that setup failed, still starts in `/`, and so do `proxenos sandbox attach` without `--cwd` and `proxenos sandbox exec`; pin app/src-tauri/src/attach.rs::a_terminal_starts_in_the_workspace_of_its_own_launch; run 20261230-025332Z-26201-000000 MET 0/2; applies when the launch of a recipe with a workspace has completed
 
