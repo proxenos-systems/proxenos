@@ -83,6 +83,7 @@ function reset() {
     echoFresh: true,
     saved: saved(null),
     savedError: null,
+    savedRefusal: null,
     draft: null,
     conflict: false,
     busy: null,
@@ -286,6 +287,9 @@ describe("connection changes", () => {
     await R.loadSaved();
     expect(relays.savedError).toBe(message);
     expect(relays.savedRefusal).toBe(message);
+    ipc.fleetSelectionStatus.mockResolvedValueOnce(saved(null));
+    await R.loadSaved();
+    expect(relays.savedRefusal).toBeNull();
     // Any other failure keeps the page's own words.
     ipc.fleetSelectionStatus.mockRejectedValueOnce({ code: "io", message: "permission denied" });
     await R.loadSaved();

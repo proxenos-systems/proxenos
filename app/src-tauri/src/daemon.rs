@@ -1065,6 +1065,43 @@ mod tests {
         assert!(state.lock().await.is_none(), "the dead session is dropped");
     }
 
+    /// Windows: a daemon that shuts down is a lost connection, not a wrong directory,
+    /// though its notice has the refusal's code.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_daemon_that_shuts_down_is_no_wrong_state_dir() {
+        let home = tempfile::tempdir().unwrap();
+        let (listener, socket) = stub_listener(home.path()).await;
+        tokio::spawn(async move {
+            let (_peer, mut conn) = listener.accept().await.unwrap();
+            let _ = conn.recv::<proto::ClientFrame>().await;
+            let notice = proto::Error {
+                code: "unavailable".into(),
+                message: "shutting down".into(),
+            };
+            let _ = conn
+                .send(&proto::ServerFrame {
+                    request_id: 0,
+                    body: Some(proto::server_frame::Body::Error(notice)),
+                })
+                .await;
+            // Stays until the app lets go, so that the notice is read.
+            let _ = conn.recv::<proto::ClientFrame>().await;
+        });
+        let conn = dial(&socket).await.unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(DaemonSession::over_stub(
+            conn,
+            "ending-session",
+            socket,
+            home.path().to_path_buf(),
+        ));
+        let lost = connected_state_dir(&state).await.unwrap_err();
+        assert_eq!(lost.code, "io", "{}", lost.message);
+        assert_eq!(lost.message, "shutting down");
+        assert!(state.lock().await.is_none(), "the session is dropped");
+    }
+
     /// The one instance of this daemon's pipe is taken, and it accepts nobody: a
     /// second dial gives up instead of holding the session slot for good.
     #[cfg(windows)]

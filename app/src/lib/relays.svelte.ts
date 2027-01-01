@@ -234,6 +234,7 @@ export async function loadSaved(): Promise<void> {
     if (relays.sessionId !== sessionId || writesLanded !== writesBefore) return;
     relays.saved = s;
     relays.savedError = null;
+    relays.savedRefusal = null;
   } catch (e) {
     if (relays.sessionId !== sessionId || writesLanded !== writesBefore) return;
     relays.savedError = errorText(e);
@@ -276,6 +277,7 @@ function noteSession(sessionId: string | null) {
   relays.echoFresh = false;
   relays.saved = null;
   relays.savedError = null;
+  relays.savedRefusal = null;
   relays.confirm = null;
   relays.launchAgent = null;
   // An outcome belongs to the session it happened on; the app's own
@@ -383,6 +385,7 @@ async function write(
     if (relays.sessionId === sessionId) {
       relays.saved = next;
       relays.savedError = null;
+      relays.savedRefusal = null;
     } else {
       // The session changed meanwhile: its own read may have started
       // before these bytes landed (and is now dropped), so read again.
