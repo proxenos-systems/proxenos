@@ -92,7 +92,8 @@ lints resolve the same as on msvc, mingw-w64 builds the C `-sys` crates, and
 nothing links. It runs the same clippy for the app's desktop half (`-p
 proxenos-app --features desktop`), which `--workspace` leaves out. Then it runs CI's `RUSTDOCFLAGS="-D warnings" cargo doc
 --no-deps --workspace --features proxenos-prover/smt` for the host and for that target, because an intra-doc
-link to a cfg-gated item is broken on one target only. Once per host:
+link to a cfg-gated item is broken on one target only. The app's desktop half
+gets its docs there for the Windows target only. Once per host:
 `rustup target add x86_64-pc-windows-gnu` and `brew install mingw-w64`
 (`apt install mingw-w64` / `dnf install mingw64-gcc`).
 The pre-push hook runs it on any push touching `crates/`, `app/src-tauri/`,
