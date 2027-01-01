@@ -52,7 +52,9 @@ mod onboarding;
 mod pools;
 #[cfg(feature = "desktop")]
 mod prefs;
+// Windows runs its tests, but has no login service for it to refresh yet.
 #[cfg(feature = "desktop")]
+#[cfg_attr(windows, allow(dead_code))]
 mod proxd_refresh;
 #[cfg(feature = "desktop")]
 mod recipes;
@@ -64,7 +66,8 @@ mod routing;
 mod settings;
 
 // The daemon-lifecycle helper is the one platform-specific module: macOS uses a
-// launchd LaunchAgent, Linux a systemd user service. Both compile only under
+// launchd LaunchAgent, Linux a systemd user service, and on Windows the app does
+// not manage the daemon yet (owed release-readiness/t13/229). All compile only under
 // `desktop`, expose the same #[tauri::command] set (launch_agent_status /
 // launch_agent_set / proxd_refresh_status / proxd_refresh / proxd_restart),
 // and are aliased to `daemon_lifecycle` so the handler list (and the
@@ -78,6 +81,11 @@ use launchd as daemon_lifecycle;
 mod systemd;
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 use systemd as daemon_lifecycle;
+
+#[cfg(all(feature = "desktop", windows))]
+mod no_service;
+#[cfg(all(feature = "desktop", windows))]
+use no_service as daemon_lifecycle;
 
 /// The app's own diagnostics (`run` passes WARN and above unless `RUST_LOG`
 /// says otherwise): plain text with no ANSI colour codes — stderr is read from a

@@ -10,7 +10,8 @@
 #                            (skips doctests + doc)
 #   scripts/gate.sh win      the Windows lane's clippy, cross-checked locally for
 #                            x86_64-pc-windows-gnu, plus CI's rustdoc for the
-#                            host and that target (~30 s warm; see below)
+#                            host and that target; for that target both cover
+#                            the app's desktop half too (~30 s warm; see below)
 #   scripts/gate.sh avf      the opt-in macOS AVF VM suite, under the mac-dev
 #                            lock on macOS (as is full/fast with
 #                            PROXENOS_LIVE_AVF_TESTS set; see below)
@@ -102,6 +103,9 @@ if [ "$tier" = win ]; then
     exit 2
   fi
   run "win (clippy $win_target)" cargo clippy --target "$win_target" --workspace --features proxenos-prover/smt --all-targets -- -D warnings
+  # The app's desktop half, which `--workspace` leaves out. The Windows lane runs
+  # its clippy, tests and docs; the docs come last here, the tests cannot run.
+  run "win (app clippy desktop $win_target)" cargo clippy --target "$win_target" -p proxenos-app --features desktop --all-targets -- -D warnings
   # CI's rustdoc step, as the linux, macos and windows jobs all run it. An
   # intra-doc link to an item behind cfg(windows), cfg(unix) or a test seam
   # resolves on one target and is a broken link on another, so it fails CI
@@ -113,6 +117,7 @@ if [ "$tier" = win ]; then
   # proxenos-types, ~27 s when no doc output exists yet.
   run "win (doc host)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --features proxenos-prover/smt
   run "win (doc $win_target)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --features proxenos-prover/smt --target "$win_target"
+  run "win (app doc desktop $win_target)" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p proxenos-app --features desktop --target "$win_target"
   if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (win)"; exit 1; fi
   echo "GATE: PASSED (win)"; exit 0
 fi

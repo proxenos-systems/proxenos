@@ -235,7 +235,8 @@ jobs:
     # job first. It is there so an unset variable never meets fromJSON('').
     # Reached anyway, the wipe step refuses a hosted runner.
     runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '"windows-latest"') }}
-    # A cold Windows job measured 17m51s (clippy + nextest + rustdoc); ~3x.
+    # A cold Windows job measured 17m51s (clippy + nextest + rustdoc). The app's
+    # three steps took 3m37s more in a cold hosted job (CI run 53058765292).
     timeout-minutes: 60
     # The windows lane's autocrlf setting (see its comment in ci.yml): this
     # job's checkout must write the same LF bytes the lane builds.
@@ -458,6 +459,15 @@ jobs:
       - name: rustdoc
         shell: bash
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --features proxenos-prover/smt
+      - name: clippy (proxenos-app, desktop)
+        shell: bash
+        run: cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+      - name: nextest (proxenos-app, desktop, build only)
+        shell: bash
+        run: cargo nextest run -p proxenos-app --features desktop --no-run
+      - name: doc (proxenos-app, desktop)
+        shell: bash
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p proxenos-app --features desktop
       - name: Cache report
         # ci.yml's windows step, verbatim. KEEP IN LOCKSTEP with it. After a
         # refused wipe this sizes the target/ that was left in place.

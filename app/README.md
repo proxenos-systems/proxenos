@@ -7,14 +7,17 @@ The desktop control plane for a Proxenos node (v1.0/phase-8): a Tauri 2
 shell whose Rust core (`src-tauri/`, the `proxenos-app` workspace member)
 speaks the daemon's IPC frame protocol, and whose frontend (`src/`,
 Svelte 5 runes + TypeScript + Vite) renders panes over typed commands.
-macOS at v1.0/8.x, Linux from v1.0/phase-10 (the AppImage). The Rust
-runtime half is behind the `desktop` cargo feature, OFF by default, so a
-plain `--workspace` build compiles only the cross-platform DTO half.
+macOS at v1.0/8.x, Linux from v1.0/phase-10 (the AppImage). There is no app
+for Windows yet, but the Rust half compiles there and its tests run (owed
+release-readiness/t13/229). The Rust runtime half is behind the `desktop`
+cargo feature, OFF by default, so a plain `--workspace` build compiles only
+the cross-platform DTO half.
 
 The app is an ordinary daemon client: socket discovery via the state
-dir's `socket-path` file, one long-lived session, every consequential
-operation capability-gated daemon-side. It carries no authority of its
-own, and no daemon code path knows the app is the caller (Principle 17).
+dir's `socket-path` file (on Windows the daemon's one pipe name), one
+long-lived session, every consequential operation capability-gated
+daemon-side. It carries no authority of its own, and no daemon code path
+knows the app is the caller (Principle 17).
 
 ## Layout
 
@@ -84,7 +87,7 @@ cargo run -p proxenos-app --features desktop
 
 Checks. **Only the first three run in CI's `app` job** — it builds default
 features, so nothing under `--features desktop` is compiled there (the
-macOS `--workspace` gates and `linux-app-check` cover that half):
+`macos`, `windows` and `linux-app-check` jobs cover that half):
 
 ```sh
 cargo test -p proxenos-app --lib   # ts-rs codegen (+ unit tests); regenerate bindings

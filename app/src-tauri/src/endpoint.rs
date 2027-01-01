@@ -44,8 +44,7 @@
 //! parse then refused startup; `edit_http_listen` also repairs that.
 
 use crate::config_write;
-use crate::daemon::DaemonState;
-use crate::mesh_config::connected_state_dir;
+use crate::daemon::{DaemonState, connected_state_dir, connected_state_dir_and_version};
 use crate::recipes::{WriteRefusal, write_guard};
 use crate::settings::app_version;
 use crate::types::{AppError, EndpointListenStatus};
@@ -236,14 +235,7 @@ pub async fn endpoint_require_key_set(
     require: bool,
 ) -> Result<EndpointListenStatus, AppError> {
     // One look at the session: the version is of the daemon whose file it is.
-    let (state_dir, daemon) = {
-        let slot = state.lock().await;
-        let session = slot
-            .as_ref()
-            .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
-        let version = session.daemon_version().to_string();
-        (session.state_dir().to_path_buf(), version)
-    };
+    let (state_dir, daemon) = connected_state_dir_and_version(&state).await?;
     tauri::async_runtime::spawn_blocking(move || {
         set_require_key_for(&state_dir, require, &app_version(), &daemon)
     })

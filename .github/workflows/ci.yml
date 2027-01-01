@@ -1468,6 +1468,25 @@ jobs:
       - name: rustdoc
         shell: bash
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --features proxenos-prover/smt
+      # The desktop half of the app, which `--workspace` above leaves out (the
+      # macos job's comment on the same three steps says why). Nothing here
+      # makes or ships a Windows app. No `--profile ci`: that would overwrite
+      # the JUnit report of the workspace run, which is uploaded below.
+      - name: clippy (proxenos-app, desktop)
+        shell: bash
+        run: cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+      - name: test (proxenos-app, desktop)
+        env:
+          # As in the nextest step: empty on the hosted arm.
+          TEST_TEMP: ${{ steps.test_temp.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$TEST_TEMP" ]; then export TEMP="$TEST_TEMP" TMP="$TEST_TEMP"; fi
+          cargo nextest run -p proxenos-app --features desktop
+      - name: doc (proxenos-app, desktop)
+        shell: bash
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p proxenos-app --features desktop
       - name: Windows test report
         # §5.1 acceptance: the five armed IPC-seam tests must execute, and
         # every known live-gated test must remain in the collected inventory.
@@ -4409,7 +4428,7 @@ jobs:
         if: steps.filter.outputs.run == 'true'
         # Bounds a hung simulator or a dialog under the runner's session well
         # inside the job's timeout.
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: ios/tools/simulator-tests.sh "$RUNNER_TEMP/ios"
       - name: The lane's verdict was written
         # A mistyped step `if:` skips that step and the job still goes green;

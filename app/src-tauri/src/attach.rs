@@ -143,7 +143,7 @@ async fn open_attached(
     };
     let working_dir = workspace_folder(&launches, left_out, &sandbox_id)?;
 
-    let mut conn = Connection::connect(&socket_path).await.map_err(|e| {
+    let mut conn = crate::daemon::dial(&socket_path).await.map_err(|e| {
         AppError::local(
             "io",
             format!("connect attach session at {}: {e}", socket_path.display()),
@@ -489,10 +489,7 @@ mod tests {
     /// Opens a terminal in the sandbox `mine` against a stub daemon.
     async fn open(launches: Option<Vec<proto::AuditEntry>>) -> (Result<(), AppError>, Asked) {
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("stub.sock");
-        let listener = proxenos_ipc::Listener::bind(socket.clone(), dir.path().join("socket-path"))
-            .await
-            .unwrap();
+        let (listener, socket) = crate::daemon::stub_listener(dir.path()).await;
         let asked = Arc::new(std::sync::Mutex::new(Asked::default()));
         let seen = asked.clone();
         // The main session's connection, then the terminal's own.
@@ -520,7 +517,7 @@ mod tests {
         });
         let daemon = DaemonState::default();
         *daemon.lock().await = Some(DaemonSession::over_stub(
-            Connection::connect(&socket).await.unwrap(),
+            crate::daemon::dial(&socket).await.unwrap(),
             "main",
             socket,
             dir.path().to_path_buf(),

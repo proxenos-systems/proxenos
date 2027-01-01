@@ -26,9 +26,9 @@
 //! configured-vs-running staged diff is coherent by construction.
 
 use crate::config_write;
-use crate::daemon::DaemonState;
+use crate::daemon::{DaemonState, connected_state_dir};
 use crate::types::{AppError, FleetSelectionStatus};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use toml_edit::DocumentMut;
 
 /// The parsed truth of the one key this surface owns.
@@ -199,20 +199,6 @@ fn status_for(state_dir: &Path) -> Result<FleetSelectionStatus, AppError> {
             ..base
         }),
     }
-}
-
-/// The connected session's resolved state dir — the daemon this surface
-/// edits (and whose root-pub the 6.4 composer fingerprints).
-/// Disconnected is a refusal: the editor only renders connected, and
-/// editing an unknown daemon's file would be a lie.
-pub(crate) async fn connected_state_dir(
-    state: &tauri::State<'_, DaemonState>,
-) -> Result<PathBuf, AppError> {
-    let slot = state.lock().await;
-    let Some(session) = slot.as_ref() else {
-        return Err(AppError::local("disconnected", "not connected to a daemon"));
-    };
-    Ok(session.state_dir().to_path_buf())
 }
 
 /// The `[mesh].relay_selection` posture of the CONNECTED daemon's

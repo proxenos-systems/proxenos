@@ -95,6 +95,10 @@ export const relays = $state({
   saved: null as FleetSelectionStatus | null,
   /** The latest S read's failure (S unavailable while set). */
   savedError: null as string | null,
+  /** That failure in words for the person: on Windows, the state directory is
+   * not the connected daemon's (code `unavailable`, which no other failure of
+   * this read has). */
+  savedRefusal: null as string | null,
   draft: null as RelayDraft | null,
   /** A save came back `conflict`: the file is not the one reviewed. */
   conflict: false,
@@ -230,9 +234,11 @@ export async function loadSaved(): Promise<void> {
     if (relays.sessionId !== sessionId || writesLanded !== writesBefore) return;
     relays.saved = s;
     relays.savedError = null;
+    relays.savedRefusal = null;
   } catch (e) {
     if (relays.sessionId !== sessionId || writesLanded !== writesBefore) return;
     relays.savedError = errorText(e);
+    relays.savedRefusal = isAppError(e) && e.code === "unavailable" ? e.message : null;
   }
 }
 
@@ -271,6 +277,7 @@ function noteSession(sessionId: string | null) {
   relays.echoFresh = false;
   relays.saved = null;
   relays.savedError = null;
+  relays.savedRefusal = null;
   relays.confirm = null;
   relays.launchAgent = null;
   // An outcome belongs to the session it happened on; the app's own
@@ -378,6 +385,7 @@ async function write(
     if (relays.sessionId === sessionId) {
       relays.saved = next;
       relays.savedError = null;
+      relays.savedRefusal = null;
     } else {
       // The session changed meanwhile: its own read may have started
       // before these bytes landed (and is now dropped), so read again.

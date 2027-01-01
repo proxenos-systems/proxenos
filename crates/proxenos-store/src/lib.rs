@@ -118,6 +118,39 @@ impl StateLock {
             _file: lock_exclusive(&state_dir.join("daemon.lock"))?,
         })
     }
+
+    /// Whether someone holds the lock on `state_dir` now: a running proxd, or a
+    /// join or leave at work there. An error is no answer. That is also a link at
+    /// the lock's name ([`StoreError::LockIsALink`]), except one placed after the
+    /// look at it, which is followed (owed release-readiness/t9/61).
+    ///
+    /// It opens an EXISTING lock file only and creates nothing, for read, sharing
+    /// everything: the holder's `share_mode(0)` open makes that fail with
+    /// `ERROR_SHARING_VIOLATION`, exactly as [`Self::acquire`] reads it. While it
+    /// has a free lock's file open, a proxd that starts on `state_dir` is refused.
+    #[cfg(windows)]
+    pub fn is_held(state_dir: &Path) -> Result<bool, StoreError> {
+        // ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND. `ErrorKind::NotFound` also
+        // covers a network drive that does not answer, and that says nothing.
+        let absent = |e: &std::io::Error| matches!(e.raw_os_error(), Some(2 | 3));
+        let path = state_dir.join("daemon.lock");
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(StoreError::LockIsALink {
+                    path: path.display().to_string(),
+                });
+            }
+            Err(e) if absent(&e) => return Ok(false),
+            Err(e) => return Err(StoreError::Io(e)),
+            Ok(_) => {}
+        }
+        match std::fs::OpenOptions::new().read(true).open(&path) {
+            Ok(_) => Ok(false),
+            Err(e) if e.raw_os_error() == Some(32) => Ok(true),
+            Err(e) if absent(&e) => Ok(false),
+            Err(e) => Err(StoreError::Io(e)),
+        }
+    }
 }
 
 /// Open (creating if absent) and exclusively lock `lock_path`, non-blocking:
@@ -754,29 +787,14 @@ mod windows_custody {
 
     /// [`StoreError::AlreadyLocked`] when another process holds
     /// `state_dir`'s lock file; `refusal` otherwise (no lock file, one no one
-    /// holds, or a probe that fails any other way). Never loosens: both
-    /// answers refuse the open. The probe opens an EXISTING lock file only
-    /// (nothing is created in a refused directory), for read, sharing
-    /// everything: the holder's `share_mode(0)` open makes it fail
-    /// `ERROR_SHARING_VIOLATION`, exactly as `StateLock::acquire` reads it.
+    /// holds, or a look that fails any other way), except that a link at the
+    /// lock's name is its own refusal, as `lock_exclusive` gives it. Never
+    /// loosens: every answer refuses the open.
     fn locked_or(state_dir: &Path, refusal: StoreError) -> StoreError {
-        // A link at daemon.lock is that refusal when the look finds it, as
-        // `lock_exclusive` gives it (one placed after the look is followed:
-        // owed release-readiness/t9/61); any other lookup error keeps the given
-        // refusal without opening; a file that is not a link, or none, goes on to the open.
-        let lock = state_dir.join("daemon.lock");
-        match std::fs::symlink_metadata(&lock) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return StoreError::LockIsALink {
-                    path: lock.display().to_string(),
-                };
-            }
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return refusal,
-            _ => {}
-        }
-        match std::fs::OpenOptions::new().read(true).open(&lock) {
-            Err(e) if e.raw_os_error() == Some(32) => StoreError::AlreadyLocked,
-            _ => refusal,
+        match super::StateLock::is_held(state_dir) {
+            Ok(true) => StoreError::AlreadyLocked,
+            Err(link @ StoreError::LockIsALink { .. }) => link,
+            Ok(false) | Err(_) => refusal,
         }
     }
 
@@ -1706,6 +1724,35 @@ mod tests {
             Ok(_) => panic!("expected the link refusal, got an open store"),
         }
         assert!(!target.exists(), "the link's target was created");
+    }
+
+    /// The look at a state directory's lock: held, not held, or no answer. It
+    /// creates nothing, and the lock can be taken right after it.
+    #[cfg(windows)]
+    #[test]
+    fn a_look_at_the_state_lock_says_whether_it_is_held() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("state");
+        assert!(!StateLock::is_held(&dir).unwrap(), "no directory");
+        std::fs::create_dir(&dir).unwrap();
+        assert!(!StateLock::is_held(&dir).unwrap(), "no lock file");
+        assert!(
+            std::fs::read_dir(&dir).unwrap().next().is_none(),
+            "the look made a file"
+        );
+
+        let held = StateLock::acquire(&dir).unwrap();
+        assert!(StateLock::is_held(&dir).unwrap(), "held");
+        drop(held);
+        assert!(!StateLock::is_held(&dir).unwrap(), "let go");
+        drop(StateLock::acquire(&dir).expect("the look keeps nothing open"));
+
+        std::fs::remove_file(dir.join("daemon.lock")).unwrap();
+        std::fs::create_dir(dir.join("daemon.lock")).unwrap();
+        assert!(
+            matches!(StateLock::is_held(&dir), Err(StoreError::Io(_))),
+            "what cannot be opened is no answer"
+        );
     }
 
     /// Review #667 #10, the window before adoption: the second opener reads

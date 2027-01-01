@@ -131,6 +131,7 @@ pub(crate) fn replace_keeping_decor(existing: &mut toml_edit::Item, new: toml_ed
 /// the end of a link). An existing file, including one another writer
 /// creates meanwhile, is left untouched. The launch-at-login doors
 /// (launchd.rs / systemd.rs `ensure_default_config`) use it.
+#[cfg_attr(windows, allow(dead_code))] // no launch-at-login door there yet
 pub(crate) fn create_if_absent(path: &Path, body: &str) -> Result<(), AppError> {
     // An existing file (followed through a link) is a plain no-op, decided
     // without the lock: enabling launch-at-login never depends on creating a

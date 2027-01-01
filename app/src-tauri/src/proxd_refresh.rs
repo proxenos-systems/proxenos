@@ -604,13 +604,11 @@ mod tests {
     #[tokio::test]
     async fn a_refresh_cannot_use_a_dead_sessions_cached_version() {
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("daemon.sock");
-        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let (listener, socket) = crate::daemon::stub_listener(dir.path()).await;
         let peer = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            drop(stream);
+            drop(listener.accept().await.unwrap());
         });
-        let conn = proxenos_ipc::Connection::connect(&socket).await.unwrap();
+        let conn = crate::daemon::dial(&socket).await.unwrap();
         peer.await.unwrap();
         let state = DaemonState::default();
         *state.lock().await = Some(crate::daemon::DaemonSession::over_stub(
@@ -676,13 +674,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_hung_daemon_cannot_hold_the_operation_lock() {
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("daemon.sock");
-        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let (listener, socket) = crate::daemon::stub_listener(dir.path()).await;
         let peer = tokio::spawn(async move {
-            let (_open, _) = listener.accept().await.unwrap();
+            let _open = listener.accept().await.unwrap();
             std::future::pending::<()>().await;
         });
-        let conn = proxenos_ipc::Connection::connect(&socket).await.unwrap();
+        let conn = crate::daemon::dial(&socket).await.unwrap();
         let state = DaemonState::default();
         *state.lock().await = Some(crate::daemon::DaemonSession::over_stub(
             conn,
@@ -844,10 +841,7 @@ mod tests {
         use proxenos_proto::ipc as proto;
         const REPLY_DELAY: Duration = Duration::from_millis(750);
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("daemon.sock");
-        let listener = proxenos_ipc::Listener::bind(socket.clone(), dir.path().join("socket-path"))
-            .await
-            .unwrap();
+        let (listener, socket) = crate::daemon::stub_listener(dir.path()).await;
         let peer = tokio::spawn(async move {
             let (_peer, mut conn) = listener.accept().await.unwrap();
             while let Ok(Some(frame)) = conn.recv::<proto::ClientFrame>().await {
@@ -862,7 +856,7 @@ mod tests {
                 let _ = conn.send(&reply).await;
             }
         });
-        let conn = proxenos_ipc::Connection::connect(&socket).await.unwrap();
+        let conn = crate::daemon::dial(&socket).await.unwrap();
         let state = DaemonState::default();
         *state.lock().await = Some(crate::daemon::DaemonSession::over_stub(
             conn,
@@ -984,16 +978,29 @@ mod tests {
         }
     }
 
+    /// A stand-in for `proxd` in `dir`: a shell script, or on Windows a batch file.
+    fn stub_proxd(dir: &Path, sh: &str, batch: &str) -> PathBuf {
+        if cfg!(windows) {
+            let stub = dir.join("proxd.cmd");
+            std::fs::write(&stub, format!("@echo off\r\n{batch}\r\n")).unwrap();
+            return stub;
+        }
+        let stub = dir.join("proxd");
+        std::fs::write(&stub, format!("#!/bin/sh\n{sh}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            std::fs::set_permissions(&stub, mode).unwrap();
+        }
+        stub
+    }
+
     #[test]
     fn proxd_version_parses_last_token() {
         // proxd_version runs <path> --version; here we only assert the parser
         // shape against a stub that prints a clap-style version line.
         let dir = tempfile::tempdir().unwrap();
-        let stub = dir.path().join("proxd");
-        std::fs::write(&stub, "#!/bin/sh\necho 'proxd 1.2.3'\n").unwrap();
-        let mut perms = std::fs::metadata(&stub).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
-        std::fs::set_permissions(&stub, perms).unwrap();
+        let stub = stub_proxd(dir.path(), "echo 'proxd 1.2.3'", "echo proxd 1.2.3");
         assert_eq!(proxd_version(&stub).as_deref(), Some("1.2.3"));
     }
 
@@ -1002,15 +1009,15 @@ mod tests {
     #[test]
     fn a_proxd_that_never_answers_its_version_is_ended() {
         let dir = tempfile::tempdir().unwrap();
-        let stub = dir.path().join("proxd");
-        std::fs::write(&stub, "#!/bin/sh\nexec sleep 60\n").unwrap();
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        std::fs::set_permissions(&stub, mode).unwrap();
+        // The batch file starts no program: one would outlive the end of its shell.
+        let stub = stub_proxd(dir.path(), "exec sleep 60", ":again\r\ngoto again");
         let start = Instant::now();
         assert_eq!(
             proxd_version_within(&stub, Duration::from_millis(200)),
             None
         );
+        // Not before the deadline: a stand-in that did not run gives `None` too.
+        assert!(start.elapsed() >= Duration::from_millis(200));
         assert!(start.elapsed() < Duration::from_secs(30));
     }
 
@@ -1018,6 +1025,7 @@ mod tests {
     /// and by its socket, as that dir's own discovery file names it. Two state
     /// dirs' daemons share the default socket path, so the socket alone would
     /// take the other one for this one.
+    #[cfg(unix)] // Windows has no discovery file.
     #[test]
     fn a_daemon_is_a_state_dirs_by_its_dir_and_its_socket() {
         let dir = tempfile::tempdir().unwrap();
@@ -1080,6 +1088,7 @@ mod tests {
     /// The bundled `proxd` that AppRun puts on `PATH` is never an installed
     /// one: it ends as the bundled copy, which the unit runs from its stable
     /// path. A real installed one behind it still wins.
+    #[cfg(unix)] // An AppImage is Linux's, and its mount is reached by links.
     #[test]
     fn the_appimages_own_proxd_on_the_path_is_not_an_installed_one() {
         let dir = tempfile::tempdir().unwrap();

@@ -26,6 +26,8 @@ in the simulator's drawing processes, not in the app.
 
 - Nothing shipped depends on it. It can throw a PR out of the merge queue.
 - The step's limit stays at 25 minutes. A higher limit or a retry would hide the cost.
+- **2026-12-31:** the operator raised the step's limit from 25 to 30 minutes. The job's limit stays at 45. No retry
+  and no skip was added. A run on #1217 had taken 21 minutes 6 seconds; why is not known.
 - Why the red run was slower than the other three hosted runs is not known. Its result bundle holds no
   memory or CPU record. On a local Mac the simulator's drawing process peaked at 2.4 GB on that screen,
   but only at the largest text size, and the red run stalled at smaller sizes too.
