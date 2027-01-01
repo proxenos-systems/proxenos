@@ -43,7 +43,8 @@ pub(crate) struct DaemonSession {
     /// convention (`socket-path` lives in the daemon's own state dir) makes
     /// this the CONNECTED daemon's state dir — the config.toml the 6.3
     /// selection surface reads/writes, never the default dir blindly. On Windows
-    /// there is no such file, and nothing shows that the daemon uses this dir.
+    /// there is no such file, and nothing shows that the daemon uses this dir:
+    /// [`connected_state_dir`] looks before it gives it out.
     state_dir: PathBuf,
     daemon_version: String,
     /// Why no sandbox can start on the daemon's computer. The daemon looks once, at
@@ -139,12 +140,6 @@ impl DaemonSession {
     /// connections to the same daemon).
     pub(crate) fn socket_path(&self) -> &std::path::Path {
         &self.socket_path
-    }
-
-    /// The connected daemon's state dir (see the field doc) — the target
-    /// of the `[mesh].relay_selection` file surface (byzantion/6.3).
-    pub(crate) fn state_dir(&self) -> &std::path::Path {
-        &self.state_dir
     }
 
     /// This session's id: the identity a pane snapshots when it opens an
@@ -346,7 +341,8 @@ fn connect_code(kind: Option<ErrorKind>) -> &'static str {
 ///
 /// Returns `(state_dir, socket_path)`; the session keeps the state dir for the
 /// config-file surface. On Unix it is the connected daemon's own (the discovery
-/// convention). On Windows nothing shows that the daemon which answers uses it.
+/// convention). On Windows nothing shows that the daemon which answers uses it, so
+/// [`connected_state_dir`] looks.
 pub(crate) fn resolve_state_and_socket(
     state_dir: Option<String>,
 ) -> Result<(PathBuf, PathBuf), AppError> {
@@ -575,6 +571,78 @@ async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
         .round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}))
         .await;
     Ok(session.status_after(ping))
+}
+
+/// The CONNECTED daemon's state dir, for the commands that read or change files in
+/// it. Disconnected is a refusal: editing an unknown daemon's file would be a lie.
+pub(crate) async fn connected_state_dir(state: &DaemonState) -> Result<PathBuf, AppError> {
+    Ok(connected_state_dir_and_version(state).await?.0)
+}
+
+/// [`connected_state_dir`] and the version of the daemon whose dir it is, from one
+/// look at the session.
+///
+/// On Windows every daemon listens on the one pipe, so the dir may be another one's.
+/// A running proxd holds its own dir's lock, from before it listens until it ends. So
+/// the daemon is pinged, and then the dir is given out only if its lock is held. The
+/// ping comes first because the look can make a proxd that starts there refuse: one
+/// that answers has its lock already. A join or leave holds the lock of its dir too,
+/// and is not told apart.
+pub(crate) async fn connected_state_dir_and_version(
+    state: &DaemonState,
+) -> Result<(PathBuf, String), AppError> {
+    let mut slot = state.lock().await;
+    let Some(session) = slot.as_mut() else {
+        return Err(AppError::local("disconnected", "not connected to a daemon"));
+    };
+    // No answer is `io`, also where the daemon says that it shuts down: its code for
+    // that is the refusal's.
+    #[cfg(windows)]
+    session
+        .round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}))
+        .await
+        .map_err(|e| AppError::local("io", e.message))?;
+    let (dir, version) = (session.state_dir.clone(), session.daemon_version.clone());
+    // The look may wait for a network drive: never while other commands wait for the slot.
+    drop(slot);
+    #[cfg(windows)]
+    let dir = used_by_a_daemon(dir).await?;
+    Ok((dir, version))
+}
+
+/// The code of [`used_by_a_daemon`]'s refusals.
+pub(crate) const NOT_ITS_STATE_DIR: &str = "unavailable";
+
+/// `dir`, if a daemon uses it; the refusal's words otherwise.
+#[cfg(windows)]
+async fn used_by_a_daemon(dir: PathBuf) -> Result<PathBuf, AppError> {
+    use proxenos_store::{StateLock, StoreError};
+    let (dir, held) = tauri::async_runtime::spawn_blocking(move || {
+        let held = StateLock::is_held(&dir);
+        (dir, held)
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("the look at the state directory: {e}")))?;
+    let at = dir.display();
+    let refusal = match held {
+        Ok(true) => return Ok(dir),
+        Ok(false) => format!(
+            "The connected daemon does not use the state directory {at}, so the app did not read \
+             or change the settings or the key there. In Settings, enter the state directory that \
+             the daemon uses, then reconnect."
+        ),
+        Err(e) => {
+            let reason = match e {
+                StoreError::Io(e) => e.to_string(),
+                other => other.to_string(),
+            };
+            format!(
+                "The app could not check whether the connected daemon uses the state directory \
+                 {at}: {reason}. It did not read or change the settings or the key there."
+            )
+        }
+    };
+    Err(AppError::local(NOT_ITS_STATE_DIR, refusal))
 }
 
 /// Which daemon a session is on. The socket alone does not say: every daemon
@@ -926,6 +994,75 @@ mod tests {
             assert!(tokio::time::Instant::now() < deadline, "the daemon ended");
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+    }
+
+    /// Windows: the state dir is given out only while a proxd holds its lock. The
+    /// refusal changes nothing in the dir, and a proxd can start there right after it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_state_dir_that_no_daemon_uses_is_not_given_out() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().to_path_buf();
+        let state = DaemonState::default();
+        let pong = proto::server_frame::Body::Ping(proto::PingResponse::default());
+        *state.lock().await = Some(answering_stub(&dir, "live-session", Some(pong)).await);
+
+        let not_its_dir = format!(
+            "The connected daemon does not use the state directory {}, so the app did not read or \
+             change the settings or the key there. In Settings, enter the state directory that the \
+             daemon uses, then reconnect.",
+            dir.display()
+        );
+        let refused = connected_state_dir(&state).await.unwrap_err();
+        assert_eq!(refused.code, NOT_ITS_STATE_DIR);
+        assert_eq!(refused.message, not_its_dir);
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+
+        let lock = proxenos_store::StateLock::acquire(&dir).expect("a proxd can start here");
+        assert_eq!(
+            connected_state_dir_and_version(&state).await.unwrap(),
+            (dir.clone(), "0.0.0-stub".to_string())
+        );
+        drop(lock);
+        let refused = connected_state_dir(&state).await.unwrap_err();
+        assert_eq!(refused.message, not_its_dir);
+
+        // A lock that cannot be looked at is neither answer.
+        std::fs::remove_file(dir.join("daemon.lock")).unwrap();
+        std::fs::create_dir(dir.join("daemon.lock")).unwrap();
+        let refused = connected_state_dir(&state).await.unwrap_err();
+        assert_eq!(refused.code, NOT_ITS_STATE_DIR);
+        let (start, end) = (
+            format!(
+                "The app could not check whether the connected daemon uses the state directory {}: ",
+                dir.display()
+            ),
+            ". It did not read or change the settings or the key there.",
+        );
+        let reason = refused
+            .message
+            .strip_prefix(&start)
+            .and_then(|rest| rest.strip_suffix(end));
+        assert!(
+            reason.is_some_and(|r| r.contains("os error")),
+            "{}",
+            refused.message
+        );
+        assert!(state.lock().await.is_some(), "the session stays");
+    }
+
+    /// Windows: a daemon that is gone is a lost connection, and its dir is not looked
+    /// at: the look could make a proxd that starts there refuse.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_state_dir_of_a_daemon_that_is_gone_is_not_looked_at() {
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(live_session_stub(home.path(), "dead-session").await);
+        // A look would find no lock here and say so.
+        let lost = connected_state_dir(&state).await.unwrap_err();
+        assert_eq!(lost.code, "io", "{}", lost.message);
+        assert!(state.lock().await.is_none(), "the dead session is dropped");
     }
 
     /// The one instance of this daemon's pipe is taken, and it accepts nobody: a

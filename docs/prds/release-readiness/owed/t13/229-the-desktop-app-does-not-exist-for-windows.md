@@ -17,8 +17,8 @@ machines, grants and sandboxes, and no documented way to enroll a provider's key
   refreshes the daemon exists for macOS and Linux only (`daemon_lifecycle`,
   `app/src-tauri/src/lib.rs`). On Windows `no_service.rs` refuses each such call,
   and the Settings and Setup pages keep the macOS words for it.
-- The Windows pipe does not name its daemon's state directory. With another chosen
-  in Settings, the app can write to a `config.toml` that this daemon does not read.
+- The Windows pipe does not name its daemon's state directory. The app uses the one in
+  Settings only while its lock is held; a `proxd join` or `leave` there holds it too.
 - The app for people starts once the installer that `t13/90` owes has passed its
   live test (operator, 2026-12-30). One part came first (operator, 2026-12-31) and is
   done: the app's Rust half compiles for Windows, its tests run there, and CI does both.

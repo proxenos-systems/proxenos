@@ -280,6 +280,19 @@ describe("connection changes", () => {
     expect(relayView().canUndoSaved).toBe(false);
   });
 
+  it("a state directory that is not the daemon's is said in the refusal's words", async () => {
+    const message = "The connected daemon does not use the state directory D:\\other.";
+    ipc.fleetSelectionStatus.mockRejectedValueOnce({ code: "unavailable", message });
+    await R.loadSaved();
+    expect(relays.savedError).toBe(message);
+    expect(relays.savedRefusal).toBe(message);
+    // Any other failure keeps the page's own words.
+    ipc.fleetSelectionStatus.mockRejectedValueOnce({ code: "io", message: "permission denied" });
+    await R.loadSaved();
+    expect(relays.savedError).toBe("permission denied");
+    expect(relays.savedRefusal).toBeNull();
+  });
+
   it("a failed file read marks S unavailable and disables writes", async () => {
     R.toggle("beta", false);
     ipc.fleetSelectionStatus.mockRejectedValue({ code: "io", message: "permission denied" });

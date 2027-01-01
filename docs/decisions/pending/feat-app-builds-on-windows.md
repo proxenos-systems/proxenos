@@ -1,8 +1,19 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-operator-3819-1 | 2026-12-31 | Operator: on Windows the app reads and changes the settings and the endpoint key of a state directory only while a daemon holds that directory's lock; otherwise it refuses and says so. [§](#rr-operator-3819-1--on-windows-the-app-uses-only-a-state-directory-that-a-daemon-holds) |
 | rr-operator-3817-1 | 2026-12-31 | Operator: the nightly refresh of the Windows runner builds the desktop app too, and `scripts/gate.sh win` builds the app's docs; both in #1226, which merges only once the app no longer uses the wrong state directory on Windows. [§](#rr-operator-3817-1--the-nightly-refresh-and-the-gate-cover-the-windows-app) |
 | rr-operator-3749-2 | 2026-12-31 | Operator: the desktop app's clippy, tests and docs run in the existing, required Windows lane of CI, and `scripts/gate.sh win` runs the app's clippy too. [§](#rr-operator-3749-2--the-required-windows-lane-checks-the-desktop-app-too) |
 | rr-operator-3727-1 | 2026-12-31 | Operator: the limit of the iOS simulator step in CI goes from 25 to 30 minutes; the job's limit of 45 stays, and no retry or skip comes with it. [§](#rr-operator-3727-1--the-ios-simulator-step-may-take-30-minutes) |
+
+### rr-operator-3819-1 — on Windows the app uses only a state directory that a daemon holds
+
+- **Date:** 2026-12-31
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On Windows every daemon answers on one pipe, which does not say which state directory it uses. May the app look whether a daemon holds the lock of the directory in Settings before it uses the settings and the key there, and refuse otherwise?
+- **Decision:** Yes, for Windows only, with two approved texts: one for a directory that the connected daemon does not use, one for a look that fails. The app pings the daemon before each look. No wire field.
+- **Why:** The operator gave no reason. Shown with the question: "Make a new key" in the wrong directory leaves the daemon's old key valid. Left out: the daemon naming its directory (a permanent wire field), allowing only the default directory, and refusing at connect.
+- **Supersedes:** none
 
 ### rr-operator-3817-1 — the nightly refresh and the gate cover the Windows app
 

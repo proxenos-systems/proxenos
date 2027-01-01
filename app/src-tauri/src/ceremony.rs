@@ -376,11 +376,15 @@ pub async fn ceremony_preview(
 ) -> Result<CeremonyPreview, AppError> {
     let relays = normalize(relays);
     let status = compose_baseline(&state).await?;
-    let (fingerprint, fingerprint_error) =
-        match root_fingerprint(&crate::mesh_config::connected_state_dir(&state).await?) {
+    let (fingerprint, fingerprint_error) = match crate::daemon::connected_state_dir(&state).await {
+        Ok(dir) => match root_fingerprint(&dir) {
             Ok(fp) => (Some(fp), None),
             Err(e) => (None, Some(e)),
-        };
+        },
+        // The rest of the preview comes from the daemon itself.
+        Err(e) if e.code == crate::daemon::NOT_ITS_STATE_DIR => (None, Some(e.message)),
+        Err(e) => return Err(e),
+    };
     let (errors, rows) = preview_rows(&status.relays.authorized, &relays);
     Ok(CeremonyPreview {
         errors,

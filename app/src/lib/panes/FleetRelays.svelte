@@ -177,7 +177,8 @@
       return { tone: "warn", text: "File changed — review the current selection before saving." };
     }
     if (relays.savedError) {
-      return { tone: "err", text: "Saved selection unavailable.", retry: "observe" };
+      const text = relays.savedRefusal ?? "Saved selection unavailable.";
+      return { tone: "err", text, retry: "observe" };
     }
     if (!v.echoUsable) {
       return { tone: "err", text: "Running selection unavailable.", retry: "observe" };

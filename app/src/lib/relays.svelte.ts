@@ -95,6 +95,10 @@ export const relays = $state({
   saved: null as FleetSelectionStatus | null,
   /** The latest S read's failure (S unavailable while set). */
   savedError: null as string | null,
+  /** That failure in words for the person: on Windows, the state directory is
+   * not the connected daemon's (code `unavailable`, which no other failure of
+   * this read has). */
+  savedRefusal: null as string | null,
   draft: null as RelayDraft | null,
   /** A save came back `conflict`: the file is not the one reviewed. */
   conflict: false,
@@ -233,6 +237,7 @@ export async function loadSaved(): Promise<void> {
   } catch (e) {
     if (relays.sessionId !== sessionId || writesLanded !== writesBefore) return;
     relays.savedError = errorText(e);
+    relays.savedRefusal = isAppError(e) && e.code === "unavailable" ? e.message : null;
   }
 }
 

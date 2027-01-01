@@ -9,8 +9,7 @@
 //! The window gets the key from [`endpoint_key_show`] alone, when the person
 //! asks to see it. Copying goes from here to the clipboard.
 
-use crate::daemon::DaemonState;
-use crate::mesh_config::connected_state_dir;
+use crate::daemon::{DaemonState, connected_state_dir};
 use crate::types::AppError;
 use proxenos_ipc::{HttpListenKey, read_http_listen_key, renew_http_listen_key};
 use std::io::Write;
