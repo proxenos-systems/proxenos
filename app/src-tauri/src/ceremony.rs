@@ -340,6 +340,19 @@ fn root_fingerprint(state_dir: &Path) -> Result<String, String> {
     Ok(fingerprint_of(&bytes))
 }
 
+/// The fingerprint's line of the preview: the fingerprint, or why there is none. A
+/// state dir that is refused is such a reason, as the rest of the preview comes from
+/// the daemon itself; any other error ends the preview.
+fn fingerprint_in(
+    state_dir: Result<PathBuf, AppError>,
+) -> Result<Result<String, String>, AppError> {
+    match state_dir {
+        Ok(dir) => Ok(root_fingerprint(&dir)),
+        Err(e) if e.code == crate::daemon::NOT_ITS_STATE_DIR => Ok(Err(e.message)),
+        Err(e) => Err(e),
+    }
+}
+
 // --- commands -------------------------------------------------------------
 
 /// A fresh tag-98 baseline, guarded: composing needs an installed
@@ -376,15 +389,11 @@ pub async fn ceremony_preview(
 ) -> Result<CeremonyPreview, AppError> {
     let relays = normalize(relays);
     let status = compose_baseline(&state).await?;
-    let (fingerprint, fingerprint_error) = match crate::daemon::connected_state_dir(&state).await {
-        Ok(dir) => match root_fingerprint(&dir) {
+    let (fingerprint, fingerprint_error) =
+        match fingerprint_in(crate::daemon::connected_state_dir(&state).await)? {
             Ok(fp) => (Some(fp), None),
             Err(e) => (None, Some(e)),
-        },
-        // The rest of the preview comes from the daemon itself.
-        Err(e) if e.code == crate::daemon::NOT_ITS_STATE_DIR => (None, Some(e.message)),
-        Err(e) => return Err(e),
-    };
+        };
     let (errors, rows) = preview_rows(&status.relays.authorized, &relays);
     Ok(CeremonyPreview {
         errors,
@@ -1011,6 +1020,24 @@ mod tests {
         // printf 'proxenos' | shasum -a 256 | cut -c1-16 → 1a8af09d5bb311d9
         // (the runbook command, groups of four — the RootQR display form).
         assert_eq!(fingerprint_of(b"proxenos"), "1a8a f09d 5bb3 11d9");
+    }
+
+    /// A refused state dir takes only the fingerprint from the preview; a lost
+    /// connection ends it.
+    #[test]
+    fn a_refused_state_dir_stands_in_the_fingerprints_line() {
+        let refused = AppError::local(crate::daemon::NOT_ITS_STATE_DIR, "not its directory");
+        let line = fingerprint_in(Err(refused)).unwrap();
+        assert_eq!(line.unwrap_err(), "not its directory");
+
+        let lost = fingerprint_in(Err(AppError::local("io", "gone"))).unwrap_err();
+        assert_eq!((lost.code.as_str(), lost.message.as_str()), ("io", "gone"));
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("mesh")).unwrap();
+        std::fs::write(dir.path().join("mesh").join("root-pub.sec1"), b"root").unwrap();
+        let line = fingerprint_in(Ok(dir.path().to_path_buf())).unwrap();
+        assert_eq!(line.unwrap(), fingerprint_of(b"root"));
     }
 
     #[test]

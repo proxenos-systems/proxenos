@@ -595,19 +595,38 @@ pub(crate) async fn connected_state_dir_and_version(
     let Some(session) = slot.as_mut() else {
         return Err(AppError::local("disconnected", "not connected to a daemon"));
     };
-    // No answer is `io`, also where the daemon says that it shuts down: its code for
-    // that is the refusal's.
     #[cfg(windows)]
-    session
-        .round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}))
-        .await
-        .map_err(|e| AppError::local("io", e.message))?;
+    answers_in_time(session).await?;
     let (dir, version) = (session.state_dir.clone(), session.daemon_version.clone());
     // The look may wait for a network drive: never while other commands wait for the slot.
     drop(slot);
     #[cfg(windows)]
     let dir = used_by_a_daemon(dir).await?;
     Ok((dir, version))
+}
+
+/// Whether the daemon answers a ping. Past the limit the connection is marked failed,
+/// as [`status_within`] does and for its reason: the late reply would be read as the
+/// next command's. No answer is `io`, also where the daemon says that it shuts down:
+/// its code for that is [`used_by_a_daemon`]'s refusal's.
+#[cfg(windows)]
+async fn answers_in_time(session: &mut DaemonSession) -> Result<(), AppError> {
+    let ping = session.round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}));
+    match tokio::time::timeout(std::time::Duration::from_secs(10), ping).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(AppError::local("io", e.message)),
+        Err(_) => {
+            session
+                .transport_failure
+                .get_or_insert_with(|| "no answer to a ping within 10 s".into());
+            Err(AppError::local(
+                "io",
+                "The daemon did not answer within 10 seconds, so the app closed the connection. \
+                 It did not read or change the settings or the key. Restart the daemon, then \
+                 reconnect.",
+            ))
+        }
+    }
 }
 
 /// The code of [`used_by_a_daemon`]'s refusals.
@@ -1100,6 +1119,42 @@ mod tests {
         assert_eq!(lost.code, "io", "{}", lost.message);
         assert_eq!(lost.message, "shutting down");
         assert!(state.lock().await.is_none(), "the session is dropped");
+    }
+
+    /// Windows: a daemon that takes the connection and never answers does not hold the
+    /// command, or the slot, for good.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_daemon_that_never_answers_is_given_up() {
+        let home = tempfile::tempdir().unwrap();
+        let (listener, socket) = stub_listener(home.path()).await;
+        let conn = dial(&socket).await.unwrap();
+        let (_peer, _silent) = listener.accept().await.unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(DaemonSession::over_stub(
+            conn,
+            "hung-session",
+            socket,
+            home.path().to_path_buf(),
+        ));
+        // Only now: a paused clock could run `dial`'s own limit out.
+        tokio::time::pause();
+        let start = tokio::time::Instant::now();
+        // Without the limit this would wait for good: a minute ends the test instead.
+        let minute = std::time::Duration::from_secs(60);
+        let gave_up = tokio::time::timeout(minute, connected_state_dir(&state))
+            .await
+            .expect("the ping has a limit");
+        let error = gave_up.unwrap_err();
+        assert_eq!(error.code, "io", "{}", error.message);
+        assert_eq!(
+            error.message,
+            "The daemon did not answer within 10 seconds, so the app closed the connection. It \
+             did not read or change the settings or the key. Restart the daemon, then reconnect."
+        );
+        assert!(start.elapsed() >= std::time::Duration::from_secs(10));
+        let slot = state.session.try_lock().expect("the slot is free");
+        assert!(slot.is_none(), "the session is dropped");
     }
 
     /// The one instance of this daemon's pipe is taken, and it accepts nobody: a
