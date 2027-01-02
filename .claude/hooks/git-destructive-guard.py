@@ -52,8 +52,8 @@
 # environment and end in a DRAFT Release that the operator alone approves and
 # publishes (docs/build/release.md).  Agent sessions push as the operator's
 # GitHub login, so GitHub cannot tell an agent's tag, approval or publish from
-# the operator's: until agents get their own identity, this hook is the only
-# thing between an agent and those steps.  For every write to a Release, and for
+# the operator's: until agents get their own identity, only this hook stops an
+# agent from taking those steps.  For every write to a Release, and for
 # the repository's own Actions secrets and variables, it stays so even then
 # (docs/release-engineering-followups.md has the whole list).  Refused
 # regardless of tree state or cwd:
@@ -106,6 +106,8 @@
 # This STOPS MISTAKES, NOT ATTACKS: `sh -c`, a script file, `git update-ref
 # refs/tags/v*`, another API client or language, and the web UI all get past
 # it.  The escape is the same as above: the operator runs the line with `!`.
+# That line has the session's GitHub login; what GitHub refuses to it, the
+# operator does under their own login, outside agent sessions.
 # They fire in the repo hook AND the user-scope --global copy (operator
 # ruling, rr-release-env-1 Q2): a session in another repo can `cd` here or
 # name this repo with -R.
@@ -387,8 +389,10 @@ RELEASE_ESCAPE = (
     "deployment, or creates, edits or publishes a Release "
     "(docs/build/release.md). If the operator wants this line run, the "
     "operator types `! <the command>` at the Claude Code prompt. A `!` inside "
-    "a Bash tool command is NOT that. Do not retry it another way; report the "
-    "refusal.")
+    "a Bash tool command is NOT that. That line runs under this session's "
+    "GitHub login: if GitHub refuses it, the operator does the step under "
+    "their own login, outside agent sessions. Do not retry it another way; "
+    "report the refusal.")
 
 
 def is_v_tag(name):

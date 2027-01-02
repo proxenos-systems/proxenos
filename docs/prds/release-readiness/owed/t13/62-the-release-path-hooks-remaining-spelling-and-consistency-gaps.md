@@ -22,7 +22,7 @@
 
 - Every one is a spelling gap or a consistency gap in an agent-side guard that stops mistakes.
 - Today GitHub's side adds something for tags only: tag-policy, the `desktop-release` environment's rule that no tag older than v0.32 signs, and the tag ruleset that lets nobody move or delete a `v*` tag. Nothing stands behind the other steps.
-- The separate agent identity adds more, but not for every step. `docs/release-engineering-followups.md` lists for which steps GitHub then refuses an agent, and for which the hook stays the only guard; for those these gaps stay open.
+- The separate agent identity adds more, but not for every step. `docs/release-engineering-followups.md` lists for which steps GitHub then refuses an agent, and for which the hook stays the only guard (`owed/release-readiness/t9/193`); for those these gaps stay open.
 - Today no GHES is in use, and the repo has fewer than 30 releases.
 
 ## Candidate fix
