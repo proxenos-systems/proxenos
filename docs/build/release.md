@@ -58,10 +58,10 @@ that `GUEST-LICENSES.txt` is beside each. In the AppImage, `APPIMAGE-LICENSES.tx
 `appimage-packages.jsonl` are there too.
 If that run fails partway, its re-run is the first try of §3's steps: note what happened.
 
-When that rehearsal is over, try once to delete its tag: `git push origin --delete vX.Y.Z-rc.N`, outside agent
-sessions and with the login of yours that pushed it (§0). A `!` line would run under the session's login and show
-nothing about yours. GitHub must refuse, because one of the two tag rulesets (§0) keeps every `v*` tag. If the
-tag goes, stop: no production tag before that rule holds.
+When that rehearsal is over, try to delete its tag under your own login, not with `!`:
+`git push origin --delete vX.Y.Z-rc.N`. GitHub must refuse with `GH013`, its error for a repository rule, because
+one of the two tag rulesets (§0) keeps every `v*` tag. Any other error shows nothing. If the tag goes, stop: no
+production tag before that rule holds.
 
 Every release carries the source of its guest images and bundled libraries, and of the crates under the
 MPL-2.0, in four archives, or five with Windows files. Each is uploaded before anything built from it: the
@@ -184,11 +184,6 @@ session:
   nobody can push that way as you. (A signing key is not in that list and may stay.)
 - `gh api repos/proxenos-systems/proxenos/rulesets/31067785 --jq '.enforcement, .current_user_can_bypass, .conditions.ref_name.include[]'`
   (the second ruleset) must print `active`, `never` and `refs/tags/v*`.
-
-From then on, a `!` line runs under the agents' login. That is enough for the steps below on a Release, publishing
-included, or on a run's artifacts. Do every other step of yours on GitHub's website: a login that `gh` or git
-saves in your own terminal may be in reach of every agent session on that computer. A `v*` tag cannot be pushed
-from the website: to push one, or to try to delete one, use a login that nothing saves.
 
 No tag before all of this section holds.
 
@@ -421,7 +416,7 @@ The first line must print exactly one release, with `isDraft` true.
 
 Publish only if every check passes:
 
-    ! gh release edit v<X.Y.Z> --draft=false --latest
+    gh release edit v<X.Y.Z> --draft=false --latest
 
 If a check fails, leave the draft unpublished, find out why, and follow §3.
 

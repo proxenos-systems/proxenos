@@ -900,8 +900,10 @@ links here rather than carrying the detail inline.
   any of these steps. The second group stays open after that
   (`owed/release-readiness/t9/193`).
 
-  **On the day the sessions change,** each place that says that agents use the
-  operator's login changes with them.
+  **On the day the sessions change,** a `!` line runs under the agents' login.
+  So these change with them: each place that says that agents use the
+  operator's login, the hook's refusal text, and the operator's own steps in
+  `docs/build/release.md`.
 - **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
   beta canary before you do.** `rust-toolchain.toml` carried
   `channel = "stable"` until 2026-08-20, which *floats*: a probe step added to
