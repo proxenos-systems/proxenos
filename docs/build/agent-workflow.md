@@ -12,8 +12,9 @@ sessions; `CLAUDE.md`'s Workflow conventions point here.
   at that head, the error of the failed run was read, and its cause is a flaky
   test or is plain and lies outside the PR; a flaky test is recorded in the
   tracker, one item for each test, for the maintainer to acknowledge. With any
-  other cause it needs a new go from the maintainer. The same holds for an entry
-  that was taken out of the queue because of a runner outage.
+  other cause it needs a new go from the maintainer. An entry that was taken out
+  of the queue because of a runner outage may go back too, if the PR is still
+  approved at that head and the outage was confirmed.
 - **`main` merges through the merge queue** (ruleset 24759463): enqueue a
   green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
   cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
