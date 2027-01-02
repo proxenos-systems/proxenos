@@ -9,9 +9,9 @@
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** The merge queue ejected a pull request. Another enqueue needed a new go from the maintainer. When may it be enqueued again without one?
-- **Decision:** It is allowed if the pull request is still approved at that head, the error of the failed run was read, and its cause is a flaky test or is plain and lies outside the pull request. A flaky test is recorded in the tracker, one item for each test, for the maintainer to acknowledge. With any other cause it needs a new go from the maintainer.
+- **Decision:** It is allowed if the pull request is still approved at that head, the error of the failed run was read, and its cause is a flaky test or is plain and lies outside the pull request. A flaky test is recorded in the tracker, one item for each test, for the maintainer to acknowledge. With any other cause it needs a new go from the maintainer. The same holds for an entry that was taken out of the queue because of a runner outage.
 - **Why:** A failure that the pull request did not cause does not hold it back, and the tracker item keeps a flaky test in the maintainer's sight.
-- **Supersedes:** none
+- **Supersedes:** rr-queue-triage-3 (in part: fresh merge words after an outage dequeue)
 
 ### rr-operator-3841 — the maintainer's approval is the go to merge
 

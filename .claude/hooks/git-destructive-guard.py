@@ -104,7 +104,8 @@
 #               branch pushes use it)
 # This STOPS MISTAKES, NOT ATTACKS: `sh -c`, a script file, `git update-ref
 # refs/tags/v*`, another API client or language, and the web UI all get past
-# it.  The escape is the same as above: the operator runs the line with `!`.
+# it.  The way past it is NOT the `!` above: the operator does the step on
+# GitHub's website or in a terminal that is signed in to GitHub as the operator.
 # They fire in the repo hook AND the user-scope --global copy (operator
 # ruling, rr-release-env-1 Q2): a session in another repo can `cd` here or
 # name this repo with -R.

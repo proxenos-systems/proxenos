@@ -554,12 +554,15 @@ links here rather than carrying the detail inline.
   timeout 120 min (GraphQL reports 7200 s), requiring `ci-gate` (app 15368,
   strict off). Created `disabled` at 00:59Z and `active` at 01:00:39Z.
   Classic protection separately requires `windows`, `linux`, `macos` and
-  `ci-gate` (app 15368, strict off; signatures on, approvals off), so `ci-gate`
-  stays required with the ruleset disabled. The signatures requirement was
-  lifted for #619's merge alone, on 2026-10-23, and re-enabled right after it
-  ("Signed commits on every branch", below). Rebase merging is off (merge
-  commits on, squash off, auto-merge off): a rebase or squash landing would
-  make `changelog.mjs assemble` refuse its fragment.
+  `ci-gate` (app 15368, strict off; signatures on; the approval has a ruleset
+  of its own, below), so `ci-gate` stays required with the ruleset disabled. The
+  ruleset "main — the maintainer approves" requires the code owner's approval on
+  every pull request into `main`, cancels it when a push changes the diff, and
+  lets only the admin role go past it, on a pull request. The signatures
+  requirement was lifted for #619's merge alone, on 2026-10-23, and re-enabled
+  right after it ("Signed commits on every branch", below). Rebase merging is
+  off (merge commits on, squash off, auto-merge off): a rebase or squash landing
+  would make `changelog.mjs assemble` refuse its fragment.
   **How to merge**: `tools/fleet/enqueue.sh <pr> --head <approved sha>
   [--watch]` (`tools/fleet/README.md`; `--head` is required and is the full
   40-digit SHA, since a prefix can be ground for). It refuses a draft, a PR
@@ -585,8 +588,8 @@ links here rather than carrying the detail inline.
   PR shows MERGED; an ejected PR still needs it (merged branches
   auto-delete). The UI's merge button enqueues. A queued PR's branch
   cannot be pushed (GH006, below): dequeue it with `dequeuePullRequest`, then
-  re-review and enqueue again with fresh words. **Hotfix or rollback**: dequeue
-  every entry, then set the ruleset's `enforcement` to `disabled`; `ci-gate`
+  re-review, and enqueue again once the new head is approved. **Hotfix or
+  rollback**: dequeue every entry, then set the ruleset's `enforcement` to `disabled`; `ci-gate`
   stays required. If the guests are the outage, unset `LINUX_RUNNER` (and
   `LINUX_APP_RUNNER` when it points at the pool): PR and queue runs queued
   after the unset go hosted and no admin merge is needed. Hosted `linux` was
@@ -878,7 +881,9 @@ links here rather than carrying the detail inline.
   `@tayne-bot`, a user account with the write role, no ruleset bypass and no
   environment-reviewer role. GitHub refuses it a new `v*` tag, the
   `desktop-release` approval and a change of the rulesets or of that environment
-  with its secrets and variables; the hook's rules on these are a backstop.
+  with its secrets and variables; the hook's rules on these are a backstop. The
+  maintainer's own login has been off the agents' computer since 2027-01-01;
+  `docs/build/release.md` §0 has the check.
   **Still open:** the hook is the only guard for every write to a Release and for
   the repository's own Actions secrets and variables, because the write role that
   a push needs also allows both (`owed/release-readiness/t9/193`).

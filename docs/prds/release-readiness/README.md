@@ -1681,7 +1681,9 @@ integration branch takes main by merge commit, never by rebase: evidence
 records pin heads that must stay ancestors. F1–F3, T3, T4, T7 and T9 go
 straight to main. The coordinator preserves integration history through
 the final main landing; no squash/rebase. Nothing merges without the
-operator's words in session. For main, enqueue the authorized, green head
+operator's words in session. *(2027-01-02: for `main`, the maintainer's
+approval on the pull request takes the place of the words, rr-operator-3841.)*
+For main, enqueue the authorized, green head
 with `tools/fleet/enqueue.sh <pr> --head <approved-sha>`; its successful
 enqueue is a handoff, not evidence that the PR has merged. Do not push to a
 queued head. Sub-PR merges into integration are coordinated separately.

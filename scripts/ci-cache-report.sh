@@ -145,7 +145,7 @@ if [[ "$free_kib" =~ ^[0-9]+$ ]]; then
         sized="build caches total ${lower:+at least }$((total_kib / GIB_KIB)) GiB"
     fi
     if [ "$free_gib" -lt "$warn_free_gib" ]; then
-        echo "::warning title=CI cache disk low::${free_gib} GiB free on the runner; ${sized}. A self-hosted guest reclaims at its next job start (the pre-job floor) or at the nightly cache refresh, never mid-job: if a step here hit ENOSPC, re-run a PR run on a clear disk; a merge-queue entry is ejected and is enqueued again on fresh merge words. On a hosted runner this run may be close to ENOSPC."
+        echo "::warning title=CI cache disk low::${free_gib} GiB free on the runner; ${sized}. A self-hosted guest reclaims at its next job start (the pre-job floor) or at the nightly cache refresh, never mid-job: if a step here hit ENOSPC, re-run a PR run on a clear disk; a merge-queue entry is ejected, and docs/build/agent-workflow.md says when it is enqueued again. On a hosted runner this run may be close to ENOSPC."
     fi
 else
     echo "free: not a number in df's output ('${free_kib}')"
