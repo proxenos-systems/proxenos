@@ -879,16 +879,31 @@ links here rather than carrying the detail inline.
   and rr-w1-4, both 2026-11-05)**. Agent sessions push as the operator's
   GitHub login, so no
   ruleset bypass, environment reviewer or tag rule can tell an agent's action
-  from the operator's. Today a `v*` tag, a `desktop-release` approval and a
-  Release publish are guarded from agents only by
-  `.claude/hooks/git-destructive-guard.py`, which stops mistakes, not attacks
-  (`docs/build/release.md`). The fix: move agent sessions to their own account
-  or GitHub App, with no ruleset bypass and no environment-reviewer role, and
-  on the same day limit in a tag ruleset of its own who may make a `v*` tag.
-  The hook's release rules then become a backstop. **Accepted risk (2026-12-15):**
-  the repository goes public with this gap open. Until the separate identity
-  lands, the hook above stays the only guard against an agent doing any of
-  those three.
+  from the operator's. Today only `.claude/hooks/git-destructive-guard.py` stops
+  an agent from taking any of the steps below, and it stops mistakes, not attacks
+  (`docs/build/release.md`). For a tag, GitHub's side limits what it can then do
+  (`owed/release-readiness/t13/62`). The fix (rr-operator-3486): move agent sessions to
+  a user account of their own, an outside collaborator with the write role, with
+  no ruleset bypass and no environment-reviewer role; then take the operator's
+  login out of their reach. From then on:
+  - **GitHub itself refuses them** a new `v*` tag (a second tag ruleset lets only
+    an admin create one), the `desktop-release` approval, and a change of the
+    rulesets or of that environment with its secrets and variables. The hook's
+    rules on these become a backstop.
+  - **The hook stays the only guard** for every write to a Release (making,
+    changing, publishing or deleting one, or its files) and for the repository's
+    own Actions secrets and variables, because the write role that a push needs
+    also allows both.
+
+  **Accepted risk (2026-12-15):** the repository goes public with this gap open.
+  Until the separate identity lands, only the hook stops an agent from taking
+  any of these steps. The second group stays open after that
+  (`owed/release-readiness/t9/193`).
+
+  **On the day the sessions change,** a `!` line runs under the agents' login.
+  So these change with them: each place that says that agents use the
+  operator's login, the hook's refusal text, and the operator's own steps in
+  `docs/build/release.md`.
 - **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
   beta canary before you do.** `rust-toolchain.toml` carried
   `channel = "stable"` until 2026-08-20, which *floats*: a probe step added to

@@ -52,9 +52,11 @@
 # environment and end in a DRAFT Release that the operator alone approves and
 # publishes (docs/build/release.md).  Agent sessions push as the operator's
 # GitHub login, so GitHub cannot tell an agent's tag, approval or publish from
-# the operator's: until agents get their own identity (the real fix,
-# docs/release-engineering-followups.md), this hook is the only thing between
-# an agent and those steps.  Refused regardless of tree state or cwd:
+# the operator's: until agents get their own identity, only this hook stops an
+# agent from taking those steps.  For every write to a Release, and for
+# the repository's own Actions secrets and variables, it stays so even then
+# (docs/release-engineering-followups.md has the whole list).  Refused
+# regardless of tree state or cwd:
 #   git tag     creating, forcing or deleting any `v*` tag (list/verify modes
 #               pass: -l/--list, -v/--verify, -n, --contains, --points-at,
 #               --merged, --no-merged, and bare `git tag`)
@@ -363,7 +365,7 @@ GH_API_GUARDED = re.compile(
     r"^" + REPO_PATH + r"/(?:releases(?:/|$)|actions/runs/[^/]+/pending_deployments/?$)")
 GH_API_TAG_REF = re.compile(r"^" + REPO_PATH + r"/git/refs/tags/(?:v|\$)")
 GH_API_REFS = re.compile(r"^" + REPO_PATH + r"/git/refs/?$")
-# The release's own settings: the tag ruleset, the desktop-release environment
+# The release's own settings: the tag rulesets, the desktop-release environment
 # (its reviewer, its tag rule, its secrets), and repo/org Actions secrets and
 # variables (operator ruling rr-release-env-10 (2)).
 GH_API_SETTINGS = re.compile(

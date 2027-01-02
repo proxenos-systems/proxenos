@@ -388,7 +388,7 @@
 
 **[192](./192-proxd-cannot-start-on-a-linux-desktop-whose-password-store-has-no-default-collection.md)** proxd cannot start on a Linux desktop whose password store has no default collection — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/193: unfiled -->
+**[193](./193-writes-to-a-release-and-to-actions-secrets-stay-guarded-by-the-hook-alone.md)** Writes to a Release and to Actions secrets stay guarded by the hook alone — Owed · hardening · low · later-phase.
 
 <!-- owed/release-readiness/t9/194: unfiled -->
 
