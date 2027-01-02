@@ -84,7 +84,10 @@ anyone.
   `[mesh]` at the end of the file and the setting below it. In another place
   it can keep the daemon from starting. Then restart the daemon on both
   machines; that ends every Proxenos sandbox and terminal running there. A
-  machine shares only models that run on it, not hosted ones.
+  machine shares only models that run on it, not hosted ones. If your machine
+  leaves the mesh, remove the `[mesh]` table from `config.toml`. The daemon
+  does not start while the table is there
+  ([Leaving a mesh](../user/adding-a-machine.md#leaving-a-mesh)).
 - **SSH between your machines isn't ready for testers yet.** With the default
   settings, a machine accepts SSH over the mesh only if you turn that on there
   and a permission signed on your phone allows it. The app can't prepare this

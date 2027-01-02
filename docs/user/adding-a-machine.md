@@ -22,6 +22,9 @@ between releases, so don't build scripts around them yet.
   [Add the managed relay first](#add-the-managed-relay-first)). It refuses a
   request file that adds a machine or a coordinator, or that changes the keys of
   a machine.
+- **Give permissions.** With the default settings, SSH from one machine to
+  another needs a permission that you sign on the phone. LLM Root signs it from
+  a request file, which a computer makes.
 
 After the relay is in your mesh, "Add a machine" keeps it.
 
