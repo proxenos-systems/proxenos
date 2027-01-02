@@ -1781,7 +1781,10 @@ def read_back(fetch, want, tries=3):
 
 
 def post_body(rep, a, text):
-    rc, out, err = run([GH, "pr", "edit", str(a.pr), "--repo", GH_REPO, "--body-file", os.path.abspath(a.file)])
+    # Not `gh pr edit`: it also reads organization data, so it refuses a token without `read:org`. This call needs
+    # only the right to write to the pull request.
+    rc, out, err = run([GH, "api", "-X", "PATCH", "repos/%s/pulls/%s" % (GH_REPO, a.pr), "--silent",
+                        "-F", "body=@" + os.path.abspath(a.file)])
     if rc != 0:
         return rep.row("r18p", "body posted", "FAIL", tail(out + err, 6))
 
@@ -1878,9 +1881,9 @@ if a[:2] == ["pr", "view"]:
         print(json.dumps({"body": "" if os.environ.get("FAKE_EMPTY") else read("body") +
                           os.environ.get("FAKE_SUFFIX", "")}))
         sys.exit(0)
-if a[:2] == ["pr", "edit"]:
+if a[:3] == ["api", "-X", "PATCH"] and a[3].endswith("/pulls/1") and a[a.index("-F") + 1].startswith("body=@"):
     log("POST edit")
-    shutil.copy(a[a.index("--body-file") + 1], os.path.join(d, "body"))
+    shutil.copy(a[a.index("-F") + 1][len("body=@"):], os.path.join(d, "body"))
     sys.exit(0)
 if a[:2] == ["pr", "comment"]:
     log("POST comment")
