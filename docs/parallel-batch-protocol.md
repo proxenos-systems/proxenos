@@ -24,10 +24,12 @@ sequential reviewed commits, one PR.**
 4. **Nothing in the batch has to ship early.** If a subset must unblock
    something, that subset is its own PR to `main` and leaves this protocol.
 
-**A fan-out is not a stack.** Stacked PRs are a *sequential dependency chain* and
-remain discouraged. This is parallel independents converging on one integration
-point, and it preserves exactly what the no-stacking rule protects: `main` moves
-once, for a tree reviewed as a whole.
+**A fan-out is not a stack.** Stacked PRs are a *sequential dependency chain*,
+allowed only for a real dependency, with the number of layers set in the plan.
+The maintainer approves each layer once it points at `main`; an upper one is
+never merged while its base is another branch. This is parallel independents
+converging on one integration point: `main` moves once, for a tree reviewed as a
+whole.
 
 ## The shape
 
