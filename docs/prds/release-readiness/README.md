@@ -1664,8 +1664,9 @@ phase-7 hardware spike and gortyn/8.0 bringup run on their own prerequisites;
 neither is an artificial predecessor of W2. W3's cert deadline still applies.
 
 **Branch model.** Every track lands by its own READY PR to `main` (no
-stacked PRs), except three integration branches that take sub-PRs as MERGE
-commits: `release-readiness/beta-2` (R1–R6; it replaced
+stacked PRs) *(2027-01-02: a stack is allowed by the rule in
+`docs/parallel-batch-protocol.md`, rr-operator-3900.)*, except three
+integration branches that take sub-PRs as MERGE commits: `release-readiness/beta-2` (R1–R6; it replaced
 `release-readiness/beta` on 2026-10-25 under the signed-commits ruleset,
 owed t9/22), `gortyn/phase-7` and `gortyn/phase-8`. The **dedicated
 coordinator** creates them from fetched `origin/main`, remote-ref first,
