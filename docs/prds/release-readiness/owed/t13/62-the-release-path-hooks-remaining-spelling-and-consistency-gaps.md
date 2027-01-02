@@ -21,8 +21,8 @@
 ## Bounds
 
 - Every one is a spelling gap or a consistency gap in an agent-side guard that stops mistakes.
-- tag-policy, the `desktop-release` reviewer and the tag ruleset still stand behind each one.
-- The real fix for the class is the separate agent identity (`docs/release-engineering-followups.md`).
+- For a tag or an approval, tag-policy, the `desktop-release` reviewer and the tag rulesets still stand behind each one. For a write to a Release, or to the repository's own Actions secrets and variables, nothing does.
+- The separate agent identity (`docs/release-engineering-followups.md`) is the real fix for tags and approvals only. For the other two the hook stays the only guard, so these gaps stay open when it lands.
 - Today no GHES is in use, and the repo has fewer than 30 releases.
 
 ## Candidate fix

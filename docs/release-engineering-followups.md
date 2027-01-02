@@ -882,12 +882,15 @@ links here rather than carrying the detail inline.
   from the operator's. Today a `v*` tag, a `desktop-release` approval and a
   Release publish are guarded from agents only by
   `.claude/hooks/git-destructive-guard.py`, which stops mistakes, not attacks
-  (`docs/build/release.md`). The fix: move agent sessions to their own account
-  or GitHub App, with no ruleset bypass and no environment-reviewer role. A
-  second tag ruleset already lets only an admin create a `v*` tag, so GitHub
-  itself then refuses them a new `v*` tag and the approval, and the hook's
-  rules on those two become a backstop. For publishing a Release the hook stays
-  the only guard, because the write role that a push needs also allows that.
+  (`docs/build/release.md`). The fix (rr-operator-3486): move agent sessions to
+  a user account of their own, an outside collaborator with the write role, with
+  no ruleset bypass and no environment-reviewer role; then take the operator's
+  login out of their reach. A second tag ruleset already lets only an admin
+  create a `v*` tag, so GitHub itself then refuses them a new `v*` tag and the
+  approval, and the hook's rules on those two become a backstop. For publishing
+  a Release, and for the repository's own Actions secrets and variables, the
+  hook stays the only guard, because the write role that a push needs also
+  allows both.
   **Accepted risk (2026-12-15):**
   the repository goes public with this gap open. Until the separate identity
   lands, the hook above stays the only guard against an agent doing any of
