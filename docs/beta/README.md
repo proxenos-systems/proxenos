@@ -75,6 +75,24 @@ anyone.
   When you remove a machine, that is how the others find out. It can't change
   the list: only your phone can sign it, and every machine checks the
   signature.
+- **Using one machine's models from another takes a setting on both.** Do
+  this after both have joined your mesh. On the machine that has the models,
+  the setting is `serve_inference = true`. On the machine that uses them, it
+  is `use_fleet_inference = true`. It goes into the file `config.toml` in
+  the daemon's folder ([where that is](../user/updating.md#what-stays)),
+  directly under the line `[mesh]`. If the file has no such line, add
+  `[mesh]` at the end of the file and the setting below it. In another place
+  it can keep the daemon from starting. Then restart the daemon on both
+  machines; that ends every Proxenos sandbox and terminal running there. A
+  machine shares only models that run on it, not hosted ones. If your machine
+  leaves the mesh, remove the `[mesh]` table from `config.toml`. The daemon
+  does not start while the table is there
+  ([Leaving a mesh](../user/adding-a-machine.md#leaving-a-mesh)).
+- **SSH between your machines isn't ready for testers yet.** With the default
+  settings, a machine accepts SSH over the mesh only if you turn that on there
+  and a permission signed on your phone allows it. The app can't prepare this
+  permission yet. To find each other and to use models on your other machines,
+  they need no permission.
 - **Your machines' certificates last 90 days.** Before they lapse, you sign a
   renewal ceremony on your phone. If they lapse, your machines stop reaching
   each other until you do.

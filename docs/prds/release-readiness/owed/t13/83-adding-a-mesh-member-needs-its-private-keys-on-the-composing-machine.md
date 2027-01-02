@@ -16,6 +16,9 @@
 > to the door's first-run report and the end point rr-join-q3-1 restated on 2026-11-14). Not a Gate
 > BETA criterion; does not gate W3. The separate gate on outside testers (DIST-13) is not changed
 > by rr-hold-4.
+> *2026-12-31: both halves of the hold are on main: the phone's first slice (#1196) and the join path
+> (#856, #1165, #1172, #1176, #1186). The hold ends with the first builds of LLM Root Beta and of
+> proxd that hold them.*
 > **Filed:** 2026-11-11 — proxenos-cf, from the operator's ruling rr-compose-path-1 of 2026-11-11
 > and the arbiter's reading of the code at beta-2 `bcd2b08d`; number assigned by proxenos-cf
 
@@ -45,6 +48,13 @@ So an outside tester's mesh cannot name the beta relay's coordinator (agora-beta
 private key that lives only on the relay; and adding any running seat copies its private keys to
 the composing machine.
 
+*2026-12-31: several statements above are no longer true of a tester's mesh. LLM Root takes a new
+machine by the public values that `proxd identity` prints (#1176), and LLM Root Beta adds the
+managed relay's coordinator with no capability key (#1196). So neither needs a private key on
+another machine. Still true: the desktop app's composer adds no member, and `mesh-root
+compose-request --new` makes the new member's secret files or needs them there. That tool is used
+for our own meshes and ships in no download.*
+
 ## What is owed
 
 1. **End state: phone-side compose** — add a member by its public identity (the relay's
@@ -53,6 +63,9 @@ the composing machine.
    *2026-11-11: the design runs in parallel with W2 and W3 and produces a PRD (operator ruling
    rr-compose-path-2). 2026-11-13: adding a machine moves to the join design (rr-compose-scope-1),
    where a new machine makes its own capability key (rr-compose-q10-1).*
+   *2026-12-31: built: adding a machine and the managed relay's coordinator by public identity, and
+   a first mesh made on the phone. Not built: default grants, now `owed/release-readiness/t13/232`.
+   A request made on the phone changes no grant. There is no Android app yet.*
 2. **Interim, conditional:** a `mesh-root` compose option that takes public values, built ONLY if
    the design plan's size says onboarding would otherwise wait too long (item 4).
    *2026-11-13: not built (operator ruling rr-compose-q8-2): a hand-held outside tester's key

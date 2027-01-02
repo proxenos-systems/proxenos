@@ -465,13 +465,13 @@
 
 **[231](./231-settings-does-not-say-that-the-login-daemon-was-refused-because-another-daemon-runs.md)** Settings does not say that the login daemon was refused because another daemon runs — Owed · defect · low · fix-optimization.
 
-<!-- owed/release-readiness/t13/232: unfiled -->
+**[232](./232-llm-root-cannot-make-a-first-set-of-permissions-for-a-mesh.md)** LLM Root cannot make a first set of permissions for a mesh — Owed · deferred-feature · later-phase.
 
 <!-- owed/release-readiness/t13/233: unfiled -->
 
-<!-- owed/release-readiness/t13/234: unfiled -->
+**[234](./234-the-readme-and-the-release-text-do-not-say-what-ssh-between-machines-needs.md)** the README and the release text do not say what SSH between machines needs — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/235: unfiled -->
+**[235](./235-no-tried-way-gives-a-tester-ssh-between-their-machines.md)** no tried way gives a tester SSH between their machines — Owed · limitation · second-opinion.
 
 <!-- owed/release-readiness/t13/236: unfiled -->
 

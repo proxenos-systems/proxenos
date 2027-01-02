@@ -282,6 +282,11 @@ outside user reaches runs a build that holds it.
   on once. Not seen yet: this file written by a proxd that launchd started.
   That is looked at with the release build, before an outside tester gets
   one.)*
+- **DIST-20** `owed/release-readiness/t13/235` is settled, before the first
+  outside tester: the way to an SSH permission for a tester's machines is
+  tried on the test mesh and described, or the operator has decided that
+  testers start without SSH. It does not gate internal testing
+  (rr-operator-3892).
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
