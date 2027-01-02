@@ -123,6 +123,7 @@ fn the_settings_follow_the_signed_relays_or_are_refused_whole() {
         ("no relay at all", vec![], None, None, None, Ok(Settings::default())),
         ("no relay, a coordinator", vec![], None, at(OWN), None, Err("the snapshot signs no relay")),
         ("no relay, a pair", vec![], None, None, Some(own_pair()), Err("uses no relay")),
+        ("none selected, a pair", vec![prod()], Some("none"), None, Some(own_pair()), Err("relay_selection names none")),
         ("none selected", vec![prod()], Some("none"), None, None, Ok(Settings::default())),
         ("none selected, a coordinator", vec![prod()], Some("none"), at(PROD), None, Err("not selected")),
         ("no coordinator", vec![prod()], None, None, None, Err("no coordinator was given")),
@@ -271,8 +272,21 @@ fn an_unsaved_pair_is_judged_by_the_relays_in_use_whatever_the_reason() {
             wrong.push(format!("{row}: {got:?}, not {want:?}"));
         }
         for text in [
-            config_lines::refused(&reason, config, config_lines::Typed::Table, Some(got)),
-            config_lines::refused_beside(&reason, config, config, Some(got)),
+            config_lines::refused(
+                &reason,
+                config,
+                config_lines::Typed::Table,
+                both_rings_in_use(&set, selection),
+                Some(got),
+                config_lines::TypedPair::NoTable,
+            ),
+            config_lines::refused_beside(
+                &reason,
+                config,
+                config,
+                Some(got),
+                config_lines::TypedPair::NoTable,
+            ),
         ] {
             assert!(text.contains("given are not saved"), "{row}: {text}");
             assert_eq!(
@@ -363,7 +377,7 @@ fn a_rings_pair_is_printed_only_where_the_pair_in_force_covers_no_relay_in_use()
             Printed => "are not saved.\n",
             _ => "only one entitlement address at a time",
         };
-        let text = config_lines::pair_not_saved("", got, config);
+        let text = config_lines::pair_not_saved("", got, config, config_lines::TypedPair::NoTable);
         assert!(text.contains(words), "{row}: {text}");
     }
 }

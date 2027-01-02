@@ -547,7 +547,13 @@ fn join_with(
                 write!(
                     out,
                     "{}",
-                    config_lines::refused_beside(&reason, &paths.settings, &config, pair)
+                    config_lines::refused_beside(
+                        &reason,
+                        &paths.settings,
+                        &config,
+                        pair,
+                        typed_pair
+                    )
                 )?;
             } else if no_relay {
                 print_no_relay_lines(state_dir, &set, &endpoint_id, out)?;
@@ -558,7 +564,7 @@ fn join_with(
                         write!(
                             out,
                             "{}",
-                            config_lines::pair_not_saved(&reason, pair, &config)
+                            config_lines::pair_not_saved(&reason, pair, &config, typed_pair)
                         )?;
                     }
                 } else {
@@ -568,7 +574,14 @@ fn join_with(
                 write!(
                     out,
                     "{}",
-                    config_lines::refused(&reason, &config, typed, pair)
+                    config_lines::refused(
+                        &reason,
+                        &config,
+                        typed,
+                        settings::both_rings_in_use(&set, selection),
+                        pair,
+                        typed_pair
+                    )
                 )?;
             }
             if let Some(ring) = settings::ring_pair_to_set(&set, selection, &in_force) {
@@ -605,9 +618,9 @@ fn confirm_host(
         Some(typed) => typed.to_string(),
         None => prompt(&format!(
             "This mesh's settings file will name {} for relay vouchers, for relays under {}. Unless \
-             config.toml has its own [mesh.entitlement] settings, which win, that host receives \
-             this mesh's root public key and this machine's network address.\nType the address's \
-             host name to go on: ",
+             config.toml sets url or managed_suffixes under [mesh.entitlement], which then win, \
+             that host receives this mesh's root public key and this machine's network address.\n\
+             Type the address's host name to go on: ",
             pair.url,
             pair.managed_suffixes.join(", ")
         ))?

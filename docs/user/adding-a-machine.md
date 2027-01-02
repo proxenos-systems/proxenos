@@ -193,6 +193,14 @@ In three cases you also add lines to `config.toml` before you start the daemon:
   the table that it stands under.
 - **Your mesh has no relay.** See [A mesh with no relay](#a-mesh-with-no-relay).
 
+**Do not use managed beta relays and managed production relays together on one
+machine,** the coordinator's included: a machine can have only one entitlement
+address. If your mesh has both kinds, name relays of only one of them in
+`relay_selection`, as shown below, before you join. If your mesh has a
+coordinator, its relay must be among the relays that you name. If the
+coordinator is another machine and its relay is not a managed one, `proxd join`
+writes `join.toml` only if this machine uses no managed relay.
+
 **A relay of your own with its own entitlement service.** For managed
 relays, beta and production, do not give these arguments: `proxd join` knows
 their addresses. The entitlement service of a managed relay receives your mesh's
@@ -282,15 +290,18 @@ It installs nothing, and changes nothing, when:
 
 It can also install the files and still write no settings, when the
 coordinator or the entitlement address it was given doesn't fit the member list
-or your relays, or when this machine uses a relay and nothing named its
-coordinator.
+or your relays, when this machine uses a relay and nothing named its
+coordinator, or when it uses managed beta relays and managed production relays
+together.
 It then says why, and an earlier `join.toml` stays as it was. Put that right and
-join again. If this machine is itself the coordinator, there is nothing to put right:
-the `[mesh]` table in `config.toml` must have the line
-`serve_coordinator = true`. If an earlier `join.toml` is there, run
-`proxd leave` and join again first. If you gave an entitlement address of your
-own at an earlier join, `proxd leave` removes it too: note it first and give it
-again.
+join again. If it says that this machine uses managed beta relays and managed
+production relays, set `relay_selection` first, as [step 3](#3-join) says. If
+this machine is itself the coordinator and uses a relay, a join that names this
+machine, or no coordinator, writes no `join.toml`: the `[mesh]` table in
+`config.toml` must have the line `serve_coordinator = true`. If an earlier
+`join.toml` is on that machine, run `proxd leave` and join again first. If you
+gave an entitlement address of your own at an earlier join, `proxd leave`
+removes it too: note it first and give it again.
 
 If a join stops part-way, run `proxd join` again. If it refuses, do what it
 says: it may send you to `proxd leave` first.

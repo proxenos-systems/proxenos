@@ -158,10 +158,7 @@ pub fn merge(typed: Option<MeshFileConfig>, join: Option<JoinFile>) -> Merged {
         .as_ref()
         .and_then(|m| m.coordinators.as_ref())
         .is_some_and(|c| !c.is_empty());
-    let typed_pair = typed
-        .as_ref()
-        .and_then(|m| m.entitlement.as_ref())
-        .is_some_and(|e| e.url.is_some() || e.managed_suffixes.is_some());
+    let typed_pair = typed_pair_wins(typed.as_ref());
     let typed_from = |typed: bool| {
         if typed {
             Source::Config
@@ -202,6 +199,14 @@ pub fn merge(typed: Option<MeshFileConfig>, join: Option<JoinFile>) -> Merged {
         merged.entitlement_from = Source::JoinFile;
     }
     merged
+}
+
+/// Whether `config.toml`'s own `[mesh.entitlement]` table wins over the pair that a join
+/// saves: either line alone does.
+pub(crate) fn typed_pair_wins(typed: Option<&MeshFileConfig>) -> bool {
+    typed
+        .and_then(|m| m.entitlement.as_ref())
+        .is_some_and(|e| e.url.is_some() || e.managed_suffixes.is_some())
 }
 
 /// 64 hex digits and nothing else: `from_str_radix` alone takes a leading `+`.
