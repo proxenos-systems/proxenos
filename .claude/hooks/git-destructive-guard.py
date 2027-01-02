@@ -52,9 +52,11 @@
 # environment and end in a DRAFT Release that the operator alone approves and
 # publishes (docs/build/release.md).  Agent sessions push as the operator's
 # GitHub login, so GitHub cannot tell an agent's tag, approval or publish from
-# the operator's: until agents get their own identity (the real fix,
-# docs/release-engineering-followups.md), this hook is the only thing between
-# an agent and those steps.  Refused regardless of tree state or cwd:
+# the operator's: until agents get their own identity (the real fix for tags
+# and approvals, docs/release-engineering-followups.md), this hook is the only
+# thing between an agent and those steps.  For publishing a Release it stays
+# so even then: the write role that a push needs also allows that.  Refused
+# regardless of tree state or cwd:
 #   git tag     creating, forcing or deleting any `v*` tag (list/verify modes
 #               pass: -l/--list, -v/--verify, -n, --contains, --points-at,
 #               --merged, --no-merged, and bare `git tag`)
