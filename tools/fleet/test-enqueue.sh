@@ -357,7 +357,7 @@ row unstable 1 1 "1 --head $SHA" 'UNSTABLE, not CLEAN: a check that is not requi
 # A required check (ci-gate) still running or red.
 scenario not-clean
 pr not-clean OPEN false main MERGEABLE BLOCKED
-row not-clean 1 1 "1 --head $SHA" 'BLOCKED, not CLEAN: a required check (ci-gate) has not passed'
+row not-clean 1 1 "1 --head $SHA" "BLOCKED, not CLEAN: a required check (ci-gate) has not passed, the maintainer's approval is missing"
 
 scenario behind
 pr behind OPEN false main MERGEABLE BEHIND
@@ -424,10 +424,11 @@ pr resume-merged MERGED false main UNKNOWN UNKNOWN
 row resume-merged 0 0 "1 --head $SHA --resume" 'MERGED #1 at the approved head (before this run)'
 
 # A green PR that is neither queued nor merged (ejected since the last run, or
-# never queued) is refused, never enqueued: the approval may be spent.
+# never queued) is refused. Never an enqueue: an entry that left the queue goes
+# back only after the cause was read.
 ok_pr resume-not-queued
 row resume-not-queued 1 1 "1 --head $SHA --resume" \
-  'not in the merge queue and has not merged; enqueueing it again is a new enqueue and needs a fresh approval'
+  'not in the merge queue and has not merged; enqueueing it again is a new enqueue: see docs/build/agent-workflow.md for when that is allowed'
 
 scenario already-merged
 pr already-merged MERGED false main UNKNOWN UNKNOWN

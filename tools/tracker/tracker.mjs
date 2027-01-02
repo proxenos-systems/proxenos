@@ -1074,7 +1074,7 @@ async function ghAuthToken() {
   if (cachedToken) return cachedToken;
   cachedToken = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || null;
   if (!cachedToken) {
-    // Local runs ride the operator's gh login.
+    // Local runs ride this machine's gh login.
     const { execFile } = await import('node:child_process');
     cachedToken = await new Promise((resolve, reject) => {
       execFile('gh', ['auth', 'token'], (err, stdout) => {

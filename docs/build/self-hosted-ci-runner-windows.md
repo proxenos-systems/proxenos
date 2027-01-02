@@ -55,7 +55,7 @@ gap: before this lane, no Windows test had ever executed in CI.
   the same trust reasoning as both sibling producers.
 - **`vars.WINDOWS_RUNNER`** is the one-second failover lever (for jobs queued
   after the unset; a queue entry whose job already waits is dequeued and
-  enqueued again with fresh merge words, its run cancelled, or left to the
+  enqueued again, its run cancelled, or left to the
   queue's 120-min check timeout) — a JSON
   label **array** (`["self-hosted","proxenos-ci","windows","x64"]`), the
   MACOS_RUNNER idiom for the same reasons. Unset ⇒ hosted

@@ -2981,7 +2981,7 @@ Field meanings:
 
 - **Date:** 2026-12-09
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-operator-3898
 - **Question:** A job's runner is chosen when the job is queued, so unsetting `vars.LINUX_RUNNER` during a pool outage moves only jobs queued after the unset; a queue entry already waiting stays on the pool label until it is dequeued or the queue's check timeout ejects it. Does that change the choice to run queue runs on the guests, and does re-enqueueing the same unchanged head after such a dequeue need fresh merge words?
 - **Decision:** Queue runs stay on the guests, with the runbook and rr-queue-guests-stall-1 corrected to say what the unset moves. A re-enqueue of the same unchanged head after an outage dequeue needs fresh merge words.
 - **Why:** The operator took the arbiter's recommendations: the correction changes a stall's cost (a re-enqueue, not a timeout) but not the gain, and fresh words match the runbook's rule for enqueueing again after a dequeue, failing closed.

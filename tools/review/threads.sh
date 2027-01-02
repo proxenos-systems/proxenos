@@ -53,8 +53,8 @@
 #
 # Reads the first 100 review threads of a PR and the first 50 comments of each,
 # and does not paginate: the most any PR has had is 15 threads. Needs `gh`
-# authenticated as the operator (resolving and minimizing are the PR author's
-# or a maintainer's rights) and a checkout of the repo: the `{owner}`/`{repo}`
+# authenticated as the account that works on the PR (it resolves and minimizes
+# there) and a checkout of the repo: the `{owner}`/`{repo}`
 # placeholders are gh's, filled in `-F` values too. Exit: 0 done; 1 usage or a
 # failed call; 2 close-round refused (findings unanswered or pending, or none
 # marked). Tested by tools/review/test-threads.sh.
@@ -213,7 +213,7 @@ cmd_close_round() {
   targets=$(cut -d' ' -f1,2 <<<"$status")
   # Every summary id must be a comment on THIS PR written by whoever runs
   # this, checked before anything is minimized: a stale id from another PR,
-  # or someone else's comment here, would be collapsed under the operator's
+  # or someone else's comment here, would be collapsed under this
   # account.
   if [ "${#extra[@]}" -gt 0 ]; then me=$(gh api user --jq .login) || die "cannot read your login"; fi
   for id in ${extra[@]+"${extra[@]}"}; do

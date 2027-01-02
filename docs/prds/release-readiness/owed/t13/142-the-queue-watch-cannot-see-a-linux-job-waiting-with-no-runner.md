@@ -20,7 +20,7 @@ tooling.
 
 ## Bounds
 
-- Report-only either way. Unsetting the lever and re-enqueueing stay the operator's acts.
+- Report-only either way. Unsetting the lever and re-enqueueing stay the operator's acts. *(2027-01-02: an entry taken out for a runner outage may be enqueued again without a person, rr-operator-3898. Unsetting the lever stays theirs.)*
 - A stall costs a landing's time, never a silent pass: an ejected entry leaves the queue unmerged.
 - Not measured: no pool outage has happened with queue runs on the guests.
 

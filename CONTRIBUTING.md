@@ -86,6 +86,23 @@ Dependencies must be license-compatible with AGPL-3.0 outbound distribution;
 - Match the surrounding code's style and conventions; see [`CLAUDE.md`](CLAUDE.md)
   for the project's working rules.
 
+## Review and approval
+
+Every pull request into `main` needs the approval of the maintainer, who is the
+code owner of the whole repository
+([`.github/CODEOWNERS`](.github/CODEOWNERS)). This includes the pull requests
+that AI agents open from the account
+[@tayne-bot](https://github.com/tayne-bot). The agents review and test a change
+before the maintainer sees it. Their review does not replace the approval. Only
+the maintainer can merge without one, for example an urgent fix or a pull
+request of their own.
+
+A push that changes the diff cancels the approval. So can a change of the base
+branch.
+
+A pull request may build on another open pull request only if it needs that
+change. Merge the lower one first.
+
 ## Local checks and the git hooks
 
 Turn on the hooks in `.githooks/` once per clone with

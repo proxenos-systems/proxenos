@@ -749,9 +749,13 @@ long-lived GitHub credential exists anywhere in this design.** The plan
 originally assumed one for registration and for the watchdog's failover lever;
 both assumptions dissolved.
 
-Registration needs only a short-lived token, and `gh` on the workstation already
-holds admin on the repo — so the play mints one via `delegate_to: localhost` at
-execution time and passes it in memory (`no_log`), never writing it to frigg.
+Registration needs only a short-lived token, and minting one needs a `gh` login
+with admin on the repo. The agents' account has none, so the maintainer runs the
+play, signed in as themselves. The play mints the token via
+`delegate_to: localhost` at execution time and passes it in memory (`no_log`),
+never writing it to frigg. Do not sign in to GitHub as yourself under a
+computer account where agent sessions run: they could use that login. Use
+another computer or account.
 The watchdog's auto-flip was dropped outright (open question 2), which removes
 the only reason to keep a `Variables: write` credential on the box.
 
@@ -759,7 +763,7 @@ the only reason to keep a `Variables: write` credential on the box.
 |---|---|---|---|
 | Registration token minting | `gh api -X POST .../registration-token` on the **workstation**, at play time | GitHub-issued, ~1 h TTL | the running play |
 | Registration token in transit | Ansible → frigg over SSH, `no_log: true` | SSH-encrypted; **never written to frigg disk** | the running play |
-| Workstation GitHub auth | the operator's existing `gh` login (keyring) | OAuth token in the macOS keyring | the operator's macOS account |
+| Workstation GitHub auth | a `gh` login of the maintainer with admin, under a computer account where no agent session runs | OAuth token, for the run of the play | the maintainer |
 | Runner credentials at rest | `<ci_runner_home>/<n>/.credentials_rsaparams` | RSA key material, **mode 0600** (written by the agent itself) | `root`, `ghrunner` |
 | Runner metadata at rest | `<ci_runner_home>/<n>/.credentials`, `.runner` | client id + pool metadata, **no key material**, mode 0644 | `root`, `ghrunner` |
 | Watchdog token | **does not exist** — the auto-flip was dropped | n/a | n/a |
@@ -826,7 +830,7 @@ the go-public posture change is recorded in
 | **Zen 1 makes the serialized test half slower** — structural, ~8m35s, partly `max-threads = 1` by design | the per-segment timing comparison at rollout step 5 | The kill criterion below. This is the leading candidate for abandoning the effort. |
 | **Warm-cache staleness yields a green-but-wrong run** | a hosted run disagreeing with a self-hosted one. Since 2026-12-09 a routine landing gets no hosted `linux` run (its PR and queue runs both go to the guests, and `preflight` skips the `main` push after a green queue run), so that comparison comes only from the failover or a `main` push `preflight` runs; the guests' nightly cold rebuild is the remaining cold build | `git clean -ffd`; never setting `CARGO_TARGET_DIR`; the "hosted wins" tiebreaker. Residual cargo-fingerprint bugs remain — real, not fully eliminable. Accepted on 2026-12-09 with the queue move: the landing gate now carries the warm-cache risk PR runs already carried, and the nightly cold rebuild bounds how long a stale fingerprint survives. |
 | **Shared-host contention starves inference** | inference latency; `metrics.csv` trend | `CPUQuota` / `MemoryHigh` / `Nice=5` on the unit for CPU and RAM; XFS quota for disk. |
-| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs and, since 2026-12-09, merge-queue entries sitting in "Queued" | The guests run no watchdog (the infra repo's guest play replaces it with the sweep's high-water tier), and frigg's own watchdog is tokenless: nothing reroutes by itself. The operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, is the failover. Runs queued after the unset go hosted at once. A job's runner is chosen when the job is queued, so a queue entry whose `linux` job is already waiting is dequeued and enqueued again with fresh merge words (cancelling its run also ejects it), or it waits out the queue's 120-min check timeout. A hard panic mid-job still costs one 45-min timeout. |
+| **frigg offline ⇒ jobs queue up to 24 h.** `timeout-minutes` only starts once a job *begins*; no workflow setting shortens the queue wait | PRs and, since 2026-12-09, merge-queue entries sitting in "Queued" | The guests run no watchdog (the infra repo's guest play replaces it with the sweep's high-water tier), and frigg's own watchdog is tokenless: nothing reroutes by itself. The operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, is the failover. Runs queued after the unset go hosted at once. A job's runner is chosen when the job is queued, so a queue entry whose `linux` job is already waiting is dequeued and enqueued again (cancelling its run also ejects it), or it waits out the queue's 120-min check timeout. A hard panic mid-job still costs one 45-min timeout. |
 | **Disk fills and wedges both tenants** | warn at 80% of quota; halt at 95% quota / 90% `/var` | On frigg bare metal: XFS project quota returns ENOSPC to the runner only; the halt path stops the runners and logs a HALT line saying to set `vars.LINUX_RUNNER` / `vars.LINUX_APP_RUNNER` back on resume. Nothing fails over by itself (the watchdog is tokenless): the operator's manual unset of `vars.LINUX_RUNNER`, and of `vars.LINUX_APP_RUNNER` when it points at the pool, sends the lanes' jobs queued after it hosted (a waiting queue entry: the row above). A guest runs no watchdog: its cache disk is its own, and a full one is a red job. |
 | **`ee` job timing is unmeasured** — new at byzantion/10.3, absent from every run timed here | first post-merge run | It stays hosted, so it cannot affect this work; it may shift the critical path independently. Measure after phase-10 merges. |
 | ~~The watchdog token is a long-lived secret on the box~~ — **stale: the shipped watchdog is tokenless** | n/a | Halting the runner units host-side stops the bleeding but fails nothing over: routed runs queue until the operator unsets the lever(s) by hand, and the unset moves only jobs queued after it (the rows above); the resume instruction is a journald log line naming the repo variable(s). No standing GitHub credential exists on frigg (registration tokens are minted on the workstation, in memory). |

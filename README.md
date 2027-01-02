@@ -910,3 +910,16 @@ owners. Proxenos is not affiliated with them or endorsed by them.
 yet). Third-party components retain their own licenses — see
 [`NOTICE`](./NOTICE).
 Everyone taking part follows the [code of conduct](./CODE_OF_CONDUCT.md).
+
+## Who is Tayne?
+
+Tayne is a BETA program.
+
+AI coding agents write much of Proxenos. They work under their own GitHub account,
+[@tayne-bot](https://github.com/tayne-bot), so you can see which pull requests are theirs. Tayne
+opens pull requests, signs commits with its own key, and puts approved changes in the merge
+queue.
+
+Tayne cannot approve its own pull requests or create a version tag. Every pull request from
+Tayne into `main` needs the maintainer's approval, and the maintainer is responsible for what
+ships.
