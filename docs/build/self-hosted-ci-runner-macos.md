@@ -23,7 +23,7 @@ hardening spec.
   it must never attest a bundle.
 - **`vars.MACOS_RUNNER`** is the one-second failover lever (for jobs queued
   after the unset; a queue entry whose job already waits is dequeued and
-  enqueued again with fresh merge words, its run cancelled, or left to the
+  enqueued again, its run cancelled, or left to the
   queue's 120-min check timeout), holding a JSON
   label **array** (`["self-hosted","proxenos-ci","macos","arm64"]`), not a
   scalar — the runner is addressed by its capability-label set, and a scalar

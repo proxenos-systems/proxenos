@@ -749,9 +749,13 @@ long-lived GitHub credential exists anywhere in this design.** The plan
 originally assumed one for registration and for the watchdog's failover lever;
 both assumptions dissolved.
 
-Registration needs only a short-lived token, and `gh` on the workstation already
-holds admin on the repo — so the play mints one via `delegate_to: localhost` at
-execution time and passes it in memory (`no_log`), never writing it to frigg.
+Registration needs only a short-lived token, and minting one needs a `gh` login
+with admin on the repo. The agents' account has none, so the maintainer runs the
+play, signed in as themselves. The play mints the token via
+`delegate_to: localhost` at execution time and passes it in memory (`no_log`),
+never writing it to frigg. Do not sign in to GitHub as yourself under a
+computer account where agent sessions run: they could use that login. Use
+another computer or account.
 The watchdog's auto-flip was dropped outright (open question 2), which removes
 the only reason to keep a `Variables: write` credential on the box.
 
@@ -759,7 +763,7 @@ the only reason to keep a `Variables: write` credential on the box.
 |---|---|---|---|
 | Registration token minting | `gh api -X POST .../registration-token` on the **workstation**, at play time | GitHub-issued, ~1 h TTL | the running play |
 | Registration token in transit | Ansible → frigg over SSH, `no_log: true` | SSH-encrypted; **never written to frigg disk** | the running play |
-| Workstation GitHub auth | the operator's existing `gh` login (keyring) | OAuth token in the macOS keyring | the operator's macOS account |
+| Workstation GitHub auth | a `gh` login of the maintainer with admin, under a computer account where no agent session runs | OAuth token, for the run of the play | the maintainer |
 | Runner credentials at rest | `<ci_runner_home>/<n>/.credentials_rsaparams` | RSA key material, **mode 0600** (written by the agent itself) | `root`, `ghrunner` |
 | Runner metadata at rest | `<ci_runner_home>/<n>/.credentials`, `.runner` | client id + pool metadata, **no key material**, mode 0644 | `root`, `ghrunner` |
 | Watchdog token | **does not exist** — the auto-flip was dropped | n/a | n/a |

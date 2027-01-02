@@ -388,7 +388,7 @@ tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --res
   pick a watch back up after a lost enqueue response (exit 4) or the
   deadline (exit 3): it never enqueues, so a PR that left the queue unmerged
   in between (an ejection) is refused, not enqueued again — that would be a
-  new enqueue, and it needs a fresh approval.
+  new enqueue, allowed only by the rule in `docs/build/agent-workflow.md`.
 - `--head` is REQUIRED, with no opt-out, and is the FULL 40-digit SHA you
   approved (any case). A prefix is refused: someone who can push to the branch
   can grind a commit to match one (12 digits is about 2^48 tries). A current

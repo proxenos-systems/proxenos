@@ -5,10 +5,19 @@ maintainer's own seats. They moved out of `CLAUDE.md` (which loads into every
 session and is read by every contributor) because they bind only those
 sessions; `CLAUDE.md`'s Workflow conventions point here.
 
+- **The maintainer's approval on the pull request is the go to merge that diff.**
+  Enqueue only an approved head; a push that changes the diff cancels the
+  approval.
+- **After an ejection, another enqueue is allowed** if the PR is still approved
+  at that head, the error of the failed run was read, and its cause is a flaky
+  test or is plain and lies outside the PR; a flaky test is recorded in the
+  tracker, one item for each test, for the maintainer to acknowledge. With any
+  other cause it needs a new go from the maintainer.
 - **`main` merges through the merge queue** (ruleset 24759463): enqueue a
   green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
   cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
-  `disabled` (followups §"Merge queue on `main`").
+  `disabled` (the maintainer's step: it needs admin; followups §"Merge queue on
+  `main`").
 - **A fork's workflow run is never approved while a self-hosted runner label
   exists**: that sentence in the follow-ups' self-hosted CI fleet item is PRD
   REL-3's written never-approve rule; a wanted outside change is re-pushed as

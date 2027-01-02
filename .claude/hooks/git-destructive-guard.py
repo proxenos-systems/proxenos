@@ -50,11 +50,10 @@
 # RELEASE PATH (operator rulings rr-w1-3, rr-w1-4, rr-w1-8, 2026-11-05/06).  A
 # `v*` tag starts release.yml, whose signing jobs run in the `desktop-release`
 # environment and end in a DRAFT Release that the operator alone approves and
-# publishes (docs/build/release.md).  Agent sessions push as the operator's
-# GitHub login, so GitHub cannot tell an agent's tag, approval or publish from
-# the operator's: until agents get their own identity, only this hook stops an
-# agent from taking those steps.  For every write to a Release, and for
-# the repository's own Actions secrets and variables, it stays so even then
+# publishes (docs/build/release.md).  Agent sessions act under their own
+# GitHub account, which GitHub refuses a `v*` tag and the approval.  For every
+# write to a Release, and for the repository's own Actions secrets and
+# variables, only this hook stops an agent
 # (docs/release-engineering-followups.md has the whole list).  Refused
 # regardless of tree state or cwd:
 #   git tag     creating, forcing or deleting any `v*` tag (list/verify modes
@@ -385,10 +384,11 @@ HTTP_GUARDED_PATH = re.compile(
 RELEASE_ESCAPE = (
     "Only the operator tags a release, approves a `desktop-release` "
     "deployment, or creates, edits or publishes a Release "
-    "(docs/build/release.md). If the operator wants this line run, the "
-    "operator types `! <the command>` at the Claude Code prompt. A `!` inside "
-    "a Bash tool command is NOT that. Do not retry it another way; report the "
-    "refusal.")
+    "(docs/build/release.md). If the operator wants this step done, the "
+    "operator does it on GitHub's website or in a terminal that is signed in "
+    "to GitHub as the operator. A `! <the command>` line at the Claude Code "
+    "prompt is not that: it runs under the agents' account. Do not retry it "
+    "another way; report the refusal.")
 
 
 def is_v_tag(name):
@@ -1198,7 +1198,8 @@ def run_tests():
                         "hookEventName": "PreToolUse", "permissionDecision": "deny",
                         "permissionDecisionReason": reason}}))
                     ok = (envelope["hookSpecificOutput"]["permissionDecision"] == "deny"
-                          and ("! git" in reason or "! <the command>" in reason))
+                          and ("! git" in reason
+                               or "signed in to GitHub as the operator" in reason))
                     if ok and must:
                         ok = must in reason
 

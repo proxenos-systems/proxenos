@@ -80,9 +80,9 @@
 # from main or from a release branch, is a rehearsal: its draft is never published,
 # and the operator deletes it once the files that a later check needs are saved. A
 # `v*` tag is final: another commit needs another number.
-# Only the operator tags, approves and publishes: agent sessions act as the
-# operator's GitHub login, so .claude/hooks/git-destructive-guard.py refuses
-# those steps from them.
+# Only the operator tags, approves and publishes: agent sessions act under
+# their own account, which GitHub refuses a tag and the approval;
+# .claude/hooks/git-destructive-guard.py refuses the release steps from them too.
 #
 # ── No build cache ──
 # No job here restores any cache: other workflows' jobs on main write those

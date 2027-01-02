@@ -27,7 +27,8 @@
 # at once with 0. `--resume` is how a watch is picked back up after exit 3 or
 # 4: it never enqueues, so a PR that left the queue unmerged in between (an
 # ejection) is refused rather than enqueued again — another enqueue is a new
-# one and needs a fresh approval. `--head` is REQUIRED: it is the SHA the
+# one, allowed only by the rule in docs/build/agent-workflow.md. `--head` is
+# REQUIRED: it is the SHA the
 # operator approved, and an enqueue nobody pinned is the hazard this exists
 # to remove, so there is no opt-out. It is the FULL 40-digit SHA,
 # never a prefix: someone who can push to the branch can grind a commit to
@@ -174,7 +175,7 @@ else
   # Never an enqueue: the approval this run carries may already have been
   # spent on an enqueue that was ejected.
   [[ "$resume" -eq 0 ]] \
-    || refuse "#${pr} is not in the merge queue and has not merged; enqueueing it again is a new enqueue and needs a fresh approval (run without --resume)"
+    || refuse "#${pr} is not in the merge queue and has not merged; enqueueing it again is a new enqueue: see docs/build/agent-workflow.md for when that is allowed (run without --resume)"
   [[ "$state" == OPEN ]] || refuse "#${pr} is ${state:-<null>}, not OPEN"
   [[ "$is_draft" == false ]] || refuse "#${pr} is a draft; a draft cannot be enqueued"
   [[ "$base" == main ]] || refuse "#${pr} is based on ${base:-<null>}; the merge queue is main's"

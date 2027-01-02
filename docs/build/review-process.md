@@ -211,7 +211,7 @@ thread resolved by hand without a reply answers nothing; an "awaiting ruling"
 reply holds the round open until a later Fixed / Not changed settles it.
 `threads.sh list` shows each finding's answer.
 
-Replies post under the operator's account: only on the PR the session was
+Replies post under the agents' account, `@tayne-bot`: only on the PR the session was
 asked to work on, and never as a backfill of PRs from before this process.
 
 **Limits.** `close-round` checks only threads that carry the finding marker,

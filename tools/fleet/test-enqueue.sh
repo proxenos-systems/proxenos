@@ -427,7 +427,7 @@ row resume-merged 0 0 "1 --head $SHA --resume" 'MERGED #1 at the approved head (
 # never queued) is refused, never enqueued: the approval may be spent.
 ok_pr resume-not-queued
 row resume-not-queued 1 1 "1 --head $SHA --resume" \
-  'not in the merge queue and has not merged; enqueueing it again is a new enqueue and needs a fresh approval'
+  'not in the merge queue and has not merged; enqueueing it again is a new enqueue: see docs/build/agent-workflow.md for when that is allowed'
 
 scenario already-merged
 pr already-merged MERGED false main UNKNOWN UNKNOWN

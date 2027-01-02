@@ -569,7 +569,8 @@ links here rather than carrying the detail inline.
   deadline. After exit 3 (the deadline) or 4 (a failed enqueue call whose
   outcome is unknown), `--resume` picks the watch back up and never
   enqueues: a PR that left the queue unmerged is refused, since enqueueing
-  it again needs a fresh approval. The fallback is the same call by hand, with the
+  it again is a new enqueue, allowed only by the rule in
+  `docs/build/agent-workflow.md`. The fallback is the same call by hand, with the
   PR's node id (`gh pr view <pr> --json id`) and all 40 characters of its
   head:
 
@@ -593,7 +594,7 @@ links here rather than carrying the detail inline.
   2026-12-09; while `LINUX_RUNNER` is set, no routine run tests it (t13/145),
   so a failover can meet a hosted-only red. A job's runner is
   chosen when the job is queued: a queue entry whose `linux` job is already
-  waiting is dequeued and enqueued again with fresh merge words (cancelling
+  waiting is dequeued and enqueued again (cancelling
   its run also ejects it), or it waits out the queue's 120-min check timeout.
   The queue-off fallback is serial direct merges: a PR only
   when main is in its head and every check is green, `gh pr merge N --merge
@@ -873,37 +874,14 @@ links here rather than carrying the detail inline.
   routing proof with a synthetic fork PR and merge-queue entry. See
   the fleet design in
   [`self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md).
-- **A separate GitHub identity for agent sessions (before the first tagged
-  release or before outside pull requests open, whichever comes first;
-  rr-go-public-set-2, 2026-12-15, replacing the go-public deadline of rr-w1-3
-  and rr-w1-4, both 2026-11-05)**. Agent sessions push as the operator's
-  GitHub login, so no
-  ruleset bypass, environment reviewer or tag rule can tell an agent's action
-  from the operator's. Today only `.claude/hooks/git-destructive-guard.py` stops
-  an agent from taking any of the steps below, and it stops mistakes, not attacks
-  (`docs/build/release.md`). For a tag, GitHub's side limits what it can then do
-  (`owed/release-readiness/t13/62`). The fix (rr-operator-3486): move agent sessions to
-  a user account of their own, an outside collaborator with the write role, with
-  no ruleset bypass and no environment-reviewer role; then take the operator's
-  login out of their reach. From then on:
-  - **GitHub itself refuses them** a new `v*` tag (a second tag ruleset lets only
-    an admin create one), the `desktop-release` approval, and a change of the
-    rulesets or of that environment with its secrets and variables. The hook's
-    rules on these become a backstop.
-  - **The hook stays the only guard** for every write to a Release (making,
-    changing, publishing or deleting one, or its files) and for the repository's
-    own Actions secrets and variables, because the write role that a push needs
-    also allows both.
-
-  **Accepted risk (2026-12-15):** the repository goes public with this gap open.
-  Until the separate identity lands, only the hook stops an agent from taking
-  any of these steps. The second group stays open after that
-  (`owed/release-readiness/t9/193`).
-
-  **On the day the sessions change,** a `!` line runs under the agents' login.
-  So these change with them: each place that says that agents use the
-  operator's login, the hook's refusal text, and the operator's own steps in
-  `docs/build/release.md`.
+- **The agents' own GitHub account (rr-operator-3486).** Agent sessions act as
+  `@tayne-bot`, a user account with the write role, no ruleset bypass and no
+  environment-reviewer role. GitHub refuses it a new `v*` tag, the
+  `desktop-release` approval and a change of the rulesets or of that environment
+  with its secrets and variables; the hook's rules on these are a backstop.
+  **Still open:** the hook is the only guard for every write to a Release and for
+  the repository's own Actions secrets and variables, because the write role that
+  a push needs also allows both (`owed/release-readiness/t9/193`).
 - **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
   beta canary before you do.** `rust-toolchain.toml` carried
   `channel = "stable"` until 2026-08-20, which *floats*: a probe step added to
