@@ -469,9 +469,9 @@
 
 <!-- owed/release-readiness/t13/233: unfiled -->
 
-<!-- owed/release-readiness/t13/234: unfiled -->
+**[234](./234-the-readme-and-the-release-text-do-not-say-what-ssh-between-machines-needs.md)** the README and the release text do not say what SSH between machines needs — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/235: unfiled -->
+**[235](./235-no-tried-way-gives-a-tester-ssh-between-their-machines.md)** no tried way gives a tester SSH between their machines — Owed · limitation · second-opinion.
 
 <!-- owed/release-readiness/t13/236: unfiled -->
 

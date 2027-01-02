@@ -85,12 +85,11 @@ anyone.
   it can keep the daemon from starting. Then restart the daemon on both
   machines; that ends every Proxenos sandbox and terminal running there. A
   machine shares only models that run on it, not hosted ones.
-- **SSH between your machines needs more steps.** With the default settings,
-  a machine accepts SSH over the mesh only if you turn that on there and a
-  permission signed on your phone allows it. The app can't prepare this
-  permission yet, so ask the operator, who prepares it with you. To find
-  each other and to use models on your other machines, they need no
-  permission.
+- **SSH between your machines isn't ready for testers yet.** With the default
+  settings, a machine accepts SSH over the mesh only if you turn that on there
+  and a permission signed on your phone allows it. The app can't prepare this
+  permission yet. To find each other and to use models on your other machines,
+  they need no permission.
 - **Your machines' certificates last 90 days.** Before they lapse, you sign a
   renewal ceremony on your phone. If they lapse, your machines stop reaching
   each other until you do.

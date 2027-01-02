@@ -4,9 +4,7 @@
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
 > **Blocking:** None: grants are no condition of the hold on onboarding (`owed/release-readiness/t13/83`). Until it is
-> built, SSH over the mesh needs, at the default setting, a request file that a computer makes (below). Before the first
-> public release, the README and the release text say what SSH over the mesh and SSH signing with another machine's key
-> need.
+> built, SSH over the mesh needs, at the default setting, a request file that a computer makes (below).
 > **Filed:** 2026-12-31 — split from `owed/release-readiness/t13/83`, point 1; number assigned by the orchestrator
 
 ## The gap
@@ -35,5 +33,6 @@ makes only requests that touch no grants, and `mesh-root`, which can, ships in n
 A design first, then the build: which grants a new machine gets by default, how the phone shows them, and how the signed
 set reaches the machines. rr-compose-q9-1 put this into the design for adding a machine. That was built without it.
 
-Related: `owed/release-readiness/t13/83`, adding a member without its private keys; operator rulings
-rr-compose-path-1 and rr-compose-q9-1 (the rulings ledger).
+Related: `owed/release-readiness/t13/83`, adding a member without its private keys; `owed/release-readiness/t13/234`,
+what the README and the release text say about SSH; `owed/release-readiness/t13/235`, SSH between a tester's machines;
+operator rulings rr-compose-path-1 and rr-compose-q9-1 (the rulings ledger).
